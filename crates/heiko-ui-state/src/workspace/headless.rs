@@ -842,6 +842,49 @@ impl HeadlessWorkspace {
         self.client_graph.view(epic, offline)
     }
 
+    /// Public Graph data for the exact project visible in this window.
+    /// Phones use the independently authorized replica, including offline.
+    pub fn client_graph_page(
+        &self,
+        project: &str,
+        epic: Option<&heiko_ui_client::RecordId>,
+        phone_online: Option<bool>,
+    ) -> crate::client_graph_replica::Page {
+        use crate::client_graph_replica::{Page, PageState};
+
+        if self.active_project_id().as_ref().map(ProjectId::as_str)
+            != Some(project)
+        {
+            return Page::new(project, epic, PageState::Denied);
+        }
+        if let Some(online) = phone_online {
+            if let Some(scope) = self.client_graph.scope() {
+                if self.client_graph_peer.is_none() || scope.project != project
+                {
+                    return Page::new(project, epic, PageState::Denied);
+                }
+                return self.client_graph.page(
+                    Page::new(project, epic, PageState::Loading),
+                    !online,
+                );
+            }
+            let state =
+                if self.synced.catalog.shared_client_graph(project).is_some() {
+                    PageState::Denied
+                } else {
+                    PageState::Missing
+                };
+            return Page::new(project, epic, state);
+        }
+        let page = Page::new(project, epic, PageState::Missing);
+        match self.synced.catalog.shared_client_graph(project) {
+            Some(published) => {
+                page.observe(&published, Some(&published), false)
+            }
+            None => page,
+        }
+    }
+
     fn observe_shared_client_graph(&mut self) {
         let Some(access) = self.client_graph.scope() else {
             return;
@@ -1844,7 +1887,9 @@ impl HeadlessWorkspace {
         if route == self.route {
             return Vec::new();
         }
-        let issues_project = if matches!(self.route, Route::Issues { .. }) {
+        let issues_project = if matches!(self.route, Route::Issues { .. })
+            || self.route.issues_graph().is_some()
+        {
             self.active_project_id()
         } else {
             None
@@ -1872,7 +1917,7 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
-    /// Returns from issue detail to the originating Board or List. A direct
+    /// Returns from issue detail to the originating Board, List or Graph. A direct
     /// link uses the default Board and replaces the detail in history.
     pub fn return_to_issues(&mut self) -> Vec<WorkspaceEvent> {
         while self
@@ -1885,7 +1930,10 @@ impl HeadlessWorkspace {
         let project = self.active_project_id();
         let origin = self
             .back_stack
-            .pop_if(|entry| matches!(entry.route, Route::Issues { .. }))
+            .pop_if(|entry| {
+                matches!(entry.route, Route::Issues { .. })
+                    || entry.route.issues_graph().is_some()
+            })
             .filter(|entry| entry.issues_project == project);
         self.route = origin.map_or_else(
             || Route::Issues {

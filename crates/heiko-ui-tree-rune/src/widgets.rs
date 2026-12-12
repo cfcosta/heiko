@@ -141,11 +141,15 @@ pub(crate) fn draw_graph_layout(
         to: (f32, f32),
         color: rune::Color,
     }
+    let mut descriptions = Vec::new();
     let lines: Vec<EdgeLine> = edges
         .iter()
         .take(MAX_CHILDREN)
         .filter_map(|(from, to)| {
             let ((a, focus_a), (b, focus_b)) = (spot(from)?, spot(to)?);
+            if directed {
+                descriptions.push(format!("{from} → {to}"));
+            }
             let color = if focus_a || focus_b { accent } else { border };
             Some(EdgeLine {
                 from: a,
@@ -171,6 +175,11 @@ pub(crate) fn draw_graph_layout(
     .h_full()
     .key("graph-edges")
     .absolute(0.0, 0.0);
+    let edge_canvas = if descriptions.is_empty() {
+        edge_canvas
+    } else {
+        edge_canvas.role("img").label(descriptions.join(", "))
+    };
 
     let node_w = size::GRAPH_NODE.min(width_px);
     let node_h = size::PILL;

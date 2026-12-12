@@ -43,8 +43,11 @@ pub const SKILL: &str = "heiko-plugins";
 
 /// The `heiko` module every plugin requires: the declaration, the
 /// answers hooks give, the view pieces.
-pub const HEIKO_MODULE: &str = {
-    const ROLE: &str = include_str!("heiko.luau");
+pub const HEIKO_MODULE: &str = include_str!("heiko.luau");
+
+/// The dependency-free SDK helpers shared with the client VM.
+pub const HEIKO_PURE_MODULE: &str = {
+    const ROLE: &str = "\nreturn install_pure\n";
     const SOURCE: [u8; heiko_ui_client::luau_sdk::PURE.len() + ROLE.len()] =
         heiko_ui_client::luau_sdk::with_prelude(ROLE);
     match std::str::from_utf8(&SOURCE) {

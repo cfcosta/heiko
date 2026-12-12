@@ -130,6 +130,7 @@ pub(crate) fn ensure_plugins_installed() {
 #[derive(Clone, Default)]
 pub enum ScreenRoot {
     #[default]
+    Automatic,
     Native,
     Packaged(Verified),
     Archive {
@@ -152,6 +153,13 @@ pub struct ScreenProfile {
 }
 
 impl ScreenProfile {
+    fn requires_archive(&self) -> bool {
+        matches!(
+            self.root,
+            ScreenRoot::Packaged(_) | ScreenRoot::Archive { .. }
+        )
+    }
+
     fn viewport(&self) -> (f32, f32) {
         match self.platform {
             ScreenPlatform::Desktop => (DEFAULT_WIDTH, DEFAULT_HEIGHT),
@@ -166,7 +174,7 @@ impl ScreenProfile {
             state.local_repo_folders_available = false;
         }
         match &self.root {
-            ScreenRoot::Native => Ok(()),
+            ScreenRoot::Automatic | ScreenRoot::Native => Ok(()),
             ScreenRoot::Packaged(verified) => {
                 if self.platform == ScreenPlatform::Phone {
                     state.start_phone_client_root(
@@ -301,7 +309,7 @@ impl ScreenRunner for DemoScreenRunner {
         &self,
         package: Arc<heiko_luau_plugins_host::client_fixture::Package>,
     ) -> Option<Arc<dyn ScreenRunner>> {
-        if matches!(self.0.root, ScreenRoot::Native)
+        if !self.0.requires_archive()
             && self.0.platform == ScreenPlatform::Desktop
         {
             Some(Arc::new(client_fixture::ClientScreen { package }))
@@ -340,6 +348,7 @@ fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
 }
 
 mod client_fixture;
+mod client_graph;
 pub mod preview;
 
 impl ScreenSession for ChannelSession {
@@ -451,7 +460,7 @@ impl RuneSession {
         let (width, height) = profile.viewport();
         let mut state = RuneShellState::from_workspace(ws, width);
         state.window_size = (width, height);
-        if !matches!(profile.root, ScreenRoot::Native) {
+        if profile.requires_archive() {
             state.apply(ShellAction::Navigate(ShellRoute::Inbox));
         }
         profile.activate(&mut state)?;
@@ -459,7 +468,7 @@ impl RuneSession {
         state.take_events();
         state.drain_commands();
         let runner = RuneScreenRunner::new(state, (width, height));
-        if !matches!(profile.root, ScreenRoot::Native)
+        if profile.requires_archive()
             && !runner.elements().iter().any(|node| {
                 !node.exiting && node.key.as_deref() == Some("luau-window-root")
             })
@@ -759,7 +768,27 @@ impl RuneSession {
                 let screen = args["screen"]
                     .as_str()
                     .ok_or_else(|| "open requires `screen`".to_owned())?;
-                let opened = if let Some(host) = &self.host {
+                let opened = if let Some(scenario) =
+                    client_graph::Scenario::parse(screen)
+                {
+                    if matches!(self.profile.root, ScreenRoot::Automatic)
+                        && self.runner.state().selected_root()
+                            == root::Choice::Bundled
+                    {
+                        ScreenProfile {
+                            root: ScreenRoot::Packaged(
+                                client_graph::packaged()?
+                            ),
+                            platform: self.profile.platform,
+                        }
+                        .activate(self.runner.state_mut())?;
+                    }
+                    scenario.open(
+                        self.runner.state_mut(),
+                        self.profile.platform == ScreenPlatform::Phone,
+                    );
+                    true
+                } else if let Some(host) = &self.host {
                     self.runner.state_mut().update_workspace(|ws| {
                         (crate::open(screen, ws, host), Vec::new())
                     })

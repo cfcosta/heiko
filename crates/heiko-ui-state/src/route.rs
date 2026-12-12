@@ -173,6 +173,37 @@ impl Route {
         }
     }
 
+    /// Exact address of the existing Issues Graph view.
+    pub fn issues_graph(&self) -> Option<IssuesGraphAddress<'_>> {
+        let Self::Plugin {
+            plugin,
+            page,
+            params,
+        } = self
+        else {
+            return None;
+        };
+        let get = |key| params.get(key).map(String::as_str);
+        if plugin != "heiko-luau-plugins"
+            || page != "luau-plugins"
+            || get("entry") != Some("heiko-issues")
+            || get("page") != Some("board")
+            || get("view").is_some_and(|view| view != "graph")
+            || params.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "entry" | "page" | "view" | "project" | "epic"
+                )
+            })
+        {
+            return None;
+        }
+        Some(IssuesGraphAddress {
+            project: get("project")?,
+            epic: get("epic").map(heiko_ui_client::RecordId::new),
+        })
+    }
+
     /// The project a screen is about, by id, if it names one: a
     /// plugin's page of a project.
     pub fn project(&self) -> Option<&str> {
@@ -249,6 +280,11 @@ impl Route {
                 | Self::Issues { .. }
         )
     }
+}
+
+pub struct IssuesGraphAddress<'a> {
+    pub project: &'a str,
+    pub epic: Option<heiko_ui_client::RecordId>,
 }
 
 impl From<&Route> for client::Route {

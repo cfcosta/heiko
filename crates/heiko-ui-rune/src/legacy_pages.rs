@@ -62,6 +62,12 @@ impl RuneShellState {
         }
     }
 
+    pub(crate) fn remote_page_connection(&self) -> Option<bool> {
+        self.remote_legacy_pages
+            .as_ref()
+            .map(|remote| remote.connected)
+    }
+
     pub(crate) fn legacy_page_events(&mut self) -> Vec<WorkspaceEvent> {
         if !self
             .remote_legacy_pages

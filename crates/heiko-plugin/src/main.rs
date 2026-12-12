@@ -773,7 +773,8 @@ fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
     use heiko_ui_rune::shell::packaged_root;
 
     let root = match asked.screen_root.as_deref() {
-        None | Some("native") => ScreenRoot::Native,
+        None => ScreenRoot::Automatic,
+        Some("native") => ScreenRoot::Native,
         Some("packaged") => ScreenRoot::Packaged(packaged_root::read()?),
         Some(path) => ScreenRoot::Archive {
             verified: packaged_root::read_archive(std::path::Path::new(path))

@@ -276,7 +276,7 @@ function heiko.continue(message)
 	return { decision = "continue", message = tostring(message) }
 end
 
-local pieces, flag = install_pure(heiko, array, function(value)
+local pieces, flag = require("heiko_pure")(heiko, array, function(value)
 	return heiko.values.copy(value)
 end)
 

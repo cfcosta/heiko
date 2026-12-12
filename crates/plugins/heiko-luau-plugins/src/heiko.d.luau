@@ -483,6 +483,7 @@ type HeikoUi = {
 	due: (id: string, at: number) -> UiPiece,
 	ago: (id: string, at: number) -> UiPiece,
 	graph: (nodes: { { id: string, label: string?, x: number?, y: number?, tone: Tone?, focus: boolean?, page: string?, params: { [string]: any }? } }, edges: { { string } }, height: number?) -> UiPiece,
+	dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> { nodes: { { id: string, label: string, x: number, y: number, tone: Tone, focus: boolean } }, edges: { { string } }, done: number, total: number },
 	board: (columns: { { id: string, title: string?, cards: { { id: string?, children: { UiChild }?, [number]: any } } } }, action: string) -> UiPiece,
 	tabs: (id: string, tabs: { { badge: string?, hot: boolean?, [number]: any } }, opts: { before: { UiChild }? }?) -> UiPiece,
 	rule: () -> UiPiece,

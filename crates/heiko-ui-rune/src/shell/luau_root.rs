@@ -12,7 +12,10 @@ use heiko_ui_client::{
 };
 use heiko_ui_client_luau::root::{Frame, Root};
 use heiko_ui_data::theme::Palette;
-use heiko_ui_state::client_navigation::{MAX_RUN_PAGE, NavigationSnapshot};
+use heiko_ui_state::{
+    client_graph_replica::Page,
+    client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
+};
 use heiko_ui_tree_rune::client::Draw;
 use rune::{El, text};
 
@@ -83,18 +86,27 @@ pub(super) fn prepare_release(
 #[derive(PartialEq)]
 struct Input {
     navigation: NavigationSnapshot,
+    issues_graph: Option<Page>,
     viewport: (f32, f32),
 }
 
 impl Input {
     fn capture(state: &RuneShellState, viewport: (f32, f32)) -> Self {
-        let navigation = state.with_workspace(|workspace| {
-            workspace
+        let (navigation, issues_graph) = state.with_workspace(|workspace| {
+            let navigation = workspace
                 .client_navigation(
                     NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
                     None,
                 )
-                .expect("initial navigation snapshot")
+                .expect("initial navigation snapshot");
+            let graph = workspace.route().issues_graph().map(|address| {
+                workspace.client_graph_page(
+                    address.project,
+                    address.epic.as_ref(),
+                    state.remote_page_connection(),
+                )
+            });
+            (navigation, graph)
         });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -103,16 +115,22 @@ impl Input {
         };
         Self {
             navigation,
+            issues_graph,
             viewport,
         }
     }
 
     fn props(&self) -> serde_json::Value {
         let (width, height) = self.viewport;
-        serde_json::json!({
+        let mut props = serde_json::json!({
             "navigation": self.navigation,
             "viewport": { "width": width, "height": height },
-        })
+        });
+        if let Some(graph) = &self.issues_graph {
+            props["issues_graph"] = serde_json::to_value(graph)
+                .expect("validated graph projection");
+        }
+        props
     }
 }
 
@@ -157,6 +175,19 @@ impl Live {
     fn refresh(&mut self, input: Input) -> Result<(), String> {
         if self.input.as_ref() == Some(&input) {
             return Ok(());
+        }
+        if self.input.as_ref().is_some_and(|previous| {
+            previous.navigation.project != input.navigation.project
+                || previous.issues_graph.as_ref().is_some_and(|old| {
+                    old.projection.is_some()
+                        && input.issues_graph.as_ref().is_none_or(|graph| {
+                            graph.projection.is_none()
+                                || !old.same_authority(graph)
+                        })
+                })
+        }) && let Some(current) = self.rendered.take()
+        {
+            self.registry.unmount(current.mount);
         }
         let result = self.replace(&input);
         self.input = Some(input);

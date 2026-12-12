@@ -118,14 +118,15 @@ fn destination(
         };
     let route = match effect {
         Effect::Navigate(route) => {
+            let destination = Route::from_client(route.clone(), setup).ok()?;
             if let heiko_ui_client::route::Route::Plugin { address } = route
                 && !pages
                     .contains(&(address.package.clone(), address.page.clone()))
+                && destination.issues_graph().is_none()
             {
                 return None;
             }
-            let route = Route::from_client(route.clone(), setup).ok()?;
-            match &route {
+            match &destination {
                 Route::Run(id) | Route::Plan(id) | Route::PullRequest(id)
                     if !accessible_run(id) =>
                 {
@@ -138,13 +139,13 @@ fn destination(
                 }
                 _ => {}
             }
-            if route
+            if destination
                 .project()
                 .is_some_and(|target| Some(target) != project)
             {
                 return None;
             }
-            Navigation::Route(route)
+            Navigation::Route(destination)
         }
         Effect::Back => Navigation::Back,
         Effect::SelectProject(project) => {

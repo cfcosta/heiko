@@ -44,6 +44,24 @@ export type Piece = { read piece: string }
 type Child = Piece | string
 type List = { read __heiko_list: "native" }
 type Page = { read point: "project_page", read id: string, read title: string, read body: List }
+type GraphNode = {
+    id: string, label: string, x: number, y: number,
+    tone: ("neutral" | "good" | "warn" | "bad" | "info")?, focus: boolean?, binding: Action?,
+}
+type GraphLayout = { nodes: { GraphNode }, edges: { { string } }, done: number, total: number }
+type IssueGraph = {
+    read project: string,
+    read edge_limit: number,
+    read requested: string?,
+    read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
+    read projection: {
+        read status: "complete", read epic: string?, read picker: { string },
+        read records: { read [string]: {
+            read fields: { read title: string, read column: string, read type: string },
+            read links: { read [number]: { read id: string, read kind: string } },
+        } },
+    }?,
+}
 type Window = {
     read viewport: { read width: number, read height: number },
     read navigation: {
@@ -52,13 +70,14 @@ type Window = {
         read projects: { read [number]: { read id: string, read name: string, read repositories: number } },
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
+    read issues_graph: IssueGraph?,
 }
 type Navigation = {
     read back: () -> Action,
     read run: (string) -> Action,
     read project: (string) -> Action,
     read tab: ("inbox" | "issues" | "runs" | "more") -> Action,
-    read go: ({ read route: string }) -> Action,
+    read go: ({ read route: string, [string]: unknown }) -> Action,
 }
 type UI = {
     read text: (string) -> Piece,
@@ -66,6 +85,8 @@ type UI = {
     read row: ({ Child }) -> Piece,
     read stack: ({ Child }) -> Piece,
     read button: (string, Action, string?) -> Piece,
+    read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
+    read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,
     read root: ({ id: string, render: (Window, Navigation, Piece) -> Piece }) -> { read point: "root", read id: string },
 }

@@ -257,87 +257,15 @@ function graph.presentation(all, params)
 		return { epics = epics, nodes = {}, edges = {}, done = 0, total = 0 }
 	end
 	local members = graph.children(all, epic)
-	local member = {}
-	for _, id in ipairs(members) do
-		member[id] = true
-	end
-	-- Each member's depth: the longest way to it through blockers.
-	local depth = {}
-	local function depth_of(id, seen)
-		if depth[id] then
-			return depth[id]
-		end
-		seen = seen or {}
-		if seen[id] then
-			return 0
-		end
-		seen[id] = true
-		local d = 0
-		for _, by in ipairs(graph.links(all[id], "blocks")) do
-			if member[by] then
-				d = math.max(d, depth_of(by, seen) + 1)
-			end
-		end
-		depth[id] = d
-		return d
-	end
-	local deepest = 0
-	for _, id in ipairs(members) do
-		deepest = math.max(deepest, depth_of(id))
-	end
-	local rows = {}
-	for _, id in ipairs(members) do
-		rows[depth[id]] = rows[depth[id]] or {}
-		table.insert(rows[depth[id]], id)
-	end
-	-- The critical way: back from the deepest member not Done.
-	local critical = {}
-	local last
-	for _, id in ipairs(members) do
-		if all[id].column ~= "done" and (last == nil or depth[id] > depth[last]) then
-			last = id
-		end
-	end
-	while last do
-		critical[last] = true
-		local before
-		for _, by in ipairs(graph.links(all[last], "blocks")) do
-			if member[by] and depth[by] == depth[last] - 1 then
-				before = by
-			end
-		end
-		last = before
-	end
-	local nodes, edges = {}, {}
-	for d = 0, deepest do
-		local here = rows[d] or {}
-		for n, id in ipairs(here) do
-			local issue = all[id]
-			table.insert(nodes, {
-				id = id,
-				label = id,
-				x = (d + 0.5) / (deepest + 1),
-				y = n / (#here + 1),
-				tone = issue.column == "done" and "good" or (critical[id] and "warn" or "neutral"),
-				focus = critical[id] == true and issue.column ~= "done",
-			})
-			for _, by in ipairs(graph.links(issue, "blocks")) do
-				if member[by] then
-					table.insert(edges, { by, id })
-				end
-			end
-		end
-	end
-	local done, total = graph.progress(all, epic)
-	return {
-		epics = epics,
-		epic = epic,
-		title = all[epic].title,
-		done = done,
-		total = total,
-		nodes = nodes,
-		edges = edges,
-	}
+	local layout = require("heiko").ui.dependency_layout(members, function(id)
+		return graph.links(all[id], "blocks")
+	end, function(id)
+		return all[id].column == "done"
+	end)
+	layout.epics = epics
+	layout.epic = epic
+	layout.title = all[epic].title
+	return layout
 end
 
 -- The selected epic and the records needed to interpret its stored links.

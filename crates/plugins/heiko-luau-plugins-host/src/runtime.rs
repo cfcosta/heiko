@@ -395,6 +395,12 @@ impl Files {
             json!({}),
             BTreeMap::new(),
         )?;
+        let pure = Definition::new(
+            "heiko_pure".into(),
+            heiko_luau_plugins::HEIKO_PURE_MODULE.into(),
+            json!({}),
+            BTreeMap::new(),
+        )?;
         // The standard part, which `heiko` installs into itself too.
         let std = std_sources
             .iter()
@@ -407,10 +413,10 @@ impl Files {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut heiko_deps = BTreeMap::from([(
-            "heiko_actor".to_owned(),
-            actor.version().to_owned(),
-        )]);
+        let mut heiko_deps = BTreeMap::from([
+            (actor.name().to_owned(), actor.version().to_owned()),
+            (pure.name().to_owned(), pure.version().to_owned()),
+        ]);
         for part in &std {
             heiko_deps
                 .insert(part.name().to_owned(), part.version().to_owned());
@@ -510,6 +516,7 @@ impl Files {
         modules.insert("heiko_test".into(), harness);
         modules.insert("heiko".into(), heiko);
         modules.insert("heiko_actor".into(), actor);
+        modules.insert("heiko_pure".into(), pure);
         for part in std {
             modules.insert(part.name().to_owned(), part);
         }

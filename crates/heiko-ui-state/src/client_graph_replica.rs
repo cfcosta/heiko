@@ -33,6 +33,104 @@ pub enum View<'a> {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageState {
+    Missing,
+    Loading,
+    Denied,
+    Ready,
+    Cached,
+    Stale,
+    Incomplete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Page {
+    pub project: String,
+    pub state: PageState,
+    pub edge_limit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested: Option<RecordId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection: Option<GraphResult>,
+    #[serde(skip)]
+    authority: Option<Access>,
+}
+
+impl Page {
+    pub(crate) fn new(
+        project: &str,
+        requested: Option<&RecordId>,
+        state: PageState,
+    ) -> Self {
+        Self {
+            project: project.to_owned(),
+            state,
+            edge_limit: heiko_ui_client::plan::Limits::default().children,
+            requested: requested.cloned(),
+            projection: None,
+            authority: None,
+        }
+    }
+
+    pub fn same_authority(&self, incoming: &Self) -> bool {
+        self.authority == incoming.authority
+    }
+
+    pub(crate) fn observe(
+        mut self,
+        head: &Published,
+        complete: Option<&Published>,
+        offline: bool,
+    ) -> Self {
+        use heiko_ui_client::contract::FieldType;
+
+        if head.access().method != "graph"
+            || ["type", "title", "column"].iter().any(|name| {
+                head.access().pin.row.get(*name) != Some(&FieldType::String)
+            })
+        {
+            self.state = PageState::Denied;
+            return self;
+        }
+        self.authority = Some(head.access().clone());
+        let requested = self.requested.as_ref();
+        let current = head.graph();
+        let previous = complete
+            .map(Published::graph)
+            .filter(|graph| matches!(graph, GraphResult::Complete { .. }));
+        let projection = match current {
+            GraphResult::Complete { epic, .. }
+                if requested.is_none() || epic.as_ref() == requested =>
+            {
+                self.state = if offline {
+                    PageState::Cached
+                } else {
+                    PageState::Ready
+                };
+                Some(current)
+            }
+            GraphResult::Incomplete { .. }
+                if requested.is_none() || head.requested() == requested =>
+            {
+                self.state = PageState::Incomplete;
+                previous
+            }
+            _ => {
+                self.state = if offline {
+                    PageState::Stale
+                } else {
+                    PageState::Loading
+                };
+                previous
+            }
+        };
+        self.projection = projection.cloned();
+        self
+    }
+}
+
 impl Replica {
     pub fn is_empty(&self) -> bool {
         self.scope.is_none()
@@ -64,6 +162,13 @@ impl Replica {
 
     pub fn scope(&self) -> Option<&Access> {
         self.scope.as_ref()
+    }
+
+    pub(crate) fn page(&self, page: Page, offline: bool) -> Page {
+        match &self.head {
+            Some(head) => page.observe(head, self.complete.as_ref(), offline),
+            None => page,
+        }
     }
 
     pub fn observe(&mut self, graph: Published) -> bool {

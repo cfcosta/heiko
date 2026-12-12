@@ -239,5 +239,89 @@ local function install_pure(heiko, array, copy)
 		return { piece = "row", children = pieces(children) }
 	end
 
+	-- Lay out dependency links between ordered member IDs. Both Issues views
+	-- supply their own confirmed members and read each participant's blockers.
+	function ui.dependency_layout(members, predecessors, complete)
+		local member = {}
+		for _, id in ipairs(members) do
+			member[id] = true
+		end
+		-- Each member's depth: the longest way to it through blockers.
+		local depth = {}
+		local function depth_of(id, seen)
+			if depth[id] then
+				return depth[id]
+			end
+			seen = seen or {}
+			if seen[id] then
+				return 0
+			end
+			seen[id] = true
+			local d = 0
+			for _, by in ipairs(predecessors(id)) do
+				if member[by] then
+					d = math.max(d, depth_of(by, seen) + 1)
+				end
+			end
+			depth[id] = d
+			return d
+		end
+		local deepest = 0
+		for _, id in ipairs(members) do
+			deepest = math.max(deepest, depth_of(id))
+		end
+		local rows = {}
+		for _, id in ipairs(members) do
+			rows[depth[id]] = rows[depth[id]] or {}
+			table.insert(rows[depth[id]], id)
+		end
+		-- The critical way: back from the deepest member not Done.
+		local critical = {}
+		local last
+		for _, id in ipairs(members) do
+			if not complete(id) and (last == nil or depth[id] > depth[last]) then
+				last = id
+			end
+		end
+		while last do
+			critical[last] = true
+			local before
+			for _, by in ipairs(predecessors(last)) do
+				if member[by] and depth[by] == depth[last] - 1 then
+					before = by
+				end
+			end
+			last = before
+		end
+		local nodes, edges = {}, {}
+		for d = 0, deepest do
+			local here = rows[d] or {}
+			for n, id in ipairs(here) do
+				local finished = complete(id)
+				table.insert(nodes, {
+					id = id,
+					label = id,
+					x = (d + 0.5) / (deepest + 1),
+					y = n / (#here + 1),
+					tone = finished and "good" or (critical[id] and "warn" or "neutral"),
+					focus = critical[id] == true and not finished,
+				})
+				for _, by in ipairs(predecessors(id)) do
+					if member[by] then
+						table.insert(edges, { by, id })
+					end
+				end
+			end
+		end
+
+		local done = 0
+		for _, id in ipairs(members) do
+			if complete(id) then
+				done += 1
+			end
+		end
+		return { nodes = nodes, edges = edges, done = done, total = #members }
+	end
+
 	return pieces, flag
 end
