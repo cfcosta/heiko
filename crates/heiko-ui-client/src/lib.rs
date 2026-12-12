@@ -4,6 +4,7 @@ use std::fmt;
 pub mod contract;
 pub mod imports;
 pub mod plan;
+pub mod points;
 pub mod read;
 pub mod resolve;
 pub mod route;
