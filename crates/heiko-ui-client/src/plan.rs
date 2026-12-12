@@ -57,6 +57,11 @@ pub enum Node {
         label: String,
         binding: BindingRef,
     },
+    Input {
+        key: NodeKey,
+        label: String,
+        field: String,
+    },
     Graph {
         key: NodeKey,
         height: u16,
@@ -77,6 +82,7 @@ impl Node {
             | Self::Row { key, .. }
             | Self::Stack { key, .. } => key.as_ref(),
             Self::Button { key, .. }
+            | Self::Input { key, .. }
             | Self::Graph { key, .. }
             | Self::Mount { key, .. } => Some(key),
         }
@@ -232,6 +238,25 @@ impl Budget {
             }
             Node::Button { label, .. } => {
                 self.charge(label, &format!("{path}.label"))?
+            }
+            Node::Input { label, field, .. } => {
+                if field.is_empty()
+                    || field.len() > 256
+                    || field.chars().any(char::is_control)
+                {
+                    return Err(error(
+                        &format!("{path}.field"),
+                        "invalid field name",
+                    ));
+                }
+                if label.trim().is_empty() {
+                    return Err(error(
+                        &format!("{path}.label"),
+                        "a text field needs an accessible name",
+                    ));
+                }
+                self.charge(label, &format!("{path}.label"))?;
+                self.charge(field, &format!("{path}.field"))?;
             }
             Node::Row { children, .. } | Node::Stack { children, .. } => {
                 if children.len() > self.limits.children {

@@ -53,6 +53,14 @@ impl Handle {
     pub(crate) fn mount(self) -> MountId {
         self.mount
     }
+
+    /// Stable for the current native binding. Rebinding the control produces a new key.
+    pub fn render_key(self) -> String {
+        format!(
+            "client-field-{:x}-{:x}-{:x}",
+            self.mount.0, self.slot, self.generation
+        )
+    }
 }
 
 struct Mounted<T> {

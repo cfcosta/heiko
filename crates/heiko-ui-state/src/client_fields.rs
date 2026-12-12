@@ -109,6 +109,14 @@ impl Grant {
         })
     }
 
+    pub fn owner(&self) -> &Owner {
+        &self.subject
+    }
+
+    pub fn permits(&self, name: &str) -> bool {
+        self.fields.contains_key(name)
+    }
+
     fn identity(&self, name: &str, placement: Placement) -> FieldId {
         FieldId {
             scope: self.scope.clone(),
@@ -149,6 +157,12 @@ pub struct Mount {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldHandle(Handle);
+
+impl FieldHandle {
+    pub fn render_key(self) -> String {
+        self.0.render_key()
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {

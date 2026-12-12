@@ -768,6 +768,7 @@ pub(crate) struct PrInput {
 #[derive(Clone)]
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
+    pub(crate) client_editors: crate::shell::client_fields::LocalEditors,
     pub(crate) packaged_root_recovery: bool,
     pub(crate) phone_native_requested: bool,
     pub(crate) phone_client_opt_in: bool,
@@ -923,6 +924,7 @@ impl RuneShellState {
     pub fn new(viewport_width: f32) -> Self {
         Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
+            client_editors: Default::default(),
             packaged_root_recovery: false,
             phone_native_requested: false,
             phone_client_opt_in: false,

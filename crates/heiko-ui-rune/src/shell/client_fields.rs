@@ -1,0 +1,361 @@
+//! Rune editors backed by the current window's native field grant.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use heiko_ui_client::{
+    binding::{LocalControl, Owner},
+    plan::{Node, NodeKey},
+};
+use heiko_ui_state::{
+    client_fields::{Bindings, FieldHandle, FieldId, Grant, Mount},
+    route::Route,
+};
+use rune::TextEdit;
+
+use super::{root::ActiveRoot, uses_native_route};
+use crate::RuneShellState;
+
+#[derive(Clone)]
+pub(super) struct Context(Arc<ContextData>);
+
+struct ContextData {
+    route: Route,
+    grant: Grant,
+    initial: BTreeMap<String, String>,
+    changed: Arc<dyn Fn(Change) + Send + Sync>,
+}
+
+impl PartialEq for Context {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Context {
+    pub(super) fn applicable(&self, route: &Route, owner: &Owner) -> bool {
+        &self.0.route == route && self.0.grant.owner() == owner
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.initial.keys().map(String::as_str)
+    }
+}
+
+/// Only committed plain text is delivered to the native workflow.
+pub struct Change {
+    pub field: FieldId,
+    pub text: String,
+}
+
+impl RuneShellState {
+    /// The exact selected root's identity for a native workflow's field grant.
+    pub fn client_text_field_owner(&self) -> Option<Owner> {
+        let ActiveRoot::Installed {
+            id, installation, ..
+        } = &self.window_root
+        else {
+            return None;
+        };
+        if uses_native_route(self) || self.client_consent.offer.is_some() {
+            return None;
+        }
+        let project =
+            self.with_workspace(|workspace| workspace.active_project_id())?;
+        Some(owner(id, *installation, Some(project.0)))
+    }
+
+    /// Opens a route-local editor with values supplied by the native owner.
+    /// A new grant starts fresh editor state. Layout changes leave it intact.
+    pub fn bind_client_text_fields(
+        &mut self,
+        grant: Grant,
+        initial: BTreeMap<String, String>,
+        changed: impl Fn(Change) + Send + Sync + 'static,
+    ) -> Result<(), heiko_ui_state::client_fields::Error> {
+        use heiko_ui_state::client_fields::Error;
+
+        if self.client_text_field_owner().as_ref() != Some(grant.owner())
+            || initial.keys().any(|name| !grant.permits(name))
+        {
+            return Err(Error::Denied);
+        }
+        let route = self.with_workspace(|workspace| workspace.route().clone());
+        self.client_editors
+            .configure(route, grant, initial, changed);
+        Ok(())
+    }
+
+    pub fn clear_client_text_fields(&mut self) {
+        self.client_editors.clear();
+    }
+
+    pub(super) fn active_client_text_fields(&self) -> Option<&Context> {
+        let context = self.client_editors.context.as_ref()?;
+        let owner = self.client_text_field_owner()?;
+        self.with_workspace(|workspace| {
+            context.applicable(workspace.route(), &owner)
+        })
+        .then_some(context)
+    }
+}
+
+pub(super) fn owner(
+    id: &heiko_ui_client::ClientContribution,
+    window: u64,
+    project: Option<String>,
+) -> Owner {
+    Owner {
+        window,
+        surface: "window-root".to_owned(),
+        package: id.package.clone(),
+        contribution: id.contribution.clone(),
+        project,
+    }
+}
+
+#[derive(Clone)]
+struct Editor {
+    handle: FieldHandle,
+    native: TextEdit,
+    committed: String,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct LocalEditors {
+    pub(super) context: Option<Context>,
+    editors: BTreeMap<FieldId, Editor>,
+    ignored: TextEdit,
+}
+
+impl LocalEditors {
+    pub(crate) fn configure(
+        &mut self,
+        route: Route,
+        grant: Grant,
+        initial: BTreeMap<String, String>,
+        changed: impl Fn(Change) + Send + Sync + 'static,
+    ) {
+        self.editors.clear();
+        self.context = Some(Context(Arc::new(ContextData {
+            route,
+            grant,
+            initial,
+            changed: Arc::new(changed),
+        })));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.context = None;
+        self.editors.clear();
+    }
+
+    fn current(&self, field: &Control) -> Option<&Editor> {
+        self.editors.get(&field.identity)
+    }
+
+    pub(super) fn view(&self, field: &Control) -> TextEdit {
+        if let Some(current) = self.current(field) {
+            if current.handle == field.handle {
+                return current.native.clone();
+            }
+            return TextEdit::new(current.committed.clone());
+        }
+        TextEdit::new(field.initial.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn native(&self, field: &Control) -> Option<&TextEdit> {
+        self.current(field)
+            .filter(|editor| editor.handle == field.handle)
+            .map(|editor| &editor.native)
+    }
+
+    pub(super) fn edit(&mut self, field: &Control) -> &mut TextEdit {
+        let editor =
+            self.editors
+                .entry(field.identity.clone())
+                .or_insert_with(|| Editor {
+                    handle: field.handle,
+                    native: TextEdit::new(field.initial.clone()),
+                    committed: field.initial.clone(),
+                });
+        if editor.handle != field.handle {
+            editor.handle = field.handle;
+            editor.native = TextEdit::new(editor.committed.clone());
+        }
+        &mut editor.native
+    }
+
+    pub(super) fn ignore(&mut self) -> &mut TextEdit {
+        self.ignored = TextEdit::default();
+        &mut self.ignored
+    }
+
+    pub(super) fn commit(&mut self, context: &Context, field: &Control) {
+        let Some(editor) = self.editors.get_mut(&field.identity) else {
+            return;
+        };
+        if editor.handle != field.handle
+            || editor.committed == editor.native.text
+        {
+            return;
+        }
+        editor.committed.clone_from(&editor.native.text);
+        (context.0.changed)(Change {
+            field: field.identity.clone(),
+            text: editor.committed.clone(),
+        });
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Control {
+    pub handle: FieldHandle,
+    identity: FieldId,
+    initial: String,
+}
+
+impl Control {
+    /// This key changes on rebinding or remount. Neither identity comes from
+    /// the package's path through the layout tree.
+    pub(super) fn key(&self) -> String {
+        self.handle.render_key()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Mounted {
+    bindings: Bindings,
+    mount: Option<Mount>,
+    current: Option<Context>,
+    controls: BTreeMap<NodeKey, Control>,
+}
+
+impl Mounted {
+    pub(super) fn paint(
+        &mut self,
+        context: Option<Context>,
+        node: &Node,
+    ) -> Result<(), String> {
+        if self.current != context {
+            self.clear();
+        }
+        let mut requested = BTreeMap::new();
+        names(node, &mut requested)?;
+        let Some(context) = context else {
+            return requested.is_empty().then_some(()).ok_or_else(|| {
+                "this view does not hold an active text field grant".to_owned()
+            });
+        };
+        let mut unique = BTreeSet::new();
+        for name in requested.values() {
+            if !unique.insert(*name) || !context.0.initial.contains_key(*name) {
+                return Err(
+                    "client text field is repeated or unavailable".to_owned()
+                );
+            }
+        }
+        let grant = &context.0.grant;
+        if self.mount.is_none() {
+            self.mount = Some(
+                self.bindings
+                    .mount(grant.owner().clone())
+                    .map_err(problem)?,
+            );
+        }
+        let painted = self
+            .bindings
+            .paint(
+                self.mount.as_ref().expect("mounted field grant"),
+                grant,
+                requested.iter().map(|(key, name)| {
+                    (
+                        LocalControl {
+                            entity: None,
+                            key: (*key).clone(),
+                        },
+                        (*name).to_owned(),
+                    )
+                }),
+            )
+            .map_err(problem)?;
+        self.controls = painted
+            .into_iter()
+            .map(|(local, handle)| {
+                let identity = self
+                    .bindings
+                    .resolve(grant.owner(), Some(grant), handle)
+                    .expect("the painted field was authorized")
+                    .clone();
+                let initial = context.0.initial[requested[&local.key]].clone();
+                (
+                    local.key,
+                    Control {
+                        handle,
+                        identity,
+                        initial,
+                    },
+                )
+            })
+            .collect();
+        self.current = Some(context);
+        Ok(())
+    }
+
+    pub(super) fn clear(&mut self) {
+        if let Some(mount) = self.mount.take() {
+            self.bindings.unmount(mount);
+        }
+        self.controls.clear();
+        self.current = None;
+    }
+
+    pub(super) fn control(&self, key: &NodeKey) -> Option<&Control> {
+        self.controls.get(key)
+    }
+
+    pub(super) fn authorized(
+        &self,
+        field: &Control,
+        context: Option<&Context>,
+    ) -> bool {
+        let Some(context) =
+            context.filter(|context| self.current.as_ref() == Some(*context))
+        else {
+            return false;
+        };
+        let grant = &context.0.grant;
+        self.bindings
+            .resolve(grant.owner(), Some(grant), field.handle)
+            == Some(&field.identity)
+    }
+}
+
+fn names<'a>(
+    node: &'a Node,
+    fields: &mut BTreeMap<&'a NodeKey, &'a str>,
+) -> Result<(), String> {
+    match node {
+        Node::Input { key, field, .. } => {
+            if fields.insert(key, field).is_some() {
+                return Err(
+                    "client text field control key is repeated".to_owned()
+                );
+            }
+        }
+        Node::Stack { children, .. } | Node::Row { children, .. } => {
+            for child in children {
+                names(child, fields)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn problem(error: heiko_ui_state::client_fields::Error) -> String {
+    format!("invalid native text field binding: {error:?}")
+}

@@ -71,6 +71,7 @@ type Window = {
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
     read issues_graph: IssueGraph?,
+    read text_fields: { read [number]: string }?,
 }
 type Navigation = {
     read back: () -> Action,
@@ -85,6 +86,7 @@ type UI = {
     read row: ({ Child }) -> Piece,
     read stack: ({ Child }) -> Piece,
     read button: (string, Action, string?) -> Piece,
+    read input: (string, string, string) -> Piece,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,

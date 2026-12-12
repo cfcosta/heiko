@@ -217,6 +217,18 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    #[cfg(test)]
+    pub(crate) fn accessibility_action(
+        &mut self,
+        key: &str,
+        action: rune::accesskit::Action,
+        data: Option<rune::accesskit::ActionData>,
+    ) -> bool {
+        let accepted = self.runtime.accessibility_action(key, action, data);
+        self.settle();
+        accepted
+    }
+
     /// Dispatches a synthetic input-method event (composition, commit,
     /// reconversion) through Rune's IME routing and renders. It reaches the
     /// focused field as a platform IME would, but no input method runs.

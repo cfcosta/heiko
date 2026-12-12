@@ -16,6 +16,8 @@ pub mod screens;
 pub mod setup_screen;
 pub mod shell;
 pub mod state;
+
+pub use shell::client_fields::Change as ClientTextFieldChange;
 mod workspace_screen;
 
 pub use heiko_ui_kit_rune as kit;

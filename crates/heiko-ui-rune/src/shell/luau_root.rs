@@ -17,10 +17,11 @@ use heiko_ui_state::{
     client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
 };
 use heiko_ui_tree_rune::client::Draw;
-use rune::{El, text};
+use rune::{El, edit_access, text, text_input};
 
 use super::{
     ContentFrame,
+    client_fields::{self, Context, Control, Mounted},
     navigation::KnownPages,
     root::{ActiveRoot, Render},
 };
@@ -35,7 +36,12 @@ pub(super) fn prepare(
         return Err("a client root requires a workspace".to_owned());
     }
     let mut live = Live::new(root, installation);
-    live.refresh(Input::capture(state, state.window_size))?;
+    let input = Input::capture(
+        state,
+        state.window_size,
+        Some((live.root.identity(), installation)),
+    );
+    live.refresh(input)?;
     Ok(live.into_renderer())
 }
 
@@ -69,7 +75,7 @@ pub(super) fn prepare_release(
     if !state.workspace_backed {
         return Err("a client root requires a workspace".to_owned());
     }
-    let input = Input::capture(state, state.window_size);
+    let input = Input::capture(state, state.window_size, None);
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root(
         verified,
         approval,
@@ -88,26 +94,47 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     viewport: (f32, f32),
+    fields: Option<Context>,
 }
 
 impl Input {
-    fn capture(state: &RuneShellState, viewport: (f32, f32)) -> Self {
-        let (navigation, issues_graph) = state.with_workspace(|workspace| {
-            let navigation = workspace
-                .client_navigation(
-                    NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                    None,
-                )
-                .expect("initial navigation snapshot");
-            let graph = workspace.route().issues_graph().map(|address| {
-                workspace.client_graph_page(
-                    address.project,
-                    address.epic.as_ref(),
-                    state.remote_page_connection(),
-                )
+    fn capture(
+        state: &RuneShellState,
+        viewport: (f32, f32),
+        mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
+    ) -> Self {
+        let (navigation, issues_graph, fields) =
+            state.with_workspace(|workspace| {
+                let navigation = workspace
+                    .client_navigation(
+                        NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                        None,
+                    )
+                    .expect("initial navigation snapshot");
+                let graph = workspace.route().issues_graph().map(|address| {
+                    workspace.client_graph_page(
+                        address.project,
+                        address.epic.as_ref(),
+                        state.remote_page_connection(),
+                    )
+                });
+                let fields = mounting.and_then(|(identity, installation)| {
+                    let owner = client_fields::owner(
+                        identity,
+                        installation,
+                        navigation.project.clone(),
+                    );
+                    state
+                        .client_editors
+                        .context
+                        .as_ref()
+                        .filter(|context| {
+                            context.applicable(workspace.route(), &owner)
+                        })
+                        .cloned()
+                });
+                (navigation, graph, fields)
             });
-            (navigation, graph)
-        });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
         } else {
@@ -117,6 +144,7 @@ impl Input {
             navigation,
             issues_graph,
             viewport,
+            fields,
         }
     }
 
@@ -130,6 +158,10 @@ impl Input {
             props["issues_graph"] = serde_json::to_value(graph)
                 .expect("validated graph projection");
         }
+        if let Some(fields) = &self.fields {
+            props["text_fields"] =
+                serde_json::json!(fields.names().collect::<Vec<_>>());
+        }
         props
     }
 }
@@ -142,6 +174,7 @@ struct Live {
     failure: Option<String>,
     registry: Registry<Target>,
     dispatcher: Dispatcher,
+    fields: Mounted,
 }
 
 struct Rendered {
@@ -160,14 +193,23 @@ impl Live {
             failure: None,
             registry: Registry::default(),
             dispatcher: Dispatcher::default(),
+            fields: Mounted::default(),
         }
     }
 
     fn into_renderer(self) -> Render {
-        let live = Arc::new(Mutex::new(self));
+        Self::renderer(Arc::new(Mutex::new(self)))
+    }
+
+    fn renderer(live: Arc<Mutex<Self>>) -> Render {
         Arc::new(move |state, frame| {
             let mut current = live.lock().expect("client root");
-            let _ = current.refresh(Input::capture(state, frame.viewport));
+            let input = Input::capture(
+                state,
+                frame.viewport,
+                Some((current.root.identity(), current.installation)),
+            );
+            let _ = current.refresh(input);
             current.draw(state, frame, &live)
         })
     }
@@ -178,6 +220,7 @@ impl Live {
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
+                || previous.fields != input.fields
                 || previous.issues_graph.as_ref().is_some_and(|old| {
                     old.projection.is_some()
                         && input.issues_graph.as_ref().is_none_or(|graph| {
@@ -188,6 +231,7 @@ impl Live {
         }) && let Some(current) = self.rendered.take()
         {
             self.registry.unmount(current.mount);
+            self.fields.clear();
         }
         let result = self.replace(&input);
         self.input = Some(input);
@@ -213,14 +257,12 @@ impl Live {
             let current = self.rendered.take().expect("previous root");
             self.registry.unmount(current.mount);
         }
-        let identity = self.root.identity();
-        let owner = Owner {
-            window: self.installation,
-            surface: "window-root".to_owned(),
-            package: identity.package.clone(),
-            contribution: identity.contribution.clone(),
-            project: project.clone(),
-        };
+        let owner = client_fields::owner(
+            self.root.identity(),
+            self.installation,
+            project.clone(),
+        );
+        self.fields.paint(input.fields.clone(), frame.plan.root())?;
         let mount = match &self.rendered {
             Some(current) => current.mount,
             None => self
@@ -255,6 +297,7 @@ impl Live {
                 "The window root is unavailable".to_owned()
             }));
         };
+        let controller = Arc::clone(live);
         let live = Arc::downgrade(live);
         Draw {
             palette: &Palette::HEIKO,
@@ -276,7 +319,10 @@ impl Live {
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
         }
-        .render(&current.frame.plan)
+        .render_with_inputs(&current.frame.plan, &|key, label| {
+            let field = self.fields.control(key)?.clone();
+            Some(draw_text_field(state, &controller, field, label))
+        })
         .map(|frame| frame.view.key("luau-window-root").w_full().h_full())
         .unwrap_or_else(text)
     }
@@ -310,6 +356,72 @@ impl Live {
             |_| unreachable!("root navigation uses direct bindings"),
         );
     }
+}
+
+fn draw_text_field(
+    state: &RuneShellState,
+    live: &Arc<Mutex<Live>>,
+    field: Control,
+    label: &str,
+) -> El {
+    use heiko_ui_kit_rune::theme::{Theme, Type, sp, text_style};
+
+    let theme = Theme::heiko();
+    let edit = state.client_editors.view(&field);
+    let key = field.key();
+    let edit_control = field.clone();
+    let edit_live = Arc::downgrade(live);
+    let change_live = edit_live.clone();
+    text_input(&edit, text_style(Type::BODY))
+        .key(key)
+        .label(label)
+        .color(theme.text)
+        .single_line()
+        .w_full()
+        .min_w(0.)
+        .min_h(sp(8.))
+        .on_edit(edit_access(move |state: &mut RuneShellState| {
+            edit_field(state, &edit_live, &edit_control)
+        }))
+        .on_input_change(move |state: &mut RuneShellState, _| {
+            commit_field(state, &change_live, &field);
+        })
+}
+
+fn edit_field<'a>(
+    state: &'a mut RuneShellState,
+    live: &std::sync::Weak<Mutex<Live>>,
+    field: &Control,
+) -> &'a mut rune::TextEdit {
+    if authorized_field(live, state, field).is_some() {
+        state.client_editors.edit(field)
+    } else {
+        state.client_editors.ignore()
+    }
+}
+
+fn commit_field(
+    state: &mut RuneShellState,
+    live: &std::sync::Weak<Mutex<Live>>,
+    field: &Control,
+) {
+    if let Some(context) = authorized_field(live, state, field) {
+        state.client_editors.commit(&context, field);
+    }
+}
+
+fn authorized_field(
+    live: &std::sync::Weak<Mutex<Live>>,
+    state: &RuneShellState,
+    field: &Control,
+) -> Option<Context> {
+    let context = state.active_client_text_fields()?;
+    live.upgrade()?
+        .lock()
+        .expect("client text field")
+        .fields
+        .authorized(field, Some(context))
+        .then(|| context.clone())
 }
 
 #[cfg(test)]
@@ -579,7 +691,8 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(Input::capture(&state, (390.0, 844.0))).unwrap();
+        old.refresh(Input::capture(&state, (390.0, 844.0), None))
+            .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
         let key = rendered.frame.bindings.values().next().unwrap();
@@ -602,5 +715,252 @@ end }
         old.press(&mut state, captured);
         assert_eq!(route(&state), Route::inbox());
         assert!(state.take_workspace_events().is_empty());
+    }
+
+    fn editor_runner() -> (RuneScreenRunner, Arc<Mutex<Live>>) {
+        let id = identity("native-field");
+        let program = heiko_ui_client_luau::Program::v1(
+            id.package.clone(),
+            [(
+                "client".to_owned(),
+                r#"
+local ui = require("heiko").ui
+return ui.root {id = "window", render = function(window)
+    if not window.text_fields or window.viewport.width < 450 then
+        return ui.text("No editing form")
+    end
+    assert(#window.text_fields == 1 and window.text_fields[1] == "title")
+    local input = ui.input("title-editor", "Issue title", "title")
+    local marker = ui.text("Place indicator")
+    if window.viewport.width >= 1000 then
+        return ui.stack({marker, input})
+    end
+    return ui.row({input, marker})
+end}
+"#
+                .to_owned(),
+            )]
+            .into(),
+        );
+        let root = Root::load(program, "client".to_owned()).unwrap();
+        let live = Arc::new(Mutex::new(Live::new(root, 9190)));
+        let mut state = workspace(1440.);
+        state.window_root = ActiveRoot::Installed {
+            id,
+            digest: None,
+            render: Live::renderer(Arc::clone(&live)),
+            shortcuts: None,
+            installation: 9190,
+        };
+        (RuneScreenRunner::new(state, (1440., 900.)), live)
+    }
+
+    type FieldChanges = Arc<Mutex<Vec<crate::ClientTextFieldChange>>>;
+
+    fn grant_editor(
+        runner: &mut RuneScreenRunner,
+        entity: &str,
+        revision: u64,
+        initial: &str,
+        changes: &FieldChanges,
+    ) {
+        use heiko_ui_state::client_fields::{Grant, Placement, Scope};
+
+        let state = runner.state_mut();
+        let owner = state.client_text_field_owner().unwrap();
+        let grant = Grant::new(
+            owner,
+            Scope {
+                host: "desktop".to_owned(),
+                workflow: "issues/edit".to_owned(),
+                project: "work".to_owned(),
+                entity: heiko_ui_client::RecordId::new(entity),
+                schema: "issue/v1".to_owned(),
+                edit_session: None,
+            },
+            std::num::NonZeroU64::new(revision).unwrap(),
+            [("title".to_owned(), Placement::Window)].into(),
+        )
+        .unwrap();
+        let changes = Arc::clone(changes);
+        state
+            .bind_client_text_fields(
+                grant,
+                [("title".to_owned(), initial.to_owned())].into(),
+                move |change| {
+                    changes.lock().unwrap().push(change);
+                },
+            )
+            .unwrap();
+        runner.invalidate();
+        runner.settle();
+    }
+
+    fn field(live: &Mutex<Live>) -> Control {
+        live.lock()
+            .unwrap()
+            .fields
+            .control(&heiko_ui_client::plan::NodeKey("title-editor".to_owned()))
+            .unwrap()
+            .clone()
+    }
+
+    fn textbox(runner: &RuneScreenRunner, field: &Control) -> ElementInfo {
+        runner
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some(&field.key()))
+            .expect("the native textbox is mounted")
+    }
+
+    #[test]
+    fn client_native_field_retains_ime_selection_and_focus_across_luau_layouts()
+    {
+        use rune::accesskit::{Action, ActionData};
+
+        let (mut runner, live) = editor_runner();
+        let changes = FieldChanges::default();
+        grant_editor(&mut runner, "issue-a", 1, "abcDEF", &changes);
+        let control = field(&live);
+        let element = textbox(&runner, &control);
+        assert_eq!(element.role, "textbox");
+        assert_eq!(element.label.as_deref(), Some("Issue title"));
+        assert!(element.rect[2] > 0. && element.rect[3] > 0.);
+        runner.send_key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        });
+        assert!(textbox(&runner, &control).focused, "keyboard entry");
+        runner.send_key(KeyEvent {
+            key: Key::End,
+            mods: Mods::default(),
+        });
+        for _ in 0..3 {
+            runner.send_key(KeyEvent {
+                key: Key::Left,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            });
+        }
+        let selection = runner.state().client_editors.native(&control).unwrap();
+        assert_eq!((selection.anchor, selection.focus), (6, 3));
+        runner.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+        for width in [840., 500., 1440., 840.] {
+            runner.resize(width, 900.);
+            let current = field(&live);
+            assert_eq!(current.handle, control.handle);
+            let visible = textbox(&runner, &control);
+            assert!(visible.focused, "focus lost at width {width}");
+            assert!(
+                visible
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("にほ")),
+                "the composing text was not drawn at width {width}: {:?}",
+                visible.text,
+            );
+            let edit = runner.state().client_editors.native(&current).unwrap();
+            assert_eq!(edit.text, "abcDEF");
+            assert_eq!((edit.anchor, edit.focus), (6, 3));
+            assert_eq!(edit.preedit(), Some(("にほ", Some((6, 6)))));
+            assert!(
+                changes.lock().unwrap().is_empty(),
+                "preedit escaped native state"
+            );
+        }
+        runner.ime(Ime::Commit("日本".into()));
+        let committed = runner.state().client_editors.native(&control).unwrap();
+        assert_eq!(committed.text, "abc日本");
+        assert_eq!((committed.anchor, committed.focus), (9, 9));
+        assert_eq!(committed.preedit(), None);
+        assert_eq!(
+            changes
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|change| change.text.as_str())
+                .collect::<Vec<_>>(),
+            ["abc日本"]
+        );
+        runner.paste_content(rune::ClipboardContent::new("🧪é"));
+        assert!(runner.accessibility_action(
+            &control.key(),
+            Action::SetValue,
+            Some(ActionData::Value("Accessibility β".into()))
+        ));
+        assert_eq!(
+            changes
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|change| change.text.as_str())
+                .collect::<Vec<_>>(),
+            ["abc日本", "abc日本🧪é", "Accessibility β"]
+        );
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert!(runner.state().pending_client_submissions().is_empty());
+    }
+
+    #[test]
+    fn client_native_field_expires_stale_callbacks_on_replacement_and_unmount()
+    {
+        let (mut runner, live) = editor_runner();
+        let changes = FieldChanges::default();
+        grant_editor(&mut runner, "issue-a", 1, "First", &changes);
+        let old = field(&live);
+        let weak = Arc::downgrade(&live);
+        runner.click(&old.key()).unwrap();
+        runner.ime(Ime::Preedit("編集中".into(), Some((9, 9)), Vec::new()));
+        assert!(
+            runner
+                .state()
+                .client_editors
+                .native(&old)
+                .unwrap()
+                .is_composing()
+        );
+
+        grant_editor(&mut runner, "issue-b", 2, "Second", &changes);
+        let replacement = field(&live);
+        assert_ne!(old.handle, replacement.handle);
+        assert!(!textbox(&runner, &replacement).focused);
+        runner.ime(Ime::Commit("期限切れ".into()));
+        edit_field(runner.state_mut(), &weak, &old)
+            .replace_text("Old callback");
+        commit_field(runner.state_mut(), &weak, &old);
+        assert_eq!(
+            runner.state().client_editors.view(&replacement).text,
+            "Second"
+        );
+        assert!(changes.lock().unwrap().is_empty());
+
+        runner.click(&replacement.key()).unwrap();
+        runner.ime(Ime::Preedit("別".into(), Some((3, 3)), Vec::new()));
+        assert!(
+            runner
+                .state()
+                .client_editors
+                .native(&replacement)
+                .unwrap()
+                .is_composing()
+        );
+        runner.resize(430., 900.);
+        assert!(
+            authorized_field(&weak, runner.state(), &replacement).is_none()
+        );
+        runner.resize(800., 900.);
+        let remounted = field(&live);
+        assert_ne!(replacement.handle, remounted.handle);
+        assert!(!textbox(&runner, &remounted).focused);
+        edit_field(runner.state_mut(), &weak, &replacement)
+            .replace_text("Unmounted callback");
+        commit_field(runner.state_mut(), &weak, &replacement);
+        let fresh = runner.state().client_editors.view(&remounted);
+        assert_eq!(fresh.text, "Second");
+        assert!(fresh.preedit().is_none());
+        assert!(changes.lock().unwrap().is_empty());
+        assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 }

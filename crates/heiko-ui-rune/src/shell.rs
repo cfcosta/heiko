@@ -42,6 +42,7 @@ use crate::{
 };
 
 mod client_consent;
+pub(crate) mod client_fields;
 pub mod client_page;
 mod frame;
 mod luau_root;

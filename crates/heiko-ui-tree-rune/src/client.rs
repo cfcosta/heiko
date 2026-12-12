@@ -43,6 +43,7 @@ pub fn control_id(control: &ControlKey) -> String {
 }
 
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle)>;
+type InputView<'a> = dyn Fn(&NodeKey, &str) -> Option<El> + 'a;
 
 pub struct Draw<'a, S, T> {
     pub palette: &'a Palette,
@@ -62,8 +63,17 @@ pub struct Frame {
 
 impl<S: 'static, T: Eq> Draw<'_, S, T> {
     pub fn render(&self, plan: &Plan) -> Result<Frame, String> {
+        self.render_with_inputs(plan, &|_, _| None)
+    }
+
+    /// A native workflow supplies authorized text controls for the frame.
+    pub fn render_with_inputs(
+        &self,
+        plan: &Plan,
+        input: &InputView<'_>,
+    ) -> Result<Frame, String> {
         let mut controls = BTreeMap::new();
-        let view = self.node(plan.root(), &mut controls)?;
+        let view = self.node(plan.root(), &mut controls, input)?;
         Ok(Frame { view, controls })
     }
 
@@ -71,6 +81,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         &self,
         node: &Node,
         controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
     ) -> Result<El, String> {
         let palette = self.palette;
         Ok(match node {
@@ -84,11 +95,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 .gap(sp(2.0))
                 .items_center()
                 .min_w(0.0)
-                .children(self.children(children, controls)?),
+                .children(self.children(children, controls, input)?),
             Node::Stack { children, .. } => col()
                 .gap(sp(2.0))
                 .min_w(0.0)
-                .children(self.children(children, controls)?),
+                .children(self.children(children, controls, input)?),
+            Node::Input { key, label, .. } => {
+                input(key, label).ok_or_else(|| {
+                    "client text field has no native binding".to_owned()
+                })?
+            }
             Node::Mount { token, .. } => {
                 (self.child)(*token).ok_or_else(|| {
                     "client plan requested an unavailable child".to_owned()
@@ -238,10 +254,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         &self,
         children: &[Node],
         controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
     ) -> Result<Vec<El>, String> {
         children
             .iter()
-            .map(|node| self.node(node, controls))
+            .map(|node| self.node(node, controls, input))
             .collect()
     }
 }

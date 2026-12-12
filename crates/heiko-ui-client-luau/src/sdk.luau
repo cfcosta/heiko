@@ -41,6 +41,10 @@ function heiko.ui.root(spec)
 	return { point = "root", id = spec.id, render = spec.render }
 end
 
+function heiko.ui.input(key, label, field)
+	return { piece = "input", key = key, label = label, field = field }
+end
+
 function heiko.ui.graph(spec)
 	return {
 		piece = "graph",
