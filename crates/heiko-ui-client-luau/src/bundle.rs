@@ -17,6 +17,7 @@ use crate::{
     FailureKind,
     Phase,
     Program,
+    component::{Checkpoint, Component, Installation},
     composer,
     imports::import_sites,
     list_page,
@@ -91,6 +92,27 @@ pub fn stage_list_page(
         Cancellation::default(),
     )?;
     Ok((page, frame))
+}
+
+pub fn stage_component(
+    verified: &Verified,
+    approval: &Approval<'_>,
+    props: Value,
+    inputs: &Value,
+    installation: Installation,
+    previous: Option<&Checkpoint>,
+    cancel: &Cancellation,
+) -> Result<Component, Failure> {
+    let (program, module) = program(verified, approval)?;
+    Component::install(
+        program,
+        module,
+        props,
+        inputs,
+        installation,
+        previous,
+        cancel,
+    )
 }
 
 pub fn stage_composer<'a>(

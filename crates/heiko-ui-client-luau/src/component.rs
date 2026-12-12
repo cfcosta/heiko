@@ -1,15 +1,35 @@
 //! Stages one component frame and publishes it only when all phases succeed.
 
+use std::num::{NonZeroU32, NonZeroU64};
+
 use heiko_ui_client::{
-    plan::{Limits as PlanLimits, Node, Plan},
+    PackageId,
+    plan::{Limits as PlanLimits, Node, NodeKey, Plan},
     read::QueryKey,
     route::Route,
 };
-use mlua::{Error, FromLua, Function, Lua, LuaSerdeExt, Table, Value};
+use mlua::{
+    Error,
+    FromLua,
+    Function,
+    Lua,
+    LuaSerdeExt,
+    MultiValue,
+    Table,
+    Value,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Data;
 
-use crate::{Cancellation, ClientVm, Failure, Phase, Program, require};
+use crate::{
+    Cancellation,
+    ClientVm,
+    Failure,
+    FailureKind,
+    Phase,
+    Program,
+    require,
+};
 
 const MAX_VALUE_DEPTH: usize = 40;
 const MAX_VALUE_ITEMS: usize = 8192;
@@ -35,11 +55,33 @@ pub struct Frame {
     pub plan: Plan,
 }
 
+/// Stable per-device name of one mounted instance and its approved generation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Installation {
+    pub instance: NodeKey,
+    pub generation: NonZeroU64,
+}
+
+/// Native persistence for private component presentation state. Query
+/// subscriptions, shared fields and operation state are managed elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    package: PackageId,
+    module: String,
+    installation: Installation,
+    schema: Option<NonZeroU32>,
+    model: Data,
+}
+
 pub struct Component {
     program: Program,
     module: String,
     props: Data,
     frame: Frame,
+    schema: Option<NonZeroU32>,
+    installation: Option<Installation>,
 }
 
 impl Component {
@@ -50,21 +92,194 @@ impl Component {
         inputs: &Data,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
-        let mut vm = ClientVm::new(program.clone())?;
+        Self::prepare(program, module, props, inputs, None, None, cancel)
+    }
+
+    /// Opens a specific native instance using a device-local checkpoint
+    /// only when its owner, module and instance are compatible.
+    pub fn install(
+        program: Program,
+        module: String,
+        props: Data,
+        inputs: &Data,
+        installation: Installation,
+        saved: Option<&Checkpoint>,
+        cancel: &Cancellation,
+    ) -> Result<Self, Failure> {
+        Self::prepare(
+            program,
+            module,
+            props,
+            inputs,
+            Some(installation),
+            saved,
+            cancel,
+        )
+    }
+
+    fn prepare(
+        program: Program,
+        module: String,
+        props: Data,
+        inputs: &Data,
+        installation: Option<Installation>,
+        saved: Option<&Checkpoint>,
+        cancel: &Cancellation,
+    ) -> Result<Self, Failure> {
+        if installation.as_ref().is_some_and(|installation| {
+            installation.instance.0.trim().is_empty()
+                || installation.instance.0.chars().any(char::is_control)
+        }) {
+            return Err(Failure {
+                package: program.package.clone(),
+                source: format!("src/{module}.luau"),
+                phase: Phase::Load,
+                kind: FailureKind::Runtime,
+                message: "invalid component instance key".into(),
+            });
+        }
+        let previous = saved.zip(installation.as_ref()).filter(|(old, new)| {
+            old.package == program.package
+                && old.module == module
+                && old.installation.instance == new.instance
+        });
         let source = format!("src/{module}.luau");
-        let model =
-            vm.evaluate(&source, Phase::Init, cancel.clone(), |lua| {
+        if previous.is_some_and(|(old, new)| {
+            old.installation.generation > new.generation
+        }) {
+            return Err(Failure {
+                package: program.package.clone(),
+                source,
+                phase: Phase::Load,
+                kind: FailureKind::Runtime,
+                message: "component installation generation is stale".into(),
+            });
+        }
+        let mut vm = ClientVm::new(program.clone())?;
+        let (schema, has_migration) =
+            vm.evaluate(&source, Phase::Load, cancel.clone(), |lua| {
+                let component = Table::from_lua(require(lua, &module)?, lua)?;
+                let schema = match component
+                    .raw_get::<Value>("schema_version")?
+                {
+                    Value::Nil => None,
+                    Value::Integer(version) => Some(
+                        NonZeroU32::try_from(
+                            u32::try_from(version).map_err(Error::external)?,
+                        )
+                        .map_err(Error::external)?,
+                    ),
+                    _ => {
+                        return Err(Error::runtime(
+                            "schema_version must be a positive integer",
+                        ));
+                    }
+                };
+                let migrate =
+                    component.raw_get::<Option<Function>>("migrate")?.is_some();
+                Ok((schema, migrate))
+            })?;
+        let model = match previous {
+            Some((old, _)) if old.schema == schema => old.model.clone(),
+            Some((old, new))
+                if old.installation.generation == new.generation =>
+            {
+                return Err(Failure {
+                    package: program.package.clone(),
+                    source,
+                    phase: Phase::Migrate,
+                    kind: FailureKind::Runtime,
+                    message: "component schema changed within one approved generation".into(),
+                });
+            }
+            Some((old, _)) if has_migration => {
+                vm.evaluate(&source, Phase::Migrate, cancel.clone(), |lua| {
+                    let component =
+                        Table::from_lua(require(lua, &module)?, lua)?;
+                    let migrate: Function = component.raw_get("migrate")?;
+                    let mut results: MultiValue = migrate.call((
+                        snapshot(lua, &old.model)?,
+                        old.schema.map(NonZeroU32::get),
+                    ))?;
+                    if results.len() != 1 {
+                        return Err(Error::runtime(
+                            "migration must return only the private model",
+                        ));
+                    }
+                    output(
+                        lua,
+                        results.pop_front().expect("one migration result"),
+                    )
+                })?
+            }
+            // With no hook, an incompatible instance starts from init.
+            _ => vm.evaluate(&source, Phase::Init, cancel.clone(), |lua| {
                 let component = Table::from_lua(require(lua, &module)?, lua)?;
                 let init: Function = component.raw_get("init")?;
                 let result = init.call(snapshot(lua, &props)?)?;
                 output(lua, result)
-            })?;
+            })?,
+        };
         let frame = candidate(&mut vm, &module, model, &props, inputs, cancel)?;
         Ok(Self {
             program,
             module,
             props,
             frame,
+            schema,
+            installation,
+        })
+    }
+
+    /// Previews a newer installation, then swaps all private state and its
+    /// first successful frame together.
+    pub fn reload(
+        &mut self,
+        program: Program,
+        generation: NonZeroU64,
+        inputs: &Data,
+        cancel: &Cancellation,
+    ) -> Result<(), Failure> {
+        let saved = self.checkpoint().ok_or_else(|| Failure {
+            package: self.program.package.clone(),
+            source: format!("src/{}.luau", self.module),
+            phase: Phase::Load,
+            kind: FailureKind::Runtime,
+            message: "reload requires a named component installation".into(),
+        })?;
+        if generation <= saved.installation.generation {
+            return Err(Failure {
+                package: program.package.clone(),
+                source: format!("src/{}.luau", self.module),
+                phase: Phase::Load,
+                kind: FailureKind::Runtime,
+                message: "component installation generation is stale".into(),
+            });
+        }
+        let installation = Installation {
+            instance: saved.installation.instance.clone(),
+            generation,
+        };
+        let next = Self::install(
+            program,
+            self.module.clone(),
+            self.props.clone(),
+            inputs,
+            installation,
+            Some(&saved),
+            cancel,
+        )?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn checkpoint(&self) -> Option<Checkpoint> {
+        Some(Checkpoint {
+            package: self.program.package.clone(),
+            module: self.module.clone(),
+            installation: self.installation.clone()?,
+            schema: self.schema,
+            model: self.frame.model.clone(),
         })
     }
 

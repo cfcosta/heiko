@@ -322,3 +322,257 @@ return h.ui.project_page({ id = 'list', title = 'Verified tasks',
         "{error}"
     );
 }
+
+fn installed_component(
+    source: &str,
+    key: &str,
+    generation: u64,
+    previous: Option<&heiko_ui_client_luau::component::Checkpoint>,
+) -> Result<
+    heiko_ui_client_luau::component::Component,
+    heiko_ui_client_luau::Failure,
+> {
+    use heiko_ui_client::plan::NodeKey;
+    use heiko_ui_client_luau::{
+        Cancellation,
+        bundle::stage_component,
+        component::Installation,
+    };
+
+    let verified = boot(source, &[]);
+    let approval = Approval {
+        package: &verified.metadata().package,
+        digest: verified.digest(),
+        pins: &BTreeMap::new(),
+    };
+    stage_component(
+        &verified,
+        &approval,
+        json!({"private_draft": "must not leak to migration"}),
+        &json!({"secret": "native input"}),
+        Installation {
+            instance: NodeKey(key.into()),
+            generation: generation.try_into().unwrap(),
+        },
+        previous,
+        &Cancellation::default(),
+    )
+}
+
+const MODEL_V1: &str = r#"
+return {
+    schema_version = 1,
+    init = function() return { filter = "all", selection = "initial" } end,
+    view = function(model)
+        return { piece = "text", text = model.filter .. ":" .. model.selection }
+    end,
+    update = function(_, event)
+        return { filter = event.filter, selection = event.selection }
+    end,
+}
+"#;
+
+const MODEL_V2: &str = r#"
+return {
+    schema_version = 2,
+    init = function() return { category = "fresh", selection = "initial", migrations = 0 } end,
+    view = function(model)
+        return { piece = "text", text = model.category .. ":" .. model.selection }
+    end,
+    update = function(model) return model end,
+    migrate = function(old, version)
+        assert(version == 1 and table.isfrozen(old))
+        assert(old.secret == nil and old.private_draft == nil and old.pending == nil)
+        assert(require("heiko").store == nil)
+        return { category = old.filter, selection = old.selection, migrations = (old.migrations or 0) + 1 }
+    end,
+}
+"#;
+
+fn remember(
+    a: &mut heiko_ui_client_luau::component::Component,
+    filter: &str,
+    selection: &str,
+) {
+    let effects = a
+        .activate(
+            &json!({"filter": filter, "selection": selection}),
+            &json!({}),
+            &heiko_ui_client_luau::Cancellation::default(),
+        )
+        .unwrap();
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn client_model_migration_reloads_distinct_keys_and_restores_only_private_state()
+ {
+    use heiko_ui_client::plan::NodeKey;
+    use heiko_ui_client_luau::{
+        Cancellation,
+        Program,
+        component::{Checkpoint, Component, Installation},
+    };
+
+    let cancel = Cancellation::default();
+    let mut left = installed_component(MODEL_V1, "left", 4, None).unwrap();
+    let mut right = installed_component(MODEL_V1, "right", 4, None).unwrap();
+    remember(&mut left, "open", "ISS-5");
+    remember(&mut right, "closed", "ISS-8");
+
+    let checkpoints = [
+        ("left", left.checkpoint().unwrap()),
+        ("right", right.checkpoint().unwrap()),
+    ];
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("private-component.json");
+    std::fs::write(&file, serde_json::to_vec(&checkpoints).unwrap()).unwrap();
+    let decoded: BTreeMap<String, Checkpoint> =
+        serde_json::from_slice::<Vec<(String, Checkpoint)>>(
+            &std::fs::read(file).unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
+
+    let preview = Program::v1(
+        PackageId::new("bundle-fixture"),
+        BTreeMap::from([("client".into(), MODEL_V2.into())]),
+    );
+    left.reload(preview, 5u64.try_into().unwrap(), &json!({}), &cancel)
+        .unwrap();
+    assert_eq!(
+        left.frame().model,
+        json!({"category":"open","selection":"ISS-5","migrations":1})
+    );
+
+    // Window order changes. Each installed child takes only its own checkpoint.
+    for (key, filter, selection) in
+        [("right", "closed", "ISS-8"), ("left", "open", "ISS-5")]
+    {
+        let next =
+            installed_component(MODEL_V2, key, 5, Some(&decoded[key])).unwrap();
+        let expected = json!({"category": filter, "selection": selection, "migrations": 1});
+        assert_eq!(next.frame().model, expected);
+        let wire = serde_json::to_vec(&next.checkpoint().unwrap()).unwrap();
+        assert!(!String::from_utf8_lossy(&wire).contains("must not leak"));
+        let from_disk = serde_json::from_slice::<Checkpoint>(&wire).unwrap();
+        let restored =
+            installed_component(MODEL_V2, key, 5, Some(&from_disk)).unwrap();
+        assert_eq!(
+            restored.frame().model,
+            expected,
+            "reopen must not migrate again"
+        );
+    }
+
+    let reset =
+        MODEL_V2.split("    migrate = ").next().unwrap().to_owned() + "}";
+    let fresh =
+        installed_component(&reset, "left", 5, Some(&decoded["left"])).unwrap();
+    let empty =
+        json!({"category":"fresh","selection":"initial","migrations":0});
+    assert_eq!(fresh.frame().model, empty);
+    let not_the_instance =
+        installed_component(MODEL_V2, "new-key", 5, Some(&decoded["left"]))
+            .unwrap();
+    assert_eq!(not_the_instance.frame().model, empty);
+    let foreign = Component::install(
+        Program::v1(
+            PackageId::new("different-package"),
+            BTreeMap::from([("client".into(), MODEL_V2.into())]),
+        ),
+        "client".into(),
+        json!({}),
+        &json!({}),
+        Installation {
+            instance: NodeKey("left".into()),
+            generation: 5u64.try_into().unwrap(),
+        },
+        Some(&decoded["left"]),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(foreign.frame().model, empty);
+}
+
+#[test]
+fn client_model_migration_refuses_failed_effectful_oversized_and_stale_candidates()
+ {
+    use heiko_ui_client_luau::{Cancellation, Program};
+
+    let mut active = installed_component(MODEL_V1, "left", 4, None).unwrap();
+    remember(&mut active, "open", "ISS-5");
+    let before = active.checkpoint().unwrap();
+    let frame = active.frame().clone();
+    let candidate = |code: &str| {
+        Program::v1(
+            PackageId::new("bundle-fixture"),
+            BTreeMap::from([("client".into(), code.into())]),
+        )
+    };
+    let from = r#"return { category = old.filter, selection = old.selection, migrations = (old.migrations or 0) + 1 }"#;
+    for (code, phase, message) in [
+        (
+            "error('migration failed')",
+            Phase::Migrate,
+            "migration failed",
+        ),
+        ("while true do end", Phase::Migrate, ""),
+        (
+            "return string.rep('x', 220000)",
+            Phase::Migrate,
+            "byte limit",
+        ),
+        (
+            "return old, {{intent='emit',name='mutate',args={}}}",
+            Phase::Migrate,
+            "only the private model",
+        ),
+        (
+            "return require('heiko').store.put('private','mutated')",
+            Phase::Migrate,
+            "",
+        ),
+        ("return { category = nil, selection = 12 }", Phase::View, ""),
+    ] {
+        let altered = MODEL_V2.replace(from, code);
+        assert_ne!(altered, MODEL_V2);
+        let failure = active
+            .reload(
+                candidate(&altered),
+                5u64.try_into().unwrap(),
+                &json!({}),
+                &Cancellation::default(),
+            )
+            .unwrap_err();
+        assert_eq!(failure.phase, phase, "{failure}");
+        assert!(failure.message.contains(message), "{failure}");
+        if code == "while true do end" {
+            use heiko_ui_client_luau::FailureKind;
+            assert!(
+                matches!(
+                    failure.kind,
+                    FailureKind::Instructions | FailureKind::Elapsed
+                ),
+                "{failure}"
+            );
+        }
+        assert_eq!(active.checkpoint().unwrap(), before);
+        assert_eq!(active.frame(), &frame);
+    }
+    let stale = active
+        .reload(
+            candidate(MODEL_V2),
+            4u64.try_into().unwrap(),
+            &json!({}),
+            &Cancellation::default(),
+        )
+        .unwrap_err();
+    assert!(stale.message.contains("stale"));
+    let restored =
+        installed_component(MODEL_V1, "left", 4, Some(&before)).unwrap();
+    assert_eq!(restored.frame(), &frame);
+    remember(&mut active, "after", "ISS-12");
+    assert_eq!(active.frame().model["filter"], "after");
+}

@@ -362,6 +362,14 @@ scroll position on success. A changed model schema resets local state
 unless the author supplies a pure migration. A reload cannot migrate
 shared data, repeat an operation or acquire additional grants.
 
+A stateful component can declare a positive integer `schema_version` and
+`migrate(model, previous_version)`. The hook receives the old immutable
+presentation model and returns the new model. An earlier unversioned
+model supplies `nil` for `previous_version`. Each keyed instance migrates
+when its schema changes. A component without a migration starts from
+`init` on a schema change. The client validates the new model and first
+frame before replacing the active instance.
+
 ## Loader changes and migration
 
 1. Extend [`WrittenManifest`](../../crates/heiko-ui-plugin/src/luau.rs)

@@ -48,6 +48,7 @@ impl Cancellation {
 pub enum Phase {
     Load,
     Init,
+    Migrate,
     Select,
     View,
     Update,
