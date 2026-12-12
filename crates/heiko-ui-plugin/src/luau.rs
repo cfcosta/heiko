@@ -66,6 +66,15 @@ struct WrittenManifest {
 }
 
 impl Manifest {
+    /// The package entry, with the selected role's default filled in.
+    pub fn entry_for(&self, root: Root) -> &str {
+        if self.entry.is_empty() {
+            root.entry
+        } else {
+            &self.entry
+        }
+    }
+
     /// Reads `heiko.toml`'s text. A field it does not know, a missing one and
     /// a bad value are each an error, which says which.
     pub fn parse(text: &str) -> Result<Self, String> {

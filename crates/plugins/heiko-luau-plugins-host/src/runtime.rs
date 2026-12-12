@@ -123,11 +123,7 @@ impl Files {
 
     /// Its entry's path in the folder.
     pub fn entry(&self) -> &str {
-        if self.manifest.entry.is_empty() {
-            self.root.entry
-        } else {
-            &self.manifest.entry
-        }
+        self.manifest.entry_for(self.root)
     }
 
     /// Serializes this package back into `(relative_path, bytes)` entries for

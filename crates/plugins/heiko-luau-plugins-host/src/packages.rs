@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::runtime::{Files, MANIFEST, PLUGIN, Progress, Step, load};
+use crate::runtime::{Files, MANIFEST, Manifest, PLUGIN, Progress, Step, load};
 
 /// A package and the folder it was read from.
 pub struct Package {
@@ -143,8 +143,14 @@ fn discover_children(
             continue;
         }
         if subdir.join(MANIFEST).is_file() {
-            // Skip non-plugin packages (e.g. agent packages with `src/agent.luau`).
-            if subdir.join("src").join("plugin.luau").is_file() {
+            let manifest = std::fs::read_to_string(subdir.join(MANIFEST))
+                .map_err(|error| format!("{}: {error}", subdir.display()))?;
+            let manifest = Manifest::parse(&manifest)
+                .map_err(|error| format!("{}: {error}", subdir.display()))?;
+            let entry = manifest.entry_for(PLUGIN);
+            if entry != "src/agent.luau"
+                && (!manifest.entry.is_empty() || subdir.join(entry).is_file())
+            {
                 out.push(Package {
                     folder: subdir.clone(),
                     files: read(&subdir)?,

@@ -597,3 +597,77 @@ fn explicit_plain_suite_matches_generated_directory_manifests() {
         assert_eq!(actual, expected, "directory manifest mask {mask}");
     }
 }
+
+#[test]
+fn custom_entry_discovery_matches_explicit_package_selection() {
+    let home = tempfile::tempdir().unwrap();
+    let parent = home.path().to_str().unwrap();
+    for name in ["ordinary", "custom"] {
+        let output = heiko_plugin(&["new", name, "--in", parent], &source());
+        assert!(output.status.success(), "{}", text(&output));
+    }
+    let agent = home.path().join("agent");
+    fs::create_dir_all(agent.join("src")).unwrap();
+    fs::write(
+        agent.join("heiko.toml"),
+        "name = \"agent\"\nversion = \"0.1.0\"\ndescription = \"fixture\"\n",
+    )
+    .unwrap();
+    fs::write(agent.join("src/agent.luau"), "error('agent ran')").unwrap();
+    let custom = home.path().join("custom");
+    fs::rename(
+        custom.join("src/plugin.luau"),
+        custom.join("src/entry.luau"),
+    )
+    .unwrap();
+    let manifest = custom.join("heiko.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{original}\nentry = \"src/entry.luau\"\n"),
+    )
+    .unwrap();
+
+    let report = |command: &str, folder: &Path| {
+        let output = heiko_plugin(
+            &[command, folder.to_str().unwrap(), "--json"],
+            &source(),
+        );
+        assert!(output.status.success(), "{}", text(&output));
+        serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout)
+            .unwrap()
+    };
+    let checked = report("check", home.path());
+    let tested = report("test", home.path());
+    assert_eq!(
+        checked
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["custom", "ordinary"]
+    );
+    assert_eq!(tested.len(), 2);
+    for (index, name) in ["custom", "ordinary"].iter().enumerate() {
+        let direct = report("check", &home.path().join(name));
+        assert_eq!(checked[index]["name"], direct[0]["name"]);
+        assert_eq!(checked[index]["digest"], direct[0]["digest"]);
+        let direct = report("test", &home.path().join(name));
+        let names = |suite: &serde_json::Value| {
+            suite["tests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|case| case["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&tested[index]), names(&direct[0]));
+    }
+    fs::write(custom.join("tests/negative.luau"), "require('heiko').test.case('custom entry negative control', function() error('failed intentionally') end)").unwrap();
+    let output = heiko_plugin(&["test", parent], &source());
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("custom entry negative control"),
+        "{}",
+        text(&output)
+    );
+}
