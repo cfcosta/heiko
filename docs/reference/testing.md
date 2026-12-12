@@ -841,6 +841,11 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
   binary share no globals. A plain `cargo test` runs them as threads of
   one process, which heiko-ui's do not survive: the Nix package's check
   runs nextest too (`useNextest`).
+- Run independent Rune fixtures through nextest before comparing their
+  results. When a fixture mounts bundled and Luau roots in one process,
+  install one compatible plugin registry and check the provider IDs
+  before rendering either root. Keep the receiver and action payload in
+  the comparison so matching labels alone cannot qualify.
 
 ## CI tiers
 

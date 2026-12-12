@@ -1,6 +1,7 @@
 //! Integration and property-based state-machine tests for `heiko-ui-rune`.
 
 mod active_work;
+mod client_registry_comparison;
 mod draft_sync;
 mod issue_triage;
 mod launch;
@@ -2002,7 +2003,7 @@ fn inbox_queue_count_preview_and_composer_stay_scoped_to_selected_project() {
         }
     }
 
-    heiko_ui_state::plugins::install_if_unset(|| {
+    client_registry_comparison::install(&["test-inbox-plugin"], || {
         Registry::new().with(ScopedInboxPlugin)
     });
 
@@ -2214,7 +2215,7 @@ fn inbox_waiting_and_done_tabs_work_on_desktop_and_phone() {
         }
     }
 
-    heiko_ui_state::plugins::install_if_unset(|| {
+    client_registry_comparison::install(&["approval-plugin"], || {
         Registry::new().with(ApprovalPlugin)
     });
 
@@ -4539,12 +4540,7 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
         points,
         step::{Body, Step},
     };
-    use heiko_ui_state::{
-        plugins::install_if_unset,
-        route::Route,
-        update::HostUpdate,
-        view::RunView,
-    };
+    use heiko_ui_state::{route::Route, update::HostUpdate, view::RunView};
     use serde_json::json;
 
     struct TestMcpUi;
@@ -4587,7 +4583,9 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
     }
 
     // Register a test MCP card contributor returning Step::body (same contract as heiko-mcp).
-    install_if_unset(|| Registry::new().with(TestMcpUi));
+    client_registry_comparison::install(&["mcp-test"], || {
+        Registry::new().with(TestMcpUi)
+    });
 
     let run_id = AgentRunId("run-tools-1".into());
     let run =

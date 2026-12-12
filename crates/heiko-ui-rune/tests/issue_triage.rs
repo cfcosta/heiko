@@ -108,7 +108,9 @@ fn state(width: f32) -> RuneShellState {
 }
 
 fn with_book(width: f32, book: Value) -> RuneShellState {
-    heiko_ui_state::plugins::install_if_unset(|| Registry::new().with(Issues));
+    crate::client_registry_comparison::install(&[PLUGIN], || {
+        Registry::new().with(Issues)
+    });
     let mut catalog = Catalog::default();
     catalog
         .projects
