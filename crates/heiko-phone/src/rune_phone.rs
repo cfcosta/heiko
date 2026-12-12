@@ -101,6 +101,17 @@ impl PhoneRuneState {
         }
     }
 
+    /// Opts into a local root provided by the platform at startup.
+    pub fn new_with_client_bundle(
+        phone_name: impl Into<String>,
+        bytes: &[u8],
+        expected_digest: &str,
+    ) -> Self {
+        let mut state = Self::new(phone_name);
+        state.shell.start_phone_client_root(bytes, expected_digest);
+        state
+    }
+
     /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
     pub fn sample() -> Self {
         let mut shell = RuneShellState::sample();
@@ -124,7 +135,23 @@ impl PhoneRuneState {
     /// Starts [`heiko_ui_state::remote::drive`] for `platform`, attaches its
     /// [`RemoteChannels`], and drains initial cold-start updates.
     pub fn connect(platform: Platform) -> std::io::Result<Self> {
-        let name = platform.name.clone();
+        Self::new(platform.name.clone()).attach(platform)
+    }
+
+    pub fn connect_with_client_bundle(
+        platform: Platform,
+        bytes: &[u8],
+        expected_digest: &str,
+    ) -> std::io::Result<Self> {
+        Self::new_with_client_bundle(
+            platform.name.clone(),
+            bytes,
+            expected_digest,
+        )
+        .attach(platform)
+    }
+
+    fn attach(mut self, platform: Platform) -> std::io::Result<Self> {
         let RemoteChannels {
             events_tx,
             mut updates_rx,
@@ -157,18 +184,22 @@ impl PhoneRuneState {
                 }
             });
 
-        let mut state = Self::new(name);
-        state.remote = Some(PhoneRemote {
+        self.remote = Some(PhoneRemote {
             events_tx,
             updates_rx: std_rx,
             waker_slot,
             handle,
         });
         for out in initial {
-            state.apply_remote_out(out);
+            if self.shell.phone_client_root_ready()
+                && matches!(out, RemoteOut::StartPairing(PairStep::Welcome))
+            {
+                continue;
+            }
+            self.apply_remote_out(out);
         }
-        state.poll();
-        Ok(state)
+        self.poll();
+        Ok(self)
     }
 
     /// Attaches a Rune [`Waker`] so incoming [`RemoteOut`] updates immediately
@@ -612,14 +643,30 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
 /// Connects [`heiko_ui_state::remote::drive`] for `platform` and returns a
 /// runnable Rune [`App`] configured for phone geometry.
 pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
-    let phone_state = PhoneRuneState::connect(platform)?;
+    Ok(app_with_state(PhoneRuneState::connect(platform)?))
+}
+
+/// Builds the phone app with an opt-in verified startup root.
+pub fn phone_app_with_client_bundle(
+    platform: Platform,
+    bytes: &[u8],
+    expected_digest: &str,
+) -> std::io::Result<App<RuneShellState>> {
+    Ok(app_with_state(PhoneRuneState::connect_with_client_bundle(
+        platform,
+        bytes,
+        expected_digest,
+    )?))
+}
+
+fn app_with_state(phone_state: PhoneRuneState) -> App<RuneShellState> {
     let initial_shell = phone_state.shell.clone();
     if let Ok(mut slot) = phone_bridge_slot().lock() {
         *slot = Some(LivePhoneBridge { state: phone_state });
     }
-    Ok(App::new(phone_app_spec())
+    App::new(phone_app_spec())
         .init(move || initial_shell)
-        .on_quit(shutdown_phone_bridge))
+        .on_quit(shutdown_phone_bridge)
 }
 
 /// Converts an injected [`SystemTime`] to the nanosecond HLC wall-clock unit
@@ -695,6 +742,9 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
     ModelChoice::new(model, state.selected_effort)
         .with_speed(state.selected_speed)
 }
+
+#[cfg(test)]
+mod client_phone_vm_tests;
 
 #[cfg(test)]
 mod tests {

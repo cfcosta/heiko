@@ -46,6 +46,7 @@ mod frame;
 mod luau_root;
 pub mod navigation;
 pub mod packaged_root;
+mod phone_client;
 pub mod root;
 mod shortcuts;
 
@@ -67,7 +68,9 @@ fn uses_native_route(state: &RuneShellState) -> bool {
     state.workspace_backed
         && state.with_workspace(|ws| match ws.route() {
             Route::Setup(_) => true,
-            Route::Pair(_) => state.client_scope.is_some(),
+            Route::Pair(_) => {
+                state.client_scope.is_some() || state.phone_client_opt_in
+            }
             _ => false,
         })
 }

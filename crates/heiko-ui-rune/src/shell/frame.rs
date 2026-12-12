@@ -80,6 +80,14 @@ pub(super) fn render(
         },
     );
 
+    if let Some(controls) = super::phone_client::controls(s, &t) {
+        base = col()
+            .w_full()
+            .h_full()
+            .child(el().w_full().min_h(0.0).grow(1.0).child(base))
+            .child(controls);
+    }
+
     if s.packaged_root_recovery {
         use heiko_ui_kit_rune::theme::{Type, text_style};
 
