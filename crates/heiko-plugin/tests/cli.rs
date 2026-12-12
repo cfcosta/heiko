@@ -1454,3 +1454,195 @@ fn client_scripted_delivery_exercises_the_real_and_layout_only_fixture() {
         "{failure}"
     );
 }
+
+const CHECKLIST_PROPERTY: &str =
+    "checklist workflow agrees with authoritative rows and a pending map";
+
+fn checklist_workflow(root: &Path, name: &str) -> std::path::PathBuf {
+    let fixture = checklist_source();
+    let package = root.join(name);
+    copy(&fixture.join(name), &package);
+    if name == "layout" {
+        checklist_pin(&fixture.join("provider"), &package);
+    }
+    fs::create_dir_all(package.join("tests")).unwrap();
+    fs::copy(
+        fixture.join("workflow/checklist.luau"),
+        package.join("tests/checklist.luau"),
+    )
+    .unwrap();
+    package
+}
+
+fn run_checklist_workflow(
+    package: &Path,
+    additional: &[&str],
+) -> (Output, Vec<serde_json::Value>) {
+    let mut args =
+        vec!["test", package.to_str().unwrap(), "--jobs", "1", "--json"];
+    args.extend_from_slice(additional);
+    let result = heiko_plugin(&args, &source());
+    let report: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", text(&result)));
+    assert_eq!(report.len(), 1, "{}", text(&result));
+    let tests = report[0]["tests"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}", text(&result)))
+        .clone();
+    assert!(!tests.is_empty(), "{}", text(&result));
+    (result, tests)
+}
+
+#[test]
+fn client_screen_property_covers_both_layouts() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["provider", "layout"] {
+        let package = checklist_workflow(dir.path(), name);
+        let (result, tests) = run_checklist_workflow(
+            &package,
+            &["--seed", "20261212", "--cases", "80"],
+        );
+        assert!(result.status.success(), "{}", text(&result));
+        assert_eq!(tests.len(), 3, "{}", text(&result));
+        let property = tests
+            .iter()
+            .find(|case| case["name"] == CHECKLIST_PROPERTY)
+            .unwrap();
+        assert_eq!(property["cases"], 80, "{}", text(&result));
+        assert!(tests.iter().any(|case| case["name"]
+            == "checklist uses the same records at all seven breakpoints"));
+        assert!(tests.iter().any(|case| case["name"]
+            == "same-index revision change retains the submitted base"));
+    }
+}
+
+#[test]
+fn client_screen_property_rejects_mutations_and_replays_the_shrink() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = checklist_workflow(dir.path(), "provider");
+    let client = package.join("src/client.luau");
+    let original = fs::read_to_string(&client).unwrap();
+    let retargeted = original
+        .replace(
+            "return ui.project_page",
+            "local first\nreturn ui.project_page",
+        )
+        .replace(
+            "if task.done then",
+            "first = first or task\n\t\tif task.done then",
+        )
+        .replace("tasks.finish(task)", "tasks.finish(first)");
+    assert_ne!(original, retargeted);
+    fs::write(&client, retargeted).unwrap();
+    let (result, tests) = run_checklist_workflow(
+        &package,
+        &["--filter", "same-index revision change"],
+    );
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert_eq!(tests[0]["passed"], false, "{}", text(&result));
+    assert!(
+        text(&result).contains("row control uses a different row"),
+        "{}",
+        text(&result)
+    );
+    fs::write(&client, original).unwrap();
+
+    let host = package.join("src/plugin.luau");
+    let original = fs::read_to_string(&host).unwrap();
+    let false_success = original.replace("return { done = true }", "return {}");
+    assert_ne!(original, false_success);
+    fs::write(&host, false_success).unwrap();
+    let (result, tests) = run_checklist_workflow(
+        &package,
+        &[
+            "--filter",
+            CHECKLIST_PROPERTY,
+            "--seed",
+            "20261212",
+            "--cases",
+            "80",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert_eq!(tests.len(), 1);
+    assert_eq!(tests[0]["name"], CHECKLIST_PROPERTY);
+    assert!(
+        tests[0]["shrinks"].as_u64().is_some_and(|count| count > 0),
+        "{}",
+        text(&result)
+    );
+    let failure = tests[0]["error"].as_str().unwrap();
+    assert!(failure.contains("authoritative state"), "{failure}");
+    let replay = failure
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("reproduce: { reproduce = \"")?
+                .strip_suffix("\" }")
+        })
+        .unwrap_or_else(|| panic!("{failure}"));
+    let (result, tests) = run_checklist_workflow(
+        &package,
+        &["--filter", CHECKLIST_PROPERTY, "--reproduce", replay],
+    );
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert_eq!(tests.len(), 1);
+    assert_eq!(tests[0]["name"], CHECKLIST_PROPERTY);
+    assert!(
+        tests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("authoritative state")
+    );
+    fs::write(&host, original).unwrap();
+
+    let workflow = package.join("tests/checklist.luau");
+    let original = fs::read_to_string(&workflow).unwrap();
+    let seam = "\treturn page\nend";
+    assert_eq!(original.matches(seam).count(), 1);
+    for (adapter, expectation, name) in [
+        (
+            r#"
+    local faulty = table.clone(page)
+    function faulty:deliver(request, options)
+        local row = page:record(tasks, request.record)
+        if row.revision ~= request.expected then
+            row.revision = request.expected
+            page:replace_record(tasks, row)
+        end
+        return page:deliver(request, options)
+    end
+    return faulty
+end"#,
+            "stale revision must conflict",
+            "same-index revision change",
+        ),
+        (
+            r#"
+    local faulty = table.clone(page)
+    function faulty:deliver(request, options)
+        local ok, result = pcall(function() return page:deliver(request, options) end)
+        if not ok and string.find(tostring(result), "has expired", 1, true) then
+            return { status = "ok", id = request.id }
+        end
+        assert(ok, tostring(result))
+        return result
+    end
+    return faulty
+end"#,
+            "previous mount's request escaped",
+            "same-index revision change",
+        ),
+    ] {
+        fs::write(&workflow, original.replace(seam, adapter)).unwrap();
+        let (result, tests) =
+            run_checklist_workflow(&package, &["--filter", name]);
+        assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0]["passed"], false);
+        assert!(
+            tests[0]["error"].as_str().unwrap().contains(expectation),
+            "{}",
+            text(&result)
+        );
+    }
+}
