@@ -141,3 +141,173 @@ fn client_ui_starter_runs_offline_without_installing() {
     assert!(root.join("packages/welcome/src/plugin.luau").is_file());
     assert!(!root.join("packages/welcome/src/client.luau").exists());
 }
+
+#[test]
+fn client_check_without_host_identifies_a_layout_through_each_discovery_path() {
+    use std::collections::BTreeMap;
+
+    use serde_json::Value;
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let parent = root.join("packages");
+    let layout = parent.join("check-status");
+    fs::create_dir_all(layout.join("src")).unwrap();
+    fs::create_dir_all(layout.join("tests")).unwrap();
+    let manifest = layout.join("heiko.toml");
+    let client = layout.join("src/client.luau");
+    let base = "name = \"check-status\"\nversion = \"1.0.0\"\ndescription = \"Demo\"\n";
+    let valid = format!("{base}\n[client]\napi = 1\n");
+    fs::write(&manifest, &valid).unwrap();
+    let layout_source = r#"local ui = require("heiko").ui
+return ui.root {id="mini", render=function(_, _, body) return body end}
+"#;
+    fs::write(&client, layout_source).unwrap();
+    fs::write(
+        layout.join("tests/discovery.luau"),
+        r#"local t = require("heiko").test
+t.case("layout test discovered", function() t.equal(true, true) end)
+"#,
+    )
+    .unwrap();
+
+    let check = |path: &Path, format: &str| {
+        run(root, &source, &["check", path.to_str().unwrap(), format])
+    };
+    let summaries = |path: &Path| {
+        let output = check(path, "--json");
+        assert!(output.status.success(), "{}", report(&output));
+        serde_json::from_slice::<Vec<Value>>(&output.stdout).unwrap()
+    };
+    let direct = summaries(&layout);
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct, summaries(&parent));
+    let checked = &direct[0];
+    assert_eq!(checked["name"], "check-status");
+    assert_eq!(checked["role"], "layout");
+    assert_eq!(checked["reaches"], serde_json::json!([]));
+    assert_eq!(checked["declaration"]["tools"], serde_json::json!([]));
+    assert_eq!(checked["digest"].as_str().unwrap().len(), 64);
+
+    let discovery = run(
+        root,
+        &source,
+        &[
+            "test",
+            parent.to_str().unwrap(),
+            "--filter",
+            "layout test discovered",
+            "--jobs",
+            "1",
+            "--json",
+        ],
+    );
+    assert!(discovery.status.success(), "{}", report(&discovery));
+    let found: Vec<Value> = serde_json::from_slice(&discovery.stdout).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["name"], "check-status");
+    assert_eq!(found[0]["tests"][0]["name"], "layout test discovered");
+    assert_eq!(found[0]["tests"][0]["passed"], true);
+
+    let quiet = parent.join("quiet");
+    fs::create_dir_all(quiet.join("src")).unwrap();
+    fs::write(
+        quiet.join("heiko.toml"),
+        base.replace("check-status", "quiet"),
+    )
+    .unwrap();
+    fs::write(
+        quiet.join("src/plugin.luau"),
+        r#"return require("heiko").plugin {}"#,
+    )
+    .unwrap();
+    let provider = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../heiko-demo/tests/fixtures/client-checklist/provider");
+    let mixed = parent.join("garden-records");
+    fs::create_dir_all(mixed.join("src")).unwrap();
+    for path in [
+        "heiko.toml",
+        "src/contract.luau",
+        "src/client.luau",
+        "src/plugin.luau",
+    ] {
+        fs::copy(provider.join(path), mixed.join(path)).unwrap();
+    }
+    let packages = summaries(&parent);
+    let packages: BTreeMap<_, _> = packages
+        .iter()
+        .map(|value| (value["name"].as_str().unwrap(), value))
+        .collect();
+    assert_eq!(
+        packages.keys().copied().collect::<Vec<_>>(),
+        ["check-status", "garden-records", "quiet"]
+    );
+    assert_eq!(packages["check-status"], checked);
+    assert_eq!(packages["garden-records"]["role"], "host");
+    assert_eq!(packages["quiet"]["role"], "host");
+    assert_eq!(packages["quiet"]["reaches"], serde_json::json!([]));
+
+    for path in [&layout, &parent] {
+        let output = run(root, &source, &["check", path.to_str().unwrap()]);
+        assert!(output.status.success(), "{}", report(&output));
+        assert_eq!(report(&output).matches("client-only layout").count(), 1);
+    }
+    let quiet_output = run(root, &source, &["check", quiet.to_str().unwrap()]);
+    assert!(quiet_output.status.success(), "{}", report(&quiet_output));
+    assert!(
+        report(&quiet_output).contains("reaches nothing past its own state")
+    );
+
+    fs::write(
+        &client,
+        format!("error(\"client-was-evaluated\")\n{layout_source}"),
+    )
+    .unwrap();
+    let static_only = summaries(&layout);
+    assert_ne!(static_only[0]["digest"], checked["digest"]);
+    let discovered = summaries(&parent);
+    assert!(discovered.contains(&static_only[0]));
+    assert!(!layout.join("src/plugin.luau").exists());
+
+    for (manifest_text, client_text, diagnostic) in [
+        (
+            &valid,
+            Some(layout_source.replace("ui.root", "ui.rote")),
+            "src/client.luau",
+        ),
+        (&valid, None, "src/client.luau"),
+        (
+            &valid.replace("api = 1", "api = 99"),
+            Some(layout_source.to_owned()),
+            "99",
+        ),
+        (
+            &format!(
+                "{base}entry = \"src/plugin.luau\"\n\n[client]\napi = 1\n"
+            ),
+            Some(layout_source.to_owned()),
+            "src/plugin.luau",
+        ),
+    ] {
+        fs::write(&manifest, manifest_text).unwrap();
+        if let Some(text) = client_text {
+            fs::write(&client, text).unwrap();
+        } else {
+            fs::remove_file(&client).unwrap();
+        }
+        for path in [&layout, &parent] {
+            let output = check(path, "--json");
+            assert!(
+                !output.status.success(),
+                "{diagnostic}: {}",
+                report(&output)
+            );
+            assert!(
+                report(&output).contains(diagnostic),
+                "{}",
+                report(&output)
+            );
+        }
+    }
+}

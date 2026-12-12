@@ -722,6 +722,10 @@ fn print_summary(summary: &packages::Summary) {
         summary.version,
         &summary.digest[..summary.digest.len().min(12)]
     );
+    if summary.role == packages::Role::Layout {
+        println!("  client-only layout");
+        return;
+    }
     let tools: Vec<&str> = declaration
         .tools
         .iter()

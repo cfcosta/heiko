@@ -225,9 +225,18 @@ pub fn read(folder: &Path) -> Result<Files, String> {
         .map_err(|error| format!("{}: {error}", folder.display()))
 }
 
+/// Source roles resolved when the package was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Host,
+    Layout,
+}
+
 /// What a package declares and reaches, as `heiko-plugin check` says it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
+    pub role: Role,
     pub name: String,
     pub version: String,
     pub digest: String,
@@ -257,6 +266,7 @@ pub async fn summary(files: Files) -> Result<Summary, String> {
     let version = files.manifest.version.clone();
     if files.client.as_ref().is_some_and(|client| !client.has_host) {
         return Ok(Summary {
+            role: Role::Layout,
             declaration: Declaration {
                 name: name.clone(),
                 description: files.manifest.description.clone(),
@@ -272,6 +282,7 @@ pub async fn summary(files: Files) -> Result<Summary, String> {
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
     Ok(Summary {
+        role: Role::Host,
         reaches: loaded.declaration.uses.grown_from(&Uses::default(), &name),
         name,
         version,
