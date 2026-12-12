@@ -12,6 +12,27 @@ git ls-files --deduplicate -z | while IFS= read -r -d '' path; do
 done | tar --null -T - -cf - | tar -xf - -C "$work/source"
 
 flake="path:$work/source"
+nix develop "$flake" -c bash -s "$work/source" <<'SH'
+set -euo pipefail
+cd "$1"
+rune_features() {
+  cargo tree --locked --edges normal --format '{p} {f}' --prefix none "$@" |
+    awk '/^rune / { print $NF == "(*)" ? $(NF - 1) : $NF }' |
+    sort -u
+}
+phone=$(rune_features -p heiko-phone --target aarch64-linux-android)
+desktop=$(rune_features -p heiko)
+test -n "$phone"
+test -n "$desktop"
+case ",$phone," in
+  *,tooling,*) echo "Android Rune unexpectedly enables desktop tooling" >&2; exit 1 ;;
+esac
+case ",$desktop," in
+  *,tooling,*) ;;
+  *) echo "Desktop Rune is missing release CLI tooling" >&2; exit 1 ;;
+esac
+SH
+
 lib_before=$(nix eval --raw "$flake#heiko-phone-lib.drvPath")
 apk_before=$(nix eval --raw "$flake#heiko-phone-apk.drvPath")
 helper="$work/source/client/default/src/layout.luau"
