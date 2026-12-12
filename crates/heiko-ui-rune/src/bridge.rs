@@ -1427,11 +1427,21 @@ mod tests {
         catalog
     }
 
+    fn live_runner(width: f32) -> crate::RuneScreenRunner {
+        let workspace = HeadlessWorkspace::new(test_replica());
+        crate::RuneScreenRunner::new(
+            RuneShellState::from_workspace(workspace, width),
+            (width, 900.0),
+        )
+    }
+
     #[test]
-    fn run_event_streaming_projects_transcript_and_spine_steps() {
-        let mut bridge = RuneAppBridge::new(test_replica(), 1440.0);
+    fn live_workspace_projection_streams_transcript_and_spine_steps() {
+        let mut runner = live_runner(1440.0);
         let catalog = sample_catalog();
-        bridge.apply_host_update(&HostUpdate::catalog(catalog), 10);
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::catalog(catalog), 10);
 
         let run_id = AgentRunId("run-stream-1".into());
         let mut run = RunView::new(
@@ -1444,16 +1454,19 @@ mod tests {
         run.repos = vec![RepoId("repo-a".to_owned())];
         run.items
             .push(Item::User("Inspect bridge projection".to_owned()));
-        bridge.apply_host_update(&HostUpdate::Run(Box::new(run)), 20);
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Run(Box::new(run)), 20);
+        runner.open(ShellRoute::Run(run_id.0.to_string()));
 
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::TurnStart {
                 run: run_id.clone(),
                 turn: 1,
             },
             30,
         );
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::ToolStart {
                 run: run_id.clone(),
                 call_id: "call-1".to_owned(),
@@ -1464,8 +1477,8 @@ mod tests {
             40,
         );
 
-        let summary = bridge
-            .shell
+        let summary = runner
+            .state()
             .runs
             .iter()
             .find(|r| r.id == "run-stream-1")
@@ -1480,7 +1493,7 @@ mod tests {
                     && step.state == SpineStepState::Running
         )));
 
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::ToolEnd {
                 run: run_id.clone(),
                 call_id: "call-1".to_owned(),
@@ -1490,7 +1503,7 @@ mod tests {
             },
             50,
         );
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::TextDelta {
                 run: run_id.clone(),
                 parent: None,
@@ -1498,7 +1511,7 @@ mod tests {
             },
             60,
         );
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::TextDelta {
                 run: run_id.clone(),
                 parent: None,
@@ -1506,7 +1519,7 @@ mod tests {
             },
             70,
         );
-        bridge.apply_run_event(
+        runner.state_mut().apply_run_event(
             &RunEvent::RunEnd {
                 run: run_id,
                 parent: None,
@@ -1516,8 +1529,13 @@ mod tests {
             80,
         );
 
-        let summary = bridge
-            .shell
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.elements().iter().any(|element| {
+            element.text.as_deref() == Some("Bridge projection is live.")
+        }));
+        let summary = runner
+            .state()
             .runs
             .iter()
             .find(|r| r.id == "run-stream-1")
@@ -1536,66 +1554,74 @@ mod tests {
     }
 
     #[test]
-    fn new_run_send_message_and_cancel_translate_to_workspace_events() {
-        let mut bridge = RuneAppBridge::new(test_replica(), 1440.0);
-        bridge.apply_host_update(&HostUpdate::catalog(sample_catalog()), 10);
-
-        // Navigate to NewRun and submit a prompt -> WorkspaceEvent::NewRun
-        bridge
-            .apply_shell_action(ShellAction::Navigate(ShellRoute::NewRun), 20);
-        let draft_ev = bridge.edit_composer(25, |field| {
-            field.insert("Implement Rune bridge");
-        });
-        assert!(matches!(draft_ev, Some(WorkspaceEvent::Ui { .. })));
-        assert_eq!(bridge.shell.composer_text(), "Implement Rune bridge");
-
-        let events = bridge.apply_shell_action(ShellAction::SubmitPrompt, 30);
+    fn live_workspace_projection_dispatches_new_runs_replies_and_cancellation()
+    {
+        let mut runner = live_runner(1440.0);
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::catalog(sample_catalog()), 10);
+        runner.open(ShellRoute::NewRun);
+        runner.state_mut().take_workspace_events();
+        runner.set_composer("Implement Rune bridge");
+        let draft = runner.state_mut().take_workspace_events();
         assert!(
-            events.iter().any(|ev| matches!(
-                ev,
-                WorkspaceEvent::NewRun { prompt, project, .. }
-                    if prompt == "Implement Rune bridge"
-                        && project.0 == "proj-alpha"
-            )),
-            "expected WorkspaceEvent::NewRun, got {events:?}"
+            matches!(draft.as_slice(), [WorkspaceEvent::Ui { event, .. }]
+            if event.key == "draft.new.proj-alpha")
+        );
+        assert_eq!(runner.state().composer_text(), "Implement Rune bridge");
+        runner.state_mut().apply(ShellAction::SubmitPrompt);
+        let events = runner.state_mut().take_workspace_events();
+        let changes: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
+            .collect();
+        assert!(
+            matches!(changes.as_slice(), [WorkspaceEvent::NewRun { prompt, project, request: Some(_), .. }]
+            if prompt == "Implement Rune bridge" && project.as_str() == "proj-alpha")
         );
 
-        // Host confirms the new run and we open it
         let run_id = AgentRunId("run-live-9".into());
-        let run = RunView::new(run_id.clone(), "Live run", "coder", "gpt-5.4");
-        bridge.apply_host_update(&HostUpdate::Run(Box::new(run)), 40);
-        bridge.apply_shell_action(
-            ShellAction::Navigate(ShellRoute::Run("run-live-9".to_owned())),
-            45,
-        );
-
-        // Send a follow-up message -> WorkspaceEvent::Say
-        bridge.shell.set_composer_text("Add tests");
-        let say_events =
-            bridge.apply_shell_action(ShellAction::SubmitPrompt, 50);
+        let mut run =
+            RunView::new(run_id.clone(), "Live run", "coder", "gpt-5.4");
+        run.project = ProjectId("proj-alpha".into());
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Run(Box::new(run)), 40);
+        runner.open(ShellRoute::Run(run_id.0.to_string()));
+        runner.state_mut().take_workspace_events();
+        runner.set_composer("Add tests");
+        runner.state_mut().apply(ShellAction::SubmitPrompt);
+        let events = runner.state_mut().take_workspace_events();
+        let messages: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .collect();
         assert!(
-            say_events.iter().any(|ev| matches!(
-                ev,
-                WorkspaceEvent::Say { run, text, .. }
-                    if run.0.as_ref() == "run-live-9" && text == "Add tests"
-            )),
-            "expected WorkspaceEvent::Say, got {say_events:?}"
+            matches!(messages.as_slice(), [WorkspaceEvent::Say { run, text, request: Some(_), .. }]
+            if run == &run_id && text == "Add tests")
         );
 
-        // Stop active run -> WorkspaceEvent::Cancel
-        let cancel_events =
-            bridge.apply_shell_action(ShellAction::StopActiveRun, 60);
+        runner.state_mut().apply_run_event(
+            &RunEvent::TurnStart {
+                run: run_id.clone(),
+                turn: 1,
+            },
+            60,
+        );
+        runner.state_mut().take_workspace_events();
+        runner.state_mut().apply(ShellAction::StopActiveRun);
+        let events = runner.state_mut().take_workspace_events();
         assert!(
-            cancel_events.iter().any(|ev| matches!(
-                ev,
-                WorkspaceEvent::Cancel { run } if run.0.as_ref() == "run-live-9"
-            )),
-            "expected WorkspaceEvent::Cancel, got {cancel_events:?}"
+            matches!(events.as_slice(), [WorkspaceEvent::Cancel { run }] if run == &run_id)
         );
 
-        // Toggle project open -> WorkspaceEvent::OpenProjects
-        let open_ev = bridge.toggle_project_open("proj-beta");
-        assert!(matches!(open_ev, WorkspaceEvent::OpenProjects(_)));
+        runner
+            .state_mut()
+            .select_workspace_project(&ProjectId("proj-beta".into()));
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|event| matches!(event,
+            WorkspaceEvent::OpenProjects(projects) if projects.iter().any(|project| project.as_str() == "proj-beta")
+        )));
     }
 
     struct PluginTestState {
@@ -1743,388 +1769,502 @@ mod tests {
     // Property-based state machine (`#[hegel::state_machine]`)
     // -----------------------------------------------------------------------
 
-    struct BridgeMachine {
-        bridge: RuneAppBridge,
-        clock: u64,
-        known_runs: Vec<String>,
-        known_projects: Vec<String>,
-        next_run_seq: u32,
-        next_call_seq: u32,
-        all_translated_events: Vec<WorkspaceEvent>,
+    #[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
+    enum LiveStep {
+        OpenRun,
+        Preview,
+        Inbox,
+        NewRun,
+        SelectProject,
+        ChangeDefault,
+        HostCatalog,
+        HostUi,
+        AddRun,
+        Start,
+        StreamText,
+        StreamTool,
+        Finish,
+        Edit,
+        SubmitAndNavigate,
+        Cancel,
     }
 
-    impl BridgeMachine {
-        fn new(viewport_width: f32) -> Self {
-            Self {
-                bridge: RuneAppBridge::new(test_replica(), viewport_width),
-                clock: 1_000,
-                known_runs: Vec::new(),
-                known_projects: Vec::new(),
-                next_run_seq: 0,
-                next_call_seq: 0,
-                all_translated_events: Vec::new(),
-            }
-        }
-
-        fn tick(&mut self) -> u64 {
-            self.clock += 10;
-            self.clock
-        }
+    #[derive(Clone, PartialEq, Eq)]
+    enum Screen {
+        Run(String),
+        Preview(String),
+        EmptyInbox,
+        NewRun,
+        Models,
     }
 
-    #[hegel::state_machine]
-    impl BridgeMachine {
-        #[rule(weight = 3)]
-        fn host_catalog(&mut self, tc: TestCase) {
-            let count =
-                tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
-            let mut catalog = Catalog {
-                agent: "coder".to_owned(),
-                person: "tester".to_owned(),
-                ..Catalog::default()
-            };
-            let mut projects = Vec::new();
-            let mut repos = Vec::new();
-            self.known_projects.clear();
-            for i in 0..count {
-                let pid = format!("proj-{i}");
-                let rid = format!("repo-{i}");
-                self.known_projects.push(pid.clone());
-                projects.push(Project::new(
-                    pid.clone(),
-                    format!("Project {i}"),
-                    [RepoId(rid.clone())],
-                ));
-                repos.push(Repo {
-                    id: RepoId(rid),
-                    project: ProjectId(pid),
-                    name: format!("repo-{i}"),
-                    path: format!("/tmp/repo-{i}"),
-                    trunk: Some("main".to_owned()),
-                    ..Repo::default()
-                });
-            }
-            catalog.projects = projects;
-            catalog.repos = repos;
-            catalog.models.options.push(ModelOption {
-                id: "gpt-5.4".to_owned(),
-                name: Some("GPT-5.4".to_owned()),
-                context: 256_000,
-                reasoning: true,
-                speeds: Vec::new(),
-                efforts: Vec::new(),
-                provider: "openai".to_owned(),
-                provider_label: "OpenAI".to_owned(),
-                tier: None,
-            });
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_host_update(&HostUpdate::catalog(catalog), now);
-            self.all_translated_events.extend(events);
-        }
+    struct ProjectedRun {
+        id: String,
+        project: &'static str,
+        title: String,
+        text: String,
+        tools: Vec<String>,
+        running: bool,
+        cancelling: bool,
+    }
 
-        #[rule(weight = 3)]
-        fn host_add_run(&mut self, tc: TestCase) {
-            self.next_run_seq += 1;
-            let id = format!("run-{}", self.next_run_seq);
-            let title = tc.draw(gs::sampled_from(vec![
-                "Fix parser",
-                "Add Rune tests",
-                "Audit CRDT",
-            ]));
-            let mut run = RunView::new(
-                AgentRunId(id.clone().into()),
-                title,
-                "coder",
-                "gpt-5.4",
-            );
-            if !self.known_projects.is_empty() {
-                let idx = tc.draw(
-                    gs::integers::<usize>()
-                        .max_value(self.known_projects.len() - 1),
-                );
-                run.project = ProjectId(self.known_projects[idx].clone());
-            }
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_host_update(&HostUpdate::Run(Box::new(run)), now);
-            self.known_runs.push(id);
-            self.all_translated_events.extend(events);
-        }
+    fn choose_screen(runner: &mut crate::RuneScreenRunner, screen: &Screen) {
+        runner.state_mut().navigate_workspace(match screen {
+            Screen::Run(run) => Route::Run(AgentRunId(run.clone().into())),
+            Screen::Preview(run) => Route::Inbox {
+                done: false,
+                item: Some(format!("inbox-{run}")),
+            },
+            Screen::EmptyInbox => Route::inbox(),
+            Screen::NewRun => Route::NewRun,
+            Screen::Models => Route::Models,
+        });
+    }
 
-        #[rule(weight = 4)]
-        fn host_stream_run_event(&mut self, tc: TestCase) {
-            tc.assume(!self.known_runs.is_empty());
-            let idx = tc.draw(
-                gs::integers::<usize>().max_value(self.known_runs.len() - 1),
-            );
-            let run = AgentRunId(self.known_runs[idx].clone().into());
-            let kind = tc.draw(gs::integers::<u8>().max_value(3));
-            let event = match kind {
-                0 => RunEvent::TurnStart { run, turn: 1 },
-                1 => RunEvent::TextDelta {
-                    run,
-                    parent: None,
-                    delta: "chunk ".to_owned(),
-                },
-                2 => {
-                    self.next_call_seq += 1;
-                    RunEvent::ToolStart {
-                        run,
-                        call_id: format!("c-{}", self.next_call_seq),
-                        tool: Arc::from("read"),
-                        args: json!({ "path": "src/lib.rs" }),
-                        parent: None,
+    fn insert_projected_run(
+        runner: &mut crate::RuneScreenRunner,
+        runs: &mut Vec<ProjectedRun>,
+        project: &'static str,
+        now: u64,
+    ) {
+        let id = format!("live-{}", runs.len() + 1);
+        let title = format!("Run {}", runs.len() + 1);
+        let mut run = RunView::new(
+            AgentRunId(id.clone().into()),
+            &title,
+            "coder",
+            "gpt-5.4",
+        );
+        run.project = ProjectId::from(project);
+        run.status = ViewRunStatus::Finished(StopReason::Stop);
+        run.main_conflicts = Some(heiko_ui_state::queue::MainConflicts {
+            files: vec!["fixture.md".into()],
+            ..Default::default()
+        });
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Run(Box::new(run)), now);
+        runs.push(ProjectedRun {
+            id,
+            title,
+            project,
+            text: String::new(),
+            tools: Vec::new(),
+            running: false,
+            cancelling: false,
+        });
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn live_workspace_projection_preserves_state_and_dispatch(tc: TestCase) {
+        use LiveStep::*;
+        const PROJECTS: [&str; 2] = ["proj-alpha", "proj-beta"];
+        let width = tc.draw(gs::sampled_from(vec![390.0_f32, 900.0, 1440.0]));
+        let steps = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                OpenRun,
+                Preview,
+                Inbox,
+                NewRun,
+                SelectProject,
+                ChangeDefault,
+                HostCatalog,
+                HostUi,
+                AddRun,
+                Start,
+                StreamText,
+                StreamTool,
+                Finish,
+                Edit,
+                SubmitAndNavigate,
+                Cancel,
+            ]))
+            .min_size(40)
+            .max_size(40),
+        );
+        let mut runner = live_runner(width);
+        let mut project = PROJECTS[0];
+        let mut screen = Screen::EmptyInbox;
+        let mut runs: Vec<ProjectedRun> = Vec::new();
+        let mut drafts = BTreeMap::<String, String>::new();
+        let mut submitted = HashSet::new();
+        let mut model = "gpt-5.4";
+        let mut panel = None;
+        let mut catalog = sample_catalog();
+        catalog
+            .models
+            .settings
+            .set_default("coder", ModelChoice::new(model, Effort::Medium));
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::catalog(catalog), 1);
+        // The first empty Inbox is exercised before seeding the two projects.
+        runner
+            .state_mut()
+            .set_composer_text("No run can receive this");
+        runner.state_mut().apply(ShellAction::SubmitPrompt);
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        runner.state_mut().set_composer_text("");
+
+        let draft_key = |screen: &Screen, project: &str| match screen {
+            Screen::Run(id) | Screen::Preview(id) => {
+                Some(format!("draft.run.{id}"))
+            }
+            Screen::NewRun => Some(format!("draft.new.{project}")),
+            Screen::EmptyInbox | Screen::Models => None,
+        };
+
+        for (i, step) in steps.into_iter().enumerate() {
+            let now = 20 + i as u64;
+            let chosen = runs.iter().rposition(|run| run.project == project);
+            let key = draft_key(&screen, project);
+            let mut expected_message = None;
+            let mut expected_cancel = None;
+            let mut cleared = None;
+            let mut changed_draft = None;
+            let mut chosen_default = None;
+            match step {
+                AddRun => {
+                    let target = PROJECTS[i % PROJECTS.len()];
+                    insert_projected_run(&mut runner, &mut runs, target, now);
+                }
+                OpenRun if chosen.is_some() => {
+                    let id = runs[chosen.unwrap()].id.clone();
+                    screen = Screen::Run(id);
+                    choose_screen(&mut runner, &screen);
+                }
+                Inbox if chosen.is_none() => {
+                    screen = Screen::EmptyInbox;
+                    choose_screen(&mut runner, &screen);
+                }
+                Inbox | Preview => {
+                    if let Some(run) = runs
+                        .iter()
+                        .rfind(|run| run.project == project && !run.running)
+                    {
+                        screen = Screen::Preview(run.id.clone());
+                        choose_screen(&mut runner, &screen);
                     }
                 }
-                _ => RunEvent::RunEnd {
-                    run,
-                    parent: None,
-                    stop: StopReason::Stop,
-                    cost: 0.0,
-                },
-            };
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_host_update(&HostUpdate::Event(event), now);
-            self.all_translated_events.extend(events);
-        }
-
-        #[rule(weight = 2)]
-        fn host_ui_state(&mut self, tc: TestCase) {
-            let open = tc.draw(gs::booleans());
-            let mut ui_state = UiState::default();
-            ui_state.apply(&UiEvent {
-                plugin: "checks".to_owned(),
-                key: "panel.open".to_owned(),
-                value: Some(json!(open)),
-            });
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_host_update(&HostUpdate::UiState(ui_state), now);
-            self.all_translated_events.extend(events);
-        }
-
-        #[rule(weight = 4)]
-        fn shell_navigate(&mut self, tc: TestCase) {
-            let route = if !self.known_runs.is_empty()
-                && tc.draw(gs::booleans())
-            {
-                let idx = tc.draw(
-                    gs::integers::<usize>()
-                        .max_value(self.known_runs.len() - 1),
-                );
-                ShellRoute::Run(self.known_runs[idx].clone())
-            } else {
-                let choices = [
-                    ShellRoute::Inbox,
-                    ShellRoute::Issues,
-                    ShellRoute::Runs,
-                    ShellRoute::More,
-                    ShellRoute::NewRun,
-                    ShellRoute::History,
-                    ShellRoute::Models,
-                    ShellRoute::Plugins,
-                    ShellRoute::Repositories,
-                    ShellRoute::Workspace,
-                    ShellRoute::Active,
-                    ShellRoute::Setup,
-                    ShellRoute::Pairing,
-                ];
-                let idx = tc
-                    .draw(gs::integers::<usize>().max_value(choices.len() - 1));
-                choices[idx].clone()
-            };
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_shell_action(ShellAction::Navigate(route), now);
-            self.all_translated_events.extend(events);
-        }
-
-        #[rule(weight = 3)]
-        fn shell_edit_and_submit_composer(&mut self, tc: TestCase) {
-            let text = tc.draw(gs::sampled_from(vec![
-                "Check build",
-                "Run clippy",
-                "/plan",
-            ]));
-            let now = self.tick();
-            if let Some(ev) = self.bridge.edit_composer(now, |field| {
-                field.set_text(text);
-            }) {
-                self.all_translated_events.push(ev);
-            }
-            if tc.draw(gs::booleans()) {
-                let on_empty_inbox = self.bridge.shell.route
-                    == ShellRoute::Inbox
-                    && self.bridge.shell.inbox_preview_item().is_none();
-                let preview_run_id =
-                    if self.bridge.shell.route == ShellRoute::Inbox {
-                        self.bridge
-                            .shell
-                            .inbox_preview_item()
-                            .map(|item| item.run_id.clone())
+                NewRun => {
+                    screen = Screen::NewRun;
+                    choose_screen(&mut runner, &screen);
+                }
+                SelectProject => {
+                    project = if project == PROJECTS[0] {
+                        PROJECTS[1]
                     } else {
-                        None
+                        PROJECTS[0]
                     };
-                let now2 = self.tick();
-                let events = self
-                    .bridge
-                    .apply_shell_action(ShellAction::SubmitPrompt, now2);
-                if on_empty_inbox {
-                    assert!(
-                        !events.iter().any(|ev| matches!(
-                            ev,
-                            WorkspaceEvent::NewRun { .. }
-                                | WorkspaceEvent::Say { .. }
-                        )),
-                        "empty Inbox must never emit NewRun or Say, got {events:?}"
-                    );
-                } else if let Some(target_run) = preview_run_id {
-                    assert!(
-                        events.iter().any(|ev| matches!(
-                            ev,
-                            WorkspaceEvent::Say { run, .. }
-                                if run.0.as_ref() == target_run
-                        )),
-                        "Inbox preview submit must target {target_run} via Say, got {events:?}"
-                    );
-                    assert!(
-                        !events.iter().any(|ev| matches!(
-                            ev,
-                            WorkspaceEvent::NewRun { .. }
-                        )),
-                        "Inbox preview submit must never emit NewRun, got {events:?}"
-                    );
-                } else {
-                    assert!(
-                        events.iter().any(|ev| matches!(
-                            ev,
-                            WorkspaceEvent::NewRun { .. }
-                                | WorkspaceEvent::Say { .. }
-                        )),
-                        "submitting non-empty prompt must emit NewRun or Say, got {events:?}"
-                    );
+                    runner
+                        .state_mut()
+                        .select_workspace_project(&ProjectId::from(project));
+                    screen = if let Some(run) = runs
+                        .iter()
+                        .rfind(|run| run.project == project && !run.running)
+                    {
+                        Screen::Preview(run.id.clone())
+                    } else if runs.iter().any(|run| run.project == project) {
+                        Screen::Models
+                    } else {
+                        Screen::EmptyInbox
+                    };
+                    choose_screen(&mut runner, &screen);
                 }
-                self.all_translated_events.extend(events);
-            }
-        }
-
-        #[rule(weight = 2)]
-        fn shell_stop_active_run(&mut self, _tc: TestCase) {
-            let should_cancel = self.bridge.shell.can_cancel_active_run()
-                && !self.bridge.shell.is_cancelling_active_run();
-            let now = self.tick();
-            let events = self
-                .bridge
-                .apply_shell_action(ShellAction::StopActiveRun, now);
-            if should_cancel {
-                assert!(
-                    events
-                        .iter()
-                        .any(|ev| matches!(ev, WorkspaceEvent::Cancel { .. })),
-                    "StopActiveRun on a live, non-pending Run route must emit WorkspaceEvent::Cancel"
-                );
-            } else {
-                assert!(
-                    !events
-                        .iter()
-                        .any(|ev| matches!(ev, WorkspaceEvent::Cancel { .. })),
-                    "StopActiveRun on a stopped or already-cancelling run must not emit WorkspaceEvent::Cancel"
-                );
-            }
-            self.all_translated_events.extend(events);
-        }
-
-        #[rule(weight = 2)]
-        fn shell_select_project(&mut self, tc: TestCase) {
-            tc.assume(!self.known_projects.is_empty());
-            let idx = tc.draw(
-                gs::integers::<usize>()
-                    .max_value(self.known_projects.len() - 1),
-            );
-            let project_id = self.known_projects[idx].clone();
-            let now = self.tick();
-            let events = self.bridge.apply_shell_action(
-                ShellAction::SelectProject(project_id),
-                now,
-            );
-            self.all_translated_events.extend(events);
-        }
-
-        #[invariant(always_run)]
-        fn shell_stays_faithfully_projected_from_workspace(
-            &self,
-            _tc: TestCase,
-        ) {
-            let ws = &self.bridge.workspace;
-            let sh = &self.bridge.shell;
-
-            // 1. Route matches workspace route projection.
-            assert_eq!(sh.route, project_route(ws.route()));
-
-            // 2. Runs list matches synced.runs exactly in length, IDs, and titles.
-            assert_eq!(sh.runs.len(), ws.synced.runs.len());
-            for (proj, raw) in sh.runs.iter().zip(ws.synced.runs.iter()) {
-                assert_eq!(proj.id, raw.id.0.as_ref());
-                assert_eq!(proj.title, raw.title);
-            }
-
-            // 3. Projects list matches catalog.listed_projects() in order, IDs, and names.
-            let listed: Vec<_> = ws.synced.catalog.listed_projects().collect();
-            assert_eq!(sh.projects.len(), listed.len());
-            for (proj, raw) in sh.projects.iter().zip(listed.iter()) {
-                assert_eq!(proj.id, raw.id.0);
-                assert_eq!(proj.name, raw.name);
-                assert_eq!(
-                    proj.repo_count,
-                    ws.synced.catalog.repos_of(&raw.id).len()
-                );
-            }
-
-            // 4. Selected project matches workspace.project.
-            assert_eq!(
-                sh.selected_project.as_deref(),
-                ws.project.as_ref().map(|p| p.0.as_str())
-            );
-
-            // 5. Composer text matches workspace composer field.
-            assert_eq!(sh.composer_text(), ws.fields.composer.text());
-
-            // 6. No un-drained ShellCommands left behind after bridge actions.
-            assert!(sh.commands.is_empty());
-
-            // 7. Every translated WorkspaceEvent is valid (non-empty prompt/run id).
-            for event in &self.all_translated_events {
-                match event {
-                    WorkspaceEvent::NewRun { prompt, .. } => {
-                        assert!(!prompt.trim().is_empty());
+                ChangeDefault => {
+                    model = if model == "gpt-5.4" {
+                        "claude-sonnet-4"
+                    } else {
+                        "gpt-5.4"
+                    };
+                    runner
+                        .state_mut()
+                        .apply(ShellAction::ActivateModel(model.into()));
+                    chosen_default = Some(model);
+                }
+                HostCatalog => {
+                    let mut updated = sample_catalog();
+                    updated.models.settings.set_default(
+                        "coder",
+                        ModelChoice::new(model, Effort::Medium),
+                    );
+                    runner
+                        .state_mut()
+                        .apply_host_update(&HostUpdate::catalog(updated), now);
+                }
+                HostUi => {
+                    panel = Some(i % 2 == 0);
+                    let mut ui = UiState::default();
+                    ui.apply(&UiEvent {
+                        plugin: "checks".into(),
+                        key: "panel.open".into(),
+                        value: Some(json!(i % 2 == 0)),
+                    });
+                    runner
+                        .state_mut()
+                        .apply_host_update(&HostUpdate::UiState(ui), now);
+                }
+                Start | StreamText | StreamTool | Finish
+                    if chosen.is_some()
+                        && !(matches!(step, Start)
+                            && matches!(screen, Screen::Preview(_))) =>
+                {
+                    let row = &mut runs[chosen.unwrap()];
+                    let run = AgentRunId(row.id.clone().into());
+                    let event = match step {
+                        Start => {
+                            row.running = true;
+                            RunEvent::TurnStart {
+                                run,
+                                turn: i as u32 + 1,
+                            }
+                        }
+                        StreamText => {
+                            let delta = format!("chunk-{i}. ");
+                            row.text.push_str(&delta);
+                            RunEvent::TextDelta {
+                                run,
+                                parent: None,
+                                delta,
+                            }
+                        }
+                        StreamTool => {
+                            let call_id = format!("call-{i}");
+                            row.tools.push(call_id.clone());
+                            RunEvent::ToolStart {
+                                run,
+                                call_id,
+                                tool: Arc::from("read"),
+                                args: json!({"path":"src/lib.rs"}),
+                                parent: None,
+                            }
+                        }
+                        Finish => {
+                            row.running = false;
+                            row.cancelling = false;
+                            RunEvent::RunEnd {
+                                run,
+                                parent: None,
+                                stop: StopReason::Stop,
+                                cost: 0.0,
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    runner.state_mut().apply_run_event(&event, now);
+                }
+                Edit if key.is_some() => {
+                    let key = key.clone().unwrap();
+                    let text = format!("typed-{i}");
+                    drafts.insert(key.clone(), text.clone());
+                    runner.state_mut().set_composer_text(text);
+                    changed_draft = Some(key);
+                }
+                SubmitAndNavigate => {
+                    if let Some(key) = key {
+                        let prompt = format!("/plan  note {i}");
+                        runner.state_mut().set_composer_text(prompt.clone());
+                        changed_draft = Some(key.clone());
+                        runner.state_mut().apply(ShellAction::SubmitPrompt);
+                        expected_message = Some((key.clone(), prompt, model));
+                        cleared = Some(key.clone());
+                        drafts.remove(&key);
                     }
-                    WorkspaceEvent::Say { run, text, .. } => {
-                        assert!(!run.0.is_empty());
-                        assert!(!text.trim().is_empty());
+                    screen = Screen::Models;
+                    choose_screen(&mut runner, &screen);
+                }
+                Cancel => {
+                    if let Screen::Run(id) = &screen {
+                        let run =
+                            runs.iter_mut().find(|run| &run.id == id).unwrap();
+                        if run.running && !run.cancelling {
+                            expected_cancel = Some(id.clone());
+                            run.cancelling = true;
+                        }
+                    }
+                    runner.state_mut().apply(ShellAction::StopActiveRun);
+                }
+                _ => {}
+            }
+            // When the first run arrives, select its preview explicitly.
+            if matches!(screen, Screen::EmptyInbox)
+                && let Some(run) =
+                    runs.iter().rfind(|run| run.project == project)
+            {
+                screen = Screen::Preview(run.id.clone());
+                choose_screen(&mut runner, &screen);
+            }
+
+            let mut changes = Vec::new();
+            let mut cancels = Vec::new();
+            let mut clears = Vec::new();
+            let mut edits = Vec::new();
+            let mut defaults = Vec::new();
+            for event in runner.state_mut().take_workspace_events() {
+                match event {
+                    WorkspaceEvent::Say {
+                        run,
+                        text,
+                        model,
+                        request,
+                        ..
+                    } => {
+                        let request = request
+                            .expect("reply must have a request identity");
+                        assert!(submitted.insert(request));
+                        changes.push((
+                            format!("draft.run.{run}"),
+                            text,
+                            model.model,
+                        ));
+                    }
+                    WorkspaceEvent::NewRun {
+                        project,
+                        prompt,
+                        model,
+                        request,
+                        ..
+                    } => {
+                        let request = request
+                            .expect("launch must have a request identity");
+                        assert!(submitted.insert(request));
+                        changes.push((
+                            format!("draft.new.{project}"),
+                            prompt,
+                            model.model,
+                        ));
                     }
                     WorkspaceEvent::Cancel { run } => {
-                        assert!(!run.0.is_empty());
+                        cancels.push(run.0.to_string())
+                    }
+                    WorkspaceEvent::Ui {
+                        event,
+                        class_a: Some(class_a),
+                    } if event.plugin == "heiko-composer" => {
+                        assert!(class_a.delta.is_some());
+                        if event.value.is_none() {
+                            clears.push(event.key);
+                        } else {
+                            edits.push(event.key);
+                        }
+                    }
+                    WorkspaceEvent::SetDefaultModel {
+                        agent, choice, ..
+                    } => {
+                        assert_eq!(agent, "coder");
+                        defaults.push(choice.model);
                     }
                     _ => {}
                 }
             }
-        }
-    }
+            assert_eq!(
+                changes,
+                expected_message
+                    .into_iter()
+                    .map(|(key, text, model)| (key, text, model.to_owned()))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                cancels,
+                expected_cancel.into_iter().collect::<Vec<_>>()
+            );
+            assert_eq!(clears, cleared.into_iter().collect::<Vec<_>>());
+            assert_eq!(edits, changed_draft.into_iter().collect::<Vec<_>>());
+            assert_eq!(
+                defaults,
+                chosen_default.into_iter().collect::<Vec<_>>()
+            );
+            assert!(runner.state_mut().drain_commands().is_empty());
 
-    #[hegel::test(test_cases = 100)]
-    fn bridge_state_machine_preserves_projection_and_command_translation(
-        tc: TestCase,
-    ) {
-        let width = tc.draw(gs::sampled_from(vec![390.0_f32, 900.0, 1440.0]));
-        let machine = BridgeMachine::new(width);
-        hegel::stateful::machine(machine).steps(40).run(tc);
+            let shell = runner.state();
+            assert_eq!(
+                shell
+                    .projects
+                    .iter()
+                    .map(|row| (
+                        row.id.as_str(),
+                        row.name.as_str(),
+                        row.repo_count
+                    ))
+                    .collect::<Vec<_>>(),
+                [(PROJECTS[0], "Alpha", 1), (PROJECTS[1], "Beta", 1)]
+            );
+            assert_eq!(
+                shell.active_workspace_project_id(),
+                Some(ProjectId::from(project))
+            );
+            assert_eq!(shell.active_model_choice().model, model);
+            let expected_route = match &screen {
+                Screen::Run(id) => ShellRoute::Run(id.clone()),
+                Screen::EmptyInbox | Screen::Preview(_) => ShellRoute::Inbox,
+                Screen::NewRun => ShellRoute::NewRun,
+                Screen::Models => ShellRoute::Models,
+            };
+            assert_eq!(shell.route, expected_route);
+            let key = draft_key(&screen, project);
+            let expected_draft = key.as_ref().map(|key| {
+                drafts.get(key).map(String::as_str).unwrap_or_default()
+            });
+            if let Some(visible) = expected_draft {
+                assert_eq!(shell.composer_text(), visible);
+            } else {
+                assert!(!shell.has_active_composer());
+            }
+            shell.with_workspace(|ws| {
+                assert_eq!(ws.composer_draft_key(), key);
+                if let Some(visible) = expected_draft {
+                    assert_eq!(ws.fields.composer.text(), visible);
+                }
+                assert_eq!(
+                    ws.synced
+                        .ui_state
+                        .of("checks")
+                        .get("panel.open")
+                        .and_then(serde_json::Value::as_bool),
+                    panel,
+                );
+            });
+            assert_eq!(shell.runs.len(), runs.len());
+            for expected in &runs {
+                let row = shell
+                    .runs
+                    .iter()
+                    .find(|row| row.id == expected.id)
+                    .unwrap();
+                assert_eq!(
+                    (&row.title, row.project_id.as_str()),
+                    (&expected.title, expected.project)
+                );
+                assert_eq!(
+                    row.status,
+                    if expected.running {
+                        RunStatus::Running
+                    } else {
+                        RunStatus::Waiting
+                    }
+                );
+                let text: String = row
+                    .transcript
+                    .iter()
+                    .filter_map(|part| match part {
+                        TranscriptItem::Assistant { body, .. } => {
+                            Some(body.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(text, expected.text);
+                let tools: Vec<_> = row
+                    .transcript
+                    .iter()
+                    .filter_map(|part| match part {
+                        TranscriptItem::Step { id, .. } => Some(id),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(tools, expected.tools.iter().collect::<Vec<_>>());
+            }
+        }
     }
 
     fn plugin_ui_state_view(
