@@ -414,6 +414,15 @@ pub struct PluginEntry {
     pub status_note: Option<String>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) enum LocalRepoAdd {
+    #[default]
+    Idle,
+    Choosing,
+    Adding(String),
+    Finished(Result<String, String>),
+}
+
 /// Repository entry shown on the Repositories screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoEntry {
@@ -735,6 +744,9 @@ pub struct RuneShellState {
     pub window_size: (f32, f32),
     /// Expanded repository row name on the Repositories screen.
     pub repo_row_menu: Option<RepoId>,
+    /// The desktop host can open a repository folder picker.
+    pub local_repo_folders_available: bool,
+    pub(crate) local_repo_add: LocalRepoAdd,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
@@ -830,6 +842,8 @@ impl RuneShellState {
             phone_preview: false,
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
+            local_repo_folders_available: true,
+            local_repo_add: LocalRepoAdd::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             selected_effort: heiko_ui_state::models::Effort::Medium,
@@ -979,6 +993,16 @@ impl RuneShellState {
         update: &HostUpdate,
         now_nanos: u64,
     ) -> Vec<HostUpdate> {
+        if let HostUpdate::Setup(
+            heiko_ui_state::setup::SetupUpdate::LocalRepoAdded {
+                request,
+                result,
+            },
+        ) = update
+            && matches!(&self.local_repo_add, LocalRepoAdd::Adding(pending) if pending == request)
+        {
+            self.local_repo_add = LocalRepoAdd::Finished(result.clone());
+        }
         self.workspace_backed = true;
         if let HostUpdate::Picture { picture, data, .. } = update
             && let Some(preview) =

@@ -37,7 +37,7 @@ heiko-ui-state.workspace = true
 # The plugins heiko comes with.
 heiko-plugins.workspace = true
 mlua.workspace = true
-rune = { workspace = true, features = ["tooling"] }
+rune = { workspace = true, features = ["tooling", "native-file-dialog"] }
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

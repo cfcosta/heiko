@@ -209,6 +209,11 @@ pub enum SetupUpdate {
         project: heiko_ui_plugin::ProjectId,
         clone: RepoClone,
     },
+    /// Result of adding a folder on the host computer.
+    LocalRepoAdded {
+        request: String,
+        result: Result<String, String>,
+    },
 }
 
 impl Setup {
@@ -250,7 +255,8 @@ impl Setup {
                     None => self.clones.push(clone),
                 }
             }
-            SetupUpdate::CloneForProject { .. } => {}
+            SetupUpdate::CloneForProject { .. }
+            | SetupUpdate::LocalRepoAdded { .. } => {}
         }
     }
 

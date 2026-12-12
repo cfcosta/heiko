@@ -332,6 +332,8 @@ pub struct Host {
     /// started or started, so the same launch sent again starts no
     /// second run (issue #102).
     launch_requests: Mutex<HashSet<String>>,
+    /// Serializes local additions through inspection, setup, and catalog save.
+    adding_local_repo: tokio::sync::Mutex<()>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
     /// declaration order).
@@ -725,6 +727,7 @@ impl Host {
             mirrored: Some(mirrored),
             interrupted,
             launch_requests: Mutex::default(),
+            adding_local_repo: tokio::sync::Mutex::default(),
         };
         (host, receiver)
     }

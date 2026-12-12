@@ -177,6 +177,7 @@ impl WorkspaceEvent {
         match self {
             Self::Pair(_)
             | Self::OpenProjects(_)
+            | Self::AddLocalRepo { .. }
             | Self::OpenProjectTerminal { .. }
             | Self::OpenProjectInEditor { .. } => false,
             Self::Ui { .. }
@@ -303,6 +304,7 @@ mod tests {
             E::OpenProjectTerminal { .. } => 54,
             E::OpenProjectInEditor { .. } => 55,
             E::RefreshModels => 56,
+            E::AddLocalRepo { .. } => 57,
         }
     }
 
@@ -640,6 +642,14 @@ mod tests {
                 },
                 false,
             ),
+            (
+                E::AddLocalRepo {
+                    request: "folder-pick".into(),
+                    folder: "/tmp/folder".into(),
+                    project: "heiko".into(),
+                },
+                false,
+            ),
         ]
     }
 
@@ -652,7 +662,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=56).collect();
+        let every: Vec<usize> = (0..=57).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

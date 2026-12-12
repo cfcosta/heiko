@@ -951,6 +951,19 @@ impl Host {
         + Send
         + 'static,
     ) -> Result<Repo, NotAdded> {
+        let _turn = self.adding_local_repo.lock().await;
+        let ensure_target =
+            |list: &config::ProjectList| -> Result<(), NotAdded> {
+                if let AddTo::Project(project) = &into
+                    && !list.lists(project)
+                {
+                    return Err(NotAdded::Failed(anyhow::anyhow!(
+                        "The destination project is no longer listed"
+                    )));
+                }
+                Ok(())
+            };
+        ensure_target(&self.catalog_state().list)?;
         let vcs = self.vcs().ok_or_else(no_vcs);
         let vcs = vcs.map_err(NotAdded::Failed)?;
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
@@ -1048,11 +1061,11 @@ impl Host {
             push,
             links: Vec::new(),
         };
-        let name = self.catalog_state().list.list_local(
-            id.clone(),
-            local.clone(),
-            &into,
-        );
+        let name = {
+            let mut cat = self.catalog_state();
+            ensure_target(&cat.list)?;
+            cat.list.list_local(id.clone(), local.clone(), &into)
+        };
         let checkout_dir = self.config.local_dir(&id);
         let slot = RepoSlot {
             id: id.clone(),
@@ -1097,6 +1110,12 @@ impl Host {
         let (id, path) = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
+            if let AddTo::Project(project) = into {
+                anyhow::ensure!(
+                    list.lists(project),
+                    "The destination project is no longer listed"
+                );
+            }
             let was_shown = list.shows(name);
             let (id, path) = {
                 let listed = list

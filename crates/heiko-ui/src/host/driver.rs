@@ -1093,6 +1093,56 @@ fn handle_workspace_event(
                 drop(counted);
             });
         }
+        WorkspaceEvent::AddLocalRepo {
+            request,
+            folder,
+            project,
+        } => {
+            let (request, folder, project) =
+                (request.clone(), folder.clone(), project.clone());
+            let failed_request = request.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let repo = host
+                        .add_local_into(
+                            &folder,
+                            AddTo::Project(project),
+                            |_| std::ops::ControlFlow::Continue(()),
+                        )
+                        .await?;
+                    let project = host.project_entry(&repo.project).await;
+                    Ok((project, repo))
+                },
+                move |(project, repo), out| {
+                    let name = repo.name.clone();
+                    send_update(
+                        out,
+                        HostUpdate::Repo {
+                            project,
+                            repo: Box::new(repo),
+                        },
+                    );
+                    send_update(
+                        out,
+                        HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
+                            request,
+                            result: Ok(name),
+                        }),
+                    );
+                },
+                move |error, out| {
+                    send_update(
+                        out,
+                        HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
+                            request: failed_request,
+                            result: Err(error),
+                        }),
+                    );
+                },
+            );
+        }
         WorkspaceEvent::CloneRepos { repos, into } => {
             let (repos, into) = (repos.clone(), into.clone());
             let (host, out) = (handler.clone(), out.clone());

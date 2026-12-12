@@ -434,6 +434,12 @@ pub enum WorkspaceEvent {
     /// Manually sync the live model catalogs across all signed-in providers,
     /// replacing cached catalogs on success and keeping the last cache offline.
     RefreshModels,
+    /// Adds a Git or Jujutsu folder selected on the host computer.
+    AddLocalRepo {
+        request: String,
+        folder: std::path::PathBuf,
+        project: heiko_ui_plugin::ProjectId,
+    },
 }
 
 impl WorkspaceEvent {

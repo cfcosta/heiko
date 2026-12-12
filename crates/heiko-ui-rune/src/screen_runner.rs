@@ -163,6 +163,16 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    /// Answers the native chooser in a headless test and applies its callback.
+    pub fn resolve_file_dialog(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+    ) -> Result<(), rune::FileDialogError> {
+        self.runtime.resolve_file_dialog(path)?;
+        self.settle();
+        Ok(())
+    }
+
     /// Drags between two logical window coordinates and settles the frame.
     pub fn drag_xy(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.runtime.pointer_move(from.0, from.1);

@@ -7,17 +7,24 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, color as kit_color, radius, size, sp, text_style},
 };
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     plugins::registry,
     route::Route,
     workspace::WorkspaceEvent,
 };
-use rune::{Cursor, El, col, row, text};
+use rune::{Cursor, El, FileDialogOptions, col, row, text};
 
 use crate::{
     plugins::plugin_setup_meta,
     screens::page_shell,
-    state::{PluginEntry, RuneShellState, ShellAction, ShellLayout},
+    state::{
+        LocalRepoAdd,
+        PluginEntry,
+        RuneShellState,
+        ShellAction,
+        ShellLayout,
+    },
 };
 
 fn plugin_card(
@@ -176,6 +183,67 @@ pub(crate) fn plugins_screen(
     page_shell(layout, "Plugins", rows, t)
 }
 
+fn add_local_folder(s: &RuneShellState, project: ProjectId, t: &Theme) -> El {
+    let pending = matches!(
+        s.local_repo_add,
+        LocalRepoAdd::Choosing | LocalRepoAdd::Adding(_)
+    );
+    pieces::btn_with(
+        None,
+        "Add local folder",
+        None,
+        BtnKind::Secondary,
+        BtnSize::Base,
+        pending,
+        t,
+    )
+    .key("add-local-folder")
+    .on_press_tx(move |state: &mut RuneShellState, tx| {
+        if matches!(
+            state.local_repo_add,
+            LocalRepoAdd::Choosing | LocalRepoAdd::Adding(_)
+        ) {
+            return;
+        }
+        state.local_repo_add = LocalRepoAdd::Choosing;
+        let project = project.clone();
+        tx.open_folder(
+            FileDialogOptions {
+                title: "Choose a Git or Jujutsu repository".to_owned(),
+                ..Default::default()
+            },
+            move |state: &mut RuneShellState, answer, _| {
+                state.local_repo_add = match answer {
+                    Ok(Some(folder)) => {
+                        if state.with_workspace(|ws| {
+                            ws.synced.catalog.is_listed_project(&project)
+                        }) {
+                            let request = uuid::Uuid::new_v4().to_string();
+                            state.pending_workspace_events.push(
+                                WorkspaceEvent::AddLocalRepo {
+                                    request: request.clone(),
+                                    folder,
+                                    project,
+                                },
+                            );
+                            LocalRepoAdd::Adding(request)
+                        } else {
+                            LocalRepoAdd::Finished(Err(
+                                "The destination project is no longer listed."
+                                    .into(),
+                            ))
+                        }
+                    }
+                    Ok(None) => LocalRepoAdd::Idle,
+                    Err(error) => {
+                        LocalRepoAdd::Finished(Err(error.to_string()))
+                    }
+                };
+            },
+        );
+    })
+}
+
 pub(crate) fn repositories_screen(
     s: &RuneShellState,
     layout: ShellLayout,
@@ -189,7 +257,43 @@ pub(crate) fn repositories_screen(
                 let steps = plugin_setup_meta(state);
                 state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
             });
-    rows = rows.child(row().w_full().justify_end().child(add_btn));
+    let mut actions = row().w_full().justify_end().gap(sp(2.0));
+    if s.workspace_backed
+        && s.local_repo_folders_available
+        && !layout.is_phone()
+        && let Some(project) = &s.selected_project
+    {
+        actions = actions.child(add_local_folder(
+            s,
+            ProjectId::from(project.as_str()),
+            t,
+        ));
+        let (message, color) = match &s.local_repo_add {
+            LocalRepoAdd::Idle | LocalRepoAdd::Choosing => (
+                "Add an existing Git or Jujutsu checkout in place. A Git folder gets a colocated .jj directory.".to_owned(),
+                t.muted,
+            ),
+            LocalRepoAdd::Adding(_) => ("Adding local repository…".to_owned(), t.muted),
+            LocalRepoAdd::Finished(Ok(name)) => (format!("Added {name}"), t.green),
+            LocalRepoAdd::Finished(Err(error)) => (format!("Could not add local folder: {error}"), t.red),
+        };
+        rows = rows.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .child(actions.child(add_btn))
+                .child(
+                    text(message)
+                        .key("local-repo-status")
+                        .font(text_style(Type::CAPTION))
+                        .color(color)
+                        .wrap(),
+                ),
+        );
+    } else {
+        rows = rows.child(actions.child(add_btn));
+    }
 
     for repo in &s.repositories {
         let id = repo.id.clone();

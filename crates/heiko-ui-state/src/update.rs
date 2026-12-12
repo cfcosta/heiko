@@ -395,7 +395,9 @@ impl HostUpdate {
     pub fn for_phones(mut self) -> Option<Self> {
         let kept = |plugin: &str| !computer_only(plugin);
         match &mut self {
-            Self::Setup(SetupUpdate::Clone(_)) => return None,
+            Self::Setup(
+                SetupUpdate::Clone(_) | SetupUpdate::LocalRepoAdded { .. },
+            ) => return None,
             Self::Setup(SetupUpdate::Repos(repos)) => {
                 for repo in repos {
                     repo.remote = None;

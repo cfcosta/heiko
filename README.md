@@ -300,8 +300,10 @@ check these cache boundaries.
 
 On first start, heiko asks you to sign in with ChatGPT and (optionally)
 GitHub, then to make a project. A project needs no repository; "Add a
-repository" on its Repositories screen picks one from GitHub to clone,
-or adds an existing local Git or Jujutsu folder in place:
+repository" on its Repositories screen picks one from GitHub to clone
+into the selected project. On desktop, choose **Add local folder** on the
+same screen to add an existing Git or Jujutsu checkout in place without
+signing in to GitHub.
 
 | Repository kind          | GitHub auth  | Setup effect                                                               | Working copies                                               | Shipping destination                                             |
 | ------------------------ | ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------- |

@@ -119,6 +119,7 @@ for _, offline in ipairs({ true, false }) do
 		app:desktop()
 		app:open("inbox")
 		click(app, "nav-repositories")
+		app:assert_hittable("add-local-folder")
 		click(app, "add-repository")
 		if offline then
 			app:host_update({ Setup = { ReposFailed = "offline" } })
@@ -129,8 +130,6 @@ for _, offline in ipairs({ true, false }) do
 			} } })
 			app:assert_visible("setup-repo-0")
 		end
-		-- Proposed accessible name for the missing action.
-		app:assert_hittable("Add local folder")
 	end)
 end
 

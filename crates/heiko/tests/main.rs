@@ -16,6 +16,7 @@ mod issues_model;
 mod kernel;
 mod landings_at_once_model;
 mod launch;
+mod local_repositories;
 mod mcp;
 mod megamerge;
 mod notify;
