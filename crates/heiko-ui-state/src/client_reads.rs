@@ -26,6 +26,7 @@ pub enum Request {
 #[derive(Debug)]
 pub enum Reply {
     Ready(Page),
+    Stale(Page),
     Denied,
     Unavailable,
     Failed(Failure),
@@ -272,7 +273,10 @@ impl Subscriptions {
             Reply::Ready(page) if page.key() == &ticket.key => {
                 ReadState::Ready(page)
             }
-            Reply::Ready(_) => return Vec::new(),
+            Reply::Stale(page) if page.key() == &ticket.key => {
+                ReadState::Stale(page)
+            }
+            Reply::Ready(_) | Reply::Stale(_) => return Vec::new(),
             Reply::Denied => ReadState::Denied,
             Reply::Unavailable => ReadState::Unavailable,
             Reply::Failed(failure) => ReadState::Error(failure),

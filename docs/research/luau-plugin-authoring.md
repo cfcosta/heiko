@@ -360,6 +360,15 @@ the case count for properties.
    Delivery still rechecks the current grant and record. Route the
    eventual result by operation ID.
 
+## Read the selected run header
+
+A root receives `window.run_header` when the current route names a run in
+the active project. The version-one read provides its project, ID, title,
+status and opaque revision. A disconnected replica marks a cached header
+as `stale`. The `unavailable` state has no header. A title or status change
+invalidates the previous revision. A transcript or an unrelated run can
+change without invalidating this read.
+
 ## The edit loop
 
 Extend the [existing CLI](../../crates/heiko-plugin/src/main.rs). Use the

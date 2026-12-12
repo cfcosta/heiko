@@ -53,14 +53,7 @@ pub struct RunRow {
     pub selected: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Planning,
-    Running,
-    Finished,
-    Interrupted,
-}
+pub use heiko_ui_client::run_header::Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -139,7 +132,7 @@ impl WorkspaceReplica {
                     known.project == run.project
                         && known.title == run.title
                         && known.started == run.started
-                        && status(known) == status(run)
+                        && public_status(known) == public_status(run)
                 }) && matches.next().is_none()
             }
             _ => false,
@@ -151,7 +144,7 @@ impl WorkspaceReplica {
     }
 }
 
-fn status(run: &RunView) -> Status {
+pub(crate) fn public_status(run: &RunView) -> Status {
     match run.status {
         RunStatus::Planning => Status::Planning,
         RunStatus::Running => Status::Running,
@@ -214,7 +207,7 @@ impl View {
             .map(|run| RunRow {
                 id: run.id.0.to_string(),
                 title: run.title.clone(),
-                status: status(run),
+                status: public_status(run),
                 started: run.started.clone(),
                 selected: selected == Some(&run.id),
             })

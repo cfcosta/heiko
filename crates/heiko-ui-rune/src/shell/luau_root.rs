@@ -93,6 +93,7 @@ pub(super) fn prepare_release(
 struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
+    run_header: Option<heiko_ui_client::run_header::Read>,
     viewport: (f32, f32),
     fields: Option<Context>,
 }
@@ -103,8 +104,8 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
     ) -> Self {
-        let (navigation, issues_graph, fields) =
-            state.with_workspace(|workspace| {
+        let (navigation, issues_graph, run_header, fields) = state
+            .with_workspace(|workspace| {
                 let navigation = workspace
                     .client_navigation(
                         NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
@@ -134,7 +135,10 @@ impl Input {
                         })
                         .cloned()
                 });
-                (navigation, graph, fields)
+                let run_header = workspace.client_run_header(
+                    state.remote_page_connection().unwrap_or(true),
+                );
+                (navigation, graph, run_header, fields)
             });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -144,6 +148,7 @@ impl Input {
         Self {
             navigation,
             issues_graph,
+            run_header,
             viewport,
             fields,
         }
@@ -158,6 +163,10 @@ impl Input {
         if let Some(graph) = &self.issues_graph {
             props["issues_graph"] = serde_json::to_value(graph)
                 .expect("validated graph projection");
+        }
+        if let Some(header) = &self.run_header {
+            props["run_header"] =
+                serde_json::to_value(header).expect("native run header");
         }
         if let Some(fields) = &self.fields {
             props["text_fields"] =
@@ -567,6 +576,77 @@ end }}
         let actual = runner.state_mut().take_workspace_events();
         assert_eq!(actual, state.take_workspace_events());
         actual
+    }
+
+    #[test]
+    fn client_workspace_snapshot_renders_the_owned_header_in_a_real_root() {
+        let mut state = workspace(760.0);
+        let run = RunId("run-a".into());
+        state.update_workspace(|workspace| {
+            let active = workspace
+                .synced
+                .runs
+                .iter_mut()
+                .find(|item| item.id == run)
+                .unwrap();
+            active.items.push(heiko_ui_state::view::Item::Text(
+                "PRIVATE TRANSCRIPT".into(),
+            ));
+            ((), Vec::new())
+        });
+        state.navigate_workspace(Route::Run(run));
+        let mut roots = Roots::default();
+        let id = identity("header");
+        roots
+            .register_luau(
+                id,
+                1,
+                [(
+                    "client".into(),
+                    r#"
+local h = require("heiko")
+return h.ui.root { id = "window", render = function(view)
+    assert(view.workspace == nil and view.registry == nil)
+    local read = view.run_header
+    if read == nil then return h.ui.text("No selected run") end
+    if read.state == "unavailable" then return h.ui.text("Run unavailable") end
+    local header = read.header
+    assert(header.items == nil and header.transcript == nil)
+    return h.ui.text(read.state .. ":" .. header.project .. ":" .. header.title)
+end }
+"#
+                    .into(),
+                )]
+                .into(),
+                "client".into(),
+            )
+            .unwrap();
+        let mut runner = RuneScreenRunner::new(state, (760.0, 844.0));
+        runner.choose_root(&roots, &choice("header")).unwrap();
+        let shown = |runner: &RuneScreenRunner, expected: &str| {
+            let elements = runner.elements();
+            assert!(
+                elements
+                    .iter()
+                    .any(|element| element.text.as_deref() == Some(expected)),
+                "{elements:?}"
+            );
+            assert!(
+                !elements.iter().any(|element| element.text.as_deref()
+                    == Some("PRIVATE TRANSCRIPT"))
+            );
+        };
+        shown(&runner, "ready:work:Open alpha");
+        runner.state_mut().use_remote_legacy_pages();
+        runner.state_mut().set_legacy_page_connection(false);
+        runner.invalidate();
+        runner.settle();
+        shown(&runner, "stale:work:Open alpha");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        runner.state_mut().navigate_workspace(Route::inbox());
+        runner.invalidate();
+        runner.settle();
+        shown(&runner, "No selected run");
     }
 
     #[test]

@@ -102,6 +102,7 @@ export type Window = {
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
     read issues_graph: IssueGraph?,
+    read run_header: RunHeaderRead?,
     read text_fields: { read [number]: string }?,
 }
 export type Navigation = {
@@ -150,6 +151,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     for definition in heiko_ui_client::route::LUAU_TYPES {
         source.push_str(definition);
     }
+    source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
     let mut aliases = String::new();
     let mut rows = String::new();
     for (alias, service) in pins {
@@ -651,6 +653,34 @@ return h.plugin {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
         );
+    }
+
+    #[test]
+    fn client_workspace_snapshot_sdk_uses_the_typed_closed_header() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local h = require("./client")
+return h.ui.root { id = "root", render = function(context)
+    local read = context.run_header
+    if not read or read.state == "unavailable" then return h.ui.text("None") end
+    local header: h.RunHeader = read.header
+    local state: h.RunHeaderStatus = header.status
+    return h.ui.text(header.project .. header.id .. header.title .. header.revision .. state)
+end }
+"#;
+        check(dir.path(), source, true);
+        for (before, after) in [
+            ("header.revision", "header.transcript"),
+            ("context.run_header", "context.workspace"),
+            ("context.run_header", "context.registry"),
+            ("= header.status", "= 'unknown'"),
+        ] {
+            check(dir.path(), &source.replace(before, after), false);
+        }
     }
 
     #[test]
