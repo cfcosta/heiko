@@ -311,7 +311,7 @@ impl UiPlugin for LuauPluginsUi {
                         .collect();
                     fields.entry("params").or_insert(Value::Object(params));
                 }
-                view.handle.act(Act::ProjectAction {
+                view.handle.act_for_action(Act::ProjectAction {
                     plugin: plugin.to_owned(),
                     project: project.clone(),
                     action: own.to_owned(),

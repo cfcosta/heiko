@@ -3440,7 +3440,10 @@ impl RuneShellState {
             &action,
             &serde_json::json!({"text": text}),
             &origin,
-        );
+            heiko_ui_client::operation::OperationId::new(),
+        )
+        .ok()
+        .map(|id| id.to_string());
         let error = request
             .is_none()
             .then(|| "The issue save request was not sent.".to_owned());

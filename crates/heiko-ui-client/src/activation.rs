@@ -12,13 +12,13 @@ use crate::{
     RecordId,
     RecordRef,
     binding::{Handle, MountId, Owner, Registry},
+    operation::OperationId,
     read::QueryScope,
     resolve::PublicPin,
     route::Route,
 };
 
 static NEXT_EVENT: AtomicU64 = AtomicU64::new(1);
-static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -75,8 +75,8 @@ pub enum Target {
     Local(LocalEvent),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RequestId(u64);
+/// The same native ID is carried by the frozen service operation.
+pub type RequestId = OperationId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Accepted {
@@ -175,7 +175,7 @@ impl Dispatcher {
             None
         };
 
-        let request = RequestId(allocate(&NEXT_REQUEST)?);
+        let request = OperationId::new();
         if let Some(pending) = pending {
             self.pending.insert(pending.clone(), request);
             self.by_request.insert(request, pending);

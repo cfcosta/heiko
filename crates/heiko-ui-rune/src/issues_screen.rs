@@ -1328,33 +1328,24 @@ fn save_issue_edit(
     }
     let description =
         draft_text(state, plugin, &issue.id, "description", &issue.description);
-    let start = state.pending_workspace_events.len();
-    issue_action(
+    let mut origin = Origin::default();
+    origin
+        .params
+        .insert("project".to_owned(), project.to_owned());
+    let request = crate::plugins::dispatch_tracked_plugin_action(
         state,
         plugin,
-        project,
         action,
         &json!({
             "issue": issue.id,
             "title": title.trim(),
             "description": description.trim(),
         }),
-    );
-    let request =
-        state.pending_workspace_events[start..]
-            .iter_mut()
-            .find_map(|event| match event {
-                heiko_ui_state::workspace::WorkspaceEvent::PluginAct {
-                    plugin: by,
-                    request,
-                    ..
-                } if by == plugin => {
-                    let id = uuid::Uuid::new_v4().to_string();
-                    *request = Some(id.clone());
-                    Some(id)
-                }
-                _ => None,
-            });
+        &origin,
+        heiko_ui_client::operation::OperationId::new(),
+    )
+    .ok()
+    .map(|id| id.to_string());
     let error = request
         .is_none()
         .then(|| "The issue save request was not sent.".to_owned());

@@ -372,6 +372,7 @@ impl Request {
 /// Where a [`Handle`]'s requests go: the interface, which carries out
 /// what `plugin` asked once the plugin's handler returns.
 pub type Sink = Rc<dyn Fn(&'static str, Request)>;
+pub type ActionSink = Rc<dyn Fn(&'static str, Value)>;
 
 /// A plugin's way back to the interface from what it carries out: an
 /// action, a reply, a command or a key.
@@ -379,11 +380,22 @@ pub type Sink = Rc<dyn Fn(&'static str, Request)>;
 pub struct Handle {
     plugin: &'static str,
     sink: Sink,
+    action: Option<ActionSink>,
 }
 
 impl Handle {
     pub fn new(plugin: &'static str, sink: Sink) -> Self {
-        Self { plugin, sink }
+        Self {
+            plugin,
+            sink,
+            action: None,
+        }
+    }
+
+    /// Separates the primary effect of an action from its incidental requests.
+    pub fn with_action_sink(mut self, sink: ActionSink) -> Self {
+        self.action = Some(sink);
+        self
     }
 
     /// The plugin the handle speaks for.
@@ -471,6 +483,18 @@ impl Handle {
     pub fn act(&self, action: impl Serialize) {
         let action = serde_json::to_value(action).unwrap_or_default();
         self.request(Request::Act(action));
+    }
+
+    /// Marks the host effect that implements the user's current action.
+    /// Untracked callers receive an ordinary action request.
+    pub fn act_for_action(&self, action: impl Serialize) {
+        let Ok(action) = serde_json::to_value(action) else {
+            return;
+        };
+        match &self.action {
+            Some(sink) => sink(self.plugin, action),
+            None => self.request(Request::Act(action)),
+        }
     }
 
     pub fn navigate(&self, link: Link) {

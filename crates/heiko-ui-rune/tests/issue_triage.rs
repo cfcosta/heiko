@@ -53,7 +53,30 @@ impl UiPlugin for Issues {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        view.handle.act(json!({ "action": action, "args": args }));
+        let host = json!({ "action": action, "args": args });
+        let Some(title) = args["title"].as_str().filter(|_| action == "edit")
+        else {
+            view.handle.act(host);
+            return;
+        };
+        let unrelated = json!({
+            "action": "audit",
+            "args": {"issue": args["issue"], "request": "script-supplied"},
+        });
+        if title.ends_with(" tracked-first") {
+            view.handle.act_for_action(host);
+            view.handle.act(unrelated);
+        } else if title.ends_with(" tracked-last") {
+            view.handle.act(unrelated);
+            view.handle.act_for_action(host);
+        } else if title.ends_with(" refused") {
+            view.handle.act(unrelated);
+        } else if title.ends_with(" ambiguous") {
+            view.handle.act_for_action(host.clone());
+            view.handle.act_for_action(host);
+        } else {
+            view.handle.act_for_action(host);
+        }
     }
 }
 
@@ -81,6 +104,10 @@ fn book() -> Value {
 }
 
 fn state(width: f32) -> RuneShellState {
+    with_book(width, book())
+}
+
+fn with_book(width: f32, book: Value) -> RuneShellState {
     heiko_ui_state::plugins::install_if_unset(|| Registry::new().with(Issues));
     let mut catalog = Catalog::default();
     catalog
@@ -88,7 +115,7 @@ fn state(width: f32) -> RuneShellState {
         .push(Project::new("heiko", "heiko", Vec::new()));
     catalog.plugin_data.insert(
         PLUGIN.to_owned(),
-        PluginValue::from_json(json!({ "heiko": book() })),
+        PluginValue::from_json(json!({ "heiko": book })),
     );
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
@@ -233,4 +260,144 @@ fn cancel_closes_the_form_and_sends_nothing() {
     runner.click("issue-edit-cancel").expect("Cancel");
     assert_eq!(acted(&mut runner), Vec::new());
     assert!(!has(&runner, "issue-edit-form"));
+}
+
+fn edit_title(runner: &mut RuneScreenRunner, suffix: &str) {
+    runner.click("issue-edit").unwrap();
+    runner.click("issue-edit-title").unwrap();
+    for ch in suffix.chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.state_mut().take_workspace_events();
+}
+
+fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {
+    runner
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::PluginAct {
+                plugin,
+                action,
+                request,
+                ..
+            } if plugin == PLUGIN => Some((action, request)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn update(runner: &mut RuneScreenRunner, request: &str, error: Option<String>) {
+    runner.state_mut().apply_host_update(
+        &HostUpdate::PluginActionFinished {
+            plugin: PLUGIN.to_owned(),
+            request: request.to_owned(),
+            error,
+        },
+        3,
+    );
+    runner.invalidate();
+    runner.settle();
+}
+
+fn open(runner: &mut RuneScreenRunner, issue: &str) {
+    runner.state_mut().navigate_workspace(Route::issue(issue));
+    runner.state_mut().take_workspace_events();
+    runner.invalidate();
+    runner.settle();
+}
+
+#[test]
+fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
+{
+    let mut fixtures = book();
+    let mut second = fixtures["issues"][0].clone();
+    second["id"] = json!("is-2");
+    second["title"] = json!("Second task");
+    fixtures["issues"].as_array_mut().unwrap().push(second);
+    let mut runner =
+        RuneScreenRunner::new(with_book(1440.0, fixtures), (1440.0, 900.0));
+
+    edit_title(&mut runner, " tracked-last");
+    runner.click("issue-edit-save").unwrap();
+    let first = actions(&mut runner);
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        first[0],
+        (
+            json!({"action":"audit","args":{"issue":"is-1","request":"script-supplied"}}),
+            None
+        )
+    );
+    assert_eq!(first[1].0["action"], "edit");
+    assert_eq!(first[1].0["args"]["issue"], "is-1");
+    let a = first[1].1.as_deref().expect("first native request");
+    let _ = runner.click("issue-edit-save");
+    assert!(actions(&mut runner).is_empty());
+
+    open(&mut runner, "is-2");
+    edit_title(&mut runner, " tracked-first");
+    runner.click("issue-edit-save").unwrap();
+    let second = actions(&mut runner);
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].0["action"], "edit");
+    assert_eq!(second[0].0["args"]["issue"], "is-2");
+    assert_eq!(
+        second[1],
+        (
+            json!({"action":"audit","args":{"issue":"is-2","request":"script-supplied"}}),
+            None
+        )
+    );
+    let b = second[0].1.as_deref().expect("second native request");
+    assert_ne!(a, b);
+    assert_ne!(b, "script-supplied");
+
+    update(&mut runner, a, None);
+    assert!(has(&runner, "issue-edit-form"));
+    let _ = runner.click("issue-edit-save");
+    assert!(actions(&mut runner).is_empty());
+    open(&mut runner, "is-1");
+    assert!(!has(&runner, "issue-edit-form"));
+    open(&mut runner, "is-2");
+    update(&mut runner, b, Some("Provider declined B".to_owned()));
+    assert!(has(&runner, "issue-save-error"));
+    assert!(has(&runner, "issue-edit-form"));
+    runner.click("issue-edit-save").unwrap();
+    let retried = actions(&mut runner);
+    assert_eq!(retried.len(), 2);
+    let retry = retried[0].1.as_deref().unwrap();
+    assert_ne!(retry, a);
+    assert_ne!(retry, b);
+    update(&mut runner, retry, None);
+    assert!(!has(&runner, "issue-edit-form"));
+}
+
+#[test]
+fn client_request_identity_leaves_no_pending_form_after_refusal_or_ambiguity() {
+    for suffix in [" refused", " ambiguous"] {
+        let mut runner = RuneScreenRunner::new(state(1440.0), (1440.0, 900.0));
+        edit_title(&mut runner, suffix);
+        runner.click("issue-edit-save").unwrap();
+        let events = actions(&mut runner);
+        if suffix == " refused" {
+            assert_eq!(
+                events,
+                vec![(
+                    json!({"action":"audit","args":{"issue":"is-1","request":"script-supplied"}}),
+                    None
+                )]
+            );
+        } else {
+            assert!(events.is_empty());
+        }
+        assert!(has(&runner, "issue-save-error"));
+        runner.click("issue-edit-cancel").unwrap();
+        assert!(!has(&runner, "issue-edit-form"));
+        assert!(actions(&mut runner).is_empty());
+    }
 }

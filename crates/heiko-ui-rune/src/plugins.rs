@@ -9,6 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use heiko_ui_client::operation::OperationId;
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
 use heiko_ui_plugin::{
@@ -89,9 +90,22 @@ pub fn with_plugin<R>(
             sink_buf.borrow_mut().push((who, req));
         }),
     );
+    let out = with_plugin_handle(state, plugin, run, params, handle, f);
+    let drained = requests.borrow_mut().drain(..).collect();
+    (out, drained)
+}
+
+fn with_plugin_handle<R>(
+    state: &RuneShellState,
+    plugin: &dyn ErasedPlugin,
+    run: Option<&RunView>,
+    params: &BTreeMap<String, String>,
+    handle: Handle,
+    f: impl FnOnce(&dyn ErasedPlugin, Env<'_>) -> R,
+) -> R {
     let compact = state.is_compact();
     let width = state.screen_width();
-    let out = state.with_workspace(|ws| {
+    state.with_workspace(|ws| {
         let name = plugin.name();
         let info = run.map(RunView::info);
         let (no_state, no_data, no_settings): (
@@ -172,9 +186,7 @@ pub fn with_plugin<R>(
             transient_ui: &transient_ui,
         };
         f(plugin, env)
-    });
-    let drained = requests.borrow_mut().drain(..).collect();
-    (out, drained)
+    })
 }
 
 /// Evaluates all registered plugins that contribute at `point` for context `at`,
@@ -472,11 +484,7 @@ pub fn dispatch_plugin_action(
     let Some(erased) = registry().get(plugin) else {
         return;
     };
-    let run = origin.run.as_ref().and_then(|id| {
-        state.with_workspace(|ws| {
-            ws.synced.runs.iter().find(|r| &r.id == id).cloned()
-        })
-    });
+    let run = action_run(state, origin);
     let ((), requests) = with_plugin(
         state,
         erased.as_ref(),
@@ -491,33 +499,99 @@ pub fn dispatch_plugin_action(
     }
 }
 
-/// Dispatches a plugin action and correlates its host completion.
+fn action_run(state: &RuneShellState, origin: &Origin) -> Option<RunView> {
+    origin.run.as_ref().and_then(|id| {
+        state.with_workspace(|ws| {
+            ws.synced.runs.iter().find(|run| &run.id == id).cloned()
+        })
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActionRefusal {
+    Unavailable,
+    NoPrimaryAction,
+    Ambiguous,
+}
+
+enum Captured {
+    Untracked(&'static str, Request),
+    Primary(&'static str, Value),
+}
+
+/// Dispatches the handler's explicit primary effect with the originating
+/// form's native ID. Other requests keep their ordinary semantics and order.
 pub(crate) fn dispatch_tracked_plugin_action(
     state: &mut RuneShellState,
     plugin: &'static str,
     action: &str,
     args: &Value,
     origin: &Origin,
-) -> Option<String> {
-    let start = state.pending_workspace_events.len();
-    dispatch_plugin_action(state, plugin, action, args, origin);
-    state.pending_workspace_events[start..]
-        .iter_mut()
-        .find_map(|event| {
-            if let WorkspaceEvent::PluginAct {
-                plugin: by,
-                request,
-                ..
-            } = event
-                && by == plugin
-                && request.is_none()
-            {
-                let id = uuid::Uuid::new_v4().to_string();
-                *request = Some(id.clone());
-                return Some(id);
+    id: OperationId,
+) -> Result<OperationId, ActionRefusal> {
+    let erased = registry().get(plugin).ok_or(ActionRefusal::Unavailable)?;
+    let run = action_run(state, origin);
+    let requests: Rc<RefCell<Vec<Captured>>> = Rc::default();
+    let ordinary = Rc::clone(&requests);
+    let primary = Rc::clone(&requests);
+    let handle = Handle::new(
+        erased.name(),
+        Rc::new(move |who, request| {
+            ordinary
+                .borrow_mut()
+                .push(Captured::Untracked(who, request));
+        }),
+    )
+    .with_action_sink(Rc::new(move |who, action| {
+        primary.borrow_mut().push(Captured::Primary(who, action));
+    }));
+    with_plugin_handle(
+        state,
+        erased.as_ref(),
+        run.as_ref(),
+        &origin.params,
+        handle,
+        |plugin, env| {
+            plugin.on_action(action, args, env);
+        },
+    );
+    let requests = requests.take();
+    let primary = requests
+        .iter()
+        .filter(|request| matches!(request, Captured::Primary(..)))
+        .count();
+    for request in requests {
+        match request {
+            Captured::Untracked(who, request) => {
+                apply_plugin_request(state, who, request)
             }
-            None
-        })
+            Captured::Primary(who, action) if primary == 1 => {
+                queue_plugin_action(state, who, action, Some(id))
+            }
+            Captured::Primary(..) => {}
+        }
+    }
+    match primary {
+        0 => Err(ActionRefusal::NoPrimaryAction),
+        1 => Ok(id),
+        _ => Err(ActionRefusal::Ambiguous),
+    }
+}
+
+fn queue_plugin_action(
+    state: &mut RuneShellState,
+    plugin: &str,
+    action: Value,
+    request: Option<OperationId>,
+) {
+    state
+        .pending_workspace_events
+        .push(WorkspaceEvent::PluginAct {
+            plugin: plugin.to_owned(),
+            action,
+            asker: None,
+            request: request.map(|id| id.to_string()),
+        });
 }
 
 /// Delivers an asynchronous [`HostUpdate::PluginReply`] to the plugin's
@@ -680,14 +754,7 @@ pub fn apply_plugin_request(
     let now = now_nanos();
     match request {
         Request::Act(action) => {
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::PluginAct {
-                    plugin: plugin.to_owned(),
-                    action,
-                    asker: None,
-                    request: None,
-                });
+            queue_plugin_action(state, plugin, action, None)
         }
         Request::TrackAction { action, key, data } => {
             let request = uuid::Uuid::new_v4().to_string();
