@@ -1,6 +1,6 @@
 //! Flat-printed ADR 0057 / ADR 0075 screen views for Heiko's Rune shell.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 
 use heiko_ui_data::theme::control;
 use heiko_ui_kit_rune::{
@@ -1676,13 +1676,58 @@ fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
 
 // ── Composer ──────────────────────────────────────────────────────────────────
 
+type ComposerAuthority = Rc<dyn Fn(&RuneShellState) -> bool>;
+
+pub(crate) fn draw_scoped_composer(
+    state: &RuneShellState,
+    layout: ShellLayout,
+    theme: &Theme,
+    permits: ComposerAuthority,
+) -> Option<El> {
+    let route = state.with_workspace(|workspace| workspace.route().clone());
+    let (verb, placeholder, look) = match route {
+        Route::NewRun => ("Start", "Describe the task", ComposerLook::New),
+        Route::Run(_) => (
+            "Send",
+            "Steer the run",
+            if layout.is_phone() {
+                ComposerLook::Phone
+            } else {
+                ComposerLook::Run
+            },
+        ),
+        _ => return None,
+    };
+    Some(draw_composer(
+        state,
+        layout,
+        verb,
+        placeholder,
+        look,
+        theme,
+        Some(permits),
+    ))
+}
+
 fn composer_bar(
+    state: &RuneShellState,
+    layout: ShellLayout,
+    verb: &'static str,
+    placeholder: &str,
+    look: ComposerLook,
+    theme: &Theme,
+) -> El {
+    draw_composer(state, layout, verb, placeholder, look, theme, None)
+}
+
+fn draw_composer(
     s: &RuneShellState,
     layout: ShellLayout,
     submit_verb: &'static str,
     placeholder: &str,
     look: ComposerLook,
     t: &Theme,
+    permits: Option<ComposerAuthority>,
 ) -> El {
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
@@ -2101,6 +2146,10 @@ fn composer_bar(
     } else {
         Type::COMPOSER
     });
+    let may_edit = permits.clone();
+    let may_notify = permits.clone();
+    let may_paste = permits.clone();
+    let may_enter = permits.clone();
     let field = text_input(&s.composer, field_style)
         .key("composer-input")
         .label("Prompt")
@@ -2113,17 +2162,26 @@ fn composer_bar(
         })
         .color(t.text)
         .placeholder(placeholder, t.dim)
-        .on_edit(edit_access(|state: &mut RuneShellState| {
-            &mut state.composer
+        .on_edit(edit_access(move |state: &mut RuneShellState| {
+            if may_edit.as_ref().is_none_or(|allows| allows(state)) {
+                &mut state.composer
+            } else {
+                state.client_editors.ignore()
+            }
         }))
-        .on_input_change(|state: &mut RuneShellState, _tx| {
-            state.composer_input_changed();
+        .on_input_change(move |state: &mut RuneShellState, _tx| {
+            if may_notify.as_ref().is_none_or(|allows| allows(state)) {
+                state.composer_input_changed();
+            }
         })
-        .on_input_paste(|state: &mut RuneShellState, content, _tx| {
-            state.attach_clipboard_content(content)
+        .on_input_paste(move |state: &mut RuneShellState, content, _tx| {
+            may_paste.as_ref().is_none_or(|allows| allows(state))
+                && state.attach_clipboard_content(content)
         })
-        .on_submit(|state: &mut RuneShellState, _tx| {
-            state.apply(ShellAction::SubmitPrompt);
+        .on_submit(move |state: &mut RuneShellState, _tx| {
+            if may_enter.as_ref().is_none_or(|allows| allows(state)) {
+                state.apply(ShellAction::SubmitPrompt);
+            }
         });
 
     let field = if s.focus_plugin_composer {
@@ -2297,6 +2355,7 @@ fn composer_bar(
     } else {
         BtnSize::Base
     };
+    let may_submit = permits.clone();
     let submit_btn = pieces::btn_with(
         None,
         submit_verb,
@@ -2309,8 +2368,10 @@ fn composer_bar(
     .key("composer-submit")
     .focusable(true)
     .motion(tok::motion::SNAPPY)
-    .on_press(|state: &mut RuneShellState| {
-        state.apply(ShellAction::SubmitPrompt);
+    .on_press(move |state: &mut RuneShellState| {
+        if may_submit.as_ref().is_none_or(|allows| allows(state)) {
+            state.apply(ShellAction::SubmitPrompt);
+        }
     });
 
     let mut actions = Vec::new();
@@ -2329,8 +2390,10 @@ fn composer_bar(
         } else {
             pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
                 .focusable(true)
-                .on_press(|state: &mut RuneShellState| {
-                    state.apply(ShellAction::SaveForLater)
+                .on_press(move |state: &mut RuneShellState| {
+                    if permits.as_ref().is_none_or(|allows| allows(state)) {
+                        state.apply(ShellAction::SaveForLater)
+                    }
                 })
         };
         actions.push(save_button.key("composer-save-later"));

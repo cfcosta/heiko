@@ -374,6 +374,15 @@ impl Mounted {
     }
 
     fn draw(self: &Arc<Self>, compact: bool, width: f32) -> El {
+        self.draw_scoped(compact, width, None)
+    }
+
+    pub(super) fn draw_scoped(
+        self: &Arc<Self>,
+        compact: bool,
+        width: f32,
+        permits: Option<Rc<dyn Fn(&RuneShellState) -> bool>>,
+    ) -> El {
         let mut live = self.live.lock().expect("mounted project page");
         let Some(frame) = &live.frame else {
             return match &live.failure {
@@ -388,7 +397,9 @@ impl Mounted {
             mount: self.mount,
             bindings: &frame.bindings,
             on_press: Rc::new(move |state, handle| {
-                if let Some(page) = page.upgrade() {
+                if permits.as_ref().is_none_or(|allows| allows(state))
+                    && let Some(page) = page.upgrade()
+                {
                     page.press(state, handle);
                 }
             }),
@@ -908,6 +919,126 @@ return h.ui.project_page {
             key: Key::Text("Checklist".into()),
             mods: Mods::default(),
         });
+    }
+
+    #[test]
+    fn client_child_slots_page_uses_its_existing_service_binding_without_a_legacy_body()
+     {
+        use heiko_ui_client::{
+            Revision,
+            read::{Page, RawPage, RawRecord},
+        };
+
+        let page = checklist_with_body(
+            "page-package",
+            "work",
+            r#"return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish")"#,
+        );
+        let pin = page.source.query_pin();
+        let record = RecordId::new("one");
+        page.publish(&ReadState::Ready(
+            Page::validate(
+                page.query().clone(),
+                RawPage {
+                    snapshot: Revision::new("m1"),
+                    rows: vec![RawRecord {
+                        id: record.clone(),
+                        revision: Revision::new("v1"),
+                        fields: [(
+                            "title".into(),
+                            serde_json::json!("the task"),
+                        )]
+                        .into(),
+                    }],
+                    next: None,
+                },
+                &pin.queries["list"],
+                &pin.row,
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+        let mut state = workspace();
+        state.mount_client_page(page.clone()).unwrap();
+        state.open_client_page(page.address()).unwrap();
+
+        let mut catalog = root::Catalog::default();
+        let make_root =
+            |catalog: &mut root::Catalog, package: &str, render: &str| {
+                let id = ClientContribution {
+                    api: ApiVersion::V1,
+                    package: PackageId::new(package),
+                    contribution: ContributionId::new("window"),
+                };
+                let source = format!(
+                    r#"
+local ui = require("heiko").ui
+return ui.root {{ id = "window", render = function(window, nav, body, children)
+    {render}
+end }}
+"#
+                );
+                catalog
+                    .register_luau(
+                        id.clone(),
+                        1,
+                        [("main".into(), source)].into(),
+                        "main".into(),
+                    )
+                    .unwrap();
+                root::Choice::Installed(id)
+            };
+        let with_page = make_root(
+            &mut catalog,
+            "page-layout",
+            r#"
+assert(#window.slots == 1 and window.slots[1].point == "project_page")
+assert(window.slots[1].name == "page" and window.slots[1].owner.package == "page-package")
+return ui.stack({ui.text("Standalone page"), children.page})
+"#,
+        );
+        let without_page = make_root(
+            &mut catalog,
+            "page-omitted",
+            "return ui.text('Page omitted')",
+        );
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (1440.0, 900.0),
+            &catalog,
+            &with_page,
+        )
+        .unwrap();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Standalone page"))
+        );
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .all(|el| el.key.as_deref() != Some("legacy-root-body"))
+        );
+        let control = page.control(&record, "finish").unwrap();
+        runner.click(&control).unwrap();
+        let submitted = runner.state_mut().take_client_submissions();
+        let [request] = submitted.as_slice() else {
+            panic!("expected one page submission");
+        };
+        assert_eq!(request.origin.package, PackageId::new("page-package"));
+        assert_eq!(request.initiator, page.mount());
+        let request = request.operation.request();
+        assert_eq!(request.pin.provider, PackageId::new("tracker"));
+        assert_eq!(request.project, "work");
+        assert_eq!(request.method, "finish");
+        assert_eq!(request.target.id, record);
+        assert_eq!(request.target.revision, Revision::new("v1"));
+        assert!(request.arguments.is_empty());
+        runner.choose_root(&catalog, &without_page).unwrap();
+        assert!(runner.click(&control).is_err());
+        assert!(runner.state_mut().take_client_submissions().is_empty());
     }
 
     #[test]

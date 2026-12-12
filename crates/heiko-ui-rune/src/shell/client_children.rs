@@ -1,0 +1,939 @@
+//! Resolves native-owned public contributions for a particular window.
+
+use std::{rc::Rc, sync::Arc};
+
+use heiko_ui_client::{
+    ClientContribution,
+    PackageId,
+    binding::{LocalControl, MountId, Owner, Registry as Bindings},
+    bundle::Verified,
+    plan::NodeKey,
+    points::{Availability, Contribution, Point, Preference, Registry},
+};
+use heiko_ui_client_luau::{
+    Cancellation,
+    bundle::{Approval, load_contributions},
+    composer::{Base, Props, Wrapper},
+    contributions::Collection,
+    status::{RunStatus, StatusSet},
+};
+use heiko_ui_data::theme::Palette;
+use heiko_ui_state::{
+    pairing::ClientScope,
+    route::Route,
+    workspace::headless::HeadlessWorkspace,
+};
+use heiko_ui_tree_rune::client::Draw;
+use rune::{El, col, el, text};
+use serde::Serialize;
+
+use super::{ContentFrame, client_page::PageEntry, root::ActiveRoot};
+use crate::RuneShellState;
+
+#[derive(Clone)]
+struct Package {
+    id: PackageId,
+    digest: String,
+    peer: Option<ClientScope>,
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone)]
+struct Entry {
+    declaration: Contribution,
+    mount: MountId,
+    view: View,
+}
+
+#[derive(Clone)]
+enum View {
+    Status(Arc<StatusSet>),
+    Composer(Arc<Wrapper>),
+}
+
+#[derive(Clone)]
+pub(crate) struct Children {
+    packages: Vec<Package>,
+    composer_override: Option<(ClientContribution, MountId)>,
+    native_composer: Option<MountId>,
+}
+
+impl Default for Children {
+    fn default() -> Self {
+        Self {
+            packages: Vec::new(),
+            composer_override: None,
+            native_composer: MountId::allocate().ok(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Slot {
+    pub name: String,
+    pub point: Point,
+    pub owner: ClientContribution,
+    #[serde(skip)]
+    pub mount: MountId,
+    #[serde(skip)]
+    unavailable: bool,
+}
+
+impl Slot {
+    fn from_entry(name: String, entry: &Entry) -> Self {
+        Self {
+            name,
+            point: entry.declaration.point,
+            owner: entry.declaration.id.clone(),
+            mount: entry.mount,
+            unavailable: false,
+        }
+    }
+
+    fn native_composer(mount: MountId) -> Self {
+        Self {
+            name: "composer".to_owned(),
+            point: Point::Composer,
+            owner: native_composer(),
+            mount,
+            unavailable: false,
+        }
+    }
+
+    fn page(page: &PageEntry) -> Self {
+        Self {
+            name: "page".to_owned(),
+            point: Point::ProjectPage,
+            owner: ClientContribution {
+                api: heiko_ui_client::ApiVersion::V1,
+                package: page.address.package.clone(),
+                contribution: page.address.page.clone(),
+            },
+            mount: page.mount,
+            unavailable: false,
+        }
+    }
+}
+
+fn native_composer() -> ClientContribution {
+    ClientContribution {
+        api: heiko_ui_client::ApiVersion::V1,
+        package: PackageId::new("heiko-native"),
+        contribution: heiko_ui_client::ContributionId::new("composer"),
+    }
+}
+
+impl Package {
+    fn load(
+        verified: &Verified,
+        approval: &Approval<'_>,
+        peer: Option<ClientScope>,
+    ) -> Result<Self, String> {
+        let collection =
+            load_contributions(verified, approval, &Cancellation::default())
+                .map_err(|error| error.safe_summary())?;
+        let entries = Self::entries(collection)?;
+        Ok(Self {
+            id: approval.package.clone(),
+            digest: verified.digest().to_owned(),
+            peer,
+            entries,
+        })
+    }
+
+    fn entries(collection: Collection) -> Result<Vec<Entry>, String> {
+        let statuses = Arc::new(StatusSet::from_collection(collection.clone()));
+        let composer_heads = collection.composer_heads();
+        let mut entries = Vec::new();
+        for contribution in collection.contributions() {
+            let view = match contribution.point {
+                Point::RunStatus => View::Status(Arc::clone(&statuses)),
+                Point::Composer
+                    if composer_heads.contains(&contribution.id) =>
+                {
+                    View::Composer(Arc::new(
+                        Wrapper::from_collection(
+                            collection.clone(),
+                            Some(contribution.id.contribution.as_str()),
+                        )
+                        .map_err(|error| error.safe_summary())?,
+                    ))
+                }
+                _ => continue,
+            };
+            entries.push(Entry {
+                declaration: contribution.clone(),
+                mount: MountId::allocate()
+                    .map_err(|error| format!("{error:?}"))?,
+                view,
+            });
+        }
+        Ok(entries)
+    }
+
+    fn available(&self, state: &RuneShellState) -> bool {
+        self.peer == state.client_scope
+            && state
+                .plugins
+                .iter()
+                .find(|plugin| plugin.name == self.id.as_str())
+                .is_none_or(|plugin| plugin.enabled)
+    }
+}
+
+impl RuneShellState {
+    /// Stages a verified package's eligible public slots in this window.
+    pub fn mount_client_child_package(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+    ) -> Result<(), String> {
+        if !self.workspace_backed
+            || approval.package == &native_composer().package
+        {
+            return Err(
+                "client child contributions require a workspace".to_owned()
+            );
+        }
+        let package =
+            Package::load(verified, approval, self.client_scope.clone())?;
+        if let Some(current) = self
+            .public_children
+            .packages
+            .iter_mut()
+            .find(|installed| installed.id == package.id)
+        {
+            if current.digest != package.digest || current.peer != package.peer
+            {
+                *current = package;
+            }
+        } else {
+            self.public_children.packages.push(package);
+        }
+        Ok(())
+    }
+
+    pub fn unmount_client_child_package(&mut self, package: &PackageId) {
+        self.public_children
+            .packages
+            .retain(|installed| &installed.id != package);
+    }
+
+    /// Selects the exact composer override for this window.
+    pub fn set_client_composer_override(
+        &mut self,
+        choice: Option<ClientContribution>,
+    ) -> Result<(), String> {
+        self.public_children.composer_override = choice
+            .map(|choice| {
+                MountId::allocate()
+                    .map(|mount| (choice, mount))
+                    .map_err(|error| format!("{error:?}"))
+            })
+            .transpose()?;
+        Ok(())
+    }
+
+    pub(super) fn selected_public_children(
+        &self,
+        selected: &PackageId,
+        workspace: &HeadlessWorkspace,
+        project_pages: &[PageEntry],
+    ) -> Vec<Slot> {
+        let route = workspace.route();
+        let run = match route {
+            Route::Run(id) => workspace.synced.runs.iter().find(|run| {
+                &run.id == id && workspace.run_in_active_project(run)
+            }),
+            _ => None,
+        };
+        let has_composer = matches!(route, Route::NewRun)
+            && workspace.active_project_id().is_some()
+            || run.is_some_and(|run| run.ending.is_none());
+        let declarations = self
+            .public_children
+            .packages
+            .iter()
+            .flat_map(|package| {
+                let available = package.available(self);
+                package.entries.iter().map(move |entry| {
+                    let mut declaration = entry.declaration.clone();
+                    if !available {
+                        declaration.availability = Availability::Disabled;
+                    }
+                    declaration
+                })
+            })
+            .collect();
+        let registry = Registry::new(declarations)
+            .expect("verified per-window contributions");
+        let entry = |id: &ClientContribution| {
+            self.public_children
+                .packages
+                .iter()
+                .flat_map(|package| &package.entries)
+                .find(|entry| &entry.declaration.id == id)
+        };
+        let mut slots = Vec::new();
+        if run.is_some() {
+            let statuses = registry
+                .resolve(Point::RunStatus, Preference::default())
+                .expect("run status is additive");
+            for status in statuses {
+                if let Some(entry) = entry(&status.id) {
+                    let name = format!(
+                        "status/{}/{}",
+                        status.id.package.as_str(),
+                        status.id.contribution.as_str()
+                    );
+                    slots.push(Slot::from_entry(name, entry));
+                }
+            }
+        }
+        if has_composer {
+            let explicit = self.public_children.composer_override.as_ref();
+            let preference = Preference {
+                explicit: explicit.map(|(id, _)| id),
+                selected: Some(selected),
+                bundled: None,
+            };
+            match registry.resolve(Point::Composer, preference) {
+                Ok(composers) => {
+                    if let Some(composer) = composers.first()
+                        && let Some(entry) = entry(&composer.id)
+                    {
+                        slots.push(Slot::from_entry(
+                            "composer".to_owned(),
+                            entry,
+                        ));
+                    } else if let Some(mount) =
+                        self.public_children.native_composer
+                    {
+                        slots.push(Slot::native_composer(mount));
+                    }
+                }
+                Err(_) => {
+                    if let Some((owner, mount)) = explicit {
+                        slots.push(Slot {
+                            name: "composer".to_owned(),
+                            point: Point::Composer,
+                            owner: owner.clone(),
+                            mount: *mount,
+                            unavailable: true,
+                        });
+                    }
+                }
+            }
+        }
+        if let Route::Plugin { plugin, page, .. } = route
+            && let Some(entry) = project_pages.iter().find(|entry| {
+                entry.address.package.as_str() == plugin
+                    && entry.address.page.as_str() == page
+            })
+        {
+            slots.push(Slot::page(entry));
+        }
+        slots
+    }
+
+    pub(super) fn draw_public_child(
+        &self,
+        slot: &Slot,
+        installation: u64,
+        placement: &Arc<()>,
+        frame: &ContentFrame<'_>,
+    ) -> El {
+        let unavailable = |reason: String| {
+            col()
+                .key(format!("unavailable-{}", slot.name))
+                .child(text(reason).wrap_anywhere())
+        };
+        if slot.unavailable {
+            return unavailable(format!(
+                "Composer {} is unavailable",
+                slot.owner.package.as_str()
+            ));
+        }
+        let check = self.public_child_authority(slot, installation, placement);
+        if slot.point == Point::ProjectPage {
+            return self
+                .mounted_client_page(
+                    slot.owner.package.as_str(),
+                    slot.owner.contribution.as_str(),
+                )
+                .filter(|page| page.mount() == slot.mount)
+                .map(|page| {
+                    page.draw_scoped(
+                        frame.layout.is_phone(),
+                        frame.viewport.0,
+                        Some(check),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    unavailable("The project page is unavailable".into())
+                });
+        }
+
+        if slot.point == Point::Composer && slot.owner == native_composer() {
+            return crate::screens::draw_scoped_composer(
+                self,
+                frame.layout,
+                frame.theme,
+                check,
+            )
+            .map(|view| view.key("client-composer-slot").w_full())
+            .unwrap_or_else(|| {
+                unavailable("The composer is unavailable".into())
+            });
+        }
+
+        let Some(entry) = self
+            .public_children
+            .packages
+            .iter()
+            .filter(|package| package.available(self))
+            .flat_map(|package| &package.entries)
+            .find(|entry| entry.mount == slot.mount)
+        else {
+            return unavailable(
+                "The client contribution is unavailable".into(),
+            );
+        };
+        match &entry.view {
+            View::Status(status) => {
+                let run = self.with_workspace(|workspace| {
+                    let Route::Run(id) = workspace.route() else {
+                        return None;
+                    };
+                    workspace
+                        .synced
+                        .runs
+                        .iter()
+                        .find(|run| {
+                            &run.id == id
+                                && workspace.run_in_active_project(run)
+                        })
+                        .map(|run| RunStatus {
+                            issue: run.issue.clone(),
+                        })
+                });
+                let result = run.as_ref().and_then(|run| {
+                    status.render_contribution(
+                        &slot.owner,
+                        run,
+                        &Cancellation::default(),
+                    )
+                });
+                match result {
+                    Some(Ok(Some(line))) => {
+                        let mut row = rune::row()
+                            .key(slot.name.clone())
+                            .child(text(line.text));
+                        if let Some(detail) = line.detail {
+                            row = row.child(text(detail));
+                        }
+                        row
+                    }
+                    Some(Err(error)) => unavailable(error.safe_summary()),
+                    _ => el(),
+                }
+            }
+            View::Composer(wrapper) => {
+                let project = self.with_workspace(|workspace| {
+                    workspace.active_project_id().map(|project| project.0)
+                });
+                let base = Base {
+                    owner: Owner {
+                        window: installation,
+                        surface: "composer".to_owned(),
+                        package: PackageId::new("heiko-native"),
+                        contribution: heiko_ui_client::ContributionId::new(
+                            "composer",
+                        ),
+                        project,
+                    },
+                    control: LocalControl {
+                        entity: None,
+                        key: NodeKey("composer-input".to_owned()),
+                    },
+                };
+                let props = Props {
+                    compact: frame.layout.is_phone(),
+                };
+                let wrapped = match wrapper.compose(
+                    props,
+                    &base,
+                    &[],
+                    &Cancellation::default(),
+                ) {
+                    Ok(wrapped) => wrapped,
+                    Err(error) => return unavailable(error.safe_summary()),
+                };
+                // A composer wrapper can place its base and contains no effect bindings.
+                let bindings = Bindings::<()>::default();
+                let draw = Draw {
+                    palette: &Palette::HEIKO,
+                    registry: &bindings,
+                    mount: slot.mount,
+                    bindings: &Default::default(),
+                    on_press: Rc::new(|_: &mut RuneShellState, _| {}),
+                    child: &|token| {
+                        wrapped.mounted.filter(|(known, _)| token == *known)?;
+                        crate::screens::draw_scoped_composer(
+                            self,
+                            frame.layout,
+                            frame.theme,
+                            Rc::clone(&check),
+                        )
+                    },
+                    compact: props.compact,
+                    width: frame.viewport.0,
+                };
+                draw.render(&wrapped.plan)
+                    .map(|drawn| {
+                        drawn.view.key("client-composer-slot").w_full()
+                    })
+                    .unwrap_or_else(|_| {
+                        unavailable("The composer plan is unavailable".into())
+                    })
+            }
+        }
+    }
+
+    fn public_child_authority(
+        &self,
+        slot: &Slot,
+        installation: u64,
+        placement: &Arc<()>,
+    ) -> Rc<dyn Fn(&RuneShellState) -> bool> {
+        let placement = Arc::downgrade(placement);
+        let slot = slot.clone();
+        let (route, project) = self.with_workspace(|workspace| {
+            (workspace.route().clone(), workspace.active_project_id())
+        });
+        Rc::new(move |state| {
+            if placement.strong_count() == 0
+                || state.client_consent.offer.is_some()
+            {
+                return false;
+            }
+            let ActiveRoot::Installed {
+                id,
+                installation: live,
+                ..
+            } = &state.window_root
+            else {
+                return false;
+            };
+            if *live != installation {
+                return false;
+            }
+            state.with_workspace(|workspace| {
+                if workspace.route() != &route
+                    || workspace.active_project_id() != project
+                {
+                    return false;
+                }
+                let pages = state.client_page_entries_for(
+                    project.as_ref().map(|project| project.as_str()),
+                );
+                state
+                    .selected_public_children(&id.package, workspace, &pages)
+                    .iter()
+                    .any(|current| current == &slot && !current.unavailable)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use heiko_agent::tool::RunId;
+    use heiko_ui_client::{
+        ApiVersion,
+        ContributionId,
+        bundle::{HEADER, Metadata, bundle_digest},
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        update::HostUpdate,
+        view::RunView,
+        workspace::WorkspaceEvent,
+    };
+    use rune::Ime;
+
+    use super::*;
+    use crate::{RuneScreenRunner, shell::root};
+
+    fn identity(package: &str, contribution: &str) -> ClientContribution {
+        ClientContribution {
+            api: ApiVersion::V1,
+            package: PackageId::new(package),
+            contribution: ContributionId::new(contribution),
+        }
+    }
+
+    fn archive(package: &str, source: &str) -> Verified {
+        let metadata = Metadata {
+            package: PackageId::new(package),
+            api: ApiVersion::V1,
+            version: "0.1.0".into(),
+            entry: "src/client.luau".into(),
+            imports: BTreeMap::new(),
+        };
+        let digest = bundle_digest(source.as_bytes());
+        let digest = (0..digest.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
+            .collect::<Vec<_>>();
+        let mut bytes = HEADER.to_vec();
+        for field in [
+            serde_json::to_vec(&metadata).unwrap().as_slice(),
+            b"{}",
+            &1u64.to_be_bytes(),
+            metadata.entry.as_bytes(),
+            &digest,
+            source.as_bytes(),
+        ] {
+            bytes.extend((field.len() as u64).to_be_bytes());
+            bytes.extend(field);
+        }
+        Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
+    }
+
+    fn mount(
+        state: &mut RuneShellState,
+        package: &str,
+        source: &str,
+    ) -> Result<(), String> {
+        let archive = archive(package, source);
+        state.mount_client_child_package(
+            &archive,
+            &Approval {
+                package: &archive.metadata().package,
+                digest: archive.digest(),
+                pins: &BTreeMap::new(),
+            },
+        )
+    }
+
+    const ALPHA: &str = r#"
+local ui = require("heiko").ui
+local level = "Alpha"
+return ui.run_status { id = "row", render = function(run)
+    if run.issue == "fail-status" then error("private row payload") end
+    return ui.status_line(level .. " status")
+end }
+"#;
+
+    const BETA: &str = r#"
+local ui = require("heiko").ui
+local level = "Beta"
+return ui.contributions({
+    ui.replace.composer { id = "outer", wraps = "inner", render = function(_, base)
+        return ui.stack({ui.text(level .. " composer"), base})
+    end },
+    ui.replace.composer { id = "inner", render = function(_, base)
+        return ui.stack({ui.text("Inner wrapper"), base})
+    end },
+    ui.run_status { id = "row", render = function()
+        return ui.status_line(level .. " status")
+    end }
+})
+"#;
+
+    const LAYOUT: &str = r#"
+if window.navigation.route.route ~= "run" then return body end
+local slots = window.slots
+assert(slots[1].point == "run_status" and slots[1].owner.package == "child-alpha")
+assert(slots[2].owner.package == "child-beta" and slots[2].owner.contribution == "row")
+assert(slots[1].mount == nil)
+local alpha, beta = children[slots[1].name], children[slots[2].name]
+"#;
+
+    fn root(
+        catalog: &mut root::Catalog,
+        package: &str,
+        render: &str,
+    ) -> root::Choice {
+        let id = identity(package, "window");
+        let source = format!(
+            r#"
+local ui = require("heiko").ui
+return ui.root {{ id = "window", render = function(window, nav, body, children)
+    {render}
+end }}
+"#
+        );
+        catalog
+            .register_luau(
+                id.clone(),
+                1,
+                [("client".into(), source)].into(),
+                "client".into(),
+            )
+            .unwrap();
+        root::Choice::Installed(id)
+    }
+
+    fn fixture() -> RuneShellState {
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![Project::new("work", "Work", [])],
+                ..Default::default()
+            }),
+            0,
+        );
+        let run = RunId("active".into());
+        state.apply_host_update(
+            &HostUpdate::Run(Box::new(
+                RunView::new(run.clone(), "Working run", "coder", "model")
+                    .in_project("work", "work"),
+            )),
+            1,
+        );
+        state.select_workspace_project(&"work".into());
+        state.navigate_workspace(Route::Run(run));
+        state.take_workspace_events();
+        mount(&mut state, "child-alpha", ALPHA).unwrap();
+        mount(&mut state, "child-beta", BETA).unwrap();
+        state
+            .set_client_composer_override(Some(identity("child-beta", "outer")))
+            .unwrap();
+        state
+    }
+
+    fn place(runner: &RuneScreenRunner, label: &str) -> f32 {
+        runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting && element.text.as_deref() == Some(label)
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .rect[1]
+    }
+
+    #[test]
+    fn client_child_slots_move_independent_status_and_wrapped_composer_with_exact_native_submit()
+     {
+        let mut catalog = root::Catalog::default();
+        let first = root(
+            &mut catalog,
+            "first-layout",
+            &format!(
+                "{LAYOUT} return ui.stack({{alpha, beta, children.composer}})"
+            ),
+        );
+        let second = root(
+            &mut catalog,
+            "second-layout",
+            &format!(
+                "{LAYOUT} return ui.stack({{children.composer, beta, alpha}})"
+            ),
+        );
+        let selected = root(
+            &mut catalog,
+            "child-beta",
+            &format!(
+                "{LAYOUT} return ui.stack({{children.composer, beta, alpha}})"
+            ),
+        );
+        let mut runner = RuneScreenRunner::with_root(
+            fixture(),
+            (1440.0, 900.0),
+            &catalog,
+            &first,
+        )
+        .unwrap();
+        assert!(place(&runner, "Alpha status") < place(&runner, "Beta status"));
+        assert!(
+            place(&runner, "Beta status") < place(&runner, "Beta composer")
+        );
+        assert!(
+            place(&runner, "Beta composer") < place(&runner, "Inner wrapper")
+        );
+        runner.click("composer-input").unwrap();
+        runner.ime(Ime::Commit("original".into()));
+        let typing = runner.state_mut().take_workspace_events();
+        assert!(
+            typing
+                .iter()
+                .all(|event| !matches!(event, WorkspaceEvent::Say { .. }))
+        );
+        runner.choose_root(&catalog, &second).unwrap();
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert!(
+            place(&runner, "Beta composer") < place(&runner, "Beta status")
+        );
+        assert!(place(&runner, "Beta status") < place(&runner, "Alpha status"));
+        assert!(runner.elements().iter().any(|element| {
+            element.key.as_deref() == Some("composer-input")
+                && element.focused
+                && !element.exiting
+        }));
+        runner.ime(Ime::Commit(" draft".into()));
+        assert_eq!(runner.state().composer_text(), "original draft");
+        let typing = runner.state_mut().take_workspace_events();
+        assert!(
+            typing
+                .iter()
+                .all(|event| !matches!(event, WorkspaceEvent::Say { .. }))
+        );
+
+        runner.click("composer-submit").unwrap();
+        let events = runner.state_mut().take_workspace_events();
+        let submitted = events
+            .iter()
+            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(submitted.as_slice(),
+                [WorkspaceEvent::Say { run, text, .. }] if run.0.as_ref() == "active" && text == "original draft"
+            ),
+            "{events:?}"
+        );
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        runner
+            .state_mut()
+            .set_client_composer_override(None)
+            .unwrap();
+        runner.choose_root(&catalog, &selected).unwrap();
+        place(&runner, "Beta composer");
+        runner.choose_root(&catalog, &first).unwrap();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("composer-submit"))
+        );
+        assert!(runner.elements().iter().all(
+            |el| el.exiting || el.text.as_deref() != Some("Beta composer")
+        ));
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+    }
+
+    #[test]
+    fn client_child_slots_hide_failed_siblings_and_refuse_duplicate_recursive_or_stale_actions()
+     {
+        let mut catalog = root::Catalog::default();
+        let usable = root(
+            &mut catalog,
+            "usable-layout",
+            r#"return ui.stack({
+                children["status/child-alpha/row"] or ui.text("Alpha unavailable"),
+                children["status/child-beta/row"] or ui.text("Beta unavailable"),
+                children.composer or ui.text("Composer removed")
+            })"#,
+        );
+        let duplicate = root(
+            &mut catalog,
+            "bad-duplicate",
+            "return ui.stack({children.composer,children.composer})",
+        );
+        let inspect = root(
+            &mut catalog,
+            "bad-inspect",
+            "return children.composer.private_handler()",
+        );
+        let body_twice = root(
+            &mut catalog,
+            "bad-duplicate-base",
+            "return ui.stack({body,children.composer})",
+        );
+        let mut state = fixture();
+        let cycle = r#"
+local ui = require("heiko").ui
+return ui.replace.composer { id = "recursive", wraps = "recursive", render = function(_, child) return child end }
+"#;
+        assert!(mount(&mut state, "recursive-layout", cycle).is_err());
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (1440.0, 900.0),
+            &catalog,
+            &usable,
+        )
+        .unwrap();
+        for rejected in [duplicate, inspect, body_twice] {
+            assert!(runner.choose_root(&catalog, &rejected).is_err());
+            assert_eq!(runner.root(), usable);
+        }
+        let mut run = RunView::new(
+            RunId("active".into()),
+            "Working run",
+            "coder",
+            "model",
+        )
+        .in_project("work", "work");
+        run.issue = Some("fail-status".into());
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.elements().iter().any(|element| {
+            element.text.as_deref().is_some_and(|text| {
+                text.contains("child-alpha") && text.contains("(View)")
+            })
+        }));
+        assert!(
+            place(&runner, "Beta status") < place(&runner, "Beta composer")
+        );
+        assert!(runner.elements().iter().all(|element| {
+            element
+                .text
+                .as_deref()
+                .is_none_or(|text| !text.contains("private row payload"))
+        }));
+        runner.set_composer("retain this draft");
+        runner.state_mut().take_workspace_events();
+        let ActiveRoot::Installed {
+            id, installation, ..
+        } = &runner.state().window_root
+        else {
+            panic!("expected current root");
+        };
+        let slot = runner.state().with_workspace(|workspace| {
+            runner
+                .state()
+                .selected_public_children(&id.package, workspace, &[])
+                .into_iter()
+                .find(|slot| slot.point == Point::Composer)
+                .unwrap()
+        });
+        let placement = Arc::new(());
+        let captured = runner.state().public_child_authority(
+            &slot,
+            *installation,
+            &placement,
+        );
+        assert!(captured(runner.state()));
+        runner
+            .state_mut()
+            .unmount_client_child_package(&PackageId::new("child-beta"));
+        assert!(!captured(runner.state()));
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.click("composer-submit").is_err());
+        place(&runner, "Composer child-beta is unavailable");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert_eq!(runner.state().composer_text(), "retain this draft");
+        runner
+            .state_mut()
+            .set_client_composer_override(None)
+            .unwrap();
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("composer-submit"))
+        );
+        assert_eq!(runner.state().composer_text(), "retain this draft");
+        assert!(runner.state_mut().take_client_submissions().is_empty());
+    }
+}

@@ -9,8 +9,10 @@ use std::{
 };
 
 use heiko_ui_client::{
+    PackageId,
     activation::{Dispatcher, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
+    points::Point,
 };
 use heiko_ui_client_luau::root::{Frame, Root};
 use heiko_ui_data::theme::Palette;
@@ -27,6 +29,7 @@ use rune::{El, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
+    client_children::Slot,
     client_fields::{self, Context, Control, Mounted},
     client_page::PageEntry,
     navigation::KnownPages,
@@ -48,6 +51,7 @@ pub(super) fn prepare(
         state,
         state.window_size,
         Some((live.root.identity(), installation)),
+        &live.root.identity().package,
     );
     live.refresh(input)?;
     Ok(live.into_prepared())
@@ -83,12 +87,17 @@ pub(super) fn prepare_release(
     if !state.workspace_backed {
         return Err("a client root requires a workspace".to_owned());
     }
-    let input = Input::capture(state, state.window_size, None);
+    let input = Input::capture(
+        state,
+        state.window_size,
+        None,
+        &verified.metadata().package,
+    );
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.legacy_slots,
+        &input.mounts(),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
@@ -105,6 +114,7 @@ struct Input {
     run_header: Option<heiko_ui_client::run_header::Read>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
+    public_slots: Vec<Slot>,
     viewport: (f32, f32),
     fields: Option<Context>,
 }
@@ -114,6 +124,7 @@ impl Input {
         state: &RuneShellState,
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
+        selected: &PackageId,
     ) -> Self {
         let (
             navigation,
@@ -121,6 +132,7 @@ impl Input {
             run_header,
             project_pages,
             legacy_slots,
+            public_slots,
             fields,
         ) = state.with_workspace(|workspace| {
             let navigation = workspace
@@ -157,11 +169,21 @@ impl Input {
             );
             let pages =
                 state.client_page_entries_for(navigation.project.as_deref());
+            let public_slots =
+                state.selected_public_children(selected, workspace, &pages);
             let slots = state.legacy_child_slots(
                 workspace.route(),
                 navigation.project.as_deref(),
             );
-            (navigation, graph, run_header, pages, slots, fields)
+            (
+                navigation,
+                graph,
+                run_header,
+                pages,
+                slots,
+                public_slots,
+                fields,
+            )
         });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -174,9 +196,20 @@ impl Input {
             run_header,
             project_pages,
             legacy_slots,
+            public_slots,
             viewport,
             fields,
         }
+    }
+
+    fn mounts(&self) -> BTreeMap<String, MountId> {
+        let mut mounts = self.legacy_slots.clone();
+        mounts.extend(
+            self.public_slots
+                .iter()
+                .map(|slot| (slot.name.clone(), slot.mount)),
+        );
+        mounts
     }
 
     fn props(&self) -> serde_json::Value {
@@ -184,6 +217,7 @@ impl Input {
         let mut props = serde_json::json!({
             "navigation": self.navigation,
             "project_pages": self.project_pages,
+            "slots": self.public_slots,
             "viewport": { "width": width, "height": height },
         });
         if let Some(graph) = &self.issues_graph {
@@ -220,6 +254,7 @@ struct Rendered {
     frame: Frame,
     shortcuts: Vec<ShortcutBinding>,
     children: BTreeMap<MountId, Arc<()>>,
+    public_children: BTreeMap<MountId, Slot>,
 }
 
 impl Live {
@@ -253,6 +288,7 @@ impl Live {
                 state,
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
+                &current.root.identity().package,
             );
             let _ = current.refresh(input);
             current.draw(state, frame, &live)
@@ -295,12 +331,30 @@ impl Live {
     fn replace(&mut self, input: &Input) -> Result<(), String> {
         let frame = self
             .root
-            .render_with_children(&input.props(), &input.legacy_slots)
+            .render_with_children(&input.props(), &input.mounts())
             .map_err(|error| error.safe_summary())?;
         self.install(input, frame)
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        let public_children = input
+            .public_slots
+            .iter()
+            .filter(|slot| {
+                frame.children.values().any(|mount| *mount == slot.mount)
+            })
+            .map(|slot| (slot.mount, slot.clone()))
+            .collect::<BTreeMap<_, _>>();
+        if frame.body.is_some()
+            && public_children.values().any(|slot| {
+                matches!(slot.point, Point::Composer | Point::ProjectPage)
+            })
+        {
+            return Err(format!(
+                "{} · the legacy body already contains this slot",
+                self.root.validation_summary()
+            ));
+        }
         let shortcut_failure =
             |error| format!("{} · {error}", self.root.validation_summary());
         let specs = self
@@ -371,6 +425,7 @@ impl Live {
             frame,
             shortcuts,
             children,
+            public_children,
         });
         Ok(())
     }
@@ -405,6 +460,14 @@ impl Live {
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
+                    if let Some(slot) = current.public_children.get(mount) {
+                        return Some(state.draw_public_child(
+                            slot,
+                            self.installation,
+                            placement,
+                            &child_frame,
+                        ));
+                    }
                     Some(state.draw_legacy_child(
                         *mount,
                         self.installation,
@@ -1101,7 +1164,7 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(Input::capture(&state, (390.0, 844.0), None))
+        old.refresh(Input::capture(&state, (390.0, 844.0), None, &id.package))
             .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);

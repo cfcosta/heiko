@@ -104,6 +104,7 @@ export type Window = {
     read issues_graph: IssueGraph?,
     read run_header: RunHeaderRead?,
     read project_pages: { read [number]: { read address: PageAddress, read title: string } },
+    read slots: { read [number]: { read name: string, read point: "run_status" | "project_page" | "composer", read owner: { read api: number, read package: string, read contribution: string } } },
     read text_fields: { read [number]: string }?,
 }
 export type Navigation = {
@@ -806,8 +807,12 @@ end }
 
         let root = r#"
 local h = require("./client")
-local root = h.ui.root { id = "root", render = function(_, _, body, children)
-    return h.ui.stack({children.status or body})
+local root = h.ui.root { id = "root", render = function(window, _, body, children)
+    local slot = window.slots[1]
+    if slot and slot.point == "run_status" then
+        return h.ui.stack({children[slot.name] or body})
+    end
+    return body
 end }
 local entry: h.ClientEntry = h.ui.contributions({root})
 return entry
@@ -815,7 +820,10 @@ return entry
         check(path, root, true);
         check(
             path,
-            &root.replace("children.status or body", "children.status.private"),
+            &root.replace(
+                "children[slot.name] or body",
+                "children[slot.name].private",
+            ),
             false,
         );
     }

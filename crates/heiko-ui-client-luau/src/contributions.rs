@@ -125,6 +125,20 @@ impl Collection {
         &self.runtime.ordered
     }
 
+    /// Selectable composer descriptors without their private inner wrappers.
+    pub fn composer_heads(&self) -> Vec<ClientContribution> {
+        self.runtime.ordered.iter()
+            .filter(|entry| entry.point == Point::Composer)
+            .filter(|entry| {
+                !self.runtime.index.values().any(|candidate| {
+                    matches!(candidate, Declaration::Composer { wraps: Some(wraps), .. }
+                        if wraps == entry.id.contribution.as_str())
+                })
+            })
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
+
     pub(crate) fn module(&self) -> &str {
         &self.runtime.module
     }

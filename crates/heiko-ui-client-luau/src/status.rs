@@ -74,6 +74,17 @@ impl StatusSet {
             .collect()
     }
 
+    pub fn render_contribution(
+        &self,
+        identity: &ClientContribution,
+        props: &RunStatus,
+        cancel: &Cancellation,
+    ) -> Option<Result<Option<StatusLine>, Failure>> {
+        self.contributions.contains(identity).then(|| {
+            self.render_one(identity.contribution.as_str(), props, cancel)
+        })
+    }
+
     fn render_one(
         &self,
         id: &str,

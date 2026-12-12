@@ -41,6 +41,7 @@ use crate::{
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
+pub(crate) mod client_children;
 mod client_consent;
 pub(crate) mod client_fields;
 pub mod client_page;

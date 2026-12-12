@@ -67,6 +67,13 @@ A placement can appear once per frame. The provider retains its action
 handlers, request arguments, draft and fetch state. If the provider fails, its
 slot displays a local error and the rest of the root stays interactive.
 
+Use `window.slots` to enumerate public contributions in their native order.
+Each entry exposes its name, point and owner. `children[slot.name]` is the
+placement token. Run status entries use `status/<package>/<contribution>`.
+Routes with a composer expose `children.composer`. An active public project
+page exposes `children.page`. Keep the legacy body as the route fallback when
+placing the route's dedicated composer or page separately.
+
 If an active Luau root fails, the native window retires its input handles and
 offers **Retry layout** and **Use native interface**. A rejected replacement
 leaves the current layout active. Runtime diagnostics identify the package,
