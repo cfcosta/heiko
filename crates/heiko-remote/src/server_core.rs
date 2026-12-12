@@ -21,6 +21,7 @@ use crate::{
         Down,
         FeedCursor,
         Hello,
+        MAX_CLIENT_REPLY,
         Payload,
         Refusal,
         VERSION,
@@ -34,6 +35,34 @@ pub struct ConnId(pub u64);
 impl ConnId {
     pub const fn new(id: u64) -> Self {
         Self(id)
+    }
+}
+
+/// The specific authenticated connection that may receive a private reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientReplyTarget {
+    conn: ConnId,
+    device: String,
+    incarnation: ReplicaId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ClientReplyError {
+    #[error("the requesting connection is unavailable")]
+    Unavailable,
+    #[error("private reply exceeds {limit} bytes ({size} supplied)")]
+    TooLarge { size: usize, limit: usize },
+}
+
+impl ClientReplyError {
+    pub(crate) fn check_size(size: usize) -> Result<(), Self> {
+        if size > MAX_CLIENT_REPLY {
+            return Err(Self::TooLarge {
+                size,
+                limit: MAX_CLIENT_REPLY,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -160,6 +189,7 @@ pub enum CommitUpDecision {
 struct CoreConn {
     client_services: Option<ClientServices>,
     device: String,
+    incarnation: ReplicaId,
     replica: ReplicaId,
     /// Ordered durable request numbers received on this connection, paired
     /// with whether each has been durably committed (`true`) or is still
@@ -223,6 +253,44 @@ impl ServerCore {
         self.conns.get(&conn)?.client_services
     }
 
+    pub fn client_reply_target(
+        &self,
+        conn: ConnId,
+        device: &str,
+        devices: &Devices,
+    ) -> Result<ClientReplyTarget, ClientReplyError> {
+        let entry =
+            self.conns.get(&conn).ok_or(ClientReplyError::Unavailable)?;
+        if entry.client_services != Some(ClientServices::V1)
+            || entry.device != device
+            || devices.device(device).is_none()
+        {
+            return Err(ClientReplyError::Unavailable);
+        }
+        Ok(ClientReplyTarget {
+            conn,
+            device: entry.device.clone(),
+            incarnation: entry.incarnation,
+        })
+    }
+
+    /// Frames the reply without adding it to feed history or a snapshot.
+    pub fn client_reply(
+        &self,
+        target: &ClientReplyTarget,
+        correlation: u64,
+        body: Payload,
+        devices: &Devices,
+    ) -> Result<(ConnId, Down), ClientReplyError> {
+        ClientReplyError::check_size(body.len())?;
+        let current =
+            self.client_reply_target(target.conn, &target.device, devices)?;
+        if current.incarnation != target.incarnation {
+            return Err(ClientReplyError::Unavailable);
+        }
+        Ok((target.conn, Down::ClientReply { correlation, body }))
+    }
+
     /// Registers a connection directly into the feed and connection table
     /// (for unit tests exercising eviction or queue pressure).
     #[cfg(test)]
@@ -238,6 +306,7 @@ impl ServerCore {
             CoreConn {
                 device,
                 replica,
+                incarnation: ReplicaId::random(),
                 client_services: None,
                 pending_acks: VecDeque::new(),
             },
@@ -448,6 +517,7 @@ impl ServerCore {
             CoreConn {
                 device: pending.device.id.clone(),
                 replica: pending.replica,
+                incarnation: ReplicaId::random(),
                 client_services: pending.client_services,
                 pending_acks: VecDeque::new(),
             },
@@ -644,6 +714,87 @@ mod capability_tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn client_targeted_reply_rejects_a_recycled_connection_and_pending_revocation()
+     {
+        let mut devices = Devices::in_memory(Arc::new(crate::SystemClock));
+        let mut server = ServerCore::new("desk".to_owned());
+        let replica = ReplicaId::from_bytes([1; 16]);
+        let secret = devices.open_secret();
+        let conn = ConnId(1);
+        let HelloDecision::Persist(paired) = server.begin_hello(
+            conn,
+            Hello::Pair {
+                version: VERSION,
+                replica,
+                capabilities: Capabilities::offer(),
+                secret: secret.as_str().to_owned(),
+                name: "phone".to_owned(),
+            },
+            &mut devices,
+        ) else {
+            panic!("expected to pair");
+        };
+        let actions = server.finish_hello(*paired, true, &devices);
+        let ServerAction::Welcome {
+            answer:
+                Answer::Welcome {
+                    device,
+                    token: Some(token),
+                    ..
+                },
+            ..
+        } = &actions[0]
+        else {
+            panic!("expected a paired connection");
+        };
+        let target =
+            server.client_reply_target(conn, device, &devices).unwrap();
+        let seq = server.feed_seq();
+        let bytes = Payload::from(vec![1]);
+        assert_eq!(
+            server.client_reply(&target, 5, bytes.clone(), &devices),
+            Ok((
+                conn,
+                Down::ClientReply {
+                    correlation: 5,
+                    body: bytes.clone()
+                }
+            )),
+        );
+        server.leave(conn);
+
+        let HelloDecision::Persist(reconnected) = server.begin_hello(
+            conn,
+            Hello::Resume {
+                version: VERSION,
+                replica,
+                capabilities: Capabilities::offer(),
+                token: token.clone(),
+                last: None,
+            },
+            &mut devices,
+        ) else {
+            panic!("expected to resume");
+        };
+        server.finish_hello(*reconnected, true, &devices);
+        assert_eq!(
+            server.client_reply(&target, 5, bytes.clone(), &devices),
+            Err(ClientReplyError::Unavailable),
+        );
+        let current =
+            server.client_reply_target(conn, device, &devices).unwrap();
+        devices
+            .revoke(device)
+            .expect("remove device before connection closes");
+        assert!(server.has_conn(conn));
+        assert_eq!(
+            server.client_reply(&current, 6, bytes, &devices),
+            Err(ClientReplyError::Unavailable),
+        );
+        assert_eq!(server.feed_seq(), seq);
+    }
 
     #[test]
     fn client_wire_capability_only_lives_on_an_authenticated_connection() {

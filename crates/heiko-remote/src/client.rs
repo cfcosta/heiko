@@ -383,7 +383,17 @@ impl Connection {
                         .push(down)
                         .map_err(ClientError::Protocol)?
                     {
-                        Some(complete) => return Ok(Some(complete)),
+                        Some(complete) => {
+                            if let Down::ClientReply { body, .. } = &complete
+                                && (self.client_services.is_none()
+                                    || body.len() > wire::MAX_CLIENT_REPLY)
+                            {
+                                return Err(ClientError::Protocol(
+                                    "private reply is unsupported or too large",
+                                ));
+                            }
+                            return Ok(Some(complete));
+                        }
                         None => continue,
                     }
                 }
@@ -459,3 +469,6 @@ impl Sender {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod private_reply_tests;

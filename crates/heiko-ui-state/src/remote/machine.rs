@@ -158,7 +158,7 @@ pub fn decode_down(down: Down) -> Result<Vec<HostUpdate>, String> {
     let bodies = match down {
         Down::Snapshot { bodies, .. } => bodies,
         Down::Message { body, .. } | Down::Transient { body } => vec![body],
-        Down::Ack { .. } => Vec::new(),
+        Down::Ack { .. } | Down::ClientReply { .. } => Vec::new(),
         Down::Chunk { .. } => {
             return Err("unexpected raw chunk frame".into());
         }

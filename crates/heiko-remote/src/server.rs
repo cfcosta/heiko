@@ -28,6 +28,7 @@ use tokio::{
         OwnedSemaphorePermit,
         Semaphore,
         mpsc::{self, UnboundedReceiver, UnboundedSender},
+        oneshot,
     },
     time::timeout,
 };
@@ -45,7 +46,14 @@ use crate::{
     clock::Clock,
     devices::{Device, Devices, DevicesError, DevicesFile},
     pairing::{Address, Fingerprint, PairingCode},
-    server_core::{CommitUpDecision, HelloDecision, ServerAction, ServerCore},
+    server_core::{
+        ClientReplyError,
+        ClientReplyTarget,
+        CommitUpDecision,
+        HelloDecision,
+        ServerAction,
+        ServerCore,
+    },
     tls::{Identity, TlsError},
     wire::{self, Answer, Hello, Payload, Refusal, Up, VERSION, ws_config},
 };
@@ -169,6 +177,40 @@ impl ServerHandle {
         self.command(Command::TransientTo(device.to_owned(), body));
     }
 
+    /// Captures the authenticated connection that requested a service reply.
+    pub async fn client_reply_target(
+        &self,
+        conn: ConnId,
+        device: &str,
+    ) -> Result<ClientReplyTarget, ClientReplyError> {
+        let (result, reply) = oneshot::channel();
+        self.command(Command::ClientReplyTarget {
+            conn,
+            device: device.to_owned(),
+            result,
+        });
+        reply.await.map_err(|_| ClientReplyError::Unavailable)?
+    }
+
+    /// Queues a private reply on the original connection if it is still
+    /// authorized. A successful enqueue does not acknowledge reception.
+    pub async fn send_client_reply(
+        &self,
+        target: ClientReplyTarget,
+        correlation: u64,
+        body: Payload,
+    ) -> Result<(), ClientReplyError> {
+        ClientReplyError::check_size(body.len())?;
+        let (result, reply) = oneshot::channel();
+        self.command(Command::ClientReply {
+            target,
+            correlation,
+            body,
+            result,
+        });
+        reply.await.map_err(|_| ClientReplyError::Unavailable)?
+    }
+
     /// Answers a [`ServerEvent::NeedSnapshot`].
     pub fn snapshot(&self, conn: ConnId, bodies: Vec<Payload>) {
         self.command(Command::Snapshot(conn, bodies));
@@ -286,6 +328,17 @@ enum Command {
     Broadcast(Payload),
     Transient(Payload),
     TransientTo(String, Payload),
+    ClientReplyTarget {
+        conn: ConnId,
+        device: String,
+        result: oneshot::Sender<Result<ClientReplyTarget, ClientReplyError>>,
+    },
+    ClientReply {
+        target: ClientReplyTarget,
+        correlation: u64,
+        body: Payload,
+        result: oneshot::Sender<Result<(), ClientReplyError>>,
+    },
     Snapshot(ConnId, Vec<Payload>),
     Revoked(String),
     Stop,
@@ -347,6 +400,30 @@ impl State {
                     let actions = self.core.transient_to(&device, body);
                     self.dispatch(actions);
                 }
+                Command::ClientReplyTarget {
+                    conn,
+                    device,
+                    result,
+                } => {
+                    let target = self.core.client_reply_target(
+                        conn,
+                        &device,
+                        &self.devices.lock(),
+                    );
+                    let _ = result.send(target);
+                }
+                Command::ClientReply {
+                    target,
+                    correlation,
+                    body,
+                    result,
+                } => {
+                    let _ = result.send(self.client_reply(
+                        &target,
+                        correlation,
+                        body,
+                    ));
+                }
                 Command::Snapshot(conn, bodies) => self.snapshot(conn, bodies),
                 Command::Revoked(id) => {
                     let actions = self.core.revoked(&id);
@@ -376,6 +453,26 @@ impl State {
         }
         // Dropping the connections' senders closes them; the listener
         // sees the commands closed and stops.
+    }
+
+    fn client_reply(
+        &self,
+        target: &ClientReplyTarget,
+        correlation: u64,
+        body: Payload,
+    ) -> Result<(), ClientReplyError> {
+        // Membership is held through the queue's acceptance, including
+        // revocations whose close command has yet to reach the server.
+        let devices = self.devices.lock();
+        let (conn, down) =
+            self.core
+                .client_reply(target, correlation, body, &devices)?;
+        let frame = try_to_frame(&down).ok_or(ClientReplyError::Unavailable)?;
+        self.outs
+            .get(&conn)
+            .ok_or(ClientReplyError::Unavailable)?
+            .try_send(Out::Frame(frame))
+            .map_err(|_| ClientReplyError::Unavailable)
     }
 
     fn leave(&mut self, conn: ConnId) {
