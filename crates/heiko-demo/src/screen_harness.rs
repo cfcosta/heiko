@@ -921,6 +921,40 @@ impl RuneSession {
                 let items = self.runner.state_mut().take_clipboard();
                 Ok(json!(items))
             }
+            // Preserve the intent as well as the target. Opening a path and
+            // revealing it in the file manager are distinct requests.
+            "take_desktop_actions" => serde_json::to_value(
+                self.runner.state_mut().take_desktop_actions(),
+            )
+            .map_err(|e| e.to_string()),
+            "resolve_file_dialog" => {
+                let path = match args.get("path") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(path)) => Some(path.into()),
+                    _ => return Err("expected a path or cancellation".into()),
+                };
+                self.runner
+                    .resolve_file_dialog(path)
+                    .map_err(|e| format!("answering file dialog: {e:?}"))?;
+                Ok(Value::Null)
+            }
+            // The selected dirty file is indicated by a border, which the
+            // accessibility boxes alone cannot distinguish.
+            "workspace_selection" => {
+                let state = self.runner.state();
+                let project = state
+                    .active_workspace_project_id()
+                    .ok_or("no active workspace project")?;
+                let vm = state.with_workspace(|ws| {
+                    ws.project_workspace_view_model(&project)
+                });
+                Ok(json!({
+                    "project": project.as_str(),
+                    "repo": vm.repo_filter,
+                    "run": vm.run_filter,
+                    "file": vm.selected_file,
+                }))
+            }
             "take_open_urls" => {
                 let urls: Vec<String> = self
                     .runner

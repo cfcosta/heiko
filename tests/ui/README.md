@@ -57,6 +57,16 @@ phone checks that require more than the shared width law.
 `heiko-plugin types` includes the full `ScreenApp` and `ProbedElement` Luau
 type definitions.
 
+- `take_desktop_actions()` drains the same queue as `take_open_urls()`
+  and preserves each `action` and `target`. Check `take_clipboard()` separately.
+  Neither queue performs the requested operation on the real desktop.
+- `resolve_file_dialog(path)` answers a pending native chooser with a
+  simulated path. Pass `nil` to cancel. A second answer fails until another
+  chooser opens.
+- `workspace_selection()` reads the project, repository and run filters,
+  and selected file as `{ project, repo, run, file }`. Unset values are
+  `json.null`. A selected file is a pair of repository ID and relative path.
+  Also check the rendered file list when testing filters.
 - `assert_present(selector)` checks for a laid-out element even when scrolled offscreen.
 - `assert_visible(selector)` requires nonzero painted bounds inside the viewport and clip.
 - `assert_hittable(selector)` checks that Rune routes a click at the element's center to it or to an interactive descendant.

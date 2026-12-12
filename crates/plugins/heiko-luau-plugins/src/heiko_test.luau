@@ -1968,6 +1968,19 @@ local function make_app()
 		return call("take_open_urls")
 	end
 
+	-- This drains the same queue as take_open_urls but keeps action kinds.
+	function app:take_desktop_actions()
+		return call("take_desktop_actions")
+	end
+
+	function app:resolve_file_dialog(path)
+		return call("resolve_file_dialog", { path = path })
+	end
+
+	function app:workspace_selection()
+		return call("workspace_selection")
+	end
+
 	function app:assert_visible(selector)
 		return call("assert_visible", { selector = tostring(selector) })
 	end
