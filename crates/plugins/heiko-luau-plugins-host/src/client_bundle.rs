@@ -1,0 +1,380 @@
+//! Packs the reachable client sources and public schema pins for a device.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
+};
+
+use heiko_ui_client::{
+    ApiVersion,
+    imports::ServiceImport,
+    resolve::Resolutions,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::{client_import_graph, runtime::Files};
+
+pub const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
+const HEADER: &[u8] = b"heiko-client-bundle\0v1";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bundle {
+    pub files: Vec<String>,
+    pub digest: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Serialize)]
+struct ClientMetadata<'a> {
+    package: &'a str,
+    version: &'a str,
+    api: ApiVersion,
+    entry: &'a str,
+    imports: &'a BTreeMap<String, ServiceImport>,
+}
+
+/// Packs memory-backed sources and explicit assets. The resulting bytes
+/// contain neither executable host sources nor the package test inventory.
+pub fn pack(
+    files: &Files,
+    contracts: &Resolutions,
+    assets: &[String],
+    asset_sources: &[(String, Vec<u8>)],
+) -> Result<Bundle, String> {
+    let entries = bundle_paths(files, assets)?;
+    let manifest =
+        files.manifest.client.as_ref().ok_or("no client manifest")?;
+    if !manifest.imports.keys().eq(contracts.keys()) {
+        return Err(
+            "the bundle must have exactly one resolved contract per import"
+                .to_owned(),
+        );
+    }
+    for (alias, requested) in &manifest.imports {
+        match &contracts[alias] {
+            heiko_ui_client::resolve::Resolution::Available(pin)
+                if pin.name == requested.service
+                    && pin.version == requested.version
+                    && pin.queries.keys().eq(&requested.queries)
+                    && pin.commands.keys().eq(&requested.commands) => {}
+            heiko_ui_client::resolve::Resolution::OptionalUnavailable(_)
+                if requested.optional => {}
+            _ => {
+                return Err(format!(
+                    "{alias}: resolved contract does not match the manifest"
+                ));
+            }
+        }
+    }
+    let metadata = ClientMetadata {
+        package: &files.manifest.name,
+        version: &files.manifest.version,
+        api: manifest.api,
+        entry: &manifest.entry,
+        imports: &manifest.imports,
+    };
+    let paths = files.to_paths();
+    let mut contents = BTreeMap::new();
+    for (path, bytes) in &paths {
+        if entries.contains(path) {
+            insert_file(&mut contents, path, bytes)?;
+        }
+    }
+    for (path, bytes) in asset_sources {
+        if !path.starts_with("assets/") {
+            return Err(format!("asset source is outside assets/: {path:?}"));
+        }
+        insert_file(&mut contents, path, bytes)?;
+    }
+
+    let mut bytes = HEADER.to_vec();
+    field(
+        &mut bytes,
+        &serde_json::to_vec(&metadata).map_err(|e| e.to_string())?,
+    )?;
+    field(
+        &mut bytes,
+        &serde_json::to_vec(contracts).map_err(|e| e.to_string())?,
+    )?;
+    field(&mut bytes, &(entries.len() as u64).to_be_bytes())?;
+    for path in &entries {
+        let content = contents
+            .get(path.as_str())
+            .ok_or_else(|| format!("missing bundle file {path:?}"))?;
+        field(&mut bytes, path.as_bytes())?;
+        field(&mut bytes, &Sha256::digest(content))?;
+        field(&mut bytes, content)?;
+    }
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(Bundle {
+        files: entries.into_iter().collect(),
+        digest,
+        bytes,
+    })
+}
+
+fn bundle_paths(
+    files: &Files,
+    assets: &[String],
+) -> Result<BTreeSet<String>, String> {
+    let mut entries = client_import_graph::resolve(files)?.client.sources;
+    for path in assets {
+        if !path.starts_with("assets/")
+            || !normalized(path)
+            || !entries.insert(path.clone())
+        {
+            return Err(format!("invalid or duplicate asset path {path:?}"));
+        }
+    }
+    Ok(entries)
+}
+
+fn normalized(path: &str) -> bool {
+    !path.contains(['\\', ':', '\0'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn insert_file<'a>(
+    contents: &mut BTreeMap<&'a str, &'a [u8]>,
+    path: &'a str,
+    bytes: &'a [u8],
+) -> Result<(), String> {
+    if !normalized(path) || contents.insert(path, bytes).is_some() {
+        return Err(format!("invalid or duplicate bundle path {path:?}"));
+    }
+    Ok(())
+}
+
+fn field(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), String> {
+    if value.len() > MAX_BUNDLE_BYTES.saturating_sub(bytes.len() + 8) {
+        return Err("client bundle exceeds its size limit".to_owned());
+    }
+    bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+/// Packs a classified disk package, checking that all bundled paths stay
+/// beneath its root. Asset reads are bounded before allocating the envelope.
+pub fn pack_from_directory(
+    root: &Path,
+    files: &Files,
+    contracts: &Resolutions,
+    assets: &[String],
+) -> Result<Bundle, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let mut resources = Vec::new();
+    let mut remaining = MAX_BUNDLE_BYTES;
+    for path in bundle_paths(files, assets)? {
+        let resolved = root
+            .join(&path)
+            .canonicalize()
+            .map_err(|error| format!("{path}: {error}"))?;
+        if !resolved.starts_with(&root) || !resolved.is_file() {
+            return Err(format!(
+                "{path}: bundle path escapes the package or is not a file"
+            ));
+        }
+        if path.starts_with("assets/") {
+            let mut bytes = Vec::new();
+            std::fs::File::open(resolved)
+                .map_err(|error| format!("{path}: {error}"))?
+                .take((remaining + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("{path}: {error}"))?;
+            remaining = remaining
+                .checked_sub(bytes.len())
+                .ok_or("client bundle exceeds its size limit")?;
+            resources.push((path, bytes));
+        }
+    }
+    pack(files, contracts, assets, &resources)
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_client::{
+        PackageId,
+        contract::ServiceContract,
+        resolve::{PublishedService, resolve},
+    };
+
+    use super::*;
+    use crate::runtime::PLUGIN;
+
+    fn fixture() -> Vec<(String, Vec<u8>)> {
+        [
+            ("heiko.toml", "name = \"layout\"\nversion = \"0.1.0\"\ndescription = \"PRIVATE-METADATA\"\n[client]\napi = 1\n[client.imports]\ntasks = { service = \"checklist.tasks\", version = 1, queries = [\"list\"] }\n"),
+            ("src/client.luau", "return require('one')"),
+            ("src/one.luau", "return require('two')"),
+            ("src/two.luau", "return {}"),
+            ("src/plugin.luau", "return 'HOST-ONLY-SENTINEL'"),
+            ("tests/check.luau", "return 'TEST-HELPER-SENTINEL'"),
+            ("README.md", "README-SENTINEL"),
+        ].into_iter().map(|(path, body)| (path.into(), body.as_bytes().to_vec())).collect()
+    }
+
+    fn contracts(files: &Files, limit: u32) -> Resolutions {
+        let schema = ServiceContract::parse_json(&format!(r#"{{"tasks":{{"version":1,"scope":"project","row":{{"title":"string"}},"queries":{{"list":{{"returns":"rows","limit":{limit}}}}}}}}}"#)).unwrap();
+        resolve(
+            &PackageId::new("layout"),
+            &[],
+            &[PublishedService {
+                provider: PackageId::new("provider"),
+                name: "checklist.tasks".into(),
+                schema: schema.0["tasks"].clone(),
+            }],
+            &BTreeMap::new(),
+            files.manifest.client.as_ref().unwrap().imports.clone(),
+            &Resolutions::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn client_bundle_digest_covers_the_closure_and_public_pins_only() {
+        let paths = fixture();
+        let files = Files::from_paths(&paths, PLUGIN).unwrap();
+        let contracts_for = contracts(&files, 50);
+        let build = |paths: &[(String, Vec<u8>)]| {
+            pack(
+                &Files::from_paths(paths, PLUGIN).unwrap(),
+                &contracts_for,
+                &[],
+                &[],
+            )
+            .unwrap()
+        };
+        let bundle = build(&paths);
+        assert_eq!(
+            bundle.files,
+            ["src/client.luau", "src/one.luau", "src/two.luau"]
+        );
+        let envelope = String::from_utf8_lossy(&bundle.bytes);
+        for marker in [
+            "HOST-ONLY-SENTINEL",
+            "TEST-HELPER-SENTINEL",
+            "README-SENTINEL",
+            "PRIVATE-METADATA",
+        ] {
+            assert!(!envelope.contains(marker));
+        }
+        let mut reversed = paths.clone();
+        reversed.reverse();
+        assert_eq!(build(&reversed), bundle);
+        for name in &bundle.files {
+            let mut changed = paths.clone();
+            changed
+                .iter_mut()
+                .find(|(path, _)| path == name)
+                .unwrap()
+                .1
+                .push(b' ');
+            assert_ne!(build(&changed).digest, bundle.digest, "{name}");
+        }
+        let mut tested = paths;
+        tested
+            .iter_mut()
+            .find(|(path, _)| path == "tests/check.luau")
+            .unwrap()
+            .1
+            .push(b' ');
+        assert_ne!(
+            Files::from_paths(&tested, PLUGIN).unwrap().digest(),
+            files.digest()
+        );
+        assert_eq!(build(&tested), bundle);
+        assert_ne!(
+            pack(&files, &contracts(&files, 49), &[], &[])
+                .unwrap()
+                .digest,
+            bundle.digest
+        );
+    }
+
+    #[test]
+    fn client_bundle_digest_rejects_invalid_assets_and_over_budget_envelopes() {
+        let files = Files::from_paths(&fixture(), PLUGIN).unwrap();
+        let contracts = contracts(&files, 50);
+        let asset = "assets/logo.png".to_owned();
+        for invalid in [
+            "assets/../host.luau",
+            "/assets/logo.png",
+            "assets//logo.png",
+            "assets/./logo.png",
+        ] {
+            assert!(
+                pack(&files, &contracts, &[invalid.into()], &[]).is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(
+            pack(&files, &contracts, &[asset.clone(), asset.clone()], &[])
+                .is_err()
+        );
+        assert!(
+            pack(&files, &contracts, std::slice::from_ref(&asset), &[])
+                .is_err()
+        );
+        assert!(
+            pack(
+                &files,
+                &contracts,
+                std::slice::from_ref(&asset),
+                &[(asset.clone(), vec![0; MAX_BUNDLE_BYTES])]
+            )
+            .is_err()
+        );
+        assert!(
+            pack(
+                &files,
+                &contracts,
+                std::slice::from_ref(&asset),
+                &[(asset.clone(), vec![0]), (asset.clone(), vec![1])]
+            )
+            .is_err()
+        );
+        let asset_sources = [(asset.clone(), vec![0, 1, 2])];
+        let bundled = pack(
+            &files,
+            &contracts,
+            std::slice::from_ref(&asset),
+            &asset_sources,
+        )
+        .unwrap();
+        assert_eq!(bundled.files[0], asset);
+        assert_ne!(
+            bundled.digest,
+            pack(&files, &contracts, &[], &[]).unwrap().digest
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn client_bundle_digest_rejects_symlinks_outside_the_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("package");
+        for (path, bytes) in fixture() {
+            let file = folder.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+        }
+        let files = Files::read(&folder, PLUGIN).unwrap();
+        let contracts = contracts(&files, 50);
+        let outside = tmp.path().join("outside.luau");
+        std::fs::write(&outside, "return 'outside'").unwrap();
+        std::fs::remove_file(folder.join("src/two.luau")).unwrap();
+        std::os::unix::fs::symlink(outside, folder.join("src/two.luau"))
+            .unwrap();
+        assert!(
+            pack_from_directory(&folder, &files, &contracts, &[])
+                .unwrap_err()
+                .contains("escapes")
+        );
+    }
+}
