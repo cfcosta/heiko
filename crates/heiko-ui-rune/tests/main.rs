@@ -5,6 +5,7 @@ mod client_registry_comparison;
 mod draft_sync;
 mod issue_triage;
 mod launch;
+mod live_text_selection;
 mod outbox;
 mod pull_request;
 mod search;

@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "heiko-ui-data"
-description = "Plain UI values shared by plugins and the interface without a UI toolkit (ADR 0055): design tokens, tones, tool kinds, icon names, formatting, unified diffs, markdown blocks, syntax highlighting, text selection, layout laws, and tickers."
+description = "Plain UI values shared by plugins and the interface without a UI toolkit (ADR 0055): design tokens, tones, tool kinds, icon names, formatting, unified diffs, markdown blocks, syntax highlighting, layout laws, and tickers."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -12,8 +12,6 @@ publish.workspace = true
 lru.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
-statig.workspace = true
-unicode-segmentation = "1.12.0"
 tree-sitter-highlight.workspace = true
 tree-sitter-bash.workspace = true
 tree-sitter-go.workspace = true

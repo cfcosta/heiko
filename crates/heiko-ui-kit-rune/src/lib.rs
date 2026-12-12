@@ -12,4 +12,4 @@ pub mod pieces;
 pub mod prose;
 pub mod theme;
 
-pub use heiko_ui_data::{format, markdown, probe, selection, syntax, ticker};
+pub use heiko_ui_data::{format, markdown, probe, syntax, ticker};

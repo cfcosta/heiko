@@ -4027,7 +4027,6 @@ dependencies = [
  "lru",
  "pulldown-cmark",
  "serde",
- "statig",
  "tree-sitter-bash",
  "tree-sitter-go",
  "tree-sitter-highlight",
@@ -4040,7 +4039,6 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
- "unicode-segmentation",
 ]
 
 [[package]]

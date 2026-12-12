@@ -4,5 +4,4 @@
 mod design;
 mod markdown;
 mod probe;
-mod selection;
 mod syntax;
