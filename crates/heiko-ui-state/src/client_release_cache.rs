@@ -73,6 +73,14 @@ impl Cache {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_test_chunk_bytes(self, chunk_bytes: u32) -> Self {
+        Self {
+            chunk_bytes,
+            ..self
+        }
+    }
+
     /// Stages a notice from the authenticated host. Re-admitting an identical
     /// archive keeps its chunks, including when the host reuses its digest.
     pub async fn begin(&self, host: String, notice: Notice) -> io::Result<Key> {
@@ -468,52 +476,49 @@ impl Entry {
 
     fn verified_for(&self, notice: &Notice) -> io::Result<Option<Verified>> {
         match bounded_read(&self.dir.join("release.bundle"), MAX_BUNDLE_BYTES) {
-            Ok(bytes) => self.verify_for(&bytes, notice).map(Some),
+            Ok(bytes) => verify_notice_archive(&bytes, notice).map(Some),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     fn verify(&self, bytes: &[u8]) -> io::Result<Verified> {
-        self.verify_for(bytes, &self.notice)
-    }
-
-    fn verify_for(
-        &self,
-        bytes: &[u8],
-        notice: &Notice,
-    ) -> io::Result<Verified> {
-        let Release::Published {
-            api,
-            services,
-            bytes: expected,
-            ..
-        } = &notice.release
-        else {
-            return Err(invalid("client release was withdrawn"));
-        };
-        if bytes.len() as u64 != *expected {
-            return Err(invalid("client archive size does not match"));
-        }
-        let verified =
-            Verified::verify(bytes, &self.key.digest).map_err(invalid)?;
-        let pins =
-            verified.pins().iter().filter_map(|(alias, pin)| match pin {
-                Pin::Available(pin) => Some((alias, pin.as_ref())),
-                Pin::OptionalUnavailable(_) => None,
-            });
-        if verified.metadata().package != self.key.package
-            || verified.metadata().api != *api
-            || !pins.eq(services.iter())
-        {
-            return Err(invalid(
-                "client archive identity does not match its notice",
-            ));
-        }
-        Ok(verified)
+        verify_notice_archive(bytes, &self.notice)
     }
 }
 
+pub(crate) fn verify_notice_archive(
+    bytes: &[u8],
+    notice: &Notice,
+) -> io::Result<Verified> {
+    let Release::Published {
+        api,
+        services,
+        digest,
+        bytes: expected,
+        ..
+    } = &notice.release
+    else {
+        return Err(invalid("client release was withdrawn"));
+    };
+    if bytes.len() as u64 != *expected {
+        return Err(invalid("client archive size does not match"));
+    }
+    let verified = Verified::verify(bytes, digest).map_err(invalid)?;
+    let pins = verified.pins().iter().filter_map(|(alias, pin)| match pin {
+        Pin::Available(pin) => Some((alias, pin.as_ref())),
+        Pin::OptionalUnavailable(_) => None,
+    });
+    if verified.metadata().package != notice.package
+        || verified.metadata().api != *api
+        || !pins.eq(services.iter())
+    {
+        return Err(invalid(
+            "client archive identity does not match its notice",
+        ));
+    }
+    Ok(verified)
+}
 fn bounded_read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?

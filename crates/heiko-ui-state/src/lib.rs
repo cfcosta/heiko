@@ -13,6 +13,8 @@ pub mod client_operations;
 pub mod client_reads;
 pub mod client_release_activation;
 pub mod client_release_cache;
+#[cfg(test)]
+mod client_release_model;
 pub mod client_release_selection;
 pub mod crew;
 pub mod launch;
