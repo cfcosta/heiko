@@ -18,7 +18,14 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      id-token: write
+
   release:
+    needs: ci
     name: Build and publish release
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -38,12 +45,6 @@ jobs:
             echo "Tag $tag does not match Cargo.toml workspace version $actual" >&2
             exit 1
           fi
-
-      - name: Format check
-        run: nix fmt -- --ci
-
-      - name: Dependency check
-        run: nix develop -c cargo deny check
 
       # AppArmor blocks unprivileged user namespaces on ubuntu-latest,
       # which bwrap needs if any check runs a sandboxed command.
