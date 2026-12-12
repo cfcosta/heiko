@@ -33,5 +33,16 @@ heiko.ui.replace = table.freeze({
 	end,
 })
 
+function heiko.ui.root(spec)
+	return { point = "root", id = spec.id, render = spec.render }
+end
+
+function heiko.ui.button(label, binding, key)
+	if type(binding) ~= "userdata" then
+		error("ui.button needs a native action binding", 2)
+	end
+	return { piece = "button", label = tostring(label), binding = binding, key = key }
+end
+
 table.freeze(heiko.ui)
 return table.freeze(heiko)

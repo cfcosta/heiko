@@ -1,11 +1,19 @@
 //! Selection of an already loaded root for one window.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use heiko_ui_client::{
+    ApiVersion,
     ClientContribution,
     points::{Availability, Contribution, Point, Registry},
 };
+use heiko_ui_client_luau::{Program, root::Root};
 use rune::{El, KeyEvent};
 
 use super::ContentFrame;
@@ -16,6 +24,11 @@ pub type Render =
 
 pub type Shortcuts =
     Arc<dyn Fn(&KeyEvent) -> Option<ShellAction> + Send + Sync>;
+
+type Factory =
+    Arc<dyn Fn(&RuneShellState, u64) -> Result<Render, String> + Send + Sync>;
+
+static NEXT_INSTALLATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -39,7 +52,7 @@ pub struct Catalog {
 
 struct Entry {
     id: ClientContribution,
-    render: Result<Render, String>,
+    factory: Result<Factory, String>,
     shortcuts: Option<Shortcuts>,
 }
 
@@ -56,6 +69,55 @@ impl Catalog {
         &mut self,
         id: ClientContribution,
         render: Result<Render, String>,
+        shortcuts: Option<Shortcuts>,
+    ) -> Result<(), Error> {
+        self.add(
+            id,
+            render.map(|render| {
+                let factory: Factory =
+                    Arc::new(move |_, _| Ok(Arc::clone(&render)));
+                factory
+            }),
+            shortcuts,
+        )
+    }
+
+    /// Registers an explicitly selectable, local client program.
+    pub fn register_luau(
+        &mut self,
+        id: ClientContribution,
+        api: u32,
+        modules: BTreeMap<String, String>,
+        module: String,
+    ) -> Result<(), Error> {
+        let factory = (|| {
+            let version = ApiVersion::try_from(api)?;
+            if version != id.api {
+                return Err(
+                    "root and source require different client API versions"
+                        .to_owned(),
+                );
+            }
+            let program = Program::v1(id.package.clone(), modules);
+            let root = Root::load(program, module)
+                .map_err(|error| error.to_string())?;
+            if root.identity() != &id {
+                return Err(
+                    "root source declares a different contribution".to_owned()
+                );
+            }
+            let factory: Factory = Arc::new(move |state, installation| {
+                super::luau_root::prepare(state, root.clone(), installation)
+            });
+            Ok(factory)
+        })();
+        self.add(id, factory, None)
+    }
+
+    fn add(
+        &mut self,
+        id: ClientContribution,
+        factory: Result<Factory, String>,
         shortcuts: Option<Shortcuts>,
     ) -> Result<(), Error> {
         if self.roots.iter().any(|entry| entry.id == id) {
@@ -75,13 +137,17 @@ impl Catalog {
         })?;
         self.roots.push(Entry {
             id,
-            render,
+            factory,
             shortcuts,
         });
         Ok(())
     }
 
-    fn resolve(&self, choice: &Choice) -> Result<ActiveRoot, Error> {
+    fn resolve(
+        &self,
+        choice: &Choice,
+        state: &RuneShellState,
+    ) -> Result<ActiveRoot, Error> {
         match choice {
             Choice::Bundled => Ok(ActiveRoot::Bundled),
             Choice::Installed(id) => {
@@ -90,16 +156,22 @@ impl Catalog {
                     .iter()
                     .find(|entry| &entry.id == id)
                     .ok_or_else(|| Error::Missing(id.clone()))?;
-                let render = entry.render.as_ref().map_err(|message| {
-                    Error::Invalid {
-                        root: id.clone(),
-                        message: message.clone(),
-                    }
-                })?;
+                let invalid = |message| Error::Invalid {
+                    root: id.clone(),
+                    message,
+                };
+                let factory = entry
+                    .factory
+                    .as_ref()
+                    .map_err(|message| invalid(message.clone()))?;
+                let installation =
+                    NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+                let render = factory(state, installation).map_err(invalid)?;
                 Ok(ActiveRoot::Installed {
                     id: id.clone(),
-                    render: Arc::clone(render),
+                    render,
                     shortcuts: entry.shortcuts.clone(),
+                    installation,
                 })
             }
         }
@@ -113,6 +185,7 @@ pub(crate) enum ActiveRoot {
         id: ClientContribution,
         render: Render,
         shortcuts: Option<Shortcuts>,
+        installation: u64,
     },
 }
 
@@ -122,7 +195,7 @@ impl RuneShellState {
         catalog: &Catalog,
         choice: &Choice,
     ) -> Result<(), Error> {
-        self.window_root = catalog.resolve(choice)?;
+        self.window_root = catalog.resolve(choice, self)?;
         Ok(())
     }
 

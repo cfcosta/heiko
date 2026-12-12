@@ -42,6 +42,7 @@ use crate::{
 };
 
 mod frame;
+mod luau_root;
 pub mod navigation;
 pub mod root;
 mod shortcuts;

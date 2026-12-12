@@ -4064,6 +4064,7 @@ dependencies = [
  "heiko-crdt",
  "heiko-remote",
  "heiko-ui-client",
+ "heiko-ui-client-luau",
  "heiko-ui-data",
  "heiko-ui-kit-rune",
  "heiko-ui-plugin",

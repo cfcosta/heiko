@@ -128,31 +128,16 @@ impl Wrapper {
                         "composer replacement changed its identity",
                     ));
                 }
-                let token = NEXT_TOKEN
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                        value.checked_add(1)
-                    })
-                    .map(MountToken)
-                    .map_err(|_| {
-                        Error::runtime("composer mount tokens exhausted")
-                    })?;
-                let sealed = lua.create_userdata(Seal)?;
+                let (sealed, mut pass) = Lower::seal(lua)?;
                 let props =
                     serde_json::to_value(props).map_err(Error::external)?;
-                let result =
-                    render.call((snapshot(lua, &props)?, sealed.clone()))?;
-                let mut pass = Lower {
-                    sealed,
-                    token,
-                    used: false,
-                    remaining: 8192,
-                };
+                let result = render.call((snapshot(lua, &props)?, sealed))?;
                 let decoded = pass.value(lua, result, 1)?;
                 let root: Node = serde_json::from_value(output(lua, decoded)?)
                     .map_err(Error::external)?;
                 let plan = Plan::new(root, Limits::default())
                     .map_err(Error::external)?;
-                Ok((plan, pass.used.then_some((token, base))))
+                Ok((plan, pass.used_token().map(|token| (token, base))))
             })?;
         Ok(Frame { plan, mounted })
     }
@@ -170,7 +155,7 @@ fn declaration(lua: &Lua, module: &str) -> mlua::Result<(String, Function)> {
     Ok((id, value.raw_get("render")?))
 }
 
-struct Lower {
+pub(crate) struct Lower {
     sealed: AnyUserData,
     token: MountToken,
     used: bool,
@@ -178,11 +163,44 @@ struct Lower {
 }
 
 impl Lower {
+    pub(crate) fn seal(lua: &Lua) -> mlua::Result<(AnyUserData, Self)> {
+        let token = NEXT_TOKEN
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map(MountToken)
+            .map_err(|_| Error::runtime("mount tokens exhausted"))?;
+        let sealed = lua.create_userdata(Seal)?;
+        Ok((
+            sealed.clone(),
+            Self {
+                sealed,
+                token,
+                used: false,
+                remaining: 8192,
+            },
+        ))
+    }
+
+    pub(crate) fn used_token(&self) -> Option<MountToken> {
+        self.used.then_some(self.token)
+    }
+
     fn value(
         &mut self,
         lua: &Lua,
         value: Value,
         depth: usize,
+    ) -> mlua::Result<Value> {
+        self.with_buttons(lua, value, depth, &mut |_| Ok(None))
+    }
+
+    pub(crate) fn with_buttons(
+        &mut self,
+        lua: &Lua,
+        value: Value,
+        depth: usize,
+        lower_button: &mut impl FnMut(&Table) -> mlua::Result<Option<Value>>,
     ) -> mlua::Result<Value> {
         if depth > 40 || self.remaining == 0 {
             return Err(Error::runtime(
@@ -215,6 +233,9 @@ impl Lower {
                         "composer mount must use the supplied base",
                     ));
                 }
+                if let Some(button) = lower_button(&table)? {
+                    return Ok(button);
+                }
                 let replacement = lua.create_table()?;
                 if table
                     .metatable()
@@ -224,8 +245,10 @@ impl Lower {
                 }
                 for pair in table.pairs::<Value, Value>() {
                     let (key, child) = pair?;
-                    replacement
-                        .raw_set(key, self.value(lua, child, depth + 1)?)?;
+                    replacement.raw_set(
+                        key,
+                        self.with_buttons(lua, child, depth + 1, lower_button)?,
+                    )?;
                 }
                 Ok(Value::Table(replacement))
             }

@@ -104,6 +104,7 @@ impl RuneScreenRunner {
         roots: &crate::shell::root::Catalog,
         choice: &crate::shell::root::Choice,
     ) -> Result<Self, crate::shell::root::Error> {
+        state.window_size = viewport;
         state.choose_root(roots, choice)?;
         Ok(Self::new(state, viewport))
     }

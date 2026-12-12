@@ -14,6 +14,7 @@ use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
 pub struct ContentFrame<'a> {
     pub layout: ShellLayout,
+    pub(super) viewport: (f32, f32),
     pub titlebar_inset: f32,
     pub theme: &'a Theme,
     pub mount_modal: &'a dyn Fn(El),
@@ -71,6 +72,7 @@ pub(super) fn render(
         s,
         ContentFrame {
             layout,
+            viewport: (width, height),
             titlebar_inset,
             theme: &t,
             mount_modal: &mount_modal,
