@@ -467,6 +467,15 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
     ) {
     }
 
+    /// Advances a workflow on the active page after a host update.
+    fn page_updated(
+        &self,
+        _page: &str,
+        _event: view::PageUpdate<'_>,
+        _view: &mut ViewCx<'_, Self>,
+    ) {
+    }
+
     /// Whether its context rewrites keep the transcript, marking what
     /// they drop ([`RunCx::dropped`]), rather than replace it with
     /// something new (a summary).

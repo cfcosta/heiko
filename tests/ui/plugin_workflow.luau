@@ -11,11 +11,11 @@ local function actions(app, plugin, count)
 	for _, event in ipairs(app:take_events()) do
 		if not event.Ui then
 			t.equal(event.PluginAct.plugin, plugin)
-			table.insert(found, event.PluginAct.action)
+			table.insert(found, event.PluginAct)
 		end
 	end
 	t.equal(#found, count)
-	return found[1]
+	return found[1] and found[1].action, found[1] and found[1].request
 end
 
 t.screen_property("agent workflow keeps configuration across create rejection and retry", function(draw, app)
@@ -41,7 +41,7 @@ t.screen_property("agent workflow keeps configuration across create rejection an
 	click(app, window)
 	for attempt = 1, 2 do
 		click(app, "Start it")
-		local act = actions(app, "heiko-agents", 1)
+		local act, request = actions(app, "heiko-agents", 1)
 		t.equal(act.act, "create")
 		t.equal(act.name, "test-agent")
 		t.equal(act.purpose, "review my tests")
@@ -53,7 +53,7 @@ t.screen_property("agent workflow keeps configuration across create rejection an
 			app:assert_text("Starting it…")
 			app:click("Starting it…")
 			actions(app, "heiko-agents", 0)
-			app:host_update({ PluginReply = { plugin = "heiko-agents", reply = { error = "offline" } } })
+			app:host_update({ PluginActionFinished = { plugin = "heiko-agents", request = request, error = "offline" } })
 			app:assert_text("offline")
 		end
 	end

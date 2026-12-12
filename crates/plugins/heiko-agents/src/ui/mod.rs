@@ -32,6 +32,7 @@ use heiko_ui_plugin::{
     ViewCx,
     points::{self, AtApp, AtProject, AtRun, InboxItem, InboxMark, InboxOpen},
     tree::{self, Node, draft_key},
+    view::PageUpdate,
 };
 use serde_json::{Value, json};
 
@@ -216,9 +217,26 @@ impl Form {
                 .flatten()
                 .filter_map(|server| server.as_str().map(str::to_owned))
                 .collect(),
-            making: text(MAKING),
-            error: text(ERROR),
+            making: view
+                .transient_ui_value(MAKING)
+                .and_then(|pending| pending["data"]["name"].as_str())
+                .map(str::to_owned),
+            error: view
+                .transient_ui_value(ERROR)
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }
+    }
+
+    fn draft(&self) -> Value {
+        json!({
+            "name": self.name,
+            "purpose": self.purpose,
+            "model": self.model,
+            "daily_cap": self.daily_cap,
+            "window_secs": self.window_secs,
+            "servers": self.servers,
+        })
     }
 
     /// The name the purpose gives, for a form whose name is left empty.
@@ -284,8 +302,6 @@ pub(crate) fn reset(handle: &Handle) {
         CAP.into(),
         WINDOW.into(),
         SERVERS.into(),
-        MAKING.into(),
-        ERROR.into(),
     ] {
         handle.set_ui(key, None);
     }
@@ -365,12 +381,18 @@ pub(crate) fn on_action(
             let taken = view.data.agent(&form.chosen_name()).is_some();
             match form.start(taken) {
                 Some(Ok(act)) => {
-                    view.handle.set_ui(ERROR, None);
-                    view.handle.set_ui(MAKING, Some(json!(form.chosen_name())));
-                    view.handle.act(act);
+                    handle.set_page_ui(ERROR, None);
+                    handle.track_action(
+                        act,
+                        MAKING,
+                        json!({
+                            "name": form.chosen_name(),
+                            "draft": form.draft(),
+                        }),
+                    );
                 }
                 Some(Err(error)) => {
-                    view.handle.set_ui(ERROR, Some(Value::String(error)))
+                    handle.set_page_ui(ERROR, Some(Value::String(error)))
                 }
                 None => {}
             }
@@ -415,14 +437,61 @@ impl UiPlugin for AgentsUi {
         NAME
     }
 
-    /// The host made the agent, or says why not.
-    fn reply(&self, reply: Value, handle: &Handle) {
-        if let Some(repo) = reply.get("repo").and_then(Value::as_str) {
-            handle.set_ui(MAKING, Some(json!(repo)));
-        } else if let Some(error) = reply.get("error").and_then(Value::as_str) {
-            handle.set_ui(MAKING, None);
-            handle.set_ui(ERROR, Some(json!(error)));
+    fn page_updated(
+        &self,
+        page: &str,
+        event: PageUpdate<'_>,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        if page != NEW {
+            return;
         }
+        let Some(mut pending) = view.transient_ui_value(MAKING).cloned() else {
+            return;
+        };
+        let handle = &view.handle;
+        if let PageUpdate::ActionFinished { request, error } = event {
+            if pending["request"].as_str() != Some(request)
+                || pending["data"]["accepted"] == true
+            {
+                return;
+            }
+            if let Some(error) = error {
+                handle.set_page_ui(MAKING, None);
+                handle.set_page_ui(ERROR, Some(json!(error)));
+                return;
+            }
+            pending["data"]["accepted"] = Value::Bool(true);
+        } else if !matches!(event, PageUpdate::DataChanged) {
+            return;
+        }
+        if pending["data"]["accepted"] != true {
+            return;
+        }
+        let Some(name) = pending["data"]["name"].as_str() else {
+            return;
+        };
+        let run = view.data.agent(name).and_then(|agent| {
+            match agent.chat.as_deref() {
+                Some(chat) => view
+                    .runs()
+                    .into_iter()
+                    .map(|(run, _)| run.id)
+                    .find(|id| id.0.as_ref() == chat),
+                None => conversation_of(name, view),
+            }
+        });
+        let Some(run) = run else {
+            handle.set_page_ui(MAKING, Some(pending));
+            return;
+        };
+
+        handle.set_page_ui(MAKING, None);
+        handle.set_page_ui(ERROR, None);
+        if Form::of(view).draft() == pending["data"]["draft"] {
+            reset(handle);
+        }
+        handle.open_run(&run);
     }
 
     /// Every button, switch and input of its trees.
@@ -782,19 +851,6 @@ fn fire(
     let sent = format!("/{command} sent to {}", agent.name);
     view.handle.act(act);
     view.handle.note(sent);
-}
-
-/// Opens `agent`'s conversation: the chat it talks in, or, before its
-/// first turn made one, the first run in its repository.
-pub(crate) fn open(agent: &Agent, view: &mut ViewCx<'_, AgentsUi>) {
-    let run = agent
-        .chat
-        .as_deref()
-        .map(|chat| RunId(Arc::from(chat)))
-        .or_else(|| conversation_of(&agent.name, view));
-    if let Some(run) = run {
-        view.handle.open_run(&run);
-    }
 }
 
 /// The first run the window knows of the project that is the agent

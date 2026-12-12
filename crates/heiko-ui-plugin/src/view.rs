@@ -229,6 +229,13 @@ pub struct PlanField {
 pub enum Request {
     /// The plugin's host half carries it out (`UiPlugin::act`).
     Act(Value),
+    /// Dispatches an action with a request ID and tracks it on the current page.
+    TrackAction {
+        action: Value,
+        key: String,
+        data: Value,
+    },
+
     Navigate(Link),
     Alert {
         title: String,
@@ -310,6 +317,11 @@ pub enum Request {
         key: String,
         value: Option<Value>,
     },
+    /// Sets state that follows the current page even when settings change.
+    PageUi {
+        key: String,
+        value: Option<Value>,
+    },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
     SaveUi {
@@ -350,6 +362,8 @@ impl Request {
                 | Self::SetupDone
                 | Self::LocalUi { .. }
                 | Self::TransientUi { .. }
+                | Self::PageUi { .. }
+                | Self::TrackAction { .. }
                 | Self::SaveUi { .. }
         )
     }
@@ -395,6 +409,20 @@ impl Handle {
         });
     }
 
+    /// Starts an action tracked in this window and page under `key`.
+    pub fn track_action(
+        &self,
+        action: impl Serialize,
+        key: impl Into<String>,
+        data: Value,
+    ) {
+        self.request(Request::TrackAction {
+            action: serde_json::to_value(action).unwrap_or_default(),
+            key: key.into(),
+            data,
+        });
+    }
+
     /// Sets a window-local UI value without writing it to shared state.
     pub fn set_local_ui(&self, key: impl Into<String>, value: Option<Value>) {
         self.request(Request::LocalUi {
@@ -410,6 +438,14 @@ impl Handle {
         value: Option<Value>,
     ) {
         self.request(Request::TransientUi {
+            key: key.into(),
+            value,
+        });
+    }
+
+    /// Sets a window-local value until this page is left.
+    pub fn set_page_ui(&self, key: impl Into<String>, value: Option<Value>) {
+        self.request(Request::PageUi {
             key: key.into(),
             value,
         });
@@ -584,6 +620,15 @@ pub const SCOPE: &str = "scope";
 
 /// A settings pane's parameter: the plugin's own entry it is of.
 pub const ENTRY: &str = "entry";
+
+/// An event sent to the active plugin page after applying a host update.
+pub enum PageUpdate<'a> {
+    DataChanged,
+    ActionFinished {
+        request: &'a str,
+        error: Option<&'a str>,
+    },
+}
 
 /// What a contribution, a page or a command reaches as it runs: the
 /// plugin's values, the run, the page's parameters and UI state to read,

@@ -147,7 +147,14 @@ pub fn with_plugin<R>(
                     .insert(key.to_owned(), Value::String(edit.text.clone()));
             }
         }
-        let empty_transient = BTreeMap::new();
+        let mut transient_ui = state
+            .transient_plugin_ui
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(page_ui) = state.page_plugin_ui.get(name) {
+            transient_ui.extend(page_ui.clone());
+        }
         let env = Env {
             state: run_state.or(run.map(|_| &no_state)),
             data,
@@ -162,10 +169,7 @@ pub fn with_plugin<R>(
             cards: &cards,
             others: &ws.synced.catalog.plugin_data,
             ui_state: &ui_state,
-            transient_ui: state
-                .transient_plugin_ui
-                .get(name)
-                .unwrap_or(&empty_transient),
+            transient_ui: &transient_ui,
         };
         f(plugin, env)
     });
@@ -543,6 +547,54 @@ pub fn dispatch_plugin_reply(
     }
 }
 
+/// Runs the active page's event handler with its current view data.
+pub(crate) fn update_active_plugin_page(
+    state: &mut RuneShellState,
+    update: &heiko_ui_state::update::HostUpdate,
+) {
+    use heiko_ui_plugin::view::PageUpdate;
+    use heiko_ui_state::update::HostUpdate;
+    let (event, source) = match update {
+        HostUpdate::Catalog(_)
+        | HostUpdate::Run(_)
+        | HostUpdate::Snapshot(_)
+        | HostUpdate::History(_) => (PageUpdate::DataChanged, None),
+        HostUpdate::PluginActionFinished {
+            plugin,
+            request,
+            error,
+        } => (
+            PageUpdate::ActionFinished {
+                request,
+                error: error.as_deref(),
+            },
+            Some(plugin),
+        ),
+        _ => return,
+    };
+    let Route::Plugin {
+        plugin,
+        page,
+        params,
+    } = state.with_workspace(|ws| ws.route().clone())
+    else {
+        return;
+    };
+    if source.is_some_and(|source| source != &plugin) {
+        return;
+    }
+    let Some(erased) = registry().get(&plugin) else {
+        return;
+    };
+    let (_, requests) =
+        with_plugin(state, erased.as_ref(), None, &params, |p, env| {
+            p.page_updated(&page, event, env);
+        });
+    for (plugin, request) in requests {
+        apply_plugin_request(state, plugin, request);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PendingPluginSave {
     request: String,
@@ -637,8 +689,47 @@ pub fn apply_plugin_request(
                     request: None,
                 });
         }
+        Request::TrackAction { action, key, data } => {
+            let request = uuid::Uuid::new_v4().to_string();
+            apply_plugin_request(
+                state,
+                plugin,
+                Request::PageUi {
+                    key,
+                    value: Some(
+                        serde_json::json!({"request": request, "data": data}),
+                    ),
+                },
+            );
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginAct {
+                    plugin: plugin.to_owned(),
+                    action,
+                    asker: None,
+                    request: Some(request),
+                });
+        }
         Request::LocalUi { key, value } => {
             set_local_ui(state, plugin, key, value)
+        }
+        Request::PageUi { key, value } => {
+            if let Some(value) = value {
+                let scope = state.with_workspace(|ws| {
+                    (ws.route().clone(), ws.active_project_id())
+                });
+                state.transient_plugin_scope = Some(scope);
+                state
+                    .page_plugin_ui
+                    .entry(plugin)
+                    .or_default()
+                    .insert(key, value);
+            } else if let Some(values) = state.page_plugin_ui.get_mut(plugin) {
+                values.remove(&key);
+                if values.is_empty() {
+                    state.page_plugin_ui.remove(plugin);
+                }
+            }
         }
         Request::TransientUi { key, value } => {
             if let Some(value) = value {

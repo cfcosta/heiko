@@ -228,6 +228,12 @@ pub trait ErasedPlugin: Send + Sync {
     /// Carries out the plugin's own `action` from one of its trees, with
     /// `env` where the tree was drawn ([`UiPlugin::on_action`]).
     fn on_action(&self, action: &str, args: &Value, env: Env<'_>);
+    fn page_updated(
+        &self,
+        page: &str,
+        event: crate::view::PageUpdate<'_>,
+        env: Env<'_>,
+    );
     fn contributes_to(&self) -> Vec<&'static str>;
     /// What the plugin contributes at `point`, given its context, with
     /// each contribution's order.
@@ -711,6 +717,15 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 
     fn on_action(&self, action: &str, args: &Value, env: Env<'_>) {
         self.with_view(env, |view| self.plugin.on_action(action, args, view));
+    }
+
+    fn page_updated(
+        &self,
+        page: &str,
+        event: crate::view::PageUpdate<'_>,
+        env: Env<'_>,
+    ) {
+        self.with_view(env, |view| self.plugin.page_updated(page, event, view));
     }
 
     fn contributes_to(&self) -> Vec<&'static str> {

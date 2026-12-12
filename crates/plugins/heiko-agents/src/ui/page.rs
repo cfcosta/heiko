@@ -32,7 +32,6 @@ use super::{
     allowance_share,
     events,
     gap,
-    open,
     segments,
     small,
     state_mark,
@@ -460,24 +459,6 @@ fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
 /// window. Once the host made it, its conversation opens.
 pub(super) fn new_agent(view: &mut ViewCx<'_, AgentsUi>) -> Node {
     let form = Form::of(view);
-    // The host made it: open its conversation as soon as the window
-    // knows it.
-    if let Some(name) = &form.making {
-        let agent = view.data.agent(name).cloned();
-        let ready = agent.as_ref().is_some_and(|agent| agent.chat.is_some())
-            || super::conversation_of(name, view).is_some();
-        if ready {
-            match agent {
-                Some(agent) => open(&agent, view),
-                None => {
-                    if let Some(run) = super::conversation_of(name, view) {
-                        view.handle.open_run(&run);
-                    }
-                }
-            }
-            super::reset(&view.handle);
-        }
-    }
     let servers = super::mcp_servers(view.data_of(MCP));
     let taken = {
         let name = form.chosen_name();

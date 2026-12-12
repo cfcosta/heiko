@@ -37,7 +37,11 @@ impl Transition<'_> {
                         "missing validation for the empty agent name".into()
                     );
                 }
-                ("error", json!(error))
+                return if commands.is_empty() && self.from == self.to {
+                    Ok(Some("selection"))
+                } else {
+                    Err("invalid agent form submitted an action".into())
+                };
             }
             "gpt-6.2-sol" | "gpt-6.1-mini" | "gpt-5.4" | "gpt-5.4-mini" => {
                 ("model", json!(caption))
