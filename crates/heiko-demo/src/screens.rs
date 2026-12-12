@@ -594,6 +594,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
 fn ship_at(ws: &mut HeadlessWorkspace, pr: Option<PullRequest>, agent: &str) {
     ensure_retry_after(ws);
     let run = run_id();
+    // A screen shows its stage as set here, not a request an earlier
+    // screen sent and no host answered.
+    ws.ship = Default::default();
     if let Some(view) = ws.synced.runs.iter_mut().find(|v| v.id == run) {
         view.status = heiko_ui_state::view::RunStatus::Finished(
             heiko_agent::event::StopReason::Stop,

@@ -895,13 +895,11 @@ pub(crate) fn pull_request_screen(
                 .wrap(),
         );
     }
-    let mut stage_row = row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .gap(sp(3.0))
-        .child(ship_steps(view.stage, t))
-        .child(
+    // The steps take a phone's width, so where the work stands goes on
+    // its own line below them.
+    header = header.child(ship_steps(view.stage, t));
+    let mut stage_row =
+        row().w_full().min_w(0.0).center_y().gap(sp(3.0)).child(
             text(view.stage.label())
                 .key("ship-stage")
                 .font(text_style(Type::LABEL))

@@ -2,18 +2,19 @@
 local heiko = require("heiko")
 local t = heiko.test
 
-t.screen("pull request draft screen shows commits and emits CreatePullRequest and Back to run", function(app)
+t.screen("review and ship draft shows commits and emits CreatePullRequest and Back to run", function(app)
 	app:desktop()
-	app:open("pr")
+	app:open("ship-draft")
 	app:assert_text("Honor retry-after on 429 and 503")
 	app:assert_text("heiko-agent (heiko/retry-after-3f2a91 -> main)")
 	app:assert_text("feat(heiko-ai): honor retry-after on 429 and 503")
-	app:assert_visible("pr-open-btn")
+	app:assert_text("Draft")
+	app:assert_visible("ship-open")
 	app:assert_visible("pr-back-run-btn")
 	app:assert_layout_clean()
 
 	app:take_events()
-	app:click("pr-open-btn")
+	app:click("ship-open")
 	local events = app:take_events()
 	local created = nil
 	for _, ev in ipairs(events) do
@@ -30,8 +31,8 @@ t.screen("pull request draft screen shows commits and emits CreatePullRequest an
 	app:assert_layout_clean()
 
 	app:phone()
-	app:open("pr")
-	app:assert_visible("pr-open-btn")
+	app:open("ship-draft")
+	app:assert_visible("ship-open")
 	app:assert_visible("pr-back-run-btn")
 	app:assert_layout_clean()
 end)
@@ -40,7 +41,9 @@ t.screen("opened pull request screen shows checks and opens GitHub URL", functio
 	app:desktop()
 	app:open("pr-opened")
 	app:assert_text("Honor retry-after on 429 and 503")
-	app:assert_text("Checks: passed")
+	app:assert_visible("ship-validation")
+	app:assert_text("Checks")
+	app:assert_text("passed")
 	app:assert_visible("pr-github-btn")
 	app:assert_visible("pr-back-run-btn")
 	app:assert_layout_clean()
@@ -158,11 +161,11 @@ end)
 t.screen("pull request screens show branch context on desktop and phone", function(app)
 	app:desktop()
 	app:open("pr")
-	app:assert_text("Pull request")
+	app:assert_text("Review & ship")
 	app:assert_layout_clean()
 
 	app:open("pr-opened")
-	app:assert_text("Pull request")
+	app:assert_text("Review & ship")
 	app:assert_layout_clean()
 
 	app:open("inbox-pr")
@@ -171,10 +174,10 @@ t.screen("pull request screens show branch context on desktop and phone", functi
 	-- Verify PR screens at phone width too.
 	app:phone()
 	app:open("pr")
-	app:assert_text("Pull request")
+	app:assert_text("Review & ship")
 	app:assert_layout_clean()
 
 	app:open("pr-opened")
-	app:assert_text("Pull request")
+	app:assert_text("Review & ship")
 	app:assert_layout_clean()
 end)
