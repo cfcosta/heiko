@@ -65,6 +65,13 @@ pub const PLAN_MODELS: &[PlanModel] = &[
         reasoning: true,
     },
     PlanModel {
+        id: "openai/gpt-6.3-astra",
+        name: "GPT-6.3 Astra",
+        context_window: 1_050_000,
+        max_output: 128_000,
+        reasoning: true,
+    },
+    PlanModel {
         id: "deepseek/deepseek-r1",
         name: "DeepSeek R1",
         context_window: 163_840,

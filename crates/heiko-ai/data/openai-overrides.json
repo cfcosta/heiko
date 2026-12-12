@@ -23,6 +23,7 @@
       "gpt-6.1-terra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-daybreak-blue-latest"
     ],
     "contextWindow": 272000,
@@ -45,6 +46,7 @@
       "gpt-6.1-terra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-daybreak-blue-latest"
     ],
     "tierInputMultiplier": 2.0,

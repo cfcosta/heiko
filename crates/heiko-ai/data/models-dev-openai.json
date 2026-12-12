@@ -724,6 +724,25 @@
         "output": 128000
       }
     },
+    "gpt-6.3-astra": {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "reasoning": true,
+      "tool_call": true,
+      "modalities": {
+        "input": ["text", "image", "pdf", "audio"]
+      },
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10
+      },
+      "limit": {
+        "context": 1050000,
+        "output": 128000
+      }
+    },
     "gpt-daybreak-blue-latest": {
       "id": "gpt-daybreak-blue-latest",
       "name": "Daybreak Blue",
