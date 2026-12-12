@@ -7,7 +7,10 @@
 
 use std::sync::Arc;
 
-use heiko_ui_client::{PackageId, operation::OperationId};
+use heiko_ui_client::{
+    PackageId,
+    operation::{OperationId, Status},
+};
 use serde::{Deserialize, Serialize};
 
 /// One pre-encoded binary CBOR body for phones: what the window applied, or
@@ -150,6 +153,21 @@ pub enum ClientRequest {
         project: String,
         operation: OperationId,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientStatusReply {
+    pub operation: OperationId,
+    pub project: String,
+    pub answer: ClientStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClientStatus {
+    Report { status: Status },
+    Unavailable,
 }
 
 pub struct ClientUp {

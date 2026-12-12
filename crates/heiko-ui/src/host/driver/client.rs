@@ -10,6 +10,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_plugin::{
     Services,
+    app::{ClientStatus, ClientStatusReply, Commit},
     client_services::{self, Error, Origin, Port, Read, Submission},
 };
 use heiko_ui_state::client_reads::{Notice, Reply, Subscriptions, Ticket};
@@ -34,30 +35,81 @@ impl HostEventsTx {
     }
 
     pub(crate) fn client_request(&self, remote: RemoteClientRequest) {
-        let RemoteClientService::Command(operation) = remote.request else {
-            return;
-        };
-        if remote.delivery.is_none() {
-            return;
-        }
         let Some(host) = self.host.upgrade() else {
             return;
         };
         let guard = host.job();
         host.runtime_handle().spawn(async move {
             let _guard = guard;
-            let Ok(service) = port(&host) else {
-                return;
-            };
-            match service.submit(remote.origin, operation).await {
-                Ok(Submission::Accepted(completion)) => {
-                    remote.commit.confirm();
-                    let _ = completion.await;
+            let service = port(&host);
+            match remote.request {
+                RemoteClientService::Command(operation)
+                    if remote.delivery.is_some() =>
+                {
+                    if let Ok(service) = service {
+                        accept_command(
+                            service,
+                            remote.origin,
+                            operation,
+                            remote.commit,
+                        )
+                        .await;
+                    }
                 }
-                Ok(Submission::Refused(_)) => remote.commit.confirm(),
-                Err(_) => remote.commit.reject(),
+                RemoteClientService::Lookup {
+                    correlation,
+                    project,
+                    operation,
+                } if remote.delivery.is_none() => {
+                    let status = match service {
+                        Ok(service) => {
+                            service
+                                .status(
+                                    remote.origin,
+                                    project.clone(),
+                                    operation,
+                                )
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    let answer = match status {
+                        Ok(status) => ClientStatus::Report { status },
+                        Err(Error::Denied | Error::Invalid) => {
+                            ClientStatus::Report {
+                                status: Status::NeedsReview,
+                            }
+                        }
+                        Err(_) => ClientStatus::Unavailable,
+                    };
+                    let response = ClientStatusReply {
+                        operation,
+                        project,
+                        answer,
+                    };
+                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                        let _ = (remote.reply)(correlation, body).await;
+                    }
+                }
+                _ => {}
             }
         });
+    }
+}
+
+async fn accept_command(
+    service: Port,
+    origin: Origin,
+    operation: Frozen,
+    commit: Commit,
+) {
+    match service.submit(origin, operation).await {
+        Ok(Submission::Accepted(completion)) => {
+            commit.confirm();
+            let _ = completion.await;
+        }
+        Ok(Submission::Refused(_)) => commit.confirm(),
+        Err(_) => commit.reject(),
     }
 }
 

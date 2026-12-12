@@ -763,3 +763,481 @@ fn client_remote_acceptance_waits_for_persistence_and_rejects_failed_admission()
         assert_eq!(writes.load(Ordering::SeqCst), 1);
     });
 }
+
+mod remote_lookup {
+    use std::{path::Path, time::Duration};
+
+    use heiko_crdt::dot::ReplicaId;
+    use heiko_remote::{
+        Address,
+        ClientReplyTarget,
+        Down,
+        FeedCursor,
+        Payload,
+        Server,
+        ServerConfig,
+        ServerEvent,
+        ServerHandle,
+        SystemClock,
+        client as sockets,
+        wire::Up,
+    };
+    use heiko_ui_plugin::app::{
+        App,
+        ClientOrigin,
+        ClientReplyError,
+        ClientRequest,
+        ClientStatus,
+        ClientStatusReply,
+        ClientUp,
+        Commit,
+    };
+
+    use super::*;
+    use crate::{
+        mirror::{Mirror, MirrorReactor, MirrorTarget, Mirrored},
+        workspace::Synced,
+    };
+
+    #[derive(Serialize, Deserialize)]
+    struct Durable {
+        host: String,
+        owner: String,
+        operation: OperationId,
+        outcome: Outcome,
+        domain_writes: usize,
+        receipts: usize,
+    }
+
+    struct LookupStore(PathBuf);
+
+    impl ClientServices for LookupStore {
+        fn read<'a>(
+            &'a self,
+            _: Origin,
+            _: Read,
+        ) -> HostFuture<'a, Result<Page, Error>> {
+            Box::pin(async { panic!("status must not query provider records") })
+        }
+
+        fn submit<'a>(
+            &'a self,
+            _: Origin,
+            _: Frozen,
+        ) -> HostFuture<'a, Result<Submission, Error>> {
+            Box::pin(async { panic!("status must not dispatch a command") })
+        }
+
+        fn status<'a>(
+            &'a self,
+            origin: Origin,
+            project: String,
+            id: OperationId,
+        ) -> HostFuture<'a, Result<Status, Error>> {
+            Box::pin(async move {
+                let store: Durable =
+                    serde_json::from_slice(&std::fs::read(&self.0).unwrap())
+                        .unwrap();
+                Ok(
+                    if (
+                        origin.host,
+                        origin.principal,
+                        origin.package.as_str(),
+                        project.as_str(),
+                        id,
+                    ) == (
+                        store.host,
+                        store.owner,
+                        "layout",
+                        "garden",
+                        store.operation,
+                    ) {
+                        Status::Terminal {
+                            version: 1,
+                            outcome: store.outcome,
+                        }
+                    } else {
+                        Status::NeedsReview
+                    },
+                )
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct Target(Synced);
+
+    impl MirrorTarget for Target {
+        fn synced(&self) -> &Synced {
+            &self.0
+        }
+        fn apply_class_a(
+            &mut self,
+            _: Box<heiko_ui_state::class_a::ClassAState>,
+        ) {
+            panic!("status must not change CRDT state");
+        }
+    }
+
+    struct Loopback {
+        server: ServerHandle,
+        address: Address,
+        events: mpsc::UnboundedReceiver<ServerEvent>,
+        reactor: MirrorReactor,
+        carrier: Arc<Mirror>,
+        window: Mirrored,
+        target: Target,
+    }
+
+    impl Loopback {
+        async fn start(path: &Path) -> Self {
+            let (server, events) = Server::start(ServerConfig {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                dir: path.to_owned(),
+                host: "test host".into(),
+                clock: Arc::new(SystemClock),
+            })
+            .await
+            .unwrap();
+            let address = Address {
+                host: "127.0.0.1".into(),
+                port: server.local_addr().port(),
+            };
+            let (carrier, window) = Mirror::new();
+            Self {
+                server,
+                address,
+                events,
+                carrier,
+                window,
+                reactor: MirrorReactor::default(),
+                target: Target::default(),
+            }
+        }
+
+        async fn event(&mut self) -> ServerEvent {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let event = self.events.recv().await.unwrap();
+                    if matches!(
+                        event,
+                        ServerEvent::NeedSnapshot { .. }
+                            | ServerEvent::Up { .. }
+                    ) {
+                        return event;
+                    }
+                }
+            })
+            .await
+            .unwrap()
+        }
+
+        async fn snapshot(&mut self, phone: &mut sockets::Connection) -> u64 {
+            let ServerEvent::NeedSnapshot { conn, device } = self.event().await
+            else {
+                panic!("expected the cold snapshot");
+            };
+            assert_eq!(device.id, phone.device());
+            let bodies: Vec<_> = self
+                .reactor
+                .snapshot(&self.target.0)
+                .into_iter()
+                .map(Payload::new)
+                .collect();
+            self.server.snapshot(conn, bodies.clone());
+            let Down::Snapshot {
+                seq,
+                bodies: received,
+            } = recv(phone).await
+            else {
+                panic!("expected only the public snapshot");
+            };
+            assert_eq!(received, bodies);
+            seq
+        }
+
+        async fn pair(
+            &mut self,
+        ) -> (sockets::Connection, sockets::Credentials, ReplicaId, u64)
+        {
+            let replica = ReplicaId::random();
+            let code = self.server.pairing_code(self.address.clone());
+            let (mut phone, creds) = sockets::pair(
+                &self.address,
+                code.fingerprint,
+                &code.secret,
+                "phone",
+                replica,
+            )
+            .await
+            .unwrap();
+            let seq = self.snapshot(&mut phone).await;
+            (phone, creds, replica, seq)
+        }
+
+        async fn capture(
+            &mut self,
+            phone: &sockets::Connection,
+            operation: OperationId,
+            correlation: u64,
+        ) -> (ClientReplyTarget, ClientOrigin, Vec<u8>) {
+            let body = Payload::encode_wire(&ClientRequest::Lookup {
+                correlation,
+                package: PackageId::new("layout"),
+                project: "garden".into(),
+                operation,
+            })
+            .unwrap();
+            phone
+                .sender()
+                .send(Up::Client {
+                    id: None,
+                    body: body.clone(),
+                })
+                .unwrap();
+            let ServerEvent::Up {
+                conn,
+                dot: None,
+                device,
+                body: received,
+                client: Some(target),
+            } = self.event().await
+            else {
+                panic!("expected a negotiated status request");
+            };
+            assert_eq!(device.id, phone.device());
+            assert_eq!(received, body);
+            (
+                target,
+                ClientOrigin {
+                    host: self.server.host_id().to_string(),
+                    pairing: device.id,
+                    connection: conn.0,
+                },
+                received.into_vec(),
+            )
+        }
+
+        async fn dispatch(
+            &mut self,
+            driver: &HostEventsTx,
+            captured: (ClientReplyTarget, ClientOrigin, Vec<u8>),
+        ) -> Result<(), heiko_remote::ClientReplyError> {
+            let (target, origin, body) = captured;
+            let server = self.server.clone();
+            let (answered, mut answer) = mpsc::unbounded_channel();
+            self.carrier.client_up(ClientUp {
+                origin,
+                delivery: None,
+                body,
+                commit: Commit::noop(),
+                reply: Arc::new(move |correlation, body| {
+                    let server = server.clone();
+                    let target = target.clone();
+                    let answered = answered.clone();
+                    Box::pin(async move {
+                        let sent = server
+                            .send_client_reply(
+                                target,
+                                correlation,
+                                Payload::new(body),
+                            )
+                            .await;
+                        let _ = answered.send(sent);
+                        sent.map_err(|_| ClientReplyError::Unavailable)
+                    })
+                }),
+            });
+            let before = self.reactor.snapshot(&self.target.0);
+            let (_, step) = self.reactor.handle_ask(
+                self.window.asked.try_recv().unwrap(),
+                &mut self.target,
+            );
+            assert!(step.feeds.is_empty() && step.events.is_empty());
+            assert_eq!(self.reactor.snapshot(&self.target.0), before);
+            driver.client_request(step.client_service.unwrap());
+            tokio::time::timeout(Duration::from_secs(5), answer.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    }
+
+    async fn recv(phone: &mut sockets::Connection) -> Down {
+        tokio::time::timeout(Duration::from_secs(5), phone.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    }
+
+    fn driver(host: &Arc<Host>) -> HostEventsTx {
+        let (tx, _) = mpsc::unbounded_channel();
+        HostEventsTx {
+            tx,
+            host: Arc::downgrade(host),
+        }
+    }
+
+    fn socket_host(service: Port) -> (tempfile::TempDir, Arc<Host>) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (directory, host) = super::super::tests::test_host_on(runtime);
+        let host = Arc::into_inner(host).unwrap().with_service(service);
+        (directory, Arc::new(host))
+    }
+
+    async fn answer(
+        phone: &mut sockets::Connection,
+        expected: u64,
+    ) -> ClientStatusReply {
+        let Down::ClientReply { correlation, body } = recv(phone).await else {
+            panic!("expected private status reply");
+        };
+        assert_eq!(correlation, expected);
+        body.decode().unwrap()
+    }
+
+    #[test]
+    fn client_remote_lookup_reopens_without_reinvoking_the_operation() {
+        let root = tempfile::tempdir().unwrap();
+        let private = root.path().join("receipts.json");
+        let (origin, pin) = fixture();
+        let frozen =
+            operation(&key(&origin, &pin), &pin, "private-resource-canary");
+        let id = frozen.request().id;
+        let result = applied(&frozen);
+        let expected = ClientStatusReply {
+            operation: id,
+            project: "garden".into(),
+            answer: ClientStatus::Report {
+                status: Status::Terminal {
+                    version: 1,
+                    outcome: result.clone(),
+                },
+            },
+        };
+        let (_host_dir, host) =
+            socket_host(Arc::new(LookupStore(private.clone())));
+        let first = driver(&host);
+        let (_new_dir, new_host) =
+            socket_host(Arc::new(LookupStore(private.clone())));
+        let reopened = driver(&new_host);
+        heiko_testing::block_on_io(async {
+            let mut wire = Loopback::start(root.path()).await;
+            let (mut a, mut a_creds, a_replica, cursor) = wire.pair().await;
+            let (mut b, _, _, _) = wire.pair().await;
+            let stored = Durable {
+                host: wire.server.host_id().to_string(),
+                owner: a_creds.device.clone(),
+                operation: id,
+                outcome: result,
+                domain_writes: 1,
+                receipts: 1,
+            };
+            let bytes = serde_json::to_vec(&stored).unwrap();
+            std::fs::write(&private, &bytes).unwrap();
+
+            let request = wire.capture(&a, id, 1).await;
+            wire.dispatch(&first, request).await.unwrap();
+            assert_eq!(answer(&mut a, 1).await, expected);
+            let unauthorized = wire.capture(&b, id, 1).await;
+            wire.dispatch(&first, unauthorized).await.unwrap();
+            let other = answer(&mut b, 1).await;
+            assert_eq!(
+                other.answer,
+                ClientStatus::Report {
+                    status: Status::NeedsReview
+                }
+            );
+            assert!(
+                !serde_json::to_string(&other)
+                    .unwrap()
+                    .contains("private-resource-canary")
+            );
+
+            let marker = Payload::from(b"public feed marker".to_vec());
+            wire.server.broadcast(marker.clone());
+            let shared = Down::Message {
+                seq: cursor + 1,
+                body: marker.clone(),
+            };
+            assert_eq!(recv(&mut a).await, shared);
+            assert_eq!(recv(&mut b).await, shared);
+            let delayed = wire.capture(&a, id, 2).await;
+            let old = a.cursor(cursor);
+            drop(a);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while wire
+                    .server
+                    .client_reply_target(
+                        heiko_remote::ConnId::new(delayed.1.connection),
+                        &delayed.1.pairing,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            a = sockets::resume(&a_creds, a_replica, Some(old))
+                .await
+                .unwrap();
+            assert!(a.resumed());
+            assert_eq!(recv(&mut a).await, shared);
+            assert_eq!(
+                wire.dispatch(&first, delayed).await,
+                Err(heiko_remote::ClientReplyError::Unavailable)
+            );
+            let request = wire.capture(&a, id, 3).await;
+            wire.dispatch(&first, request).await.unwrap();
+            assert_eq!(answer(&mut a, 3).await, expected);
+
+            let lost = FeedCursor {
+                feed: ReplicaId::random(),
+                seq: cursor,
+            };
+            drop(a);
+            a = sockets::resume(&a_creds, a_replica, Some(lost))
+                .await
+                .unwrap();
+            assert!(!a.resumed());
+            wire.snapshot(&mut a).await;
+            let request = wire.capture(&a, id, 4).await;
+            wire.dispatch(&first, request).await.unwrap();
+            assert_eq!(answer(&mut a, 4).await, expected);
+
+            wire.server.stop();
+            drop(a);
+            drop(b);
+            drop(wire);
+            assert_eq!(std::fs::read(&private).unwrap(), bytes);
+            let mut restarted = Loopback::start(root.path()).await;
+            a_creds.address = restarted.address.clone();
+            let mut connected = sockets::resume(&a_creds, a_replica, Some(old))
+                .await
+                .unwrap();
+            assert!(!connected.resumed());
+            restarted.snapshot(&mut connected).await;
+            let request = restarted.capture(&connected, id, 5).await;
+            restarted.dispatch(&reopened, request).await.unwrap();
+            assert_eq!(answer(&mut connected, 5).await, expected);
+            let revoked = restarted.capture(&connected, id, 6).await;
+            assert!(restarted.server.revoke(&a_creds.device).await.unwrap());
+            assert_eq!(
+                restarted.dispatch(&reopened, revoked).await,
+                Err(heiko_remote::ClientReplyError::Unavailable)
+            );
+            assert_eq!(
+                std::fs::read(&private).unwrap(),
+                bytes,
+                "lookup changed the domain or ledger"
+            );
+        });
+    }
+}

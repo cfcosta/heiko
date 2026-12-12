@@ -3083,11 +3083,17 @@ mod tests {
 
     #[allow(clippy::disallowed_methods, reason = "in-memory host for tests")]
     pub(super) fn test_host() -> (tempfile::TempDir, Arc<Host>) {
-        let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
+        test_host_on(runtime)
+    }
+
+    pub(super) fn test_host_on(
+        runtime: tokio::runtime::Runtime,
+    ) -> (tempfile::TempDir, Arc<Host>) {
+        let dir = tempfile::tempdir().unwrap();
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let config = HostConfig {
             credentials: Credentials::new(dir.path().join("config")),
