@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 #[path = "ui_transitions/actions.rs"]
 mod actions;
+#[path = "ui_transitions/agents.rs"]
+mod agents;
 #[path = "ui_transitions/platform.rs"]
 mod platform;
 #[path = "ui_transitions/plugins.rs"]
@@ -223,6 +225,9 @@ impl Transition<'_> {
                 Err(message.to_owned())
             }
         };
+        if id.starts_with("heiko-agents-page-") {
+            return self.agent_action(id, commands);
+        }
         if self.screen == "plugins-yours"
             && label(self.before, id) == Some("Write a plugin")
         {
