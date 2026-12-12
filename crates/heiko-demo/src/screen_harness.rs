@@ -531,24 +531,9 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "reset" => {
-                self.in_tree = false;
-                self.width = DEFAULT_WIDTH;
-                self.height = DEFAULT_HEIGHT;
-                self.screen = (0.0, DEFAULT_WIDTH);
-                if let Some(tree) = self.tree.as_mut() {
-                    tree.state.acted.clear();
-                }
-                self.runner.state_mut().phone_preview = false;
-                self.runner.state_mut().repo_row_menu = None;
-                // A run stopped in an earlier case is not still stopping:
-                // no host answers here to finish it.
-                self.runner.state_mut().cancelling_runs.clear();
-                self.runner.state_mut().update_workspace(|ws| {
-                    let events = ws.finish_setup();
-                    ((), events)
-                });
-                self.runner.state_mut().take_workspace_events();
-                self.runner.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                // Shrinking and replay must start from the same state as
+                // an isolated case, including launches, drafts and host data.
+                *self = Self::new()?;
                 self.settle();
                 Ok(Value::Null)
             }

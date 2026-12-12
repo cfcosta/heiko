@@ -21,3 +21,19 @@ t.screen("offscreen controls are present but neither visible nor hittable", func
 	end)
 	t.equal(hittable, false, "offscreen control cannot receive a click")
 end)
+
+t.screen("reset discards unanswered launches between generated cases", function(app)
+	app:open("new-run")
+	app:click("composer-input")
+	app:type("left pending")
+	app:take_events()
+	app:click("composer-submit")
+	local request = app:take_events()[1].NewRun.request
+	app:assert_visible("launch-state-" .. request)
+
+	app:reset()
+	app:open("new-run")
+	for _, element in ipairs(app:elements()) do
+		t.equal(element.id ~= "launch-state-" .. request, true, "previous case still pending")
+	end
+end)
