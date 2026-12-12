@@ -539,6 +539,9 @@ impl RuneSession {
                 }
                 self.runner.state_mut().phone_preview = false;
                 self.runner.state_mut().repo_row_menu = None;
+                // A run stopped in an earlier case is not still stopping:
+                // no host answers here to finish it.
+                self.runner.state_mut().cancelling_runs.clear();
                 self.runner.state_mut().update_workspace(|ws| {
                     let events = ws.finish_setup();
                     ((), events)

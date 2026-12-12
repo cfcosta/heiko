@@ -167,6 +167,25 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 	app:assert_layout_clean()
 end, { cases = 12 })
 
+-- Pins the case the property above found: a run stopped before a reset
+-- stopped emitting Cancel, as if it were still stopping.
+t.screen("a reset run stops again", function(app)
+	for attempt = 1, 2 do
+		app:reset()
+		app:desktop()
+		app:open("run")
+		app:take_events()
+		click_center(app, "run-stop-btn")
+		local saw_cancel = false
+		for _, ev in ipairs(app:take_events()) do
+			if type(ev) == "table" and ev.Cancel ~= nil then
+				saw_cancel = true
+			end
+		end
+		t.equal(saw_cancel, true, "stop " .. attempt .. " emits WorkspaceEvent::Cancel")
+	end
+end)
+
 t.screen("inbox, chat, review, and history render their expected controls", function(app)
 	app:desktop()
 	for _, screen in ipairs({
