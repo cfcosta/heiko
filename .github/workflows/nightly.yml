@@ -47,3 +47,10 @@ jobs:
         run: >-
           nix develop -c cargo nextest run --cargo-profile release-tests --workspace
           --run-ignored only --no-fail-fast -E 'not test(/^the_real_decide_/)'
+      - name: Headless UI workflows
+        if: ${{ !cancelled() }}
+        run: |
+          echo "Rune workflow seed $GITHUB_RUN_ID"
+          export HEIKO_PLUGINS_DIR="$PWD/plugins"
+          nix develop -c cargo run --profile release-tests -p heiko-plugin -- \
+            test tests/ui --filter workflow --cases 100 --timeout 600 --seed "$GITHUB_RUN_ID"

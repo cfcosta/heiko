@@ -145,3 +145,15 @@ for one finding. They exercise a fake host, including Remove. They fail
 while the issues remain open. When fixing an issue, move its passing
 regression into the corresponding feature suite here and cover variations
 in the model. The local-folder probe uses a proposed accessible name.
+
+### Nightly exploration
+
+Nightly runs tests with `workflow` in the file or test name, using 100
+generated cases per machine. Its seed is the GitHub run ID. To repeat a
+night locally use the same revision, the runner built above and the logged
+seed in `target/release/heiko-plugin test tests/ui --filter workflow --cases 100 --timeout 600 --seed <run-id>`.
+
+[project_workflow.luau](project_workflow.luau) keeps one expected draft per
+project, independently of the rendered text. It checks the desktop sidebar
+and phone search paths, verifies each submitted project and prompt, then
+returns to the first project to check the sent draft was cleared.
