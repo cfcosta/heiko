@@ -114,7 +114,7 @@ t.screen("issues board, list, and detail stay layout-clean at phone width", func
 	app:assert_layout_clean()
 
 	app:click("issue-back-btn")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_route("Issues { view: List, column: None, filters: {} }")
 	app:assert_layout_clean()
 end)
 
