@@ -1646,3 +1646,236 @@ end"#,
         );
     }
 }
+
+#[test]
+fn client_harness_root_uses_verified_archives_and_reports_the_actual_owner() {
+    use heiko_demo::screen_harness::{
+        ScreenPlatform,
+        ScreenProfile,
+        ScreenRoot,
+        screen_runner_with,
+    };
+    use heiko_ui_client::ContributionId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let files = dir.path().join("tests");
+    fs::create_dir(&files).unwrap();
+
+    let archive = |name: &str, body: bool| {
+        let folder = dir.path().join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(folder.join("heiko.toml"), format!("name = {name:?}\nversion = \"0.1.0\"\ndescription = \"Test root\"\n\n[client]\napi = 1\n")).unwrap();
+        let child = if body { ", body" } else { "" };
+        fs::write(
+            folder.join("src/client.luau"),
+            format!(
+                r#"
+local ui = require("heiko").ui
+return ui.root {{
+    id = "window",
+    render = function(_, _, body)
+        return ui.stack({{ {{ piece = "text", text = {name:?} }}{child} }})
+    end,
+}}
+"#
+            ),
+        )
+        .unwrap();
+        let target = dir.path().join(format!("{name}.bundle"));
+        let pack = heiko_plugin(
+            &[
+                "pack-client",
+                folder.to_str().unwrap(),
+                "--out",
+                target.to_str().unwrap(),
+            ],
+            &source(),
+        );
+        assert!(pack.status.success(), "{}", text(&pack));
+        target
+    };
+    let red = archive("root-red", true);
+    let blue = archive("root-blue", false);
+    let open = |path: &Path| {
+        let verified =
+            heiko_ui_rune::shell::packaged_root::read_archive(path).unwrap();
+        let expected = verified.metadata().package.as_str().to_owned();
+        let digest = verified.digest().to_owned();
+        let runner = screen_runner_with(ScreenProfile {
+            root: ScreenRoot::Archive {
+                verified,
+                contribution: ContributionId::new("window"),
+            },
+            platform: ScreenPlatform::Desktop,
+        });
+        (runner.start().unwrap(), expected, digest)
+    };
+    let (mut r, red_owner, red_digest) = open(&red);
+    let (mut b, blue_owner, blue_digest) = open(&blue);
+    for op in [
+        serde_json::json!({"op":"open","screen":"inbox"}),
+        serde_json::json!({"op":"resize","width":760,"height":600}),
+        serde_json::json!({"op":"reset"}),
+    ] {
+        r.call(op.clone()).unwrap();
+        b.call(op).unwrap();
+        for (session, owner, digest, body) in [
+            (&mut r, &red_owner, &red_digest, true),
+            (&mut b, &blue_owner, &blue_digest, false),
+        ] {
+            let root = session.call(serde_json::json!({"op":"root"})).unwrap();
+            assert_eq!(root["kind"], "luau");
+            assert_eq!(root["owner"]["package"], *owner);
+            assert_eq!(root["owner"]["contribution"], "window");
+            assert_eq!(root["digest"], *digest);
+            assert_eq!(root["body_adapter"], body);
+            assert_eq!(root["platform"], "desktop");
+        }
+    }
+    let native = screen_runner_with(ScreenProfile::default())
+        .start()
+        .unwrap()
+        .call(serde_json::json!({"op":"root"}))
+        .unwrap();
+    assert_eq!(native["kind"], "native");
+    assert!(native["owner"].is_null());
+    assert!(!native["body_adapter"].as_bool().unwrap());
+
+    let invalid_phone = screen_runner_with(ScreenProfile {
+        root: ScreenRoot::Native,
+        platform: ScreenPlatform::Phone,
+    })
+    .start();
+    assert!(
+        matches!(invalid_phone, Err(error) if error.contains("found desktop plugins"))
+    );
+
+    let test = files.join("expected.luau");
+    fs::write(&test, format!(r#"
+local t = require("heiko").test
+t.screen("client_harness_root cold phone", function(app)
+    app:open("inbox")
+    local function check()
+        local root = app:root()
+        assert(root.kind == "luau" and root.platform == "phone", "a registry-free phone must mount its selected root")
+        assert(root.owner.package == {red_owner:?} and root.owner.contribution == "window", "the screen mounted the wrong owner")
+        assert(root.digest == {red_digest:?} and root.body_adapter, "the selected digest or native body was missing")
+    end
+    check()
+    app:reset()
+    check()
+    app:fresh()
+    assert(app:root().kind == "native" and app:root().selected_owner.package == {red_owner:?})
+    app:open("inbox")
+    check()
+end)
+"#)).unwrap();
+    let testing = |bundle: &Path, filter: &str, extra: &[&str]| {
+        let mut args = vec![
+            "test",
+            files.to_str().unwrap(),
+            "--filter",
+            filter,
+            "--screen-platform",
+            "phone",
+            "--screen-root",
+            bundle.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        heiko_plugin(&args, &source())
+    };
+    let positive = testing(&red, "client_harness_root", &[]);
+    assert!(positive.status.success(), "{}", text(&positive));
+    assert!(text(&positive).contains("1 passed"), "{}", text(&positive));
+    let wrong_root = testing(&blue, "client_harness_root", &[]);
+    assert_eq!(wrong_root.status.code(), Some(1), "{}", text(&wrong_root));
+    assert!(
+        text(&wrong_root).contains("wrong owner"),
+        "{}",
+        text(&wrong_root)
+    );
+    let missing = testing(
+        &red,
+        "client_harness_root",
+        &["--screen-contribution", "missing"],
+    );
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains(
+            "root-red was asked for missing, but mounted root-red/window"
+        ),
+        "{}",
+        text(&missing)
+    );
+    let zero = testing(&red, "test_that_isnt_registered", &[]);
+    assert_eq!(zero.status.code(), Some(1), "{}", text(&zero));
+
+    let packaged = dir.path().join("packaged.bundle");
+    let bundled_source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/default");
+    let result = heiko_plugin(
+        &[
+            "pack-client",
+            bundled_source.to_str().unwrap(),
+            "--out",
+            packaged.to_str().unwrap(),
+        ],
+        &source(),
+    );
+    assert!(result.status.success(), "{}", text(&result));
+    let expected_digest =
+        fs::read_to_string(packaged.with_extension("sha256")).unwrap();
+    fs::write(
+        &test,
+        format!(
+            r#"
+local t = require("heiko").test
+t.screen("client_harness_root selects the bundled package", function(app)
+    app:open("inbox")
+    local root = app:root()
+    assert(root.kind == "luau")
+    assert(root.owner.package == "heiko-default-root")
+    assert(root.digest == {:?} and root.body_adapter)
+end)
+"#,
+            expected_digest.trim()
+        ),
+    )
+    .unwrap();
+    let packaged_session = Command::new(HEIKO_PLUGIN)
+        .args([
+            "test",
+            files.to_str().unwrap(),
+            "--screen-root",
+            "packaged",
+            "--filter",
+            "client_harness_root",
+        ])
+        .env("HEIKO_CLIENT_BUNDLE", &packaged)
+        .env("HEIKO_PLUGINS_DIR", source())
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        packaged_session.status.success(),
+        "{}",
+        text(&packaged_session)
+    );
+    assert!(
+        text(&packaged_session).contains("1 passed"),
+        "{}",
+        text(&packaged_session)
+    );
+
+    let mut corrupted = fs::read(&red).unwrap();
+    corrupted.push(0);
+    fs::write(&red, corrupted).unwrap();
+    let invalid = testing(&red, "client_harness_root", &[]);
+    assert_eq!(invalid.status.code(), Some(1), "{}", text(&invalid));
+    assert!(
+        text(&invalid).contains("could not verify screen bundle")
+            && text(&invalid).contains("digest"),
+        "{}",
+        text(&invalid)
+    );
+}

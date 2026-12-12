@@ -169,6 +169,7 @@ impl Catalog {
                 let render = factory(state, installation).map_err(invalid)?;
                 Ok(ActiveRoot::Installed {
                     id: id.clone(),
+                    digest: None,
                     render,
                     shortcuts: entry.shortcuts.clone(),
                     installation,
@@ -183,6 +184,7 @@ pub(crate) enum ActiveRoot {
     Bundled,
     Installed {
         id: ClientContribution,
+        digest: Option<String>,
         render: Render,
         shortcuts: Option<Shortcuts>,
         installation: u64,
@@ -219,6 +221,7 @@ impl RuneShellState {
         )?;
         Ok(StagedRelease(ActiveRoot::Installed {
             id,
+            digest: Some(verified.digest().to_owned()),
             render,
             shortcuts: None,
             installation,
@@ -226,9 +229,20 @@ impl RuneShellState {
     }
 
     pub fn publish_staged_release(&mut self, root: StagedRelease) {
-        self.window_root = root.0;
+        self.publish_staged_root(root);
         self.phone_client_opt_in = true;
+    }
+
+    pub fn publish_staged_root(&mut self, root: StagedRelease) {
+        self.window_root = root.0;
         self.packaged_root_recovery = false;
+    }
+
+    pub fn root_archive_digest(&self) -> Option<&str> {
+        match &self.window_root {
+            ActiveRoot::Bundled => None,
+            ActiveRoot::Installed { digest, .. } => digest.as_deref(),
+        }
     }
 
     /// Returns to the trusted native root and expires installed callbacks.
@@ -252,6 +266,7 @@ impl RuneShellState {
         )?;
         self.window_root = ActiveRoot::Installed {
             id,
+            digest: Some(verified.digest().to_owned()),
             render,
             shortcuts: None,
             installation,
@@ -273,6 +288,11 @@ impl RuneShellState {
         if super::uses_native_route(self) {
             return Choice::Bundled;
         }
+        self.selected_root()
+    }
+
+    /// The window's selected root, including while native setup is visible.
+    pub fn selected_root(&self) -> Choice {
         match &self.window_root {
             ActiveRoot::Bundled => Choice::Bundled,
             ActiveRoot::Installed { id, .. } => Choice::Installed(id.clone()),

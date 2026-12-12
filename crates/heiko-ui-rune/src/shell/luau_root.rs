@@ -555,6 +555,7 @@ end }
         let captured = old.registry.handle(rendered.mount, key).unwrap();
         state.window_root = ActiveRoot::Installed {
             id,
+            digest: None,
             render: Arc::new(|_, _| rune::text("Previous root")),
             shortcuts: None,
             installation: old.installation,

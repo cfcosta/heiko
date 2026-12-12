@@ -1876,6 +1876,10 @@ local function make_app()
 		return call("open", { screen = tostring(screen) })
 	end
 
+	function app:root()
+		return call("root")
+	end
+
 	function app:render_tree(node)
 		return call("render_tree", { node = node })
 	end

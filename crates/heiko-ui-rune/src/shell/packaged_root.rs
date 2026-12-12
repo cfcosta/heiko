@@ -1,6 +1,10 @@
 //! The opt-in bundled root and its launcher-supplied archive.
 
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use heiko_ui_client::{
     ApiVersion,
@@ -29,9 +33,11 @@ pub fn read() -> Result<Verified, String> {
         .ok_or_else(|| {
             format!("{BUNDLE_ENV} must be an absolute client bundle path")
         })?;
-    let read = |path: &std::path::Path,
-                limit: usize|
-     -> Result<Vec<u8>, String> {
+    read_archive(&path)
+}
+
+pub fn read_archive(path: &Path) -> Result<Verified, String> {
+    let read = |path: &Path, limit: usize| -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
         File::open(path)
             .and_then(|file| {
@@ -46,7 +52,7 @@ pub fn read() -> Result<Verified, String> {
     let expected = read(&path.with_extension("sha256"), 65)?;
     let expected = std::str::from_utf8(&expected)
         .map_err(|_| "invalid client bundle digest")?;
-    Verified::verify(&read(&path, MAX_BUNDLE_BYTES)?, expected.trim())
+    Verified::verify(&read(path, MAX_BUNDLE_BYTES)?, expected.trim())
 }
 
 /// Tries the opt-in root and leaves native recovery active if it fails.

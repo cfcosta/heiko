@@ -47,7 +47,13 @@ mod packaged_root;
 mod preview;
 mod ui_starter;
 
-use heiko_demo::screen_harness::preview::Connection;
+use heiko_demo::screen_harness::{
+    ScreenPlatform,
+    ScreenProfile,
+    ScreenRoot,
+    preview::Connection,
+    screen_runner_with,
+};
 
 const USAGE: &str = "\
 usage: heiko-plugin <command> [<folder>...] [options]
@@ -68,6 +74,12 @@ options:
   --json              print what was found as one JSON value
   --filter <text>     test: only the tests with <text> in their file or name
   --seed <u64>        test: override the Hegel seed for every property
+  --screen-root <native|packaged|file.bundle>
+                      test: select and verify the root used for application screens
+  --screen-contribution <id>
+                      test: require this contribution in an explicit bundle
+  --screen-platform <desktop|phone>
+                      test: select desktop fixtures or a registry-free phone session
   --cases <n>         test: override the Hegel case count (1..=1000)
   --reproduce <blob>  test: replay a Hegel blob, preview: replay a preview-reproduce token
   --timeout <secs>    test: override the per-property timeout in seconds
@@ -110,6 +122,9 @@ struct Asked {
     timeout: Option<Duration>,
     allow_no_tests: bool,
     jobs: Option<usize>,
+    screen_root: Option<String>,
+    screen_contribution: Option<String>,
+    screen_platform: Option<ScreenPlatform>,
 }
 
 #[derive(Default)]
@@ -155,6 +170,9 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         timeout: None,
         allow_no_tests: false,
         jobs: None,
+        screen_root: None,
+        screen_contribution: None,
+        screen_platform: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -215,6 +233,30 @@ fn parse(args: &[String]) -> Result<Cli, String> {
                 asked.filter =
                     Some(args.next().ok_or("--filter takes a text")?.clone());
             }
+            "--screen-root" => {
+                asked.screen_root = Some(args.next().ok_or("--screen-root takes native, packaged, or a bundle file")?.clone());
+            }
+            "--screen-contribution" => {
+                asked.screen_contribution = Some(
+                    args.next()
+                        .filter(|id| !id.is_empty())
+                        .ok_or("--screen-contribution takes an ID")?
+                        .clone(),
+                );
+            }
+            "--screen-platform" => {
+                asked.screen_platform =
+                    Some(match args.next().map(String::as_str) {
+                        Some("desktop") => ScreenPlatform::Desktop,
+                        Some("phone") => ScreenPlatform::Phone,
+                        _ => {
+                            return Err(
+                                "--screen-platform takes desktop or phone"
+                                    .into(),
+                            );
+                        }
+                    });
+            }
             "--seed" => {
                 let seed = args
                     .next()
@@ -266,6 +308,22 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         return Err(
             "--ui is only available for new without --built-in".to_owned()
         );
+    }
+    if asked.command != "test"
+        && (asked.screen_root.is_some()
+            || asked.screen_contribution.is_some()
+            || asked.screen_platform.is_some())
+    {
+        return Err("screen options require the test command".to_owned());
+    }
+    if asked.screen_contribution.is_some()
+        && !asked
+            .screen_root
+            .as_deref()
+            .is_some_and(|root| !matches!(root, "native" | "packaged"))
+    {
+        return Err("--screen-contribution requires an explicit screen bundle"
+            .to_owned());
     }
     let preview = &asked.preview;
     if asked.command == "preview" {
@@ -711,8 +769,37 @@ fn print_summary(summary: &packages::Summary) {
     }
 }
 
+fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
+    use heiko_ui_rune::shell::packaged_root;
+
+    let root = match asked.screen_root.as_deref() {
+        None | Some("native") => ScreenRoot::Native,
+        Some("packaged") => ScreenRoot::Packaged(packaged_root::read()?),
+        Some(path) => ScreenRoot::Archive {
+            verified: packaged_root::read_archive(std::path::Path::new(path))
+                .map_err(|error| {
+                format!("could not verify screen bundle {path:?}: {error}")
+            })?,
+            contribution: heiko_ui_client::ContributionId::new(
+                asked.screen_contribution.as_deref().unwrap_or("window"),
+            ),
+        },
+    };
+    Ok(ScreenProfile {
+        root,
+        platform: asked.screen_platform.unwrap_or_default(),
+    })
+}
+
 /// `test`: whether every package loads and passes.
 async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
+    let profile = match screen_profile(asked) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("heiko-plugin: {error}");
+            return false;
+        }
+    };
     let mut all = true;
     let mut found = Vec::new();
     let fixtures = if asked.bless {
@@ -733,7 +820,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
         cases: asked.cases,
         reproduce: asked.reproduce.clone(),
         timeout: asked.timeout,
-        screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
+        screen_runner: Some(screen_runner_with(profile)),
     };
     // Every package at once: their tests share the pool, the longest of
     // all of them first.
