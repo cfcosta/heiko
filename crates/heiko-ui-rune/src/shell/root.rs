@@ -13,7 +13,12 @@ use heiko_ui_client::{
     ClientContribution,
     points::{Availability, Contribution, Point, Registry},
 };
-use heiko_ui_client_luau::{Program, root::Root};
+use heiko_ui_client_luau::{
+    Cancellation,
+    Program,
+    contributions::Collection,
+    root::Root,
+};
 use rune::{El, KeyEvent};
 
 use super::ContentFrame;
@@ -99,15 +104,21 @@ impl Catalog {
                 );
             }
             let program = Program::v1(id.package.clone(), modules);
-            let root = Root::load(program, module)
+            let contribution = id.contribution.clone();
+            let load = move || {
+                let collection = Collection::load(
+                    program.clone(),
+                    module.clone(),
+                    BTreeMap::new(),
+                    &Cancellation::default(),
+                )
                 .map_err(|error| error.to_string())?;
-            if root.identity() != &id {
-                return Err(
-                    "root source declares a different contribution".to_owned()
-                );
-            }
+                Root::from_collection(collection, Some(contribution.as_str()))
+                    .map_err(|error| error.to_string())
+            };
+            load()?;
             let factory: Factory = Arc::new(move |state, installation| {
-                super::luau_root::prepare(state, root.clone(), installation)
+                super::luau_root::prepare(state, load()?, installation)
             });
             Ok(factory)
         })();

@@ -1,36 +1,27 @@
 //! Composer wrappers can place a sealed native child without taking its actions.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use heiko_ui_client::{
     ClientContribution,
-    ContributionId,
     binding::{LocalControl, Owner},
     plan::{Limits, MountToken, Node, NodeKey, Plan},
-    points::{Availability, Contribution, Point, Registry},
+    points::Point,
 };
-use mlua::{
-    AnyUserData,
-    Error,
-    FromLua,
-    Function,
-    Lua,
-    LuaSerdeExt,
-    Table,
-    UserData,
-    Value,
-};
+use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde::Serialize;
 
 use crate::{
     Cancellation,
-    ClientVm,
     Failure,
     FailureKind,
     Phase,
     Program,
     component::{output, snapshot},
-    require,
+    contributions::Collection,
 };
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -52,8 +43,7 @@ pub struct Frame<'a> {
 }
 
 pub struct Wrapper {
-    program: Program,
-    module: String,
+    collection: Collection,
     id: ClientContribution,
 }
 
@@ -66,28 +56,17 @@ impl Wrapper {
         module: String,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
-        let source = format!("src/{module}.luau");
-        let mut vm = ClientVm::new(program.clone())?;
-        let id = vm.evaluate(&source, Phase::Load, cancel.clone(), |lua| {
-            let (id, _) = declaration(lua, &module)?;
-            let id = ClientContribution {
-                api: program.api,
-                package: program.package.clone(),
-                contribution: ContributionId::new(id),
-            };
-            Registry::new(vec![Contribution {
-                id: id.clone(),
-                point: Point::Composer,
-                availability: Availability::Ready,
-            }])
-            .map_err(|error| Error::runtime(format!("{error:?}")))?;
-            Ok(id)
-        })?;
-        Ok(Self {
-            program,
-            module,
-            id,
-        })
+        let collection =
+            Collection::load(program, module, Default::default(), cancel)?;
+        Self::from_collection(collection, None)
+    }
+
+    pub fn from_collection(
+        collection: Collection,
+        id: Option<&str>,
+    ) -> Result<Self, Failure> {
+        let id = collection.identity(Point::Composer, id)?;
+        Ok(Self { collection, id })
     }
 
     pub fn identity(&self) -> &ClientContribution {
@@ -103,7 +82,7 @@ impl Wrapper {
     ) -> Result<Frame<'a>, Failure> {
         let source = format!(
             "src/{}.luau contribution {:?}",
-            self.module,
+            self.collection.module(),
             self.id.contribution.as_str()
         );
         if ancestry.contains(&base.owner)
@@ -119,71 +98,156 @@ impl Wrapper {
             });
         }
 
-        let mut vm = ClientVm::new(self.program.clone())?;
-        let (plan, mounted) =
-            vm.evaluate(&source, Phase::View, cancel.clone(), |lua| {
-                let (id, render) = declaration(lua, &self.module)?;
-                if id != self.id.contribution.as_str() {
-                    return Err(Error::runtime(
-                        "composer replacement changed its identity",
-                    ));
-                }
-                let (sealed, mut pass) = Lower::seal(lua)?;
+        let id = self.id.contribution.as_str();
+        let chain = self.collection.wrappers(id);
+        let (plan, token) =
+            self.collection.render(id, cancel.clone(), |lua| {
                 let props =
                     serde_json::to_value(props).map_err(Error::external)?;
-                let result = render.call((snapshot(lua, &props)?, sealed))?;
-                let decoded = pass.value(lua, result, 1)?;
-                let root: Node = serde_json::from_value(output(lua, decoded)?)
+                let mut layers = Vec::new();
+                for (wrapper, render) in chain {
+                    let (sealed, mut lower) = Lower::seal(lua)?;
+                    let (node, token) = (|| -> mlua::Result<_> {
+                        let value =
+                            render.call((snapshot(lua, &props)?, sealed))?;
+                        let decoded = lower.value(lua, value, 1)?;
+                        let root: Node =
+                            serde_json::from_value(output(lua, decoded)?)
+                                .map_err(Error::external)?;
+                        Ok((root, lower.used_token()))
+                    })()
+                    .map_err(|error| {
+                        Error::runtime(format!("composer {wrapper:?}: {error}"))
+                    })?;
+                    layers.push((node, token));
+                    if token.is_none() {
+                        break;
+                    }
+                }
+                let (mut node, native) =
+                    layers.pop().expect("selected wrapper");
+                for (parent, token) in layers.into_iter().rev() {
+                    node = replace_mount(
+                        parent,
+                        token.expect("mounted wrapper"),
+                        &mut Some(node),
+                    );
+                }
+                let plan = Plan::new(node, Limits::default())
                     .map_err(Error::external)?;
-                let plan = Plan::new(root, Limits::default())
-                    .map_err(Error::external)?;
-                Ok((plan, pass.used_token().map(|token| (token, base))))
+                Ok((plan, native))
             })?;
-        Ok(Frame { plan, mounted })
+        Ok(Frame {
+            plan,
+            mounted: token.map(|token| (token, base)),
+        })
     }
 }
 
-fn declaration(lua: &Lua, module: &str) -> mlua::Result<(String, Function)> {
-    let value = Table::from_lua(require(lua, module)?, lua)?;
-    let point: String = value.raw_get("point")?;
-    let id: String = value.raw_get("id")?;
-    if point != "composer" || value.pairs::<Value, Value>().count() != 3 {
-        return Err(Error::runtime(format!(
-            "contribution {id:?}: expected a composer replacement"
-        )));
+fn replace_mount(
+    node: Node,
+    token: MountToken,
+    child: &mut Option<Node>,
+) -> Node {
+    match node {
+        Node::Mount { token: actual, .. } if actual == token => {
+            child.take().expect("one sealed child")
+        }
+        Node::Stack { key, children } => Node::Stack {
+            key,
+            children: replace_children(children, token, child),
+        },
+        Node::Row { key, children } => Node::Row {
+            key,
+            children: replace_children(children, token, child),
+        },
+        node => node,
     }
-    Ok((id, value.raw_get("render")?))
 }
 
-pub(crate) struct Lower {
-    sealed: AnyUserData,
+fn replace_children(
+    children: Vec<Node>,
+    token: MountToken,
+    child: &mut Option<Node>,
+) -> Vec<Node> {
+    children
+        .into_iter()
+        .map(|node| replace_mount(node, token, child))
+        .collect()
+}
+
+struct SealedMount {
+    seal: AnyUserData,
     token: MountToken,
     used: bool,
-    remaining: usize,
 }
 
-impl Lower {
-    pub(crate) fn seal(lua: &Lua) -> mlua::Result<(AnyUserData, Self)> {
+impl SealedMount {
+    fn new(lua: &Lua) -> mlua::Result<Self> {
         let token = NEXT_TOKEN
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map(MountToken)
             .map_err(|_| Error::runtime("mount tokens exhausted"))?;
-        let sealed = lua.create_userdata(Seal)?;
+        Ok(Self {
+            seal: lua.create_userdata(Seal)?,
+            token,
+            used: false,
+        })
+    }
+}
+
+pub(crate) struct Lower {
+    base: SealedMount,
+    named: BTreeMap<String, SealedMount>,
+    remaining: usize,
+}
+
+impl Lower {
+    pub(crate) fn seal(lua: &Lua) -> mlua::Result<(AnyUserData, Self)> {
+        let base = SealedMount::new(lua)?;
         Ok((
-            sealed.clone(),
+            base.seal.clone(),
             Self {
-                sealed,
-                token,
-                used: false,
+                base,
+                named: BTreeMap::new(),
                 remaining: 8192,
             },
         ))
     }
 
+    pub(crate) fn named(
+        &mut self,
+        lua: &Lua,
+        name: &str,
+    ) -> mlua::Result<AnyUserData> {
+        if name.is_empty()
+            || name == "base"
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::runtime(format!(
+                "invalid child mount name {name:?}"
+            )));
+        }
+        let child = SealedMount::new(lua)?;
+        let seal = child.seal.clone();
+        self.named.insert(name.to_owned(), child);
+        Ok(seal)
+    }
+
+    pub(crate) fn used_children(
+        &self,
+    ) -> impl Iterator<Item = (&str, MountToken)> {
+        self.named
+            .iter()
+            .filter(|(_, seal)| seal.used)
+            .map(|(name, seal)| (name.as_str(), seal.token))
+    }
+
     pub(crate) fn used_token(&self) -> Option<MountToken> {
-        self.used.then_some(self.token)
+        self.base.used.then_some(self.base.token)
     }
 
     fn value(
@@ -210,20 +274,29 @@ impl Lower {
         self.remaining -= 1;
         match value {
             Value::UserData(received) => {
-                if received.to_pointer() != self.sealed.to_pointer() {
-                    return Err(Error::runtime(
-                        "invalid or expired composer mount token",
-                    ));
+                let pointer = received.to_pointer();
+                let (key, seal) = if pointer == self.base.seal.to_pointer() {
+                    ("base", &mut self.base)
+                } else {
+                    self.named
+                        .iter_mut()
+                        .find(|(_, mount)| mount.seal.to_pointer() == pointer)
+                        .map(|(key, mount)| (key.as_str(), mount))
+                        .ok_or_else(|| {
+                            Error::runtime(
+                                "invalid or expired composer mount token",
+                            )
+                        })?
+                };
+                if seal.used {
+                    return Err(Error::runtime(format!(
+                        "composer mount was used twice: {key}"
+                    )));
                 }
-                if self.used {
-                    return Err(Error::runtime(
-                        "composer mount was used twice",
-                    ));
-                }
-                self.used = true;
+                seal.used = true;
                 lua.to_value(&Node::Mount {
-                    key: NodeKey("base".to_owned()),
-                    token: self.token,
+                    key: NodeKey(key.to_owned()),
+                    token: seal.token,
                 })
             }
             Value::Table(table) => {
@@ -261,7 +334,12 @@ impl Lower {
 mod tests {
     use std::collections::BTreeMap;
 
-    use heiko_ui_client::{PackageId, RecordId, binding::Registry};
+    use heiko_ui_client::{
+        ContributionId,
+        PackageId,
+        RecordId,
+        binding::Registry,
+    };
 
     use super::*;
 
@@ -453,13 +531,7 @@ return ui.stack({ui.text("Check project"), base})
 
         let lua = Lua::new();
         let old = lua.create_userdata(Seal).unwrap();
-        let issued = lua.create_userdata(Seal).unwrap();
-        let mut pass = Lower {
-            sealed: issued,
-            token: MountToken(2),
-            used: false,
-            remaining: 12,
-        };
+        let (_, mut pass) = Lower::seal(&lua).unwrap();
         let failure = pass.value(&lua, Value::UserData(old), 1).unwrap_err();
         assert!(failure.to_string().contains("expired"));
     }

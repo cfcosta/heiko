@@ -23,6 +23,7 @@ mod budget;
 pub mod bundle;
 pub mod component;
 pub mod composer;
+pub mod contributions;
 pub mod imports;
 pub mod list_page;
 pub mod record_patch;

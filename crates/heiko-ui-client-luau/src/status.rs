@@ -1,21 +1,15 @@
 //! Isolated client contributions for the run status point.
 
-use heiko_ui_client::{
-    ClientContribution,
-    ContributionId,
-    points::{Availability, Contribution, Point, Registry},
-};
-use mlua::{Error, FromLua, Function, Lua, Table, Value};
+use heiko_ui_client::{ClientContribution, points::Point};
+use mlua::{Error, Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Cancellation,
-    ClientVm,
     Failure,
-    Phase,
     Program,
     component::{output, snapshot},
-    require,
+    contributions::Collection,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,8 +26,7 @@ pub struct StatusLine {
 }
 
 pub struct StatusSet {
-    program: Program,
-    module: String,
+    collection: Collection,
     contributions: Vec<ClientContribution>,
 }
 
@@ -43,32 +36,22 @@ impl StatusSet {
         module: String,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
-        let mut vm = ClientVm::new(program.clone())?;
-        let source = format!("src/{module}.luau");
-        let ids = vm.evaluate(&source, Phase::Load, cancel.clone(), |lua| {
-            let entries = entries(lua, &module)?;
-            let contributions = entries
-                .iter()
-                .map(|(id, _)| Contribution {
-                    point: Point::RunStatus,
-                    availability: Availability::Ready,
-                    id: ClientContribution {
-                        api: program.api,
-                        package: program.package.clone(),
-                        contribution: ContributionId::new(id.clone()),
-                    },
-                })
-                .collect::<Vec<_>>();
-            Registry::new(contributions.clone()).map_err(|error| {
-                Error::runtime(format!("{source}: {error:?}"))
-            })?;
-            Ok(contributions.into_iter().map(|entry| entry.id).collect())
-        })?;
-        Ok(Self {
-            program,
-            module,
-            contributions: ids,
-        })
+        let collection =
+            Collection::load(program, module, Default::default(), cancel)?;
+        Ok(Self::from_collection(collection))
+    }
+
+    pub fn from_collection(collection: Collection) -> Self {
+        let contributions = collection
+            .contributions()
+            .iter()
+            .filter(|entry| entry.point == Point::RunStatus)
+            .map(|entry| entry.id.clone())
+            .collect();
+        Self {
+            collection,
+            contributions,
+        }
     }
 
     pub fn contributions(&self) -> &[ClientContribution] {
@@ -97,16 +80,8 @@ impl StatusSet {
         props: &RunStatus,
         cancel: &Cancellation,
     ) -> Result<Option<StatusLine>, Failure> {
-        let mut vm = ClientVm::new(self.program.clone())?;
-        let source = format!("src/{}.luau contribution {id:?}", self.module);
-        vm.evaluate(&source, Phase::View, cancel.clone(), |lua| {
-            let render = entries(lua, &self.module)?
-                .into_iter()
-                .find(|(name, _)| name == id)
-                .map(|(_, render)| render)
-                .ok_or_else(|| {
-                    Error::runtime("status contribution disappeared")
-                })?;
+        self.collection.render(id, cancel.clone(), |lua| {
+            let render = self.collection.status(id);
             let props = serde_json::to_value(props).map_err(Error::external)?;
             let result = render.call(snapshot(lua, &props)?)?;
             if matches!(result, Value::Nil) {
@@ -119,47 +94,6 @@ impl StatusSet {
     }
 }
 
-fn entries(lua: &Lua, module: &str) -> mlua::Result<Vec<(String, Function)>> {
-    let root = Table::from_lua(require(lua, module)?, lua)?;
-    let entries = if root.raw_get::<Option<String>>("point")?.is_some() {
-        vec![root]
-    } else {
-        let length = root.raw_len();
-        if length > 64 || root.pairs::<Value, Value>().count() != length {
-            return Err(Error::runtime(
-                "expected a dense list of at most 64 status contributions",
-            ));
-        }
-        (1..=length)
-            .map(|index| root.raw_get(index))
-            .collect::<mlua::Result<Vec<Table>>>()?
-    };
-    entries
-        .into_iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let id: String = entry.raw_get("id").map_err(|error| {
-                Error::runtime(format!(
-                    "contribution {}: invalid ID: {error}",
-                    index + 1
-                ))
-            })?;
-            if entry.raw_get::<String>("point")?.as_str() != "run_status"
-                || entry.pairs::<Value, Value>().count() != 3
-            {
-                return Err(Error::runtime(format!(
-                    "contribution {id:?}: expected a run_status declaration"
-                )));
-            }
-            let render =
-                entry.raw_get::<Function>("render").map_err(|error| {
-                    Error::runtime(format!("contribution {id:?}: {error}"))
-                })?;
-            Ok((id, render))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -167,6 +101,7 @@ mod tests {
     use heiko_ui_client::PackageId;
 
     use super::*;
+    use crate::Phase;
 
     const FIXTURE: &str = r#"
 local ui = require("heiko").ui

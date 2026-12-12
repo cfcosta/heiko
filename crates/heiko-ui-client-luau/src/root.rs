@@ -1,56 +1,44 @@
 //! Loads a Luau root into a plan with sealed navigation and body bindings.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::{
     ClientContribution,
-    ContributionId,
     activation::Effect,
-    binding::LocalControl,
+    binding::{LocalControl, MountId},
     plan::{BindingRef, Limits, MountToken, Node, NodeKey, Plan},
-    points::{Availability, Contribution, Point, Registry},
+    points::Point,
     route::{Route, Tab},
 };
-use mlua::{
-    AnyUserData,
-    Error,
-    FromLua,
-    Function,
-    Lua,
-    LuaSerdeExt,
-    Table,
-    UserData,
-    Value,
-};
+use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde_json::Value as Data;
 
 use crate::{
     Cancellation,
-    ClientVm,
     Failure,
-    Phase,
     Program,
     component::{output, snapshot},
     composer::Lower,
-    require,
+    contributions::Collection,
 };
 
 #[derive(Clone)]
 pub struct Root {
-    program: Program,
-    module: String,
+    collection: Collection,
     identity: ClientContribution,
 }
 
 pub struct Frame {
     pub plan: Plan,
     pub body: Option<MountToken>,
+    pub children: BTreeMap<MountToken, MountId>,
     pub bindings: BTreeMap<BindingRef, LocalControl>,
     pub targets: BTreeMap<LocalControl, Effect>,
 }
 
 #[derive(Clone)]
 struct Navigation {
+    frame: Arc<()>,
     key: String,
     effect: Effect,
 }
@@ -59,31 +47,22 @@ impl UserData for Navigation {}
 
 impl Root {
     pub fn load(program: Program, module: String) -> Result<Self, Failure> {
-        let mut vm = ClientVm::new(program.clone())?;
-        let source = format!("src/{module}.luau");
-        let identity = vm.evaluate(
-            &source,
-            Phase::Load,
-            Cancellation::default(),
-            |lua| {
-                let (id, _) = declaration(lua, &module)?;
-                let identity = ClientContribution {
-                    api: program.api,
-                    package: program.package.clone(),
-                    contribution: ContributionId::new(id),
-                };
-                Registry::new(vec![Contribution {
-                    id: identity.clone(),
-                    point: Point::Root,
-                    availability: Availability::Ready,
-                }])
-                .map_err(|error| Error::runtime(format!("{error:?}")))?;
-                Ok(identity)
-            },
-        )?;
-        Ok(Self {
+        let collection = Collection::load(
             program,
             module,
+            BTreeMap::new(),
+            &Cancellation::default(),
+        )?;
+        Self::from_collection(collection, None)
+    }
+
+    pub fn from_collection(
+        collection: Collection,
+        id: Option<&str>,
+    ) -> Result<Self, Failure> {
+        let identity = collection.identity(Point::Root, id)?;
+        Ok(Self {
+            collection,
             identity,
         })
     }
@@ -93,27 +72,51 @@ impl Root {
     }
 
     pub fn render(&self, view: &Data) -> Result<Frame, Failure> {
-        let source = format!(
-            "src/{}.luau contribution {:?}",
-            self.module,
-            self.identity.contribution.as_str()
-        );
-        let mut vm = ClientVm::new(self.program.clone())?;
-        vm.evaluate(&source, Phase::View, Cancellation::default(), |lua| {
-            let (id, render) = declaration(lua, &self.module)?;
-            if id != self.identity.contribution.as_str() {
-                return Err(Error::runtime("root changed its identity"));
-            }
+        self.render_with_children(view, &BTreeMap::new())
+    }
+
+    /// Positions already authenticated instances, retaining native ownership.
+    pub fn render_with_children(
+        &self,
+        view: &Data,
+        children: &BTreeMap<String, MountId>,
+    ) -> Result<Frame, Failure> {
+        let id = self.identity.contribution.as_str();
+        self.collection.render(id, Cancellation::default(), |lua| {
+            let render = self.collection.root(id);
             let (sealed, mut lower) = Lower::seal(lua)?;
+            if children.len() > 64
+                || children
+                    .values()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != children.len()
+            {
+                return Err(Error::runtime(
+                    "invalid or duplicate root child mount",
+                ));
+            }
+            let slots = lua.create_table()?;
+            for name in children.keys() {
+                slots.raw_set(name.as_str(), lower.named(lua, name)?)?;
+            }
+            slots.set_readonly(true);
+            let frame = Arc::new(());
             let value = render.call((
                 snapshot(lua, view)?,
-                navigation(lua)?,
+                navigation(lua, &frame)?,
                 sealed,
+                slots,
             ))?;
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
             let mut bind = |raw: AnyUserData, local: LocalControl| {
                 let action = raw.borrow::<Navigation>()?;
+                if !Arc::ptr_eq(&action.frame, &frame) {
+                    return Err(Error::runtime(
+                        "navigation control uses an expired frame",
+                    ));
+                }
                 if targets
                     .insert(local.clone(), action.effect.clone())
                     .is_some()
@@ -164,6 +167,10 @@ impl Root {
             Ok(Frame {
                 plan,
                 body: lower.used_token(),
+                children: lower
+                    .used_children()
+                    .map(|(name, token)| (token, children[name]))
+                    .collect(),
                 bindings,
                 targets,
             })
@@ -223,66 +230,64 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
-fn declaration(lua: &Lua, module: &str) -> mlua::Result<(String, Function)> {
-    let value = Table::from_lua(require(lua, module)?, lua)?;
-    let point: String = value.raw_get("point")?;
-    let id: String = value.raw_get("id")?;
-    if point != "root" || value.pairs::<Value, Value>().count() != 3 {
-        return Err(Error::runtime(format!(
-            "contribution {id:?}: expected a window root"
-        )));
-    }
-    Ok((id, value.raw_get("render")?))
-}
-
-fn navigation(lua: &Lua) -> mlua::Result<Table> {
+fn navigation(lua: &Lua, frame: &Arc<()>) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
+    let current = frame.clone();
     nav.raw_set(
         "back",
-        lua.create_function(|lua, ()| {
+        lua.create_function(move |lua, ()| {
             lua.create_userdata(Navigation {
+                frame: current.clone(),
                 key: "back".to_owned(),
                 effect: Effect::Back,
             })
         })?,
     )?;
+    let current = frame.clone();
     nav.raw_set(
         "run",
-        lua.create_function(|lua, run: String| {
+        lua.create_function(move |lua, run: String| {
             let key = format!("run:{run}");
             lua.create_userdata(Navigation {
+                frame: current.clone(),
                 key,
                 effect: Effect::Navigate(Route::Run { run }),
             })
         })?,
     )?;
+    let current = frame.clone();
     nav.raw_set(
         "project",
-        lua.create_function(|lua, project: String| {
+        lua.create_function(move |lua, project: String| {
             let key = format!("project:{project}");
             lua.create_userdata(Navigation {
+                frame: current.clone(),
                 key,
                 effect: Effect::SelectProject(project),
             })
         })?,
     )?;
+    let current = frame.clone();
     nav.raw_set(
         "tab",
-        lua.create_function(|lua, raw: Value| {
+        lua.create_function(move |lua, raw: Value| {
             let tab: Tab = serde_json::from_value(output(lua, raw)?)
                 .map_err(Error::external)?;
             lua.create_userdata(Navigation {
+                frame: current.clone(),
                 key: format!("tab:{tab:?}"),
                 effect: Effect::SwitchTab(tab),
             })
         })?,
     )?;
+    let current = frame.clone();
     nav.raw_set(
         "go",
-        lua.create_function(|lua, value: Value| {
+        lua.create_function(move |lua, value: Value| {
             let route = serde_json::from_value(output(lua, value)?)
                 .map_err(Error::external)?;
             lua.create_userdata(Navigation {
+                frame: current.clone(),
                 key: "navigate".to_owned(),
                 effect: Effect::Navigate(route),
             })
@@ -368,6 +373,7 @@ end }
 #[cfg(test)]
 mod route_type_tests {
     use heiko_ui_client::{
+        ContributionId,
         PackageId,
         route::{IssuesView, PageAddress, PairStep, SetupStep},
     };

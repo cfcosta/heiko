@@ -19,8 +19,27 @@ local function copy(value)
 end
 
 install_pure(heiko, array, copy)
+local function declaration(point, spec, fields)
+	local descriptor = { point = point }
+	for key, value in pairs(spec) do
+		if not fields[key] then
+			error("contribution " .. tostring(spec.id) .. ": unexpected field " .. tostring(key), 3)
+		end
+		descriptor[key] = value
+	end
+	return table.freeze(descriptor)
+end
+
+local renderFields = table.freeze({ id = true, render = true })
+local composerFields = table.freeze({ id = true, render = true, wraps = true })
+local pageFields = table.freeze({ id = true, title = true, body = true })
+
+function heiko.ui.contributions(entries)
+	return table.freeze(table.clone(entries))
+end
+
 function heiko.ui.run_status(spec)
-	return { point = "run_status", id = spec.id, render = spec.render }
+	return declaration("run_status", spec, renderFields)
 end
 
 function heiko.ui.status_line(text, detail)
@@ -29,16 +48,16 @@ end
 
 heiko.ui.replace = table.freeze({
 	composer = function(spec)
-		return { point = "composer", id = spec.id, render = spec.render }
+		return declaration("composer", spec, composerFields)
 	end,
 })
 
 function heiko.ui.project_page(spec)
-	return { point = "project_page", id = spec.id, title = spec.title, body = spec.body }
+	return declaration("project_page", spec, pageFields)
 end
 
 function heiko.ui.root(spec)
-	return { point = "root", id = spec.id, render = spec.render }
+	return declaration("root", spec, renderFields)
 end
 
 function heiko.ui.input(key, label, field)

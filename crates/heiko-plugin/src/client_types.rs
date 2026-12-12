@@ -52,7 +52,7 @@ export type Piece = { read piece: string }
 export type ComposerProps = { read compact: boolean }
 export type ComposerBase = { read __heiko_composer_base: "native" }
 type ComposerView = Piece | ComposerBase
-type ComposerContribution = { read point: "composer", read id: string, read render: (ComposerProps, ComposerBase) -> ComposerView }
+type ComposerContribution = { read point: "composer", read id: string, read wraps: string?, read render: (ComposerProps, ComposerBase) -> ComposerView }
 type Child = ComposerView | string
 export type RunStatusProps = { read issue: string? }
 export type StatusLine = { read text: string, read detail: string? }
@@ -97,8 +97,14 @@ export type Navigation = {
     read tab: (Tab) -> Action,
     read go: (Route) -> Action,
 }
+export type RootChildren = { read [string]: Piece? }
+type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece
+type RootContribution = { read point: "root", read id: string, read render: RootRender }
+export type Contribution = StatusContribution | Page | ComposerContribution | RootContribution
+export type ClientEntry = Contribution | { read [number]: Contribution }
 type UI = {
-    read replace: { read composer: ({ id: string, render: (ComposerProps, ComposerBase) -> ComposerView }) -> ComposerContribution },
+    read contributions: ({ read [number]: Contribution }) -> { read [number]: Contribution },
+    read replace: { read composer: ({ id: string, wraps: string?, render: (ComposerProps, ComposerBase) -> ComposerView }) -> ComposerContribution },
     read run_status: ({ id: string, render: (RunStatusProps) -> StatusLine? }) -> StatusContribution,
     read status_line: (string, string?) -> StatusLine,
     read text: (string) -> Piece,
@@ -110,7 +116,7 @@ type UI = {
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,
-    read root: ({ id: string, render: (Window, Navigation, Piece) -> Piece }) -> { read point: "root", read id: string },
+    read root: ({ id: string, render: RootRender }) -> RootContribution,
 }
 
 "#;
@@ -617,6 +623,60 @@ return h.plugin {
             "{source}\n{}\n{}",
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
+        );
+    }
+
+    #[test]
+    fn client_multi_contribution_checks_the_documented_mixed_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let contract = ServiceContract::parse_json(CONTRACT).unwrap();
+        write_modules(
+            path,
+            emit(&contract, &inputs(&contract, "layout", true)),
+        );
+        let source =
+            include_str!("../../../docs/research/luau-plugin-authoring.md")
+                .split_once("Use `ui.contributions`")
+                .unwrap()
+                .1
+                .split_once("```luau\n")
+                .unwrap()
+                .1
+                .split_once("```")
+                .unwrap()
+                .0
+                .replace("require(\"heiko\")", "require(\"./client\")");
+        check(path, &source, true);
+        check(
+            path,
+            &source.replace("wraps = \"compact-label\"", "wraps = true"),
+            false,
+        );
+        check(
+            path,
+            &source.replace("render = function(run)", "redner = function(run)"),
+            false,
+        );
+        check(
+            path,
+            &source.replace("id = \"linked-issue\"", "id = 12"),
+            false,
+        );
+
+        let root = r#"
+local h = require("./client")
+local root = h.ui.root { id = "root", render = function(_, _, body, children)
+    return h.ui.stack({children.status or body})
+end }
+local entry: h.ClientEntry = h.ui.contributions({root})
+return entry
+"#;
+        check(path, root, true);
+        check(
+            path,
+            &root.replace("children.status or body", "children.status.private"),
+            false,
         );
     }
 

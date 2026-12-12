@@ -235,7 +235,7 @@ fn client_bundle_load_rejects_incorrect_closures_sdk_and_effects_before_activati
 }
 
 #[test]
-fn client_bundle_load_checks_service_grants_without_starting_a_query_or_command()
+fn client_bundle_load_checks_service_grants_and_client_multi_contribution_from_the_same_archive()
  {
     let mut metadata = metadata();
     metadata.imports = serde_json::from_value(json!({
@@ -297,6 +297,43 @@ return h.ui.project_page({ id = 'list', title = 'Verified tasks',
     let output = serde_json::to_string(frame.plan.root()).unwrap();
     assert!(
         output.contains("Verified tasks") && output.contains("Loading records")
+    );
+
+    let mix = format!(
+        r#"{}
+return h.ui.contributions({{
+    page,
+    h.ui.run_status {{ id = "linked", render = function() return h.ui.status_line("Ready") end }},
+    h.ui.root {{ id = "root", render = function() return h.ui.text("Mixed root") end }},
+    h.ui.replace.composer {{ id = "wrap", render = function(_, base) return base end }},
+}})
+"#,
+        source.replace(
+            "return h.ui.project_page",
+            "local page = h.ui.project_page"
+        )
+    );
+    let mix = verify(&metadata, &contracts, &[("src/client.luau", &mix)]);
+    let mixed_approval = Approval {
+        digest: mix.digest(),
+        ..approval
+    };
+    let collection = heiko_ui_client_luau::bundle::load_contributions(
+        &mix,
+        &mixed_approval,
+        &heiko_ui_client_luau::Cancellation::default(),
+    )
+    .unwrap();
+    assert_eq!(collection.contributions().len(), 4);
+    let (_, root) = stage_root(&mix, &mixed_approval, &json!({})).unwrap();
+    assert!(
+        matches!(root.plan.root(), Node::Text { text, .. } if text == "Mixed root")
+    );
+    let (_, page) = stage_list_page(&mix, &mixed_approval, input()).unwrap();
+    assert!(
+        serde_json::to_string(page.plan.root())
+            .unwrap()
+            .contains("Verified tasks")
     );
 
     let denied = Approval {

@@ -1,16 +1,15 @@
 //! Project pages derived from one resolved list and a pure row renderer.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::{
     ClientContribution,
-    ContributionId,
     RecordId,
     binding::{LocalControl, MountId},
     contract::{Command, MAX_COMMAND_ARGUMENT_BYTES, QueryResult},
     diagnostic::SourceSpan,
     plan::{BindingRef, Limits, Node, NodeKey, Plan},
-    points::{Availability, Contribution, Point, Registry},
+    points::Point,
     read::{FieldValue, QueryKey, QueryScope, ReadState},
     resolve::{PublicPin, Resolution, Resolutions},
     route::PageAddress,
@@ -18,7 +17,6 @@ use heiko_ui_client::{
 use mlua::{
     AnyUserData,
     Error,
-    FromLua,
     Function,
     Lua,
     LuaSerdeExt,
@@ -31,17 +29,19 @@ use mlua::{
 
 use crate::{
     Cancellation,
-    ClientVm,
     Failure,
-    Phase,
     Program,
     component::output,
     composer::Lower,
-    require,
+    contributions::Collection,
     rows::{Binding, Rows},
 };
 
 type Pins = BTreeMap<String, PublicPin>;
+
+pub(crate) fn install_pins(lua: &Lua, pins: Pins) {
+    lua.set_app_data(Imports(pins));
+}
 
 struct Imports(Pins);
 
@@ -63,16 +63,22 @@ impl UserData for Query {
     }
 }
 
-struct List {
+pub(crate) struct List {
     query: Query,
     render: Function,
 }
 
 impl UserData for List {}
 
-impl UserData for Binding {}
+struct FrameBinding {
+    frame: Arc<()>,
+    target: Binding,
+}
+
+impl UserData for FrameBinding {}
 
 struct Rendering {
+    frame: Arc<()>,
     mount: MountId,
     scope: QueryScope,
     rows: Rows,
@@ -95,9 +101,7 @@ impl Page {
 }
 
 pub struct ListPage {
-    program: Program,
-    module: String,
-    pins: Pins,
+    collection: Collection,
     page: Page,
     query: Query,
 }
@@ -172,23 +176,21 @@ impl ListPage {
         module: String,
         pins: BTreeMap<String, PublicPin>,
     ) -> Result<Self, Failure> {
-        let mut vm = ClientVm::new(program.clone())?;
-        let (page, query) = vm.evaluate(
-            &format!("src/{module}.luau"),
-            Phase::Load,
-            Cancellation::default(),
-            |lua| {
-                lua.set_app_data(Imports(pins.clone()));
-                let (page, list) = declaration(lua, &module, &program)?;
-                Ok((page, list.query))
-            },
-        )?;
+        let collection =
+            Collection::load(program, module, pins, &Cancellation::default())?;
+        Self::from_collection(collection, None)
+    }
+
+    pub fn from_collection(
+        collection: Collection,
+        id: Option<&str>,
+    ) -> Result<Self, Failure> {
+        let identity = collection.identity(Point::ProjectPage, id)?;
+        let (page, list) = collection.page(identity.contribution.as_str());
         Ok(Self {
-            program,
-            module,
-            pins,
-            page,
-            query,
+            page: page.clone(),
+            query: list.query.clone(),
+            collection,
         })
     }
 
@@ -197,7 +199,7 @@ impl ListPage {
     }
 
     pub fn query_pin(&self) -> &PublicPin {
-        &self.pins[&self.query.alias]
+        &self.collection.pins()[&self.query.alias]
     }
 
     pub fn query(
@@ -230,13 +232,8 @@ impl ListPage {
         layout: Layout,
         cancellation: Cancellation,
     ) -> Result<Frame, Failure> {
-        let source = format!(
-            "src/{}.luau contribution {:?}",
-            self.module,
-            self.page.contribution.contribution.as_str()
-        );
-        let mut vm = ClientVm::new(self.program.clone())?;
-        vm.evaluate(&source, Phase::View, cancellation, |lua| {
+        let id = self.page.contribution.contribution.as_str();
+        self.collection.render(id, cancellation, |lua| {
             let scope = &query.scope;
             if *query != self.query(scope.host.clone(), scope.principal.clone(), scope.project.clone()) {
                 return Err(Error::runtime("list page received a different query"));
@@ -244,34 +241,37 @@ impl ListPage {
             if matches!(read, ReadState::Ready(page) | ReadState::Stale(page) if page.key() != query) {
                 return Err(Error::runtime("list page received rows from a different query"));
             }
-            lua.set_app_data(Imports(self.pins.clone()));
-            let (page, list) = declaration(lua, &self.module, &self.program)?;
-            if page != self.page || list.query != self.query {
-                return Err(Error::runtime("list page changed its declaration"));
-            }
-
+            let (page, list) = self.collection.page(id);
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
             let mut sources = BTreeMap::new();
-            let mut children = vec![Node::Text { key: None, text: page.title }];
+            let mut children = vec![Node::Text { key: None, text: page.title.clone() }];
             match read {
                 ReadState::Ready(page) if !read.is_empty() => {
                     let mut rows = Rows::new(mount);
                     let tables = rows.issue(lua, page)?;
-                    lua.set_app_data(Rendering { mount, scope: scope.clone(), rows });
-                    let (_, mut lower) = Lower::seal(lua)?;
-                    for (record, table) in page.rows().iter().zip(tables) {
-                        let value = list.render.call(table)?;
-                        let value = lower.with_buttons(lua, value, 1, &mut |table| {
-                            lower_button(lua, table, &record.reference.id, &mut bindings, &mut targets, &mut sources)
-                        })?;
-                        let child = serde_json::from_value(output(lua, value)?)
-                            .map_err(Error::external)?;
-                        children.push(Node::Row {
-                            key: Some(NodeKey(format!("row:{}", record.reference.id.as_str()))),
-                            children: vec![child],
-                        });
-                    }
+                    lua.set_app_data(Rendering { frame: Arc::new(()), mount, scope: scope.clone(), rows });
+                    let rows = (|| -> mlua::Result<()> {
+                        let (_, mut lower) = Lower::seal(lua)?;
+                        for (record, table) in page.rows().iter().zip(tables) {
+                            let value = list.render.call(table)?;
+                            let value = lower.with_buttons(lua, value, 1, &mut |table| {
+                                lower_button(
+                                    lua, table, &record.reference.id, &mut bindings,
+                                    &mut targets, &mut sources,
+                                )
+                            })?;
+                            let child = serde_json::from_value(output(lua, value)?)
+                                .map_err(Error::external)?;
+                            children.push(Node::Row {
+                                key: Some(NodeKey(format!("row:{}", record.reference.id.as_str()))),
+                                children: vec![child],
+                            });
+                        }
+                        Ok(())
+                    })();
+                    lua.remove_app_data::<Rendering>();
+                    rows?;
                 }
                 state => children.push(Node::Text {
                     key: Some(NodeKey("read-state".to_owned())),
@@ -294,8 +294,8 @@ impl ListPage {
             let file = info.source.and_then(|source| {
                 let relative = source.trim_start_matches(['=', '@']);
                 let module = relative.strip_prefix("src/")?.strip_suffix(".luau")?;
-                self.program.modules.contains_key(module).then(|| relative.to_owned())
-            }).unwrap_or_else(|| format!("src/{}.luau", self.module));
+                self.collection.program().modules.contains_key(module).then(|| relative.to_owned())
+            }).unwrap_or_else(|| format!("src/{}.luau", self.collection.module()));
             let source = SourceSpan { file, line: info.line_defined.unwrap_or(1).max(1) };
             Ok(Frame { plan, bindings, targets, source, sources })
         })
@@ -375,7 +375,10 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
                             ))
                         })?;
                     binding.arguments = arguments;
-                    lua.create_userdata(binding)
+                    lua.create_userdata(FrameBinding {
+                        frame: rendering.frame.clone(),
+                        target: binding,
+                    })
                 })?,
             )?;
         }
@@ -440,17 +443,13 @@ fn command_arguments(
     Ok(arguments)
 }
 
-fn declaration(
-    lua: &Lua,
-    module: &str,
-    program: &Program,
+pub(crate) fn declaration(
+    value: &Table,
+    contribution: ClientContribution,
 ) -> mlua::Result<(Page, List)> {
-    let value = Table::from_lua(require(lua, module)?, lua)?;
-    let id: String = value.raw_get("id")?;
+    let id = contribution.contribution.as_str();
     let title: String = value.raw_get("title")?;
-    if value.raw_get::<String>("point")? != "project_page"
-        || value.pairs::<Value, Value>().count() != 4
-        || title.trim().is_empty()
+    if title.trim().is_empty()
         || title.len() > 256
         || title.chars().any(char::is_control)
     {
@@ -458,17 +457,6 @@ fn declaration(
             "contribution {id:?}: expected a project list page"
         )));
     }
-    let contribution = ClientContribution {
-        api: program.api,
-        package: program.package.clone(),
-        contribution: ContributionId::new(id),
-    };
-    Registry::new(vec![Contribution {
-        id: contribution.clone(),
-        point: Point::ProjectPage,
-        availability: Availability::Ready,
-    }])
-    .map_err(|error| Error::runtime(format!("{error:?}")))?;
     let raw: AnyUserData = value.raw_get("body")?;
     let list = raw.borrow::<List>()?;
     Ok((
@@ -496,7 +484,14 @@ fn lower_button(
         return Ok(None);
     }
     let binding = table.raw_get::<AnyUserData>("binding")?;
-    let target = binding.borrow::<Binding>()?;
+    let binding = binding.borrow::<FrameBinding>()?;
+    let active = lua
+        .app_data_ref::<Rendering>()
+        .ok_or_else(|| Error::runtime("no current page frame"))?;
+    if !Arc::ptr_eq(&binding.frame, &active.frame) {
+        return Err(Error::runtime("row control uses an expired frame"));
+    }
+    let target = &binding.target;
     if &target.record.id != record {
         return Err(Error::runtime("row control uses a different row"));
     }
@@ -537,7 +532,7 @@ mod tests {
         binding::{Owner, Registry as Bindings},
         contract::ServiceContract,
         imports::ServiceImport,
-        points::Preference,
+        points::{Availability, Contribution, Preference, Registry},
         read::{Failure as ReadFailure, Page as ReadPage, RawPage, RawRecord},
         resolve::{PublishedService, resolve},
     };
@@ -601,6 +596,327 @@ return ui.project_page {
             &resolutions,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn client_multi_contribution_places_one_generation_and_preserves_native_owners()
+     {
+        use heiko_ui_client::{ContributionId, activation::Effect};
+
+        use crate::{
+            component::Component,
+            composer::{Base, Props, Wrapper},
+            root::Root,
+            status::{RunStatus, StatusSet},
+        };
+
+        const ENTRY: &str = r#"
+local h = require("heiko")
+local ui, tasks = h.ui, h.services.tasks
+local counter = require("counter")
+counter.initialized += 1
+assert(counter.initialized == 1)
+local contribution = {
+    ui.run_status { id = "status", render = function() return ui.status_line(counter.trace) end },
+    ui.project_page { id = "checklist", title = "Checklist", body = tasks.list():each(function(task)
+        counter.trace ..= ":page"
+        return ui.button(task.title, tasks.finish(task), "same")
+    end) },
+    ui.replace.composer { id = "outer", wraps = "inside", render = function(_, base)
+        counter.trace ..= ":outer"
+        return ui.row({ ui.text("Outer"), base })
+    end },
+    ui.replace.composer { id = "inside", render = function(_, base)
+        counter.trace ..= ":inside"
+        return ui.stack({ ui.text("Inside"), base })
+    end },
+}
+if require("config") then
+    table.insert(contribution, ui.root { id = "window", render = function(_, nav, _, children)
+        counter.trace ..= ":root"
+        return ui.stack({ children.right, ui.button("Back", nav.back(), "same"), children.left })
+    end })
+end
+return ui.contributions(contribution)
+"#;
+        const INSTANCE: &str = r#"
+local ui = require("heiko").ui
+return {
+    init = function(props) return { count = props.seed } end,
+    select = function() return {} end,
+    update = function(model, event) return { count = model.count + event.delta } end,
+    view = function(model) return ui.text(tostring(model.count)) end,
+}
+"#;
+        let pins = fixture(CHECKLIST).collection.pins().clone();
+        let package = PackageId::new("multi");
+        let cancel = Cancellation::default();
+        let load = |with_root| {
+            let program = Program::v1(
+                package.clone(),
+                BTreeMap::from([
+                    ("client".into(), ENTRY.into()),
+                    (
+                        "counter".into(),
+                        "return { initialized = 0, trace = 'init' }".into(),
+                    ),
+                    (
+                        "config".into(),
+                        if with_root {
+                            "return true"
+                        } else {
+                            "return false"
+                        }
+                        .into(),
+                    ),
+                ]),
+            );
+            Collection::load(program, "client".into(), pins.clone(), &cancel)
+                .unwrap()
+        };
+        assert_eq!(load(false).contributions().len(), 4);
+        let generation = load(true);
+        assert_eq!(
+            generation
+                .contributions()
+                .iter()
+                .map(|item| (item.point, item.id.contribution.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Point::RunStatus, "status"),
+                (Point::ProjectPage, "checklist"),
+                (Point::Composer, "outer"),
+                (Point::Composer, "inside"),
+                (Point::Root, "window")
+            ]
+        );
+
+        let owner = |surface: &str, contribution| Owner {
+            window: 14,
+            surface: surface.into(),
+            package: package.clone(),
+            contribution: ContributionId::new(contribution),
+            project: Some("project".into()),
+        };
+        let program = Program::v1(
+            package.clone(),
+            [("instance".into(), INSTANCE.into())].into(),
+        );
+        let make = |seed| {
+            Component::mount(
+                program.clone(),
+                "instance".into(),
+                json!({"seed":seed}),
+                &json!({}),
+                &cancel,
+            )
+            .unwrap()
+        };
+        let (mut left, right) = (make(1), make(10));
+        let mut actions = Bindings::default();
+        let left_owner = owner("left", "counter");
+        let right_owner = owner("right", "counter");
+        let left_mount = actions.mount(left_owner.clone()).unwrap();
+        let right_mount = actions.mount(right_owner.clone()).unwrap();
+        let same = LocalControl {
+            key: NodeKey("same".into()),
+            entity: None,
+        };
+        let left_action = actions
+            .paint(left_mount, [(same.clone(), json!({"delta":2}))])
+            .unwrap()[&same];
+        actions
+            .paint(right_mount, [(same.clone(), json!({"delta":5}))])
+            .unwrap();
+
+        let root =
+            Root::from_collection(generation.clone(), Some("window")).unwrap();
+        let slots =
+            [("left".into(), left_mount), ("right".into(), right_mount)].into();
+        let frame = root.render_with_children(&json!({}), &slots).unwrap();
+        let Node::Stack { children, .. } = frame.plan.root() else {
+            panic!("root stack")
+        };
+        assert!(
+            matches!(&children[..], [Node::Mount { token: right, .. }, Node::Button {..}, Node::Mount { token: left, .. }]
+            if frame.children[right] == right_mount && frame.children[left] == left_mount)
+        );
+        assert_eq!(frame.targets[&same], Effect::Back);
+        assert!(actions.resolve(&right_owner, left_action).is_none());
+        left.activate(
+            actions.resolve(&left_owner, left_action).unwrap(),
+            &json!({}),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(left.frame().model, json!({"count": 3}));
+        assert_eq!(right.frame().model, json!({"count": 10}));
+
+        let base = Base {
+            owner: owner("native", "native-composer"),
+            control: same.clone(),
+        };
+        let wrapper =
+            Wrapper::from_collection(generation.clone(), Some("outer"))
+                .unwrap();
+        let frame = wrapper
+            .compose(Props { compact: false }, &base, &[], &cancel)
+            .unwrap();
+        assert!(std::ptr::eq(frame.mounted.unwrap().1, &base));
+        let Node::Row { children, .. } = frame.plan.root() else {
+            panic!("outer row")
+        };
+        assert!(matches!(&children[1], Node::Stack {children, ..}
+            if matches!(&children[0], Node::Text {text, ..} if text == "Inside")
+            && matches!(&children[1], Node::Mount {token, ..} if *token == frame.mounted.unwrap().0)));
+
+        let list =
+            ListPage::from_collection(generation.clone(), Some("checklist"))
+                .unwrap();
+        let mut pages = Bindings::default();
+        let page_owner = owner("project-page", "checklist");
+        let list_mount = pages.mount(page_owner.clone()).unwrap();
+        let read = ReadState::Ready(page(&list, [("record", "Task", false)]));
+        let frame = render(&list, list_mount, &read, Layout::Stack).unwrap();
+        let bindings = pages.paint(list_mount, frame.targets.clone()).unwrap();
+        let action = *bindings.values().next().unwrap();
+        assert_eq!(
+            pages
+                .resolve(&page_owner, action)
+                .unwrap()
+                .record
+                .id
+                .as_str(),
+            "record"
+        );
+        assert!(pages.resolve(&owner("window", "window"), action).is_none());
+
+        let status = StatusSet::from_collection(generation);
+        let lines = status.render(&RunStatus { issue: None }, &cancel);
+        assert_eq!(
+            lines[0].1.as_ref().unwrap().as_ref().unwrap().text,
+            "init:root:outer:inside:page"
+        );
+        assert_eq!(
+            root.render_with_children(&json!({}), &slots)
+                .unwrap()
+                .children
+                .len(),
+            2
+        );
+        let aliases =
+            [("a".into(), left_mount), ("b".into(), left_mount)].into();
+        assert!(root.render_with_children(&json!({}), &aliases).is_err());
+        assert_eq!(
+            actions.resolve(&left_owner, left_action),
+            Some(&json!({"delta":2}))
+        );
+    }
+
+    #[test]
+    fn client_multi_contribution_rejects_the_whole_invalid_generation() {
+        use crate::status::{RunStatus, StatusSet};
+
+        let cancel = Cancellation::default();
+        let load = |tail: &str| {
+            let source = format!(
+                r#"
+local ui = require("heiko").ui
+return {{
+    ui.run_status {{ id = "first", render = function() return ui.status_line("active") end }},
+    {tail}
+}}
+"#
+            );
+            Collection::load(
+                Program::v1(
+                    PackageId::new("multi"),
+                    [("client".into(), source)].into(),
+                ),
+                "client".into(),
+                BTreeMap::new(),
+                &cancel,
+            )
+        };
+        let active = StatusSet::from_collection(load("").unwrap());
+        for (tail, context) in [
+            (
+                r#"{ point = "root", id = "first", render = function() end }"#,
+                "DuplicateIdentity",
+            ),
+            (
+                r#"ui.replace.composer { id = "a", wraps = "b", render = function() end },
+                ui.replace.composer { id = "b", wraps = "a", render = function() end }"#,
+                "recursive composer",
+            ),
+            (
+                r#"ui.root { id = "typo", redner = function() end }"#,
+                "contribution typo",
+            ),
+            (
+                r#"{ point = "project_page", id = "late", title = "Late", body = "invalid" }"#,
+                "contribution \"late\"",
+            ),
+        ] {
+            let error = load(tail).err().expect("candidate refused");
+            assert_eq!(error.phase, crate::Phase::Load);
+            assert!(error.to_string().contains("src/client.luau"), "{error}");
+            assert!(error.message.contains(context), "{error}");
+            let unchanged = active.render(&RunStatus { issue: None }, &cancel);
+            assert_eq!(unchanged.len(), 1);
+            assert_eq!(
+                unchanged[0].1.as_ref().unwrap().as_ref().unwrap().text,
+                "active"
+            );
+        }
+    }
+
+    #[test]
+    fn client_multi_contribution_does_not_republish_previous_frame_actions() {
+        use crate::root::Root;
+
+        let source = CHECKLIST.replace("return ui.project_page", "local previous
+return ui.project_page").replace(
+            r#"return ui.button("Finish " .. task.title, tasks.finish(task))"#,
+            r#"
+        local next = tasks.finish(task)
+        local action = previous or next
+        previous = next
+        return ui.button(task.title, action)
+"#,
+        );
+        let list = fixture(&source);
+        let mount = mount(&list);
+        let read = ReadState::Ready(page(&list, [("record", "Task", false)]));
+        assert!(render(&list, mount, &read, Layout::Stack).is_ok());
+        let error = render(&list, mount, &read, Layout::Stack).err().unwrap();
+        assert!(error.message.contains("expired frame"), "{error}");
+
+        let root = Root::load(
+            Program::v1(
+                PackageId::new("layout"),
+                [(
+                    "client".into(),
+                    r#"
+local ui = require("heiko").ui
+local previous
+return ui.root { id="window", render=function(_, nav)
+    local next = nav.back
+    local action = (previous or next)()
+    previous = next
+    return ui.button("Back", action)
+end }
+"#
+                    .into(),
+                )]
+                .into(),
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        assert!(root.render(&json!({})).is_ok());
+        let error = root.render(&json!({})).err().unwrap();
+        assert!(error.message.contains("expired frame"), "{error}");
     }
 
     #[test]
@@ -730,7 +1046,7 @@ return ui.project_page {
         list: &ListPage,
         rows: impl IntoIterator<Item = (&'static str, &'static str, bool)>,
     ) -> ReadPage {
-        let pin = &list.pins["tasks"];
+        let pin = list.query_pin();
         ReadPage::validate(
             key(list),
             RawPage {

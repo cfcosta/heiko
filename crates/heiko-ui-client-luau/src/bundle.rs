@@ -19,6 +19,7 @@ use crate::{
     Program,
     component::{Checkpoint, Component, Installation},
     composer,
+    contributions::Collection,
     imports::import_sites,
     list_page,
     root,
@@ -43,13 +44,23 @@ pub struct PageInput<'a> {
     pub layout: list_page::Layout,
 }
 
+pub fn load_contributions(
+    verified: &Verified,
+    approval: &Approval<'_>,
+    cancel: &Cancellation,
+) -> Result<Collection, Failure> {
+    let (program, module) = program(verified, approval)?;
+    Collection::load(program, module, approval.pins.clone(), cancel)
+}
+
 pub fn stage_root(
     verified: &Verified,
     approval: &Approval<'_>,
     view: &Value,
 ) -> Result<(root::Root, root::Frame), Failure> {
-    let (program, module) = program(verified, approval)?;
-    let root = root::Root::load(program, module)?;
+    let collection =
+        load_contributions(verified, approval, &Cancellation::default())?;
+    let root = root::Root::from_collection(collection, None)?;
     let frame = root.render(view)?;
     Ok((root, frame))
 }
@@ -59,11 +70,11 @@ pub fn stage_list_page(
     approval: &Approval<'_>,
     input: PageInput<'_>,
 ) -> Result<(list_page::ListPage, list_page::Frame), Failure> {
-    let (program, module) = program(verified, approval)?;
-    let page = list_page::ListPage::load_public(
-        program,
-        module,
-        approval.pins.clone(),
+    let collection =
+        load_contributions(verified, approval, &Cancellation::default())?;
+    let page = list_page::ListPage::from_collection(
+        collection,
+        Some(input.owner.contribution.as_str()),
     )?;
     if input.owner.package != page.page().contribution.package
         || input.owner.contribution != page.page().contribution.contribution
@@ -123,8 +134,8 @@ pub fn stage_composer<'a>(
     ancestry: &[Owner],
     cancel: &Cancellation,
 ) -> Result<(composer::Wrapper, composer::Frame<'a>), Failure> {
-    let (program, module) = program(verified, approval)?;
-    let wrapper = composer::Wrapper::load(program, module, cancel)?;
+    let collection = load_contributions(verified, approval, cancel)?;
+    let wrapper = composer::Wrapper::from_collection(collection, None)?;
     let frame = wrapper.compose(props, base, ancestry, cancel)?;
     Ok((wrapper, frame))
 }
@@ -135,8 +146,8 @@ pub fn stage_status(
     props: &status::RunStatus,
     cancel: &Cancellation,
 ) -> Result<(status::StatusSet, Vec<Option<status::StatusLine>>), Failure> {
-    let (program, module) = program(verified, approval)?;
-    let set = status::StatusSet::load(program, module, cancel)?;
+    let collection = load_contributions(verified, approval, cancel)?;
+    let set = status::StatusSet::from_collection(collection);
     let lines = set
         .render(props, cancel)
         .into_iter()

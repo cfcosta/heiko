@@ -103,8 +103,47 @@ documented input, output and placement rule for each. A client receives
 only the allowed subset of the context. Keep today's plugin order for
 additive contributions and existing first-match rules where applicable.
 Use package ID and contribution ID to qualify routes, settings and keys.
-Reject collisions within a package. Support returning a single contribution
-or a list when a plugin supplies several.
+Reject collisions within a package. An entry can return one contribution
+or a dense list of up to 64 in placement order. All entries must validate
+before the client publishes the package. The Luau entry is initialized
+once in each activated VM.
+
+Use `ui.contributions` to give a mixed list its generated `ClientEntry`
+type. A composer wrapper can set `wraps` to the ID of another wrapper in
+the same entry. A wrapper places its child by returning the supplied
+`base` once. A cycle or a missing wrapper ID prevents activation.
+
+```luau
+--!strict
+local ui = require("heiko").ui
+
+return ui.contributions({
+    ui.run_status {
+        id = "linked-issue",
+        render = function(run)
+            if run.issue then
+                return ui.status_line("Issue", run.issue)
+            end
+            return nil
+        end,
+    },
+    ui.replace.composer {
+        id = "review",
+        wraps = "compact-label",
+        render = function(props, base)
+            if props.compact then return base end
+            return ui.stack({ui.text("Review before sending"), base})
+        end,
+    },
+    ui.replace.composer {
+        id = "compact-label",
+        render = function(props, base)
+            if props.compact then return ui.row({ui.text("Message"), base}) end
+            return base
+        end,
+    },
+})
+```
 
 ## Wrap a component
 
