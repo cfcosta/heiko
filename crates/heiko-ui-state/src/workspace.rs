@@ -15,11 +15,13 @@ use crate::{
 pub mod flow;
 pub mod headless;
 pub mod landing_card;
+pub mod replica;
 pub mod run_ui;
 pub mod synced;
 
 pub use flow::RunFlows;
 pub use landing_card::LandingCards;
+pub use replica::{RemoteApplied, ReplicaOutcome};
 pub use run_ui::{RunUiState, RunUiTable};
 pub use synced::{AppliedEvent, AppliedUpdate, Replica, ReplicaRole, Synced};
 

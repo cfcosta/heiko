@@ -23,6 +23,7 @@ use heiko_ui_state::{
     view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
     workspace::{
         AppliedEvent,
+        ReplicaOutcome,
         WorkspaceEvent,
         headless::{HeadlessWorkspace, TextFieldState, run_attention},
     },
@@ -425,103 +426,38 @@ impl RuneAppBridge {
 
         let mut outgoing_ups = Vec::new();
         for out in incoming {
-            match out {
+            if let RemoteOut::Host(HostUpdate::Alert { title, message }) = &out
+            {
+                self.alerts.push((title.clone(), message.clone()));
+            }
+            let applied = self.workspace.apply_remote(out, now_nanos);
+            outgoing.extend(applied.events);
+            outgoing_ups.extend(applied.ups);
+            if applied.persist_replica {
+                self.needs_replica_persist = true;
+                channels
+                    .events_tx
+                    .save_replica(self.workspace.persisted_replica());
+            }
+            let ReplicaOutcome::Frontend(out) = applied.outcome else {
+                continue;
+            };
+            match *out {
                 RemoteOut::PhoneName(name) => {
                     self.workspace.fields.phone_name.set_text(name);
-                }
-                RemoteOut::RestoreReplica(replica) => {
-                    outgoing.extend(
-                        self.workspace.restore_replica(*replica, now_nanos),
-                    );
-                }
-                RemoteOut::RestoreClassA(class_a) => {
-                    outgoing.extend(
-                        self.workspace.restore_class_a(*class_a, now_nanos),
-                    );
-                }
-                RemoteOut::ResetCrdt => {
-                    self.workspace.reset_replica();
                 }
                 RemoteOut::StartPairing(step) => {
                     outgoing.extend(self.workspace.navigate(Route::Pair(step)));
                 }
-                RemoteOut::Pairing(update) => {
-                    outgoing.extend(self.workspace.apply_pairing(update));
-                }
                 RemoteOut::NavigateBack => {
                     outgoing.extend(self.workspace.go_back());
-                }
-                RemoteOut::Host(update) => {
-                    if let HostUpdate::Alert { title, message } = &update {
-                        self.alerts.push((title.clone(), message.clone()));
-                    }
-                    let applied = self.workspace.apply(&update, now_nanos);
-                    outgoing.extend(applied.events);
-                }
-                RemoteOut::RootHeartbeat { generation, root } => {
-                    outgoing_ups.extend(
-                        self.workspace.reconcile_heartbeat(generation, &root),
-                    );
-                }
-                RemoteOut::MerkleReply {
-                    generation,
-                    domain,
-                    target_root,
-                    answers,
-                } => {
-                    let applied = self.workspace.apply_merkle_reply(
-                        generation,
-                        domain,
-                        target_root,
-                        &answers,
-                        now_nanos,
-                    );
-                    outgoing.extend(applied.events);
-                    outgoing_ups.extend(applied.ups);
-                    if applied.mutated {
-                        self.needs_replica_persist = true;
-                        channels
-                            .events_tx
-                            .save_replica(self.workspace.persisted_replica());
-                    }
-                }
-                RemoteOut::MerklePut {
-                    generation,
-                    domain,
-                    target_root,
-                    entries,
-                    chunks,
-                    deleted,
-                } => {
-                    let applied = self.workspace.apply_merkle_put(
-                        generation,
-                        domain,
-                        target_root,
-                        entries,
-                        &chunks,
-                        &deleted,
-                        now_nanos,
-                    );
-                    outgoing.extend(applied.events);
-                    if applied.mutated {
-                        self.needs_replica_persist = true;
-                        channels
-                            .events_tx
-                            .save_replica(self.workspace.persisted_replica());
-                    }
-                }
-                RemoteOut::PersistReplica => {
-                    self.needs_replica_persist = true;
-                    channels
-                        .events_tx
-                        .save_replica(self.workspace.persisted_replica());
                 }
                 RemoteOut::Alert { title, message } => {
                     self.alerts.push((title, message));
                 }
+                _ => {}
             }
         }
-
         for event in outgoing {
             channels.events_tx.send(event);
         }

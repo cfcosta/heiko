@@ -41,7 +41,7 @@ use heiko_ui_state::{
         drive,
     },
     route::Route,
-    workspace::WorkspaceEvent,
+    workspace::{ReplicaOutcome, WorkspaceEvent},
 };
 use rune::{App, AppSpec, Tx, Waker};
 
@@ -265,22 +265,52 @@ impl PhoneRuneState {
     }
 
     /// Applies one [`RemoteOut`] event from the remote driver to the
-    /// `HeadlessWorkspace`-backed phone shell.
+    /// `HeadlessWorkspace`-backed phone shell, through the shared replica
+    /// reducer ([`heiko_ui_state::workspace::HeadlessWorkspace::apply_remote`]).
     pub fn apply_remote_out(&mut self, out: RemoteOut) -> bool {
         let now = now_nanos();
+        if let RemoteOut::Host(update) = &out {
+            // The shell's projection of a host update (pictures, plugin
+            // replies, onboarding) wraps the same `HeadlessWorkspace::apply`.
+            self.shell.apply_host_update(update, now);
+            return true;
+        }
+        let reset = matches!(out, RemoteOut::ResetCrdt);
+        let applied = self.shell.update_workspace(|ws| {
+            let mut applied = ws.apply_remote(out, now);
+            let events = std::mem::take(&mut applied.events);
+            (applied, events)
+        });
+        if reset {
+            self.paired_computer = None;
+            self.shell.composer_images.clear();
+        }
+        if applied.persist_replica {
+            self.persist_replica();
+        }
+        let any_ups = !applied.ups.is_empty();
+        self.emit_ups(applied.ups);
+        match applied.outcome {
+            ReplicaOutcome::Applied => true,
+            ReplicaOutcome::Unchanged
+            | ReplicaOutcome::Stale
+            | ReplicaOutcome::Rejected => any_ups,
+            ReplicaOutcome::Frontend(out) => self.apply_frontend_out(*out),
+        }
+    }
+
+    /// What of the remote driver only the phone's frontend shows.
+    fn apply_frontend_out(&mut self, out: RemoteOut) -> bool {
         match out {
             RemoteOut::PhoneName(name) => {
                 self.phone_name = name;
-                true
             }
             RemoteOut::StartPairing(step) => {
                 self.shell.navigate_workspace(Route::Pair(step));
                 self.connection_status = "Pairing required".to_owned();
-                true
             }
             RemoteOut::Pairing(update) => {
                 apply_pairing_update(self, update);
-                true
             }
             RemoteOut::NavigateBack => {
                 let was_scan = self.shell.with_workspace(|ws| {
@@ -295,100 +325,13 @@ impl PhoneRuneState {
                     self.shell
                         .navigate_workspace(Route::Pair(PairStep::Welcome));
                 }
-                true
-            }
-            RemoteOut::Host(update) => {
-                self.shell.apply_host_update(&update, now);
-                true
             }
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
-                true
             }
-            RemoteOut::ResetCrdt => {
-                self.paired_computer = None;
-                self.shell.composer_images.clear();
-                self.shell.update_workspace(|ws| {
-                    ws.reset_replica();
-                    ((), Vec::new())
-                });
-                true
-            }
-            RemoteOut::RestoreReplica(replica) => {
-                self.shell.update_workspace(|ws| {
-                    let events = ws.restore_replica(*replica, now);
-                    ((), events)
-                });
-                true
-            }
-            RemoteOut::RestoreClassA(class_a) => {
-                self.shell.update_workspace(|ws| {
-                    let events = ws.restore_class_a(*class_a, now);
-                    ((), events)
-                });
-                true
-            }
-            RemoteOut::RootHeartbeat { generation, root } => {
-                let ups = self.shell.update_workspace(|ws| {
-                    (ws.reconcile_heartbeat(generation, &root), Vec::new())
-                });
-                let any = !ups.is_empty();
-                self.emit_ups(ups);
-                any
-            }
-            RemoteOut::MerkleReply {
-                generation,
-                domain,
-                target_root,
-                answers,
-            } => {
-                let (ups, mutated) = self.shell.update_workspace(|ws| {
-                    let applied = ws.apply_merkle_reply(
-                        generation,
-                        domain,
-                        target_root,
-                        &answers,
-                        now,
-                    );
-                    ((applied.ups, applied.mutated), applied.events)
-                });
-                if mutated {
-                    self.persist_replica();
-                }
-                let any_ups = !ups.is_empty();
-                self.emit_ups(ups);
-                mutated || any_ups
-            }
-            RemoteOut::MerklePut {
-                generation,
-                domain,
-                target_root,
-                entries,
-                chunks,
-                deleted,
-            } => {
-                let mutated = self.shell.update_workspace(|ws| {
-                    let applied = ws.apply_merkle_put(
-                        generation,
-                        domain,
-                        target_root,
-                        entries,
-                        &chunks,
-                        &deleted,
-                        now,
-                    );
-                    (applied.mutated, applied.events)
-                });
-                if mutated {
-                    self.persist_replica();
-                }
-                mutated
-            }
-            RemoteOut::PersistReplica => {
-                self.persist_replica();
-                false
-            }
+            _ => return false,
         }
+        true
     }
 
     /// Stops the attached remote driver and flushes pending CBOR persistence.
@@ -646,10 +589,8 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
         update,
         PairingUpdate::Paired(_) | PairingUpdate::Connected(_)
     );
-    state.shell.update_workspace(|ws| {
-        ws.pairing.update(update);
-        ((), Vec::new())
-    });
+    // The shared reducer already recorded `update` in the workspace
+    // (`HeadlessWorkspace::apply_pairing`); this is the phone's own view.
     if connected && was_pairing {
         state.shell.navigate_workspace(Route::Inbox {
             done: false,
@@ -823,6 +764,77 @@ mod tests {
             phone.last_alert,
             Some(("Sync".to_owned(), "Offline".to_owned()))
         );
+    }
+
+    /// The Rune phone adapter reaches the shared replica reducer (#86): fed
+    /// the same remote outputs, it ends with the same replica, the same
+    /// anti-entropy requests, and the same reconcile in progress as a bare
+    /// `HeadlessWorkspace` driven through `apply_remote`.
+    #[test]
+    fn rune_phone_applies_remote_outputs_through_the_shared_reducer() {
+        use heiko_crdt::dot::DotContext;
+        use heiko_ui_state::{
+            class_b::ClassBMerkle,
+            workspace::{ReplicaOutcome, headless::HeadlessWorkspace},
+        };
+
+        let mut catalog = Catalog::default();
+        for name in ["alpha", "beta"] {
+            catalog.projects.push(heiko_ui_state::catalog::Project::new(
+                name,
+                name,
+                [],
+            ));
+        }
+        let host = heiko_ui_state::workspace::Synced {
+            catalog,
+            ..Default::default()
+        };
+        let root = ClassBMerkle::from_synced(&host, &Default::default())
+            .root_digest(&host.crdt, &DotContext::new());
+        let outs = [
+            RemoteOut::Host(HostUpdate::Titled {
+                run: heiko_agent::tool::RunId("missing".into()),
+                title: "ignored".into(),
+            }),
+            RemoteOut::RootHeartbeat {
+                generation: 3,
+                root,
+            },
+            RemoteOut::MerkleReply {
+                generation: 2,
+                domain: heiko_crdt::sync::Domain::Catalog,
+                target_root: root.catalog,
+                answers: Vec::new(),
+            },
+        ];
+
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        let mut bare = HeadlessWorkspace::new(
+            phone.shell.with_workspace(HeadlessWorkspace::replica),
+        );
+        let mut bare_ups = Vec::new();
+        let mut outcomes = Vec::new();
+        for out in outs {
+            phone.apply_remote_out(out.clone());
+            let applied = bare.apply_remote(out, 1);
+            bare_ups.extend(applied.ups);
+            outcomes.push(applied.outcome);
+        }
+        assert_eq!(
+            outcomes,
+            vec![
+                ReplicaOutcome::Applied,
+                ReplicaOutcome::Unchanged,
+                ReplicaOutcome::Stale
+            ]
+        );
+        assert_eq!(phone.take_pending_ups(), bare_ups);
+        phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.synced.catalog, bare.synced.catalog);
+            assert_eq!(ws.reconciling_generation(), Some(3));
+            assert_eq!(bare.reconciling_generation(), Some(3));
+        });
     }
 
     fn click_phone_button(phone: &mut PhoneRuneState, key: &str) {

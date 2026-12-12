@@ -544,10 +544,27 @@ impl ClassBReconcileSession {
     }
 }
 
+/// What one Merkle answer did to the staged reconcile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MerkleOutcome {
+    /// For no reconcile in progress, or a generation or root it is not
+    /// pinned to: dropped.
+    #[default]
+    Stale,
+    /// Verified and staged; the reconcile goes on.
+    Progressed,
+    /// Completed a coherent generation, now the visible replica.
+    Published,
+    /// Failed verification or decoding: the staged candidate is dropped
+    /// and the visible replica untouched.
+    Rejected,
+}
+
 /// Output of applying a host [`HostUpdate::MerkleReply`] or
 /// [`HostUpdate::MerklePut`] on a phone workspace.
 #[derive(Debug, Default)]
 pub struct MerkleReplyApplied {
+    pub outcome: MerkleOutcome,
     /// Follow-up [`PhoneUp::MerkleProbe`] / [`PhoneUp::MerkleFetch`] messages
     /// to send back to the host.
     pub ups: Vec<PhoneUp>,
@@ -764,6 +781,12 @@ impl HeadlessWorkspace {
         self.confirmed_generation
     }
 
+    /// The host Class B generation a staged reconcile is pinned to, while
+    /// one is in progress.
+    pub fn reconciling_generation(&self) -> Option<u64> {
+        self.merkle_session.as_ref().map(|session| session.generation)
+    }
+
     /// Computes this phone workspace's BLAKE3 [`RootDigest`] over Class A CRDT
     /// state and the three Class B Merkle domains (`catalog`, `runs`, `views`).
     pub fn root_digest(&self) -> RootDigest {
@@ -841,7 +864,10 @@ impl HeadlessWorkspace {
             Ok(step) => step,
             Err(_) => {
                 self.merkle_session = None;
-                return MerkleReplyApplied::default();
+                return MerkleReplyApplied {
+                    outcome: MerkleOutcome::Rejected,
+                    ..MerkleReplyApplied::default()
+                };
             }
         };
         let mut out = MerkleReplyApplied::default();
@@ -861,8 +887,9 @@ impl HeadlessWorkspace {
                 keys: step.fetch_keys,
             });
         }
-        let (mutated, events) = self.try_publish_merkle_session(now);
-        out.mutated = mutated;
+        let (outcome, events) = self.try_publish_merkle_session(now);
+        out.outcome = outcome;
+        out.mutated = outcome == MerkleOutcome::Published;
         out.events = events;
         out
     }
@@ -895,50 +922,54 @@ impl HeadlessWorkspace {
             .is_err()
         {
             self.merkle_session = None;
-            return MerkleReplyApplied::default();
+            return MerkleReplyApplied {
+                outcome: MerkleOutcome::Rejected,
+                ..MerkleReplyApplied::default()
+            };
         }
-        let (mutated, events) = self.try_publish_merkle_session(now);
+        let (outcome, events) = self.try_publish_merkle_session(now);
         MerkleReplyApplied {
+            outcome,
             ups: Vec::new(),
             events,
-            mutated,
+            mutated: outcome == MerkleOutcome::Published,
         }
     }
 
     fn try_publish_merkle_session(
         &mut self,
         now: u64,
-    ) -> (bool, Vec<WorkspaceEvent>) {
+    ) -> (MerkleOutcome, Vec<WorkspaceEvent>) {
         if !self
             .merkle_session
             .as_ref()
             .is_some_and(ClassBReconcileSession::is_converged)
         {
-            return (false, Vec::new());
+            return (MerkleOutcome::Progressed, Vec::new());
         }
         let session = self.merkle_session.take().expect("checked is_some");
         let session_generation = session.generation;
         if session_generation < self.confirmed_generation
             || session.live_stream_mutated
         {
-            return (false, Vec::new());
+            return (MerkleOutcome::Stale, Vec::new());
         }
         let Ok(merkle) = session.finish() else {
-            return (false, Vec::new());
+            return (MerkleOutcome::Rejected, Vec::new());
         };
         let Ok(rebuilt_synced) = merkle.to_synced(self.synced.crdt.clone())
         else {
-            return (false, Vec::new());
+            return (MerkleOutcome::Rejected, Vec::new());
         };
         let Ok(rebuilt_views) = merkle.views_map() else {
-            return (false, Vec::new());
+            return (MerkleOutcome::Rejected, Vec::new());
         };
         self.views = rebuilt_views;
         let events = self
             .apply(&HostUpdate::Snapshot(Box::new(rebuilt_synced)), now)
             .events;
         self.confirmed_generation = session_generation;
-        (true, events)
+        (MerkleOutcome::Published, events)
     }
 
     /// The replies of `run` the person has not seen: the run's pill.

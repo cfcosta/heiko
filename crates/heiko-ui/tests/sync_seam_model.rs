@@ -528,73 +528,15 @@ impl SyncSeamHarness {
     ) {
         let mut follow_up_ups = Vec::new();
         for out in step.outs {
-            match out {
-                RemoteOut::Host(update) => {
-                    let now = self.tick_hlc();
-                    let _ = self.phone_ws.apply(&update, now);
-                }
-                RemoteOut::RootHeartbeat { generation, root } => {
-                    follow_up_ups.extend(
-                        self.phone_ws.reconcile_heartbeat(generation, &root),
-                    );
-                }
-                RemoteOut::MerkleReply {
-                    generation,
-                    domain,
-                    target_root,
-                    answers,
-                } => {
-                    let now = self.tick_hlc();
-                    let applied = self.phone_ws.apply_merkle_reply(
-                        generation,
-                        domain,
-                        target_root,
-                        &answers,
-                        now,
-                    );
-                    follow_up_ups.extend(applied.ups);
-                }
-                RemoteOut::MerklePut {
-                    generation,
-                    domain,
-                    target_root,
-                    entries,
-                    chunks,
-                    deleted,
-                } => {
-                    let now = self.tick_hlc();
-                    let _ = self.phone_ws.apply_merkle_put(
-                        generation,
-                        domain,
-                        target_root,
-                        entries,
-                        &chunks,
-                        &deleted,
-                        now,
-                    );
-                }
-                RemoteOut::ResetCrdt => {
-                    self.phone_ws.reset_replica();
-                }
-                RemoteOut::RestoreClassA(ca) => {
-                    let now = self.tick_hlc();
-                    let _ = self.phone_ws.restore_class_a(*ca, now);
-                }
-                RemoteOut::RestoreReplica(rep) => {
-                    let now = self.tick_hlc();
-                    let _ = self.phone_ws.restore_replica(*rep, now);
-                }
-                RemoteOut::PersistReplica => {
-                    self.phone_disk_replica = Some(
-                        canonical::encode(&self.phone_ws.persisted_replica())
-                            .expect("encode replica"),
-                    );
-                }
-                RemoteOut::PhoneName(_)
-                | RemoteOut::StartPairing(_)
-                | RemoteOut::Pairing(_)
-                | RemoteOut::NavigateBack
-                | RemoteOut::Alert { .. } => {}
+            // The phone frontends' own reducer (#86).
+            let now = self.tick_hlc();
+            let applied = self.phone_ws.apply_remote(out, now);
+            follow_up_ups.extend(applied.ups);
+            if applied.persist_replica {
+                self.phone_disk_replica = Some(
+                    canonical::encode(&self.phone_ws.persisted_replica())
+                        .expect("encode replica"),
+                );
             }
         }
 
