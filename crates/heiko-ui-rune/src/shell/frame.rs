@@ -25,6 +25,20 @@ pub struct ContentFrame<'a> {
 pub(crate) struct BodyAlreadyMounted;
 
 impl ContentFrame<'_> {
+    pub(super) fn with_modal_mount<'a>(
+        &'a self,
+        mount_modal: &'a dyn Fn(El),
+    ) -> ContentFrame<'a> {
+        ContentFrame {
+            layout: self.layout,
+            viewport: self.viewport,
+            titlebar_inset: self.titlebar_inset,
+            theme: self.theme,
+            mount_modal,
+            body_mounted: self.body_mounted,
+        }
+    }
+
     /// Temporary bridge until each route has a client body. Never exported
     /// as a Luau UI component or placed by an arbitrary client plan.
     pub(crate) fn mount_legacy_body(

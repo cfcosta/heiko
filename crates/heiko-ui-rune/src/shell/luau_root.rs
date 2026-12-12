@@ -1,6 +1,7 @@
 //! Connects a local Luau root to the native frame and navigation reducer.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     num::NonZeroUsize,
     rc::Rc,
@@ -13,12 +14,16 @@ use heiko_ui_client::{
 };
 use heiko_ui_client_luau::root::{Frame, Root};
 use heiko_ui_data::theme::Palette;
+use heiko_ui_kit_rune::{
+    pieces::{self, BtnKind, BtnSize},
+    theme::sp,
+};
 use heiko_ui_state::{
     client_graph_replica::Page,
     client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
 };
 use heiko_ui_tree_rune::client::Draw;
-use rune::{El, edit_access, text, text_input};
+use rune::{El, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
@@ -85,7 +90,7 @@ pub(super) fn prepare_release(
         &input.props(),
         &input.legacy_slots,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.install(&input, frame)?;
@@ -268,28 +273,42 @@ impl Live {
                                 || !old.same_authority(graph)
                         })
                 })
-        }) && let Some(current) = self.rendered.take()
-        {
-            self.registry.unmount(current.mount);
-            self.fields.clear();
+        }) {
+            self.expire_frame();
         }
         let result = self.replace(&input);
+        if result.is_err() {
+            self.expire_frame();
+        }
         self.input = Some(input);
         self.failure = result.as_ref().err().cloned();
         result
+    }
+
+    fn expire_frame(&mut self) {
+        if let Some(current) = self.rendered.take() {
+            self.registry.unmount(current.mount);
+        }
+        self.fields.clear();
     }
 
     fn replace(&mut self, input: &Input) -> Result<(), String> {
         let frame = self
             .root
             .render_with_children(&input.props(), &input.legacy_slots)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.safe_summary())?;
         self.install(input, frame)
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
-        let specs = self.shortcut_specs.as_ref().map_err(Clone::clone)?;
-        let selected = Specification::select(specs, &frame)?;
+        let shortcut_failure =
+            |error| format!("{} · {error}", self.root.validation_summary());
+        let specs = self
+            .shortcut_specs
+            .as_ref()
+            .map_err(|error| shortcut_failure(error.clone()))?;
+        let selected =
+            Specification::select(specs, &frame).map_err(shortcut_failure)?;
         let project = &input.navigation.project;
         if self
             .rendered
@@ -304,13 +323,15 @@ impl Live {
             self.installation,
             project.clone(),
         );
-        self.fields.paint(input.fields.clone(), frame.plan.root())?;
+        self.fields
+            .paint(input.fields.clone(), frame.plan.root())
+            .map_err(|_| self.root.validation_summary())?;
         let mount = match &self.rendered {
             Some(current) => current.mount,
             None => self
                 .registry
                 .mount(owner.clone())
-                .map_err(|error| format!("{error:?}"))?,
+                .map_err(|_| self.root.validation_summary())?,
         };
         self.registry
             .paint(
@@ -319,7 +340,7 @@ impl Live {
                     (key.clone(), Target::Direct(effect.clone()))
                 }),
             )
-            .map_err(|error| format!("{error:?}"))?;
+            .map_err(|_| self.root.validation_summary())?;
         let shortcuts = selected
             .into_iter()
             .filter_map(|(chord, control)| {
@@ -355,19 +376,20 @@ impl Live {
     }
 
     fn draw(
-        &self,
+        &mut self,
         state: &RuneShellState,
         frame: ContentFrame<'_>,
         live: &Arc<Mutex<Self>>,
     ) -> El {
         let Some(current) = &self.rendered else {
-            return text(self.failure.clone().unwrap_or_else(|| {
-                "The window root is unavailable".to_owned()
-            }));
+            return self.draw_recovery(state, frame.theme, live);
         };
         let controller = Arc::clone(live);
         let live = Arc::downgrade(live);
-        Draw {
+        let modals = RefCell::new(Vec::new());
+        let collect_modal = |modal| modals.borrow_mut().push(modal);
+        let child_frame = frame.with_modal_mount(&collect_modal);
+        let drawn = Draw {
             palette: &Palette::HEIKO,
             registry: &self.registry,
             mount: current.mount,
@@ -379,7 +401,7 @@ impl Live {
             }),
             child: &|token| {
                 if current.frame.body == Some(token) {
-                    frame.mount_legacy_body(state).ok()
+                    child_frame.mount_legacy_body(state).ok()
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
@@ -387,7 +409,7 @@ impl Live {
                         *mount,
                         self.installation,
                         placement,
-                        &frame,
+                        &child_frame,
                     ))
                 }
             },
@@ -402,8 +424,90 @@ impl Live {
             },
             &|handle| self.shortcut_for(handle),
         )
-        .map(|frame| frame.view.key("luau-window-root").w_full().h_full())
-        .unwrap_or_else(text)
+        .map(|frame| frame.view.key("luau-window-root").w_full().h_full());
+        match drawn {
+            Ok(view) => {
+                for modal in modals.into_inner() {
+                    (frame.mount_modal)(modal);
+                }
+                view
+            }
+            Err(_) => {
+                self.expire_frame();
+                self.failure = Some(self.root.validation_summary());
+                self.draw_recovery(state, frame.theme, &controller)
+            }
+        }
+    }
+
+    fn draw_recovery(
+        &self,
+        state: &RuneShellState,
+        theme: &heiko_ui_kit_rune::theme::Theme,
+        live: &Arc<Mutex<Self>>,
+    ) -> El {
+        let retry = Arc::downgrade(live);
+        let revert = retry.clone();
+        let generation = self.installation;
+        let is_selected = move |state: &RuneShellState| {
+            matches!(&state.window_root, ActiveRoot::Installed { installation, .. }
+                if *installation == generation)
+        };
+        let controls = row().gap(sp(2.0)).child(
+            pieces::btn(
+                "Retry layout",
+                BtnKind::Secondary,
+                BtnSize::Medium,
+                theme,
+            )
+            .key("client-root-retry")
+            .on_press(move |state: &mut RuneShellState| {
+                if is_selected(state)
+                    && let Some(live) = retry.upgrade()
+                {
+                    let mut live = live.lock().expect("client root");
+                    if live.failure.is_some() {
+                        live.input = None;
+                    }
+                }
+            }),
+        );
+        // The opt-in phone chrome already exposes the persistent revert action.
+        let controls = if state.phone_client_opt_in {
+            controls
+        } else {
+            controls.child(
+                pieces::btn(
+                    "Use native interface",
+                    BtnKind::Secondary,
+                    BtnSize::Medium,
+                    theme,
+                )
+                .key("client-root-recover")
+                .on_press(move |state: &mut RuneShellState| {
+                    if is_selected(state)
+                        && revert.upgrade().is_some_and(|live| {
+                            live.lock().expect("client root").failure.is_some()
+                        })
+                    {
+                        state.recover_client_release(false);
+                    }
+                }),
+            )
+        };
+        col()
+            .key("client-root-failure")
+            .w_full()
+            .px(sp(4.0))
+            .py(sp(4.0))
+            .gap(sp(3.0))
+            .child(text("The window layout could not be rendered"))
+            .child(text(
+                self.failure
+                    .clone()
+                    .unwrap_or_else(|| self.root.validation_summary()),
+            ))
+            .child(controls)
     }
 
     fn shortcut_for(&self, handle: Handle) -> Option<String> {
@@ -945,7 +1049,7 @@ end }
         );
         for (name, expected) in [
             ("wrong-api", "unsupported client API"),
-            ("duplicate", "used twice"),
+            ("duplicate", "evaluation or validation failed"),
         ] {
             let error = runner.choose_root(&roots, &choice(name)).unwrap_err();
             assert!(
@@ -1022,6 +1126,148 @@ end }
         old.press(&mut state, captured);
         assert_eq!(route(&state), Route::inbox());
         assert!(state.take_workspace_events().is_empty());
+    }
+
+    #[test]
+    fn client_ui_failure_boundary_retires_live_root_handles_and_keeps_native_recovery()
+     {
+        let mut roots = Roots::default();
+        let live_source = r#"
+local ui = require("heiko").ui
+local attempts = 0
+return ui.root { id = "window", render = function(window, nav, body)
+    local width = window.viewport.width
+    if width == 580 then
+        attempts += 1
+        return ui.stack({body, body})
+    elseif width == 610 then
+        attempts += 1
+        return require("throwing")
+    elseif width == 630 then
+        attempts += 1
+        while true do end
+    end
+    return ui.stack({ui.text(tostring(attempts)), ui.button("Open alpha", nav.run("run-a"))})
+end }
+"#;
+        let modules = BTreeMap::from([
+            ("client".into(), live_source.into()),
+            (
+                "throwing".into(),
+                "error('hidden customer content 9456')".into(),
+            ),
+        ]);
+        roots
+            .register_luau(
+                identity("live-failure"),
+                1,
+                modules,
+                "client".into(),
+            )
+            .unwrap();
+        roots
+            .register_luau(
+                identity("bad-candidate"),
+                1,
+                [(
+                    "candidate".into(),
+                    "error('hidden customer content 9456')".into(),
+                )]
+                .into(),
+                "candidate".into(),
+            )
+            .unwrap();
+
+        let mut runner = RuneScreenRunner::with_root(
+            workspace(760.0),
+            (760.0, 844.0),
+            &roots,
+            &choice("live-failure"),
+        )
+        .unwrap();
+        let old = runner
+            .choose_root(&roots, &choice("bad-candidate"))
+            .unwrap_err();
+        assert!(matches!(old, Error::Invalid { ref message, .. }
+            if message.contains("src/candidate.luau") && message.contains("(Load)")
+                && !message.contains("hidden customer content")));
+        assert_eq!(runner.root(), choice("live-failure"));
+        assert_eq!(button(&runner, "Open alpha").role, "button");
+
+        let ActiveRoot::Installed {
+            client: Some(live), ..
+        } = &runner.state().window_root
+        else {
+            panic!("expected a live root");
+        };
+        let live = Arc::clone(live);
+        let captured = {
+            let live = live.lock().unwrap();
+            let frame = live.rendered.as_ref().unwrap();
+            let key = frame.frame.bindings.values().next().unwrap();
+            live.registry.handle(frame.mount, key).unwrap()
+        };
+
+        for (width, location, expected) in [
+            (580.0, "src/client.luau", "validation failed"),
+            (610.0, "src/throwing.luau", "evaluation"),
+            (630.0, "src/client.luau", "limit exceeded"),
+        ] {
+            runner.resize(width, 844.0);
+            assert_eq!(runner.root(), choice("live-failure"));
+            for _ in 0..3 {
+                runner.invalidate();
+                runner.settle();
+                let elements = runner
+                    .elements()
+                    .into_iter()
+                    .filter(|el| !el.exiting)
+                    .collect::<Vec<_>>();
+                let lines = elements
+                    .iter()
+                    .filter_map(|el| el.text.as_deref())
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    lines
+                        .iter()
+                        .filter(|line| line.contains(location)
+                            && line.contains(expected)
+                            && line.contains("(View)")
+                            && line.contains("live-failure"))
+                        .count(),
+                    1,
+                    "{lines:?}"
+                );
+                assert!(
+                    !lines
+                        .iter()
+                        .any(|line| line.contains("hidden customer content"))
+                );
+                assert!(
+                    elements
+                        .iter()
+                        .all(|el| el.label.as_deref() != Some("Open alpha"))
+                );
+            }
+            live.lock().unwrap().press(runner.state_mut(), captured);
+            assert_eq!(route(runner.state()), Route::inbox());
+            assert!(runner.state_mut().take_workspace_events().is_empty());
+        }
+
+        runner.click("client-root-retry").unwrap();
+        runner.resize(760.0, 844.0);
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some("4"))
+        );
+        click(&mut runner, "Open alpha");
+        assert_eq!(route(runner.state()), Route::Run(RunId("run-a".into())));
+        runner.resize(580.0, 844.0);
+        runner.click("client-root-recover").unwrap();
+        assert_eq!(runner.root(), Choice::Bundled);
+        assert_eq!(route(runner.state()), Route::Run(RunId("run-a".into())));
     }
 
     fn editor_runner() -> (RuneScreenRunner, Arc<Mutex<Live>>) {

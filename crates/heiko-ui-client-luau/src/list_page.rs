@@ -194,6 +194,15 @@ impl ListPage {
         })
     }
 
+    pub fn validation_summary(&self) -> String {
+        format!(
+            "{} src/{}.luau contribution {:?} (Validate) · invalid project page",
+            self.page.contribution.package.as_str(),
+            self.collection.module(),
+            self.page.contribution.contribution.as_str(),
+        )
+    }
+
     pub fn page(&self) -> &Page {
         &self.page
     }

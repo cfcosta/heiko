@@ -24,6 +24,10 @@ use heiko_ui_client_luau::{
     list_page::{Frame, Layout, ListPage},
 };
 use heiko_ui_data::theme::Palette;
+use heiko_ui_kit_rune::{
+    pieces::{self, BtnKind, BtnSize},
+    theme::{Theme, sp},
+};
 use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_state::{
     pairing::ClientScope,
@@ -31,9 +35,9 @@ use heiko_ui_state::{
     route::{PROJECT_PARAM, Route},
 };
 use heiko_ui_tree_rune::client::{Draw, control_id};
-use rune::{El, text};
+use rune::{El, col, text};
 
-use crate::RuneShellState;
+use crate::{RuneShellState, ShellAction};
 
 #[derive(Clone)]
 pub struct Submission {
@@ -53,6 +57,7 @@ pub struct Mounted {
 
 struct Live {
     frame: Option<Frame>,
+    failure: Option<String>,
     active: bool,
     read_state: &'static str,
     bindings: Registry<Target>,
@@ -151,6 +156,7 @@ impl Mounted {
             mount,
             live: Mutex::new(Live {
                 frame: None,
+                failure: None,
                 active: true,
                 read_state: "loading",
                 bindings,
@@ -206,6 +212,8 @@ impl Mounted {
         let mut live = self.live.lock().expect("mounted project page");
         let _ = live.bindings.paint(self.mount, []);
         live.frame = None;
+        live.failure = None;
+        live.read_state = "loading";
     }
 
     /// Leaves the last rendered plan available while disabling all its actions.
@@ -238,16 +246,20 @@ impl Mounted {
     }
 
     pub fn publish(&self, read: &ReadState) -> Result<(), String> {
-        let candidate = self
-            .source
-            .render(
-                self.mount,
-                &self.query,
-                read,
-                Layout::Stack,
-                Cancellation::default(),
-            )
-            .map_err(|error| error.to_string())?;
+        let result = self.source.render(
+            self.mount,
+            &self.query,
+            read,
+            Layout::Stack,
+            Cancellation::default(),
+        );
+        let mut live = self.live.lock().expect("mounted project page");
+        let candidate = match result {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                return Err(live.fail(self.mount, error.safe_summary()));
+            }
+        };
         let targets = candidate.targets.iter().map(|(local, row)| {
             (
                 local.clone(),
@@ -260,11 +272,11 @@ impl Mounted {
                 }))),
             )
         });
-        let mut live = self.live.lock().expect("mounted project page");
-        live.bindings
-            .paint(self.mount, targets)
-            .map_err(|error| format!("{error:?}"))?;
+        if live.bindings.paint(self.mount, targets).is_err() {
+            return Err(live.fail(self.mount, self.source.validation_summary()));
+        }
         live.frame = Some(candidate);
+        live.failure = None;
         live.read_state = match read {
             ReadState::Loading => "loading",
             ReadState::Ready(_) if read.is_empty() => "empty",
@@ -362,10 +374,15 @@ impl Mounted {
     }
 
     fn draw(self: &Arc<Self>, compact: bool, width: f32) -> El {
-        let live = self.live.lock().expect("mounted project page");
-        let frame = live.frame.as_ref().expect("initial client page");
+        let mut live = self.live.lock().expect("mounted project page");
+        let Some(frame) = &live.frame else {
+            return match &live.failure {
+                Some(diagnostic) => page_recovery(self, diagnostic),
+                None => text("Loading project page"),
+            };
+        };
         let page = Arc::downgrade(self);
-        Draw {
+        let drawn = Draw {
             palette: &Palette::HEIKO,
             registry: &live.bindings,
             mount: self.mount,
@@ -379,15 +396,22 @@ impl Mounted {
             compact,
             width,
         }
-        .render(&frame.plan)
-        .map(|frame| {
-            let body = frame.view.key("client-project-page").w_full().h_full();
-            if live.active { body } else { body.inert() }
-        })
-        .unwrap_or_else(text)
+        .render(&frame.plan);
+        match drawn {
+            Ok(frame) => {
+                let body =
+                    frame.view.key("client-project-page").w_full().h_full();
+                if live.active { body } else { body.inert() }
+            }
+            Err(_) => {
+                let diagnostic =
+                    live.fail(self.mount, self.source.validation_summary());
+                page_recovery(self, &diagnostic)
+            }
+        }
     }
 
-    fn press(self: &Arc<Self>, state: &mut RuneShellState, handle: Handle) {
+    fn is_visible(self: &Arc<Self>, state: &RuneShellState) -> bool {
         let address = self.address();
         let visible = state.with_workspace(|workspace| {
             matches!(workspace.route(), heiko_ui_state::route::Route::Plugin { plugin, page, .. }
@@ -397,15 +421,18 @@ impl Mounted {
         let active = state
             .client_pages
             .get(&(address.package.clone(), address.page.clone()));
-        if !visible
-            || !active.is_some_and(|active| Arc::ptr_eq(self, active))
-            || state
+        visible
+            && active.is_some_and(|active| Arc::ptr_eq(self, active))
+            && state
                 .mounted_client_page(
                     address.package.as_str(),
                     address.page.as_str(),
                 )
-                .is_none()
-        {
+                .is_some()
+    }
+
+    fn press(self: &Arc<Self>, state: &mut RuneShellState, handle: Handle) {
+        if !self.is_visible(state) {
             return;
         }
         let Ok(event) = Event::capture(handle, Source::Pointer) else {
@@ -446,6 +473,47 @@ impl Mounted {
             }
         }
     }
+}
+
+impl Live {
+    fn fail(&mut self, mount: MountId, diagnostic: String) -> String {
+        let _ = self.bindings.paint(mount, []);
+        self.frame = None;
+        self.read_state = "error";
+        self.failure = Some(diagnostic.clone());
+        diagnostic
+    }
+}
+
+fn page_recovery(page: &Arc<Mounted>, diagnostic: &str) -> El {
+    let page = Arc::downgrade(page);
+    col()
+        .key("client-page-failure")
+        .gap(sp(2.0))
+        .child(text("The project page could not be rendered"))
+        .child(text(diagnostic.to_owned()))
+        .child(
+            pieces::btn(
+                "Back",
+                BtnKind::Secondary,
+                BtnSize::Touch,
+                &Theme::heiko(),
+            )
+            .key("client-page-failure-back")
+            .on_press(move |state: &mut RuneShellState| {
+                if page.upgrade().is_some_and(|page| {
+                    page.is_visible(state)
+                        && page
+                            .live
+                            .lock()
+                            .expect("mounted project page")
+                            .failure
+                            .is_some()
+                }) {
+                    state.apply(ShellAction::GoBack);
+                }
+            }),
+        )
 }
 
 fn describe(
@@ -605,11 +673,16 @@ impl RuneShellState {
         page: &str,
         compact: bool,
     ) -> Option<El> {
-        self.mounted_client_page(plugin, page)
-            .map(|mounted| mounted.draw(compact, self.window_size.0))
+        let mounted = self
+            .client_pages
+            .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
+        let project =
+            self.with_workspace(|workspace| workspace.active_project_id());
+        self.page_in_scope(mounted, project.as_ref().map(|id| id.as_str()))
+            .then(|| mounted.draw(compact, self.window_size.0))
     }
 
-    fn page_eligible(&self, mounted: &Mounted, project: Option<&str>) -> bool {
+    fn page_in_scope(&self, mounted: &Mounted, project: Option<&str>) -> bool {
         project == mounted.owner.project.as_deref()
             && self
                 .client_scope
@@ -620,7 +693,10 @@ impl RuneShellState {
                 .iter()
                 .find(|plugin| plugin.name == mounted.owner.package.as_str())
                 .is_none_or(|plugin| plugin.enabled)
-            && mounted.active()
+    }
+
+    fn page_eligible(&self, mounted: &Mounted, project: Option<&str>) -> bool {
+        self.page_in_scope(mounted, project) && mounted.active()
     }
 
     pub(crate) fn client_page_entries(&self) -> Vec<PageEntry> {
@@ -730,11 +806,20 @@ mod tests {
     use crate::{PluginEntry, RuneScreenRunner, ShellAction, shell::root};
 
     fn checklist(package: &str, project: &str) -> Arc<Mounted> {
+        checklist_with_body(package, project, "return h.ui.text(row.title)")
+    }
+
+    fn checklist_with_body(
+        package: &str,
+        project: &str,
+        body: &str,
+    ) -> Arc<Mounted> {
         let contract = ServiceContract::parse_json(
             r#"{
             "tasks": {
                 "version": 1, "scope": "project", "row": {"title":"string"},
-                "queries": {"list":{"returns":"rows","limit":10}}, "commands":{}
+                "queries": {"list":{"returns":"rows","limit":10}},
+                "commands":{"finish":{"target":"row","returns":"row"}}
             }
         }"#,
         )
@@ -755,7 +840,7 @@ mod tests {
                     service: "tracker.tasks".into(),
                     version: 1.try_into().unwrap(),
                     queries: ["list".into()].into(),
-                    commands: Default::default(),
+                    commands: ["finish".into()].into(),
                     optional: false,
                 },
             )],
@@ -766,12 +851,12 @@ mod tests {
 local h = require("heiko")
 return h.ui.project_page {
     id = "checklist", title = "Checklist",
-    body = h.services.tasks.list():each(function(row) return h.ui.text(row.title) end),
+    body = h.services.tasks.list():each(function(row) ROW_BODY end),
 }
 "#;
         let program = Program::v1(
             package.clone(),
-            [("client".into(), source.into())].into(),
+            [("client".into(), source.replace("ROW_BODY", body))].into(),
         );
         let list = ListPage::load(program, "client".into(), &pins).unwrap();
         Mounted::new(
@@ -823,6 +908,103 @@ return h.ui.project_page {
             key: Key::Text("Checklist".into()),
             mods: Mods::default(),
         });
+    }
+
+    #[test]
+    fn client_ui_failure_boundary_isolates_a_failed_page_and_expires_its_previous_action()
+     {
+        use heiko_ui_client::{
+            Revision,
+            read::{Page, RawPage, RawRecord},
+        };
+
+        let failing = checklist_with_body(
+            "failing-page",
+            "work",
+            r#"
+if row.title == "Break plan" then
+    return { piece = "mount", token = 1, label = "hidden customer content 9456" }
+end
+return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish")
+"#,
+        );
+        let healthy = checklist("healthy-page", "work");
+        let record = RecordId::new("task");
+        let read = |title: &str, revision: &str| {
+            let pin = failing.source.query_pin();
+            ReadState::Ready(
+                Page::validate(
+                    failing.query().clone(),
+                    RawPage {
+                        snapshot: Revision::new(revision),
+                        rows: vec![RawRecord {
+                            id: record.clone(),
+                            revision: Revision::new(revision),
+                            fields: BTreeMap::from([(
+                                "title".into(),
+                                serde_json::json!(title),
+                            )]),
+                        }],
+                        next: None,
+                    },
+                    &pin.queries["list"],
+                    &pin.row,
+                )
+                .unwrap(),
+            )
+        };
+        failing.publish(&read("Task", "m1")).unwrap();
+        let captured = failing.capture_press(&record, "finish").unwrap();
+        let prior = failing.control(&record, "finish").unwrap();
+        let mut state = workspace();
+        state.mount_client_page(failing.clone()).unwrap();
+        state.mount_client_page(healthy.clone()).unwrap();
+        state.open_client_page(failing.address()).unwrap();
+        let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some(&prior))
+        );
+
+        let diagnostic =
+            failing.publish(&read("Break plan", "m2")).unwrap_err();
+        assert!(diagnostic.contains(
+            "failing-page src/client.luau contribution \"checklist\" (View)"
+        ));
+        assert!(!diagnostic.contains("hidden customer content"));
+        captured(runner.state_mut());
+        assert!(runner.state_mut().take_client_submissions().is_empty());
+        assert_eq!(failing.query_state(), "error");
+        redraw(&mut runner);
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("client-page-failure"))
+        );
+        assert!(runner.click(&prior).is_err());
+        runner.click("client-page-failure-back").unwrap();
+        assert_eq!(snapshot(runner.state()).0, Route::inbox());
+        runner
+            .click("nav-client-page-healthy-page/checklist")
+            .unwrap();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("client-project-page"))
+        );
+        assert!(failing.capture_press(&record, "finish").is_none());
+
+        failing.publish(&read("Fresh task", "m3")).unwrap();
+        runner
+            .click("nav-client-page-failing-page/checklist")
+            .unwrap();
+        let after = failing.control(&record, "finish").unwrap();
+        runner.click(&after).unwrap();
+        assert_eq!(runner.state_mut().take_client_submissions().len(), 1);
     }
 
     #[test]

@@ -178,7 +178,7 @@ impl Package {
             self.module.clone(),
             self.pins.clone(),
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.safe_summary())
     }
 
     pub fn origin(&self) -> Caller {

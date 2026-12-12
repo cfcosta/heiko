@@ -122,9 +122,9 @@ impl Catalog {
                     BTreeMap::new(),
                     &Cancellation::default(),
                 )
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| error.safe_summary())?;
                 Root::from_collection(collection, Some(contribution.as_str()))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error.safe_summary())
             };
             load()?;
             let factory: Factory = Arc::new(move |state, installation| {

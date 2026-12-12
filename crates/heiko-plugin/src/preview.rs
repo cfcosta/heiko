@@ -496,6 +496,27 @@ mod tests {
         assert!(runtime.state.pair_address.edit.is_composing());
         assert_eq!(scroll_anchor(&runtime), scrolled);
 
+        fs::write(
+            &helper,
+            r#"local private = "hidden customer content 9456"
+if #private > 0 then error(private) end
+return { verb = "Redacted " }"#,
+        )
+        .unwrap();
+        let throwing = watch.change(&approval).unwrap();
+        assert!(throwing.still_approved);
+        assert!(preview.reload(&mut runtime.state, throwing).is_empty());
+        let diagnostic = preview.diagnostic().unwrap();
+        assert!(
+            diagnostic.contains("reload-checklist src/captions.luau (Load)"),
+            "{diagnostic}"
+        );
+        assert!(
+            !diagnostic.contains("hidden customer content"),
+            "{diagnostic}"
+        );
+        assert_eq!(preview.mounted().mount(), previous.mount());
+
         let pending = previous.capture_press(&invoice, "finish").unwrap();
         pending(&mut runtime.state);
         let captured = runtime.state.pending_client_submissions()[0]

@@ -67,6 +67,11 @@ A placement can appear once per frame. The provider retains its action
 handlers, request arguments, draft and fetch state. If the provider fails, its
 slot displays a local error and the rest of the root stays interactive.
 
+If an active Luau root fails, the native window retires its input handles and
+offers **Retry layout** and **Use native interface**. A rejected replacement
+leaves the current layout active. Runtime diagnostics identify the package,
+source and evaluation phase while keeping exception text and live inputs private.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

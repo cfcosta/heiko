@@ -72,6 +72,25 @@ pub struct Failure {
     pub message: String,
 }
 
+impl Failure {
+    /// Describes the failure without exposing exception messages or live inputs.
+    pub fn safe_summary(&self) -> String {
+        let reason = match self.kind {
+            FailureKind::Instructions => "instruction limit exceeded",
+            FailureKind::Elapsed => "time limit exceeded",
+            FailureKind::Memory => "memory limit exceeded",
+            FailureKind::Cancelled => "evaluation cancelled",
+            FailureKind::Runtime => "evaluation or validation failed",
+        };
+        format!(
+            "{} {} ({:?}) · {reason}",
+            self.package.as_str(),
+            self.source,
+            self.phase,
+        )
+    }
+}
+
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

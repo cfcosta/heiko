@@ -84,6 +84,15 @@ impl Root {
         self.collection.root(self.identity.contribution.as_str()).1
     }
 
+    pub fn validation_summary(&self) -> String {
+        format!(
+            "{} src/{}.luau contribution {:?} (Validate) · invalid window plan",
+            self.identity.package.as_str(),
+            self.collection.module(),
+            self.identity.contribution.as_str(),
+        )
+    }
+
     pub fn render(&self, view: &Data) -> Result<Frame, Failure> {
         self.render_with_children(view, &BTreeMap::new())
     }
