@@ -1,14 +1,10 @@
 //! Resolves static local imports among explicitly declared package roles.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{
-    client_contract::{children, literal_string, syntax},
-    runtime::Files,
-};
+pub use heiko_ui_client_luau::imports::{ImportSite, import_sites};
+
+use crate::runtime::Files;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sdk {
@@ -142,82 +138,11 @@ impl Resolver<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportSite {
-    pub name: String,
-    pub source: Range<usize>,
-}
-
 fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
     Ok(import_sites(source)?
         .into_iter()
         .map(|site| site.name)
         .collect())
-}
-
-/// Collect the permitted call sites before rejecting references that could
-/// pass or alias the import function. Work from the syntax tree so interpolated
-/// expressions are checked and comments or ordinary string bodies are ignored.
-pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
-    let tree = syntax(source).ok_or("cannot parse source")?;
-    let root = tree.root_node();
-    if root.has_error() {
-        return Err("invalid Luau syntax".to_owned());
-    }
-    let mut nodes = vec![root];
-    let mut calls = BTreeSet::new();
-    let mut references = BTreeSet::new();
-    let mut modules = Vec::new();
-    while let Some(node) = nodes.pop() {
-        let text = |node: tree_sitter::Node<'_>| &source[node.byte_range()];
-        if node.kind() == "identifier" && text(node) == "require" {
-            references.insert(node.start_byte());
-        }
-        if node.kind() == "function_call"
-            && let Some(callee) = node.child_by_field_name("name")
-            && text(callee) == "require"
-        {
-            let line = node.start_position().row + 1;
-            let args = node
-                .child_by_field_name("arguments")
-                .map(children)
-                .unwrap_or_default();
-            let [argument] = args.as_slice() else {
-                return Err(format!(
-                    "line {line}: require takes one literal module name"
-                ));
-            };
-            let name = literal_string(source, *argument)
-                .filter(|name| {
-                    !name.is_empty()
-                        && name.bytes().all(|ch| {
-                            ch.is_ascii_alphanumeric()
-                                || matches!(ch, b'_' | b'-')
-                        })
-                })
-                .ok_or_else(|| {
-                    format!("line {line}: require needs a literal module name")
-                })?;
-            modules.push(ImportSite {
-                name,
-                source: argument.byte_range(),
-            });
-            calls.insert(callee.start_byte());
-        }
-        nodes.extend(children(node));
-    }
-    if let Some(offset) = references.difference(&calls).next() {
-        let line = source.as_bytes()[..*offset]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .count()
-            + 1;
-        return Err(format!(
-            "line {line}: aliasing or shadowing require is not supported"
-        ));
-    }
-    modules.sort_unstable_by_key(|site| site.source.start);
-    Ok(modules)
 }
 
 #[cfg(test)]

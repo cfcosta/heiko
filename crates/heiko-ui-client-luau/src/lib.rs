@@ -20,8 +20,10 @@ use mlua::{
 };
 
 mod budget;
+pub mod bundle;
 pub mod component;
 pub mod composer;
+pub mod imports;
 pub mod list_page;
 pub mod record_patch;
 pub mod root;
@@ -88,10 +90,7 @@ impl ClientVm {
         let lua = Lua::new_with(libraries, LuaOptions::default())?;
         let mut sources = BTreeMap::new();
         for (name, source) in program.modules {
-            if !module_name(&name)
-                || matches!(name.as_str(), "heiko" | "plugin" | "agent")
-                || name.starts_with("heiko_")
-            {
+            if !client_module_name(&name) {
                 return Err(Error::runtime(format!(
                     "invalid client module name {name:?}"
                 )));
@@ -174,6 +173,12 @@ impl ClientVm {
             run,
         )
     }
+}
+
+fn client_module_name(name: &str) -> bool {
+    module_name(name)
+        && !matches!(name, "heiko" | "plugin" | "agent")
+        && !name.starts_with("heiko_")
 }
 
 fn module_name(name: &str) -> bool {
