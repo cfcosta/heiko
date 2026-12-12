@@ -18,15 +18,18 @@ choice. Installing the new UI never turns that old Save into a new one.
 
 ## What a package author writes
 
-Use one project with separate entry points. A presentation-only package
-can consume existing services. A plugin adding a feature can ship both
-sides and pure modules they share.
+Use one package with separate roles. Keep modules side by side in `src/`.
+The [authoring proposal](luau-plugin-authoring.md) describes the opt-in
+manifest, generated types, isolated imports and the headless test API.
+A layout can depend on a published service without installing its host
+code on the device.
 
-| Entry point | Example                                                                                            | Runtime                                                        |
-| ----------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Client      | `ui/issues.luau` chooses layout, implements a multistep editor, reacts to data and handles results | Restricted Luau on desktop, phone and headless Rune            |
-| Shared      | `shared/issues.luau` defines data shapes, formatting, graph traversal and validation               | Pure imports available to both                                 |
-| Service     | `host/issues.luau` publishes issue data, authorizes changes and updates the store                  | Computer's existing plugin actor with its granted capabilities |
+| File                | Example responsibility                                               | Where it runs                                                     |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `src/client.luau`   | Layout, editor transitions and result handling                       | Restricted Luau on desktop, phone and headless Rune               |
+| `src/contract.luau` | A provider declares issue shapes, operations and their policies once | Read as data by the package tools and runtime                     |
+| `src/graph.luau`    | Pure traversal and formatting                                        | Imported by either side, with access limited to the shared subset |
+| `src/plugin.luau`   | Publish issue data, check domain rules and update the store          | Computer's existing plugin actor with its granted capabilities    |
 
 Keep the [client component contract](luau-ui.md#one-versioned-client-contract).
 `init` restores presentation state. `select` describes bounded reads.
@@ -39,31 +42,32 @@ unavailable and denied states. The adapter handles subscriptions, retries
 and invalidation outside drawing. A frame, focus change or keystroke
 requires zero network round trips.
 
-For example, an editor's Save handler could return this intent. Here
-`baseRevision` was captured when editing began. A later refresh must
-never replace it while the form contains unsaved work.
+For example, when editing begins, bind the form to the issue snapshot
+the person saw. Keep that base across refreshes, even when a newer title
+is visible elsewhere. A custom `update` handler could submit Save with
+the original base and the current input.
 
 ```luau
-return model, {
-    {
-        op = "issues.rename",
-        schema = 1,
-        project = edit.projectId,
-        issue = edit.issueId,
-        expected = edit.baseRevision,
-        title = inputs.title.text,
-    },
-}
+local rename = heiko.services.issues.rename(edit.base, { title = inputs.title.text })
+return model, { heiko.ui.submit(rename) }
 ```
 
+`rename` builds an inert binding. Submitting asks the adapter to validate
+it and freeze the operation. A direct button binding uses the same path.
+The adapter resolves the installed provider, service version, project,
+issue ID and original revision from the binding and its scope. It adds
+the operation ID, authenticated origin and submitted draft versions.
+Only this resulting data can cross the connection. After a restart,
+reconstruct the base from the stored edit session. If its identity or
+revision is unavailable, keep the draft and require review.
+
 This illustrative method would need a service implementation. Declare
-each query and method in a versioned service manifest with input and
-output schemas, required grant, scope, revision rule and offline policy.
-Generate Luau types and validate values at both boundaries. Use opaque
-strings for IDs and revision tokens. Bind the provider and authenticated
-scope outside Luau. A package may define new methods over its existing
-authority without adding a Rust enum variant for each screen. A new
-native capability still needs an implementation and a grant.
+input and output schemas, required grant, scope, revision rule and offline
+policy in the provider contract. Generate Luau types and validate values
+at both boundaries. Use opaque strings for IDs and revisions. A package
+may define new methods over its existing authority without adding a Rust
+enum variant for each screen. A new native capability still needs an
+implementation and a grant.
 
 Luau can run loops, import modules and use [`heiko.machine`](../../crates/plugins/heiko-luau-plugins/src/heiko.luau)
 for the complete interaction. A client helper could offer `await` syntax
@@ -164,9 +168,10 @@ revision. A draft source edit never activates itself on other devices.
    after approval and testing. A trunk candidate or a private run
    workspace can differ from that selection.
 2. Fetch missing files by hash from that published release. Cover the
-   manifest, entry points, every transitive UI import and asset with one
-   digest. Compile source locally. Exclude service modules, tests,
-   credentials and arbitrary filesystem paths. The current
+   client manifest, resolved contract versions and shapes, client entry,
+   every transitive UI import and asset with one digest. Compile source
+   locally. Exclude host implementations, tests, credentials and
+   arbitrary filesystem paths. The current
    [plugin folder digest](../../crates/plugins/heiko-luau-plugins-host/src/runtime.rs)
    includes tests and README content and serves a different purpose.
 3. Verify content, compatibility and local consent separately. Pairing
@@ -240,6 +245,23 @@ Every case ended with an empty outbox and converged workspace.
 | Offline through host restart      | No                | No                   |
 
 ### Proposed lifecycle
+
+Expose the following states through the SDK. A package can customize
+the presentation without implementing a second delivery protocol.
+
+| Observation                                  | What the author can show                | What the adapter must preserve              |
+| -------------------------------------------- | --------------------------------------- | ------------------------------------------- |
+| Offline and the method requires a connection | Connect to save                         | Draft and base, no submission               |
+| Persisted locally, delivery unconfirmed      | Queued, with a way to inspect it        | Original operation and submitted versions   |
+| Delivery confirmed, outcome unknown          | Waiting for the computer                | Pending record and status lookup            |
+| Applied, read model behind                   | Saved, refreshing                       | Result and target revision, no second write |
+| Conflict, denied, invalid or incompatible    | Reason and the relevant recovery choice | Draft, base and submitted values for review |
+| Outcome cannot be recovered                  | Needs review                            | Original operation ID for reconciliation    |
+
+Only an applied result can retire the submitted draft versions. A queued
+operation is still pending after an acknowledgement. The same state must
+be available to a newly installed layout through the authorized workflow
+even though only the originating instance may run its completion handler.
 
 1. **Submit.** The native adapter creates a stable operation ID, following
    [launch tracking](../../crates/heiko-ui-state/src/launch.rs). Freeze the

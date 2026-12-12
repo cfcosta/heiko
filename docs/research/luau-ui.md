@@ -2,6 +2,8 @@
 
 Research proposal, 2026-12-12. The measurements use `b0dfd76304d6`.
 The interface experiments ran outside the application checkout.
+The [plugin authoring study](luau-plugin-authoring.md) and
+[sync study](luau-ui-sync.md) give the revisions for their own probes.
 
 ## What should be configurable?
 
@@ -23,18 +25,48 @@ This also lets a person change the interface independently of the agent's
 tools and policy. A component can offer an operation that the host grants.
 Installing the component grants no additional authority.
 
+## What plugin authors use
+
+Start with a contribution. A plugin can add a status line or settings
+field, publish a page, replace a single component or supply the root.
+Keep the same Luau helpers and test harness at each size. A layout author
+can use an installed service without writing a host plugin. For example,
+inside a task row the whole action binding is
+`ui.button("Finish " .. task.title, tasks.finish(task))`.
+The service supplies the type of `task`. The button describes a choice.
+Drawing it twice must do nothing to the task.
+
+The [authoring proposal](luau-plugin-authoring.md) follows this button
+from a strict Luau file to a real Rune click and the stored result. Keep
+three interfaces independently testable.
+
+| Interface      | Author supplies                                                         | Heiko supplies                                                                |
+| -------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Contribution   | Stable ID, typed inputs, layout and optional local transitions          | Discovery, placement, base component, identity and failure isolation          |
+| Service        | A bounded query or a command over a versioned data shape                | Generated client and provider types, scope, validation, delivery and outcomes |
+| Native control | Semantic key, content, input or action binding and accessibility intent | Measurement, platform interaction, hit testing and routing to the owner       |
+
+Publish the UI extension points with their context, result type and
+cardinality. Start from [today's points](../../crates/heiko-ui-plugin/src/points.rs).
+Keep ordered contributions such as project inbox items distinct from a
+single selected replacement such as a composer. A root chooses where to
+mount a contribution. It cannot inspect a child's private model, retarget
+its buttons or inherit its permissions. An override can place the bundled
+component using a typed base reference that bypasses override resolution.
+Reject duplicate identities and recursive mounts during staging.
+
 ## Order of work
 
 Each step can land separately. Keep the default unchanged through step 3.
 
-| Step                          | Smallest change                                                                                                                                 | Exit test                                                                                                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Separate the frame         | Split `shell::view` and `handle_key`. Keep Rust composition, element keys and shortcuts. Add a per-window choice of root to `RuneScreenRunner`. | Run navigation, search, setup, phone preview, resize and paste tests unchanged. Fail if a requested test root silently falls back.                      |
-| 2. Share reads and actions    | Give both roots the full route, project list, sidebar rows and the same navigation handlers. Keep `ShellRoute` inside the legacy adapter.       | Round-trip all 124 fixtures plus generated route combinations. Compare full workspace state and emitted events after each action.                       |
-| 3. Load a second root         | Ship an opt-in Luau navigation bar around the native body. Test the minimal VM on Android early.                                                | Swap layouts mid-composition, reject a bad package, recover offline and change Luau without rebuilding Rust.                                            |
-| 4. Move one complete workflow | Add correlated effects and keyed inputs. Port New Agent with its demo fixture, then Issues editing and MCP settings.                            | Two pending forms, reversed replies, rejected writes, edits after Submit, retry, navigation away and reconnect all preserve the right draft and target. |
-| 5. Migrate by capability      | Move shell navigation, search, overlays, settings, setup and pairing. Then inbox, runs, workspace, review, chat, composer and inspector.        | Each migration deletes a Rust composition path. Test scrolling, selection, accessibility, IME, remote content and stale revision rejection.             |
-| 6. Retire the adapter         | Remove whole-screen mounts, duplicate shell projections and the old composition path. Bundle the Luau default and recovery entry point.         | A second package supplies the root, a custom page and a replacement composer without private calls or recompiling Rust.                                 |
+| Step                          | Smallest change                                                                                                                                               | Exit test                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Separate the frame         | Split `shell::view` and `handle_key`. Keep Rust composition, element keys and shortcuts. Add a per-window choice of root to `RuneScreenRunner`.               | Run navigation, search, setup, phone preview, resize and paste tests unchanged. Fail if a requested test root silently falls back.                                 |
+| 2. Share reads and actions    | Give both roots the full route, project list, sidebar rows and the same navigation handlers. Keep `ShellRoute` inside the legacy adapter.                     | Round-trip all 124 fixtures plus generated route combinations. Compare full workspace state and emitted events after each action.                                  |
+| 3. Load a second root         | Ship an opt-in Luau navigation bar around the native body. Give an external package the same types, loader and preview. Test the minimal VM on Android early. | Swap layouts mid-composition, reject a bad package, recover offline and change Luau without rebuilding Rust. Run the same click test with two independent layouts. |
+| 4. Move one complete workflow | Add correlated effects and keyed inputs. Port New Agent with its demo fixture, then Issues editing and MCP settings.                                          | Two pending forms, reversed replies, rejected writes, edits after Submit, retry, navigation away and reconnect all preserve the right draft and target.            |
+| 5. Migrate by capability      | Move shell navigation, search, overlays, settings, setup and pairing. Then inbox, runs, workspace, review, chat, composer and inspector.                      | Each migration deletes a Rust composition path. Test scrolling, selection, accessibility, IME, remote content and stale revision rejection.                        |
+| 6. Retire the adapter         | Remove whole-screen mounts, duplicate shell projections and the old composition path. Bundle the Luau default and recovery entry point.                       | A second package supplies the root, a custom page and a replacement composer without private calls or recompiling Rust.                                            |
 
 The existing [Luau UI suite](../../tests/ui/README.md) passed 346 tests
 with 417 generated cases at the investigated revision. Run those journeys
@@ -83,6 +115,14 @@ package loader and transport.
 
 ## One versioned client contract
 
+Use this contract inside the client runtime. A simple page needs only
+its metadata and body. `tasks.list():each(renderRow)` declares a query at
+construction time. The SDK supplies `select`, runs `renderRow` on each
+read-only snapshot row during `view` and supplies `update` for bound
+actions. The row callback stays in the local VM. The plan contains only
+data and opaque handles. More complex components can implement these
+steps directly with the same queries, controls and actions.
+
 Make the contract independent of Rune, the VM and the host plugin registry.
 Define plain tagged types for the first two roots, using existing values
 from [`heiko-ui-data`](../../crates/heiko-ui-data/src/lib.rs). When adding
@@ -129,9 +169,10 @@ Changing a label, moving the row or binding a key changes only Luau.
    an event for the mounted instance. Only `update` returns intents. Validate
    the result before publishing the model or executing intents. Route
    `Navigate(Route)`, `Back`, `SelectProject(id)` and `SwitchTab(tab)` through
-   the same handlers for both shells. Resolve a component-local action name
-   inside the package. Expose host operations as versioned, typed capabilities
-   and recheck scope and current state at dispatch.
+   the same handlers for both shells. A binding selects exactly one path.
+   A direct command goes through the SDK's update handler. A local event
+   goes to the author's update handler, which decides whether to submit.
+   Recheck scope and current state at dispatch.
 4. **Return.** The dispatcher binds the window, component instance, generation,
    entity and attempt to each accepted operation. The client cannot choose
    another owner's identity. Return rejection immediately or a correlated
@@ -144,7 +185,13 @@ explicitly local or shared draft key. Keep secret values out of snapshots,
 logs and replicated state. Preserve the [draft synchronization tests](../../crates/heiko-ui-rune/tests/draft_sync.rs).
 Use stable component and entity keys independent of position. Reordering
 siblings must preserve focus, scroll anchors and action targets. Disallow
-duplicate keys in a scope. Invalidate callbacks when their instance unmounts.
+duplicate keys in a scope. Keep control identity separate from the lifetime
+of its binding. A row can keep focus when it moves while a click captured
+against its old revision expires. Invalidate unconsumed bindings on
+replacement or unmount. An already submitted operation retains its frozen
+target and the [durable lifecycle](luau-ui-sync.md#proposed-lifecycle).
+Dispatch the same binding for a shortcut, an accessibility action and a
+pointer activation.
 
 ### Three constraints on the representation
 
@@ -267,8 +314,8 @@ but would have limited offline behavior for custom workflows.
 
 - Load a bundled root before host plugins start. Resolve a component by
   explicit user override, selected package, then bundled default **for
-  unspecified components**. Expose the defaults as imports so an override
-  can wrap one component. Keep this separate from
+  unspecified components**. Provide a typed [base mount](luau-plugin-authoring.md#wrap-a-component)
+  so an override can wrap one component. Keep this separate from
   [host service selection](../../crates/heiko-ui-plugin/src/slots.rs). Preserve
   [ADR 0066](../decisions/0066-built-in-luau-plugins-can-be-forked-and-disabled.md)
   approval and failure semantics. Show invalid overrides explicitly, with

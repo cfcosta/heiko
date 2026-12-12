@@ -1,0 +1,472 @@
+# Writing a Luau interface plugin
+
+Research proposal, 2026-12-12. The examples target a proposed API.
+[Experiments](#what-the-experiments-proved) used `490b181069f2` and
+disposable adapters. Today's `heiko-plugin` cannot load these files
+directly. See also the [UI architecture](luau-ui.md) and the
+[sync protocol](luau-ui-sync.md).
+
+A layout author should be able to change the page below, press a
+button in preview and ship the change without opening a Rust file,
+learning the transport or copying a provider's implementation.
+
+Start with [a page](#a-page-in-one-file), [a status line](#add-a-status-line)
+or [a wrapper](#wrap-a-component). Only the owner of a new feature needs
+to [implement a service](#provide-a-service). All three use the same
+[test harness](#test-the-interaction) and [edit loop](#the-edit-loop).
+
+## A page in one file
+
+Here is `src/client.luau` for a project checklist. The author has access
+to a service called `tasks`.
+
+```luau
+--!strict
+local heiko = require("heiko")
+local ui = heiko.ui
+local tasks = heiko.services.tasks
+
+return ui.project_page {
+    id = "checklist",
+    title = "Checklist",
+    body = tasks.list():each(function(task)
+        if task.done then
+            return ui.text("Completed " .. task.title)
+        end
+        return ui.button("Finish " .. task.title, tasks.finish(task))
+    end),
+}
+```
+
+The SDK infers the type of `task` from the service. Completion offers
+`title`, `done`, `id` and `revision`. `tasks.list()` declares a read.
+`:each` gives each row a stable key. `tasks.finish(task)` describes an
+action on that revision of that record. None of these calls sends a
+message during rendering.
+
+The page contributes its own navigation entry. A different root can put
+it in a sidebar, a tab or search results. The default list handles loading,
+empty, stale, denied, unavailable and error states. A plugin can customize
+each state independently. In particular, a failed read must never look
+like an empty list. Give queued writes a visible pending state, suppress
+repeat activation while pending and offer recovery on rejection.
+
+### Use an existing service
+
+A layout-only package needs the client entry and a manifest. Give it the
+smallest interface it needs. A read-only variant could omit `finish`.
+
+```toml
+name = "garden"
+version = "0.1.0"
+description = "A checklist for this project."
+
+[client]
+api = 1
+
+[client.imports]
+tasks = { service = "checklist.tasks", version = 1, queries = ["list"], commands = ["finish"] }
+```
+
+`tasks` is a local alias. Resolve it against the published contract and
+the person's selected provider. Use a pinned copy of the public schema
+for offline editing, tests and completion. Never `require` another
+plugin's implementation. An import requests access. The provider, project
+and current grant still constrain every read and write. A missing required
+service blocks that contribution with an explanation. An optional import
+must handle absence explicitly. Changing providers rebinds future reads
+and leaves accepted operations attached to their original provider.
+
+## Add a status line
+
+A status line can use just the context of its extension point. This
+illustrative `src/client.luau` needs no service import or host entry.
+
+```luau
+--!strict
+local ui = require("heiko").ui
+
+return ui.run_status {
+    id = "linked-issue",
+    render = function(run)
+        if run.issue then
+            return ui.status_line("Issue", run.issue)
+        end
+        return nil
+    end,
+}
+```
+
+Generate the available constructors from the
+[extension points](../../crates/heiko-ui-plugin/src/points.rs) with a
+documented input, output and placement rule for each. A client receives
+only the allowed subset of the context. Keep today's plugin order for
+additive contributions and existing first-match rules where applicable.
+Use package ID and contribution ID to qualify routes, settings and keys.
+Reject collisions within a package. Support returning a single contribution
+or a list when a plugin supplies several.
+
+## Wrap a component
+
+For example, add a reminder to the desktop composer while leaving the
+compact layout alone. The wrapper needs no access to the draft.
+
+```luau
+--!strict
+local ui = require("heiko").ui
+
+return ui.replace.composer {
+    id = "review-hint",
+    render = function(props, base)
+        if props.compact then
+            return base
+        end
+        return ui.stack({ ui.text("Check the selected project before sending."), base })
+    end,
+}
+```
+
+Give the selected override typed props and a fixed set of events it can
+send to its parent. `base` is an opaque mount for the bundled component.
+Place it once to decorate the original, or omit it to replace the component.
+Resolve it without invoking the override again. Keep the child's identity
+when moving it into a stack. A replacement root can lay out other packages'
+contributions using opaque mounts. Each child keeps its own permissions,
+action handlers and failure boundary. An invalid optional child gets
+a local diagnostic and recovery control. A broken root uses the
+[package recovery rules](luau-ui.md#package-rules). Expose the same
+public components, tokens and native controls to every root.
+
+## Provide a service
+
+If the plugin owns the checklist, use `name = "checklist"`, keep
+`[client]` for its page, omit the self-import and add
+`contract = "src/contract.luau"` at the **top level** of `heiko.toml`.
+A provider with no UI can omit `[client]`. Export names are local aliases
+within the same package. The same `client.luau` works in either package.
+
+### Declare the shape once
+
+Use a literal table in `src/contract.luau`. Read it as data without
+running plugin code. Validate names, field types, bounds and policies
+before generating the client, provider and test interfaces.
+
+```luau
+return {
+    tasks = {
+        version = 1,
+        scope = "project",
+        row = { title = "string", done = "boolean" },
+        queries = { list = { returns = "rows", limit = 50 } },
+        commands = { finish = { target = "row", returns = "row", offline = "queue" } },
+    },
+}
+```
+
+The service name is `checklist.tasks`. Its contract version, package
+release and client API are independent. A record includes an opaque
+string ID and revision supplied by the provider. A row command compares
+the submitted revision by default. Queries are read-only. The default
+command policy requires a connection. `offline = "queue"` is available
+only when the provider can implement the
+[durable execution rules](luau-ui-sync.md#proposed-lifecycle). Reject an
+unsupported policy at registration. Scope grants to the service and
+method. A provider may require stronger grants or trusted confirmation.
+Adding a method to a service must never widen an existing import. Pin
+the exact shape of each imported operation. A change to its required
+fields, meaning, authority or offline policy needs a new version. Show
+the affected importers when comparing contracts during development.
+
+### Implement the domain change
+
+For a small collection in the project store, `src/plugin.luau` can use
+a records adapter. The author owns the storage namespace and decides
+what finishing a task means.
+
+```luau
+--!strict
+local heiko = require("heiko")
+
+return heiko.plugin {
+    uses = { store = true },
+    services = {
+        tasks = {
+            records = { prefix = "task/" },
+            queries = { list = heiko.records.list },
+            commands = {
+                finish = function(_task)
+                    return { done = true }
+                end,
+            },
+        },
+    },
+}
+```
+
+On the computer, the adapter loads the current record inside a transaction,
+checks identity, authority and revision, and passes an immutable record to
+`finish`. The return value is a patch. Reject unknown fields, attempts
+to set identity or revision and invalid values before committing. The
+adapter owns the revision, write and operation result. A retryable
+transaction can run a pure handler more than once. Enforce the call's
+limited capabilities at dispatch, including calls through helpers. A
+reader cannot write and a records handler cannot perform external work.
+
+`heiko.records.list` reads at most the limit plus one. Report overflow
+for this small, complete list. For a growing collection declare a paged
+query with a stable order, cursor and snapshot revision. The UI can
+request the next range without learning the storage format.
+
+Existing stores can implement a lookup, a bounded reader and a
+transactional handler directly. Keep the same client interface and the
+same checks around that handler. For example, Issues can keep its
+[graph and update rules](../../plugins/heiko-issues/src/issues.luau).
+An external action such as saving a file needs a separate effect handler
+with explicit confirmation, outcome tracking and reconciliation.
+
+## When a page needs state
+
+Use the [component contract](luau-ui.md#one-versioned-client-contract)
+when the next read depends on a filter, a form spans several steps or an
+outcome should change the route. The same `tasks.list()` descriptor can
+be returned from `select`. `view` receives the resulting snapshot.
+`update` can use [`heiko.machine`](../../crates/plugins/heiko-luau-plugins/src/heiko.luau)
+to handle local events, submit a typed binding and react to an outcome.
+A control either binds directly to an operation or sends a local event.
+Only one handler can submit it.
+
+Keep four distinct kinds of state visible in the API.
+
+| Author needs                         | Handle or value                                 | Lifetime                                                       |
+| ------------------------------------ | ----------------------------------------------- | -------------------------------------------------------------- |
+| Expanded section, filter, modal step | Local model                                     | Mounted instance, optionally restored on compatible reload     |
+| Focus, preedit, scroll anchor        | Keyed native control                            | Window and stable control identity                             |
+| Shared title and body                | Workflow edit session with typed field bindings | Survives different layouts and reconnects                      |
+| Pending Save                         | Operation handle and status                     | Independent of the component, VM and transport acknowledgement |
+
+For [an issue editor](luau-ui-sync.md#what-a-package-author-writes),
+capture the base when opening the form. Validate locally for feedback.
+The provider checks again. Keep the submitted draft versions until success,
+preserve later edits and expose a conflict with both values. A different
+layout can resume the same edit. Local navigation on success belongs only
+to the instance that submitted it. A workflow that must run while the
+device is closed belongs in the host actor.
+
+## Test the interaction
+
+Put this in `tests/flow.luau` for the records provider. Keep the existing
+`t.screen` runner and add a mount that controls delivery. The same test
+should run against a desktop or phone layout and in the preview.
+
+```luau
+local heiko = require("heiko")
+local t = heiko.test
+local tasks = heiko.services.tasks
+
+t.screen("finish the selected task", function(app)
+    app:phone()
+    local page = t.mount(app, {
+        project = "garden",
+        records = {
+            [tasks] = {
+                { id = "a", revision = "r4", title = "Mail", done = false },
+                { id = "b", revision = "r7", title = "Invoice", done = false },
+            },
+        },
+    })
+    local request = page:press(tasks.finish, "b")
+    t.equal(request.expected, "r7")
+    t.equal(page:deliver(request).status, "ok")
+    t.equal(page:record(tasks, "a").done, false)
+    t.equal(page:record(tasks, "b").done, true)
+    app:assert_visible("Completed")
+end)
+```
+
+`page:press` finds exactly one live binding for the operation and entity,
+checks that the control is hittable, clicks it in Rune and returns the
+captured request. Missing, ambiguous, disabled or obscured controls should
+explain why the press failed. Allow disambiguating by component instance.
+Never invoke the handler as a shortcut. `page:deliver` drives the service
+and redraws. `page:record` inspects the isolated store independently of
+the visible text. A layout-only test can supply a typed fake service with
+scripted reads and outcomes instead of seeding a real provider.
+
+Use [`t.screen_property` and the UI journeys](../../tests/ui/README.md)
+for sequences. Give authors a test clock and explicit controls for
+refresh, disconnect, delivery, rejection, reply loss, restart and reload.
+Let them permute events without sleeps. Check targets and effect counts
+with an independent model. Record the seed, minimized trace, revisions
+and last rendered keys on failure. Assert the intended tests ran, including
+the case count for properties.
+
+### How a click keeps its meaning
+
+1. The renderer keys a control by owner, logical surface, entity and
+   local control key. Derive unambiguous keys for simple rows and require
+   explicit keys for repeated controls. Labels and indices cannot identify
+   an action. Compatible reloads can reuse this key to restore focus.
+2. Bind the operation to a genuine query row or edit session. A table
+   with the same fields has no provenance. Reject a copied row, a row
+   from a different scope and a forged revision. Register the binding
+   against the live instance and its data version.
+   Pass an opaque handle to Rune. Expire it if the binding changes, the
+   package reloads or the instance unmounts. A repaint alone preserves it.
+   Allocate a fresh instance ID outside the reloadable VM on each mount,
+   including a compatible reload. Only the current native mount can resolve
+   an activation. Reject stale input before looking up a target.
+3. On activation, validate the handle and capture a request. The adapter
+   supplies the provider, method version, scope, record ID, expected
+   revision and operation ID. Once captured it survives a row reorder.
+   Delivery still rechecks the current grant and record. Route the
+   eventual result by operation ID.
+
+## The edit loop
+
+Extend the [existing CLI](../../crates/heiko-plugin/src/main.rs). Use the
+same module graph, runtime validation and Rune renderer for preview,
+tests, the in-app plugin tools and devices. Run the strict analyzer in
+the development tools. The phone only needs the approved client bundle
+and a compatible runtime.
+
+| Task      | Available today                                                                       | Proposed addition                                                                                     |
+| --------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Start     | `heiko-plugin new garden`                                                             | `new garden --ui` creates a working client, manifest, fixture and click test                          |
+| Edit      | `heiko-plugin types --out heiko.d.luau` exports the shared declarations               | `types garden --out .heiko` emits role-specific modules and editor mappings                           |
+| Validate  | `heiko-plugin check garden --json` loads the package and reports its declaration      | Resolve both roles, run strict analysis and verify imports, contracts, handlers, keys and permissions |
+| Preview   | Screen tests can render a tree headlessly                                             | `heiko-plugin preview garden --watch` mounts a chosen fixture, width and connection state             |
+| Reproduce | `heiko-plugin test garden --watch`, `--filter`, `--seed`, `--cases` and `--reproduce` | Open a failing case at the same step in preview with the same fixture and trace                       |
+
+Map `require("heiko")` to a generated module per role. A client sees UI,
+allowed services and presentation helpers. A provider sees its hooks,
+granted libraries and typed handler signatures. Tests also see the harness.
+A helper shared by two roles sees only their common pure subset. Generate
+the mappings automatically on project open or check. Keep generated files
+outside `src/`. Refresh them on contract changes. Completion, hover text
+and go-to-definition should lead to the declaration the author can edit.
+
+Report the original file, span, role, error code, expected type and a
+repair in text and JSON. Include both ends of a contract mismatch.
+For example, the checker should tell an author that
+`src/client.luau:13` uses `tasks.finsh` and point to `tasks.finish` in
+`src/contract.luau`. For denied access show the import chain and required
+grant. A preview inspector should explain the selected provider, active
+contribution, row key, revision, pending operation and last rejection.
+Redact secret values and private payloads.
+
+Run preview against disposable fixtures with no installation, live
+credentials, real writes or sync publication. Recheck affected imports
+on save and stage a fresh VM. Keep the last valid frame and show a
+diagnostic if validation fails. Preserve compatible keyed fields and
+scroll position on success. A changed model schema resets local state
+unless the author supplies a pure migration. A reload cannot migrate
+shared data, repeat an operation or acquire additional grants.
+
+## Loader changes and migration
+
+1. Extend [`WrittenManifest`](../../crates/heiko-ui-plugin/src/luau.rs)
+   with the optional contract path and client section. Default the
+   opted-in entry to `src/client.luau`. Keep host-only packages working
+   unchanged, including a custom `entry`. Never interpret an existing
+   helper named `client.luau` as an entry by accident. Update
+   [discovery](../../crates/plugins/heiko-luau-plugins-host/src/packages.rs)
+   and [loading](../../crates/plugins/heiko-luau-plugins-host/src/runtime.rs)
+   together so a client-only package needs no dummy `plugin.luau`.
+2. Build a dependency graph per entry from literal imports. Reject cycles,
+   dynamic imports, private or forbidden dependencies and unknown hook
+   names in the new API. Validate shared helpers in both environments.
+   Enforce the allowed module set in the VM too. The client bundle contains
+   its reachable sources, allowed assets and public contract data. A test
+   change can rerun tests without changing the installed UI digest.
+3. Generate both sides from the contract. Check sample packages and
+   deliberately broken variants alongside [the existing parity tests](../../crates/plugins/heiko-luau-plugins-host/src/parity.rs).
+   Make the [authoring instructions](../../crates/plugins/heiko-luau-plugins-host/skill/SKILL.md),
+   CLI starter, editor examples and test fixtures use the same examples.
+   Treat every documented sample as a test. Preserve the existing
+   [approval and override rules](../decisions/0066-built-in-luau-plugins-can-be-forked-and-disabled.md).
+4. Migrate one contribution at a time. Keep existing actions and remote
+   trees behind the [legacy adapter](../../crates/plugins/heiko-luau-plugins/src/ui/embed.rs).
+   For [Outputs](../../plugins/heiko-outputs/src/plugin.luau), move
+   **Open run** to a local typed route. Keep **Save** on the computer
+   with its file grant and explicit destination. A download to the phone
+   would be a separate device operation. Exercise both actions with a
+   disconnected phone and a revoked grant. Never register the same action
+   through both paths.
+5. Prove that an external package can add a status line, reuse a service,
+   wrap a composer and replace the root using only the documented SDK.
+   Run the same interaction tests across layouts. Follow the
+   [sync rollout](luau-ui-sync.md#order-of-work) for real writes and
+   recovery. Keep the existing UI as the default until these gates pass.
+
+## What the experiments proved
+
+**Current CLI.** I generated `dx-notes` with `heiko-plugin new` and
+changed only the starter button's action from `reset` to `resett`.
+`check` and both tests passed, including 16 generated cases. An extra
+screen test rendered the inspector, clicked **Start again** and dispatched
+the captured action. It passed on the original at 390 and 1440 px. The
+mutation failed with “the plugin has no action resett”. An unknown
+`pagesx` hook also passed `check`. A test filter matching nothing did
+fail as expected.
+
+**Current loader.** The [26 bundled plugins](../../plugins/built-in.toml)
+include 18 with at least one of `view`, `project_data`, `page`, `pages`,
+`app`, `settings_view` or `setup`. Eleven declare 60 actions in total.
+All 78 plugin source files were reachable from their respective entries
+using the [literal import scanner](../../crates/heiko-luau/src/lex.rs).
+This establishes reachability only. The loader rejected `[client]` and
+`src/ui/root.luau`. An unused sibling containing a top-level error broke
+`check`. Loading every sibling would run test and host modules too.
+
+**Types.** With generated modules, standalone Luau 0.738 and 0.748 in
+strict mode accepted the status line, composer wrapper, both layouts and
+the records provider. Sixteen negative variants failed, including a misspelled
+method, access to a private draft, a missing handler, a string passed
+as a row, a write to an immutable row and client store access. A generic
+`ui.each(rows, callback)` prototype needed an explicit row annotation.
+`tasks.list():each(callback)` inferred it. A patch with both `done` and
+an extra `don` passed static checking. Runtime validation rejected the
+entire patch and left the record and revision unchanged.
+
+**Interactions.** An adapter translated the examples to the existing
+`heiko-plugin test` harness. Eight tests passed. The same seven lower-level
+tests also passed with a custom provider. Each run exercised both layouts
+at seven fixed widths and 80 generated cases varying width, layout, target
+and order. The author test passed unchanged with the second layout, two
+identical button labels and a different storage prefix. Deliberately
+changing the target, skipping the write, bypassing the revision check or
+accepting an expired click made the corresponding test fail.
+
+**Control identity.** A ninth test saved the second button's Rune ID,
+reversed the rows, refreshed task B and clicked that ID again. With
+[positional keys](../../crates/heiko-ui-tree-rune/src/render.rs) it
+selected A. This demonstrates what happens when a headless test reuses
+an element ID. A fresh tap on the live app was outside the experiment.
+In a disposable build, keying the button by mount and control made all
+nine tests pass. The button still selected B, now at `r8`. An expired
+click was rejected. The previously submitted request retained `r7`.
+Test a revision change **without moving the row** too. A reorder alone
+can hide a missing generation check because the slot also changed.
+
+**Reload.** Two copies of the prototype adapter simulated a VM restart.
+Each local counter issued the same first instance ID. A click for
+`garden/a` activated `garage/b`. A shared allocator rejected the old
+click while the new one still worked. Give these IDs a native owner
+whose lifetime spans package changes.
+
+**Other contributions.** The status example produced the expected
+line only for a linked run. Wrapping a stand-in Send button kept its
+original action and arguments at both widths. A duplicate mount failed.
+In a copy of Outputs I clicked **Open run**
+and **Save to Downloads** at 390 and 1440 px. The first emitted one
+navigation request. The second wrote the expected bytes in the fake
+filesystem and the page showed the saved path.
+
+**Limits.** The probe rewrote imports to local shims and ran the two
+roles in one test VM. It used actual Rune hit testing and clicks, a fake
+project store and manually controlled delivery. The stock test adapter
+matched simple buttons by traversal order and checked the emitted action.
+The second used test-only numeric keys. Production must mint its own
+keys outside Luau. Editor integration, role isolation, installation, hot
+reload, persistent queues, a real phone and end-to-end authorization
+remain untested here.
