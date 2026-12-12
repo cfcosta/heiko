@@ -247,3 +247,88 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     a.settle();
     assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
 }
+
+#[test]
+fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
+    use heiko_ui_state::{
+        setup::{CloneState, RepoClone, SetupStep, SetupUpdate},
+        workspace::AddTo,
+    };
+    let clone = |state: CloneState, ready: bool| {
+        HostUpdate::Setup(SetupUpdate::Clone(RepoClone {
+            name: "org/web".into(),
+            state,
+            id: ready.then(|| RepoId("org/web".to_owned())),
+        }))
+    };
+    let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([4; 16]));
+    ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
+    ws.adding_to = AddTo::New("fresh".into());
+    ws.apply(
+        &clone(
+            CloneState::Cloning {
+                share: 0.1,
+                detail: "objects".into(),
+            },
+            false,
+        ),
+        2,
+    );
+    ws.navigate(Route::Setup(SetupStep::Ready));
+    let mut runner = RuneScreenRunner::new(
+        RuneShellState::from_workspace(ws, 1440.0),
+        (1440.0, 900.0),
+    );
+    runner.state_mut().take_workspace_events();
+    // Typed, as the field does.
+    runner.state_mut().setup_first_task.edit =
+        rune::TextEdit::new("Add a health check".to_owned());
+    runner.settle();
+    runner.click("first-run").expect("Start run");
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, WorkspaceEvent::NewRun { .. })),
+        "nothing starts in heiko while fresh clones: {events:?}"
+    );
+    assert!(has_key(&runner, "first-run-waiting"));
+    assert_eq!(runner.state().setup_first_task.text(), "Add a health check");
+
+    // The clone fails, then a retry clones it, then the catalog lists it.
+    runner
+        .state_mut()
+        .apply_host_update(&clone(CloneState::Failed("net".into()), false), 3);
+    runner.settle();
+    assert!(has_key(&runner, "first-run-waiting"));
+    runner
+        .state_mut()
+        .apply_host_update(&clone(CloneState::Ready, true), 4);
+    let mut listed = catalog();
+    listed
+        .repos
+        .push(Repo::new("org/web", "/tmp/web").in_project("p-fresh"));
+    listed.projects.push(Project::new(
+        "p-fresh",
+        "fresh",
+        [RepoId("org/web".to_owned())],
+    ));
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Catalog(Box::new(listed)), 5);
+    let events = runner.state_mut().take_workspace_events();
+    let sent: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            WorkspaceEvent::NewRun {
+                project, prompt, ..
+            } => Some((project.as_str().to_owned(), prompt.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [("p-fresh".to_owned(), "Add a health check".to_owned())]
+    );
+    assert_eq!(route(&runner), Route::NewRun);
+}

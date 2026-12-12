@@ -627,6 +627,30 @@ pub struct HeadlessWorkspace {
     /// The issue each project's New run starts on, picked there (issue
     /// #103): a pick in one project never follows into another.
     new_run_issues: BTreeMap<ProjectId, String>,
+    /// The first run asked for at the end of onboarding, held until the
+    /// project being set up is there and cloned (issue #109).
+    pub first_run: Option<FirstRun>,
+}
+
+/// The first run onboarding asks for: the task, its model, and the
+/// project being set up it starts in (issue #109).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FirstRun {
+    pub prompt: String,
+    pub model: crate::models::ModelChoice,
+    /// Where the repositories went: the project the run starts in.
+    pub into: AddTo,
+}
+
+/// Why the first run waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstRunWait {
+    /// The project is not listed yet.
+    Project,
+    /// This repository is still cloning.
+    Cloning(String),
+    /// This repository did not clone, for this reason.
+    CloneFailed(String, String),
 }
 
 impl HeadlessWorkspace {
@@ -658,6 +682,7 @@ impl HeadlessWorkspace {
             confirmed_generation: 0,
             launches: Launches::default(),
             new_run_issues: BTreeMap::new(),
+            first_run: None,
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -1235,6 +1260,16 @@ impl HeadlessWorkspace {
         if out.runs_shape_changed {
             events.extend(self.settle_replaced_runs());
         }
+        if matches!(
+            update,
+            HostUpdate::Catalog(_)
+                | HostUpdate::Setup(_)
+                | HostUpdate::Repo { .. }
+                | HostUpdate::Snapshot(_)
+                | HostUpdate::ClassADelta(_)
+        ) {
+            events.extend(self.dispatch_first_run(now));
+        }
         self.mark_open_seen();
         self.sync_composer_draft();
         Applied {
@@ -1282,7 +1317,7 @@ impl HeadlessWorkspace {
     }
 
     /// [`Self::launch_new_run`] into `project`, whichever is active.
-    pub fn launch_into(
+    fn launch_into(
         &mut self,
         project: ProjectId,
         prompt: String,
@@ -1299,6 +1334,107 @@ impl HeadlessWorkspace {
             images,
             model,
             issue,
+        };
+        events.push(self.launches.submit(self.hlc.replica(), now, ask));
+        events
+    }
+
+    /// Asks for the first run of onboarding, on `prompt` (issue #109): in
+    /// the project being set up, never another. It starts as soon as
+    /// that project is listed and its repositories cloned; until then
+    /// the task waits, kept, and [`Self::first_run_wait`] says why.
+    pub fn start_first_run(
+        &mut self,
+        prompt: String,
+        model: crate::models::ModelChoice,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        if prompt.trim().is_empty() {
+            return Vec::new();
+        }
+        let into = self.adding_into().unwrap_or_else(|| self.adding_to.clone());
+        self.first_run = Some(FirstRun {
+            prompt,
+            model,
+            into,
+        });
+        self.dispatch_first_run(now)
+    }
+
+    /// The project the first run starts in, once it is listed: the one
+    /// its repositories were cloned into, or the new one by its name.
+    pub fn first_run_project(&self) -> Option<ProjectId> {
+        let first = self.first_run.as_ref()?;
+        let catalog = &self.synced.catalog;
+        let cloned = || {
+            self.setup.clones.iter().find_map(|clone| {
+                clone
+                    .id
+                    .as_ref()
+                    .and_then(|id| catalog.repo_by_id(id))
+                    .map(|repo| repo.project.clone())
+            })
+        };
+        match &first.into {
+            AddTo::Project(id) => {
+                catalog.is_listed_project(id).then(|| id.clone())
+            }
+            AddTo::New(name) => cloned().or_else(|| {
+                catalog
+                    .listed_projects()
+                    .find(|project| project.name == *name)
+                    .map(|project| project.id.clone())
+            }),
+            AddTo::Own => cloned(),
+        }
+        .filter(|id| catalog.is_listed_project(id))
+    }
+
+    /// Why the first run has not started: `None` when it is not waiting.
+    pub fn first_run_wait(&self) -> Option<FirstRunWait> {
+        self.first_run.as_ref()?;
+        for clone in &self.setup.clones {
+            match &clone.state {
+                CloneState::Failed(why) => {
+                    return Some(FirstRunWait::CloneFailed(
+                        clone.name.clone(),
+                        why.clone(),
+                    ));
+                }
+                CloneState::Cloning { .. } => {
+                    return Some(FirstRunWait::Cloning(clone.name.clone()));
+                }
+                CloneState::Ready => {}
+            }
+        }
+        self.first_run_project()
+            .is_none()
+            .then_some(FirstRunWait::Project)
+    }
+
+    /// Starts the waiting first run once nothing holds it: leaves
+    /// onboarding for the New run screen of its project, where the run
+    /// opens once the host starts it.
+    fn dispatch_first_run(&mut self, now: u64) -> Vec<WorkspaceEvent> {
+        if self.first_run.is_none() || self.first_run_wait().is_some() {
+            return Vec::new();
+        }
+        let Some(project) = self.first_run_project() else {
+            return Vec::new();
+        };
+        let Some(first) = self.first_run.take() else {
+            return Vec::new();
+        };
+        self.fields.first_task.clear();
+        let mut events = self.finish_setup();
+        self.project = Some(project.clone());
+        events.extend(self.navigate(Route::NewRun));
+        let ask = LaunchAsk {
+            project,
+            prompt: first.prompt,
+            images: Vec::new(),
+            model: first.model,
+            issue: None,
         };
         events.push(self.launches.submit(self.hlc.replica(), now, ask));
         events
@@ -2089,6 +2225,8 @@ impl HeadlessWorkspace {
 
     /// Leaves onboarding for a new run, or the inbox when there are runs.
     pub fn finish_setup(&mut self) -> Vec<WorkspaceEvent> {
+        // Leaving onboarding drops a first run that still waits.
+        self.first_run = None;
         for repo in &mut self.setup.repos {
             repo.selected = false;
         }

@@ -21,7 +21,7 @@ use heiko_ui_plugin::points::{LinkState, SetupAt, SetupView};
 use heiko_ui_state::{
     plugins::{Origin, registry},
     setup::{CloneState, ReposState, SetupStep, Stage},
-    workspace::AddTo,
+    workspace::{AddTo, headless::FirstRunWait},
 };
 use rune::{
     Cursor,
@@ -1012,17 +1012,31 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
         .child(action_row(compact, vec![clone_btn, skip_btn]).mt(sp(5.0)))
 }
 
+/// Starts the first run in the project being set up (issue #109): at
+/// once when it is cloned, else once it is; the task stays typed while
+/// it waits.
 fn submit_first_run(state: &mut RuneShellState) {
     let prompt = state.setup_first_task.text().trim().to_owned();
-    state.setup_first_task.clear();
-    state.update_workspace(|ws| {
-        let events = ws.finish_setup();
-        ((), events)
-    });
-    if !prompt.is_empty() {
-        state.set_composer_text(prompt);
-        state.apply(crate::ShellAction::SubmitPrompt);
-    }
+    let model = state.active_model_choice();
+    let now = heiko_ui_state::class_a::now_nanos();
+    state.update_workspace(|ws| ((), ws.start_first_run(prompt, model, now)));
+}
+
+/// What the first run waits on, in words.
+fn first_run_waiting(s: &RuneShellState) -> Option<String> {
+    let wait = s.with_workspace(|ws| ws.first_run_wait())?;
+    Some(match wait {
+        FirstRunWait::Project => {
+            "Starts once the new project is created.".to_owned()
+        }
+        FirstRunWait::Cloning(name) => {
+            format!("Starts once {name} finishes cloning.")
+        }
+        FirstRunWait::CloneFailed(name, _) => format!(
+            "Waiting: {name} did not clone. Retry the clone; your task \
+             is kept."
+        ),
+    })
 }
 
 fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
@@ -1184,6 +1198,16 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                 });
             });
 
+    if let Some(waiting) = first_run_waiting(s) {
+        out = out.child(
+            text(waiting)
+                .key("first-run-waiting")
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .wrap()
+                .mt(sp(7.0)),
+        );
+    }
     out.child(el().w_full().mt(sp(7.0)).child(composer)).child(
         row()
             .w_full()
