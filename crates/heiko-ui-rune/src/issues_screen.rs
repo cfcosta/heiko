@@ -16,14 +16,13 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_plugin::{
-    ProjectId,
     Request,
     points::{self, AtProject, IssueHead, MoveAnswer, ProposedMove},
 };
 use heiko_ui_state::{
+    launch::LaunchState,
     plugins::Origin,
     route::{IssuesView, Route},
-    workspace::WorkspaceEvent,
 };
 use rune::{
     Color,
@@ -663,46 +662,61 @@ pub(crate) fn issue_screen(
         left_meta = left_meta.child(pieces::mono_pill(&found_priority, t));
     }
 
-    let start_issue_id = issue_id.to_owned();
-    let start_prompt = found_title.clone();
-    let start_btn =
-        pieces::btn("Start run", BtnKind::Primary, BtnSize::Base, t)
-            .key("issue-start-run")
-            .focusable(true)
-            .on_press(move |state: &mut RuneShellState| {
-                let mut model = state.with_workspace(|ws| {
-                    let agent = if ws.synced.catalog.agent.is_empty() {
-                        "coder"
-                    } else {
-                        ws.synced.catalog.agent.as_str()
-                    };
-                    let mut choice =
-                        ws.synced.catalog.models.default_for(agent);
-                    if choice.model.is_empty()
-                        && let Some(first) =
-                            ws.synced.catalog.models.options.first()
-                    {
-                        choice.model = first.id.clone();
-                    }
-                    choice
-                });
-                model.effort = state.selected_effort;
-                model.speed = state.selected_speed;
-                let project = state
-                    .selected_project
-                    .clone()
-                    .map(ProjectId::from)
-                    .or_else(|| state.with_workspace(|ws| ws.project.clone()))
-                    .unwrap_or_default();
-                state.pending_workspace_events.push(WorkspaceEvent::NewRun {
-                    prompt: start_prompt.clone(),
-                    model,
-                    project,
-                    images: Vec::new(),
-                    issue: Some(start_issue_id.clone()),
-                    request: None,
-                });
-            });
+    let launch_state = s.with_workspace(|ws| {
+        ws.issue_launch(issue_id).map(|launch| launch.state.clone())
+    });
+    let start_btn = match &launch_state {
+        Some(LaunchState::Pending) => pieces::btn_disabled(
+            "Starting…",
+            BtnKind::Primary,
+            BtnSize::Base,
+            t,
+        ),
+        _ => {
+            let label = if launch_state.is_some() {
+                "Retry start"
+            } else {
+                "Start run"
+            };
+            let start_issue_id = issue_id.to_owned();
+            let start_prompt = found_title.clone();
+            pieces::btn(label, BtnKind::Primary, BtnSize::Base, t).on_press(
+                move |state: &mut RuneShellState| {
+                    let mut model = state.with_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder"
+                        } else {
+                            ws.synced.catalog.agent.as_str()
+                        };
+                        let mut choice =
+                            ws.synced.catalog.models.default_for(agent);
+                        if choice.model.is_empty()
+                            && let Some(first) =
+                                ws.synced.catalog.models.options.first()
+                        {
+                            choice.model = first.id.clone();
+                        }
+                        choice
+                    });
+                    model.effort = state.selected_effort;
+                    model.speed = state.selected_speed;
+                    let now = heiko_ui_state::class_a::now_nanos();
+                    state.update_workspace(|ws| {
+                        (
+                            (),
+                            ws.launch_issue(
+                                start_issue_id.clone(),
+                                start_prompt.clone(),
+                                model,
+                                now,
+                            ),
+                        )
+                    });
+                },
+            )
+        }
+    }
+    .key("issue-start-run");
 
     let top_bar = row()
         .w_full()
@@ -725,6 +739,15 @@ pub(crate) fn issue_screen(
         .min_w(0.0)
         .gap(sp(4.0))
         .child(top_bar);
+    if let Some(LaunchState::Failed(error)) = launch_state {
+        content = content.child(
+            text(error)
+                .key("issue-launch-error")
+                .font(text_style(Type::CAPTION))
+                .color(t.red)
+                .wrap(),
+        );
+    }
 
     if let (Some((plugin, Some(edit_action))), Some(issue), Some(pid)) =
         (&keeper, &found_issue, proj_id.as_deref())

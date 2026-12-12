@@ -1335,6 +1335,41 @@ impl HeadlessWorkspace {
         self.launch_into(project, prompt, images, model, issue, now)
     }
 
+    /// The launch from the active project's issue detail, if awaiting an answer
+    /// or available to retry. Composer launches have their own intent.
+    pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
+        let project = self.active_project_id().unwrap_or_default();
+        self.launches.all().iter().find(|launch| {
+            launch.project == project
+                && launch.from_issue_detail
+                && launch.issue.as_deref() == Some(issue)
+        })
+    }
+
+    /// Starts a run from issue detail without consuming any composer draft.
+    /// A repeated press waits on the original request or retries its failure.
+    pub fn launch_issue(
+        &mut self,
+        issue: String,
+        prompt: String,
+        model: crate::models::ModelChoice,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        if let Some(launch) = self.issue_launch(&issue) {
+            let request = launch.request.clone();
+            return self.retry_launch(&request);
+        }
+        let ask = LaunchAsk {
+            project: self.active_project_id().unwrap_or_default(),
+            prompt,
+            images: Vec::new(),
+            model,
+            issue: Some(issue),
+            from_issue_detail: true,
+        };
+        vec![self.launches.submit(self.hlc.replica(), now, ask)]
+    }
+
     /// The issue the active project's New run starts on, if one is
     /// picked there (issue #103).
     pub fn new_run_issue(&self) -> Option<&str> {
@@ -1373,6 +1408,7 @@ impl HeadlessWorkspace {
             images,
             model,
             issue,
+            from_issue_detail: false,
         };
         events.push(self.launches.submit(self.hlc.replica(), now, ask));
         events
@@ -1474,6 +1510,7 @@ impl HeadlessWorkspace {
             images: Vec::new(),
             model: first.model,
             issue: None,
+            from_issue_detail: false,
         };
         events.push(self.launches.submit(self.hlc.replica(), now, ask));
         events
@@ -1525,11 +1562,16 @@ impl HeadlessWorkspace {
         self.launches.take_failed(request)
     }
 
-    /// Whether the run started for `launch` opens: only while the
-    /// person is still on the New run screen of the launch's project,
-    /// so a late answer never takes them from where they went.
+    /// Opens a correlated run only from the launch's original screen and project.
     fn opens_launched(&self, launch: &Launch) -> bool {
-        matches!(self.route, Route::NewRun)
+        let same_screen = match &self.route {
+            Route::NewRun => !launch.from_issue_detail,
+            Route::Issue { issue } => {
+                launch.from_issue_detail && launch.issue.as_ref() == Some(issue)
+            }
+            _ => false,
+        };
+        same_screen
             && self.active_project_id().unwrap_or_default() == launch.project
     }
 

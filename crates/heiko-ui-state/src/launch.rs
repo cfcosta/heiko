@@ -44,6 +44,9 @@ pub struct Launch {
     pub model: ModelChoice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
+    /// Whether the request was made directly from the issue detail.
+    #[serde(default)]
+    pub from_issue_detail: bool,
     pub state: LaunchState,
 }
 
@@ -80,6 +83,7 @@ pub struct LaunchAsk {
     pub images: Vec<ImageContent>,
     pub model: ModelChoice,
     pub issue: Option<String>,
+    pub from_issue_detail: bool,
 }
 
 /// The launches of one interface, oldest first.
@@ -108,6 +112,7 @@ impl Launches {
             images: ask.images,
             model: ask.model,
             issue: ask.issue,
+            from_issue_detail: ask.from_issue_detail,
             state: LaunchState::Pending,
         };
         let event = launch.event();

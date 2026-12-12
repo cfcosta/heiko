@@ -524,3 +524,89 @@ fn launches_open_only_their_own_run(tc: TestCase) {
         .steps(40)
         .run(tc);
 }
+
+#[test]
+fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
+    let mut ws = interface(1);
+    let issue = Route::issue("is-14cd");
+    ws.navigate(issue.clone());
+    let start = |ws: &mut HeadlessWorkspace, now| {
+        ws.launch_issue(
+            "is-14cd".into(),
+            "Work on this".into(),
+            ModelChoice::default(),
+            now,
+        )
+    };
+
+    let events = start(&mut ws, 10);
+    let [
+        WorkspaceEvent::NewRun {
+            project,
+            issue: Some(id),
+            request: Some(request),
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("expected one correlated launch: {events:?}")
+    };
+    assert_eq!(project.as_str(), "alpha");
+    assert_eq!(id, "is-14cd");
+    assert!(start(&mut ws, 11).is_empty());
+    ws.apply(
+        &HostUpdate::Run(Box::new(started_run("other", "alpha", None))),
+        12,
+    );
+    assert_eq!(ws.route(), &issue);
+    assert!(start(&mut ws, 13).is_empty());
+
+    ws.apply(
+        &HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "offline".into(),
+        },
+        14,
+    );
+    assert!(matches!(
+        ws.issue_launch(id).unwrap().state,
+        LaunchState::Failed(_)
+    ));
+    assert_eq!(start(&mut ws, 15), events);
+    assert!(start(&mut ws, 16).is_empty());
+
+    ws.select_project(&ProjectId::from("beta"));
+    ws.navigate(issue.clone());
+    assert!(ws.issue_launch(id).is_none());
+    let launched =
+        HostUpdate::Run(Box::new(started_run("ours", "alpha", Some(request))));
+    ws.apply(&launched, 17);
+    assert_eq!(
+        ws.route(),
+        &issue,
+        "late acknowledgment must not open in another project"
+    );
+
+    ws.select_project(&ProjectId::from("alpha"));
+    ws.navigate(issue);
+    let later = start(&mut ws, 18);
+    let [
+        WorkspaceEvent::NewRun {
+            request: Some(later_request),
+            ..
+        },
+    ] = later.as_slice()
+    else {
+        panic!("expected a new launch: {later:?}")
+    };
+    assert_ne!(later_request, request);
+    ws.apply(
+        &HostUpdate::Run(Box::new(started_run(
+            "later",
+            "alpha",
+            Some(later_request),
+        ))),
+        19,
+    );
+    assert_eq!(ws.route(), &Route::Run(RunId("later".into())));
+}

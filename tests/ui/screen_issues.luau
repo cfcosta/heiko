@@ -277,3 +277,31 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:assert_route(origin)
 	end)
 end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " issue launch waits for acknowledgment and can retry", function(app)
+		app[mode](app)
+		app:open("issues-board")
+		app:click("issue-is-14cd")
+		app:take_events()
+		local button
+		for _, el in ipairs(app:elements()) do
+			if el.id == "issue-start-run" then button = el end
+		end
+		app:click("issue-start-run")
+		app:assert_text("Starting")
+		app:click_xy(button.x + button.w / 2, button.y + button.h / 2)
+		local events = app:take_events()
+		t.equal(#events, 1)
+		local launch = events[1].NewRun
+		t.equal(launch.project, "heiko-agent")
+		t.equal(launch.issue, "is-14cd")
+		t.equal(type(launch.request), "string")
+
+		app:host_update({ LaunchFailed = { request = launch.request, error = "Agent unavailable" } })
+		app:assert_visible("issue-launch-error")
+		app:assert_text("Agent unavailable")
+		app:click("issue-start-run")
+		t.equal(app:take_events(), events)
+	end)
+end
