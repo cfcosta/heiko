@@ -2025,7 +2025,8 @@ mod tests {
                 phone_id,
                 phone_stamp,
             );
-            ws.synced.crdt.project_ui(&mut ws.synced.ui_state);
+            let synced = &mut *ws.synced;
+            synced.crdt.project_ui(&mut synced.ui_state);
             ((), Vec::new())
         });
 
@@ -2322,7 +2323,8 @@ mod tests {
                             rid,
                             stamp,
                         );
-                        ws.synced.crdt.project_ui(&mut ws.synced.ui_state);
+                        let synced = &mut *ws.synced;
+                        synced.crdt.project_ui(&mut synced.ui_state);
                         ((), Vec::new())
                     });
                     let host = &hosts[active_host];

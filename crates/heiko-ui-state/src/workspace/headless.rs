@@ -37,7 +37,6 @@ use super::{
     NEW_RUN_PLACEHOLDER,
     RunFlows,
     SetupGoal,
-    Synced,
     WorkspaceEvent,
     replies,
     run_ui::RunUiTable,
@@ -593,10 +592,11 @@ pub struct HeadlessWorkspace {
     client_graph: crate::client_graph_replica::Replica,
     pub(super) client_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
-    pub synced: Synced,
+    pub synced: crate::client_navigation::WorkspaceReplica,
+    pub(crate) navigation: std::sync::Mutex<crate::client_navigation::Cache>,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
     pub views: BTreeMap<ViewKey, Built>,
-    /// Each run's resume and steering flow, which [`Synced`]'s reducers
+    /// Each run's resume and steering flow, which [`crate::workspace::Synced`]'s reducers
     /// move.
     flows: RunFlows,
     /// This device's hybrid logical clock, for its Class A edits.
@@ -682,7 +682,8 @@ impl HeadlessWorkspace {
             client_release_host: None,
             client_graph: crate::client_graph_replica::Replica::default(),
             client_peer: None,
-            synced: Synced::default(),
+            synced: crate::client_navigation::WorkspaceReplica::default(),
+            navigation: std::sync::Mutex::default(),
             views: BTreeMap::new(),
             flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
@@ -948,7 +949,7 @@ impl HeadlessWorkspace {
         }
         self.client_release = client_release;
         self.hlc = hlc;
-        self.synced = Synced::default();
+        self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
         self.views = views;
         self.run_ui = RunUiTable::default();
@@ -989,7 +990,7 @@ impl HeadlessWorkspace {
         self.client_release = NoticeHistory::default();
         self.bind_client_release_host(self.client_release_host);
         self.client_graph = Default::default();
-        self.synced = Synced::default();
+        self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
@@ -1333,7 +1334,7 @@ impl HeadlessWorkspace {
         }
         let known_runs = self.synced.runs.len();
         let sample_query = self.synced.catalog.store.sample_query.clone();
-        let out = self.synced.apply_update(
+        let out = self.synced.updating(update).apply_update(
             &mut self.flows,
             &mut self.hlc,
             now,
@@ -1829,9 +1830,12 @@ impl HeadlessWorkspace {
         event: &RunEvent,
         now: u64,
     ) -> AppliedEvent {
-        let out =
-            self.synced
-                .apply_event(&mut self.flows, &mut self.hlc, now, event);
+        let out = self.synced.streaming(event).apply_event(
+            &mut self.flows,
+            &mut self.hlc,
+            now,
+            event,
+        );
         self.mark_open_seen();
         out
     }
@@ -2137,7 +2141,8 @@ impl HeadlessWorkspace {
             self.synced
                 .crdt
                 .set_closed(run, true, self.hlc.replica(), stamp);
-        self.synced.crdt.project_closed(&mut self.synced.closed);
+        let synced = &mut *self.synced;
+        synced.crdt.project_closed(&mut synced.closed);
         WorkspaceEvent::CloseRun {
             run: run.clone(),
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
@@ -2888,7 +2893,8 @@ impl HeadlessWorkspace {
             ..ClassAState::default()
         };
         self.synced.crdt.join(delta.clone());
-        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        let synced = &mut *self.synced;
+        synced.crdt.project_ui(&mut synced.ui_state);
         self.sync_composer_draft();
         Some(WorkspaceEvent::Ui {
             event: UiEvent {
@@ -2948,7 +2954,8 @@ impl HeadlessWorkspace {
             stamp,
         );
         self.synced.ui_state.apply(&event);
-        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        let synced = &mut *self.synced;
+        synced.crdt.project_ui(&mut synced.ui_state);
         WorkspaceEvent::Ui {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
@@ -2992,7 +2999,8 @@ impl HeadlessWorkspace {
             self.hlc.replica(),
             stamp,
         );
-        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        let synced = &mut *self.synced;
+        synced.crdt.project_ui(&mut synced.ui_state);
         (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
@@ -3022,7 +3030,8 @@ impl HeadlessWorkspace {
             self.hlc.replica(),
             stamp,
         );
-        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        let synced = &mut *self.synced;
+        synced.crdt.project_ui(&mut synced.ui_state);
         (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),

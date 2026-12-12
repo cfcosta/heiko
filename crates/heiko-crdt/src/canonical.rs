@@ -482,8 +482,15 @@ pub fn hash_domain(domain: &[u8; 32], bytes: &[u8]) -> Hash {
 pub fn hash_value<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<Hash, CanonicalError> {
+    hash_value_with_size(value).map(|(hash, _)| hash)
+}
+
+/// Hashes a canonical value and reports the exact encoded input size.
+pub fn hash_value_with_size<T: Serialize + ?Sized>(
+    value: &T,
+) -> Result<(Hash, usize), CanonicalError> {
     let bytes = encode(value)?;
-    Ok(hash_domain(&DOMAIN_VALUE, &bytes))
+    Ok((hash_domain(&DOMAIN_VALUE, &bytes), bytes.len()))
 }
 
 fn canonicalize(value: Value) -> Result<Value, CanonicalError> {

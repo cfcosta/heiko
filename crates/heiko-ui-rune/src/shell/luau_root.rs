@@ -570,6 +570,94 @@ end }}
     }
 
     #[test]
+    fn navigation_header_work_one_button_root_reuses_the_workspace_view() {
+        use heiko_ui_state::view::Item;
+
+        let mut state = workspace(390.0);
+        state.update_workspace(|workspace| {
+            for n in 0..1024 {
+                let mut run = RunView::new(
+                    RunId(format!("extra-{n:05}").into()),
+                    format!("Work {n}"),
+                    "coder",
+                    "model",
+                )
+                .started("2026-12-01")
+                .in_project("work", "work");
+                if n == 0 {
+                    run.items
+                        .push(Item::Text("PRIVATE TRANSCRIPT".repeat(200)));
+                }
+                workspace.synced.runs.push(run);
+            }
+            ((), Vec::new())
+        });
+        let mut roots = Roots::default();
+        roots
+            .register_luau(
+                identity("navigation-work"),
+                1,
+                BTreeMap::from([(
+                    "client".into(),
+                    r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, nav)
+    local first = assert(window.navigation.runs[1])
+    assert(#window.navigation.runs == 50 and first.items == nil)
+    return ui.stack({ ui.button("One control", nav.run(first.id), "one") })
+end }
+"#
+                    .to_owned(),
+                )]),
+                "client".into(),
+            )
+            .unwrap();
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (390.0, 844.0),
+            &roots,
+            &choice("navigation-work"),
+        )
+        .unwrap();
+        let shown = |runner: &RuneScreenRunner| {
+            let elements = runner.elements();
+            assert!(
+                elements.iter().any(|element| !element.exiting
+                    && element.role == "button"
+                    && element.label.as_deref() == Some("One control")),
+                "elements: {:?}",
+                elements
+                    .iter()
+                    .filter_map(|e| e.text.as_deref().or(e.label.as_deref()))
+                    .collect::<Vec<_>>()
+            );
+        };
+        shown(&runner);
+        let initial = runner
+            .state()
+            .with_workspace(|workspace| workspace.navigation_work());
+        assert_eq!(initial.builds, 1);
+        assert_eq!(initial.source_visits, 1026);
+        assert_eq!(initial.headers, 1025);
+        assert!(initial.canonical_bytes > 50_000);
+        for width in [420.0, 720.0, 1100.0, 1440.0] {
+            runner.resize(width, 844.0);
+            shown(&runner);
+        }
+        let rendered = runner
+            .state()
+            .with_workspace(|workspace| workspace.navigation_work());
+        assert!(rendered.rows > initial.rows);
+        assert_eq!(
+            rendered,
+            heiko_ui_state::client_navigation::NavigationWork {
+                rows: rendered.rows,
+                ..initial
+            }
+        );
+    }
+
+    #[test]
     fn client_first_root_real_navigation_at_every_breakpoint() {
         let mut roots = Roots::default();
         package(&mut roots, "above", 1, "bar, body");
