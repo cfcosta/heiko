@@ -10,7 +10,14 @@ pub use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
 use heiko_ui_client::{
     PackageId,
     bundle::{HEADER, Metadata, bundle_digest, normalized_path},
-    resolve::Resolutions,
+    resolve::{
+        PublishedService,
+        Resolution,
+        Resolutions,
+        effective_imports,
+        exported_services,
+        resolve,
+    },
 };
 use sha2::{Digest, Sha256};
 
@@ -34,18 +41,56 @@ pub fn pack(
     let entries = bundle_paths(files, assets)?;
     let manifest =
         files.manifest.client.as_ref().ok_or("no client manifest")?;
-    if !manifest.imports.keys().eq(contracts.keys()) {
+    let (package, exports) = public_exports(files)?;
+    let imports =
+        effective_imports(&package, &exports, manifest.imports.clone())
+            .map_err(|error| error.to_string())?;
+    if !imports.keys().eq(contracts.keys()) {
         return Err(
-            "the bundle must have exactly one resolved contract per import"
+            "the bundle must have exactly one resolved contract per effective import"
                 .to_owned(),
         );
     }
-    for (alias, requested) in &manifest.imports {
-        match &contracts[alias] {
-            heiko_ui_client::resolve::Resolution::Available(pin)
-                if pin.matches_import(requested) => {}
-            heiko_ui_client::resolve::Resolution::OptionalUnavailable(_)
-                if requested.optional => {}
+    let local = resolve(
+        &package,
+        &exports,
+        &[],
+        &BTreeMap::new(),
+        imports
+            .iter()
+            .filter(|(_, request)| {
+                exports.iter().any(|entry| entry.name == request.service)
+            })
+            .map(|(alias, request)| (alias.clone(), request.clone())),
+        &Resolutions::new(),
+    )
+    .map_err(|error| error.to_string())?;
+    for (alias, requested) in &imports {
+        let resolved = &contracts[alias];
+        if let Some(expected) = local.get(alias) {
+            let matches = match (expected, resolved) {
+                (
+                    Resolution::Available(expected),
+                    Resolution::Available(resolved),
+                ) => expected.public == resolved.public,
+                (
+                    Resolution::OptionalUnavailable(expected),
+                    Resolution::OptionalUnavailable(resolved),
+                ) => expected == resolved,
+                _ => false,
+            };
+            if !matches {
+                return Err(format!(
+                    "{alias}: resolved local service shape changed"
+                ));
+            }
+            continue;
+        }
+        match resolved {
+            Resolution::Available(pin)
+                if pin.matches_import(requested)
+                    && pin.fingerprints_match() => {}
+            Resolution::OptionalUnavailable(_) if requested.optional => {}
             _ => {
                 return Err(format!(
                     "{alias}: resolved contract does not match the manifest"
@@ -54,11 +99,11 @@ pub fn pack(
         }
     }
     let metadata = Metadata {
-        package: PackageId::new(&files.manifest.name),
+        package,
         version: files.manifest.version.clone(),
         api: manifest.api,
         entry: manifest.entry.clone(),
-        imports: manifest.imports.clone(),
+        imports,
     };
     let paths = files.to_paths();
     let mut contents = BTreeMap::new();
@@ -98,6 +143,34 @@ pub fn pack(
         digest,
         bytes,
     })
+}
+
+fn public_exports(
+    files: &Files,
+) -> Result<(PackageId, Vec<PublishedService>), String> {
+    let package = PackageId::new(&files.manifest.name);
+    let contract =
+        files.public_contract().map_err(|error| error.to_string())?;
+    let exports = contract.as_ref().map_or_else(Vec::new, |contract| {
+        exported_services(&package, &contract.schema)
+    });
+    Ok((package, exports))
+}
+
+/// Resolves an archive that can be built from the package's own contracts.
+pub fn standalone_contracts(files: &Files) -> Result<Resolutions, String> {
+    let manifest =
+        files.manifest.client.as_ref().ok_or("no client manifest")?;
+    let (package, exports) = public_exports(files)?;
+    resolve(
+        &package,
+        &exports,
+        &[],
+        &BTreeMap::new(),
+        manifest.imports.clone(),
+        &Resolutions::new(),
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn bundle_paths(
@@ -210,6 +283,110 @@ mod tests {
             &Resolutions::new(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn client_bundle_local_exports_preserve_implicit_and_explicit_schema_pins()
+    {
+        use heiko_ui_client::bundle::{Pin, Verified};
+
+        let fixture = |imports: &str,
+                       kind: &str,
+                       offline: &str,
+                       private: &str| {
+            Files::from_paths(&[
+                ("heiko.toml".into(), format!(r#"name = "garden-records"
+version = "0.1.0"
+description = "Garden records"
+contract = "src/contract.luau"
+[client]
+api = 1
+{imports}
+"#).into_bytes()),
+                ("src/contract.luau".into(), format!(r#"return {{
+    tasks = {{ version = 1, scope = "project",
+        row = {{ title = "string", done = "{kind}" }},
+        queries = {{ list = {{ returns = "rows", limit = 20 }} }},
+        commands = {{ finish = {{ target = "row", returns = "row", offline = "{offline}" }} }},
+    }},
+}}"#).into_bytes()),
+                ("src/client.luau".into(), b"return require('layout')".to_vec()),
+                ("src/layout.luau".into(), b"return {}".to_vec()),
+                ("src/plugin.luau".into(), format!("-- {private}\nreturn {{}}").into_bytes()),
+                ("tests/basic.luau".into(), format!("-- {private}\nreturn {{}}").into_bytes()),
+            ], PLUGIN).unwrap()
+        };
+        let implicit = fixture("", "boolean", "queue", "HOST-ONLY-CANARY");
+        let explicit = fixture(
+            r#"[client.imports.tasks]
+service = "garden-records.tasks"
+version = 1
+queries = ["list"]
+commands = ["finish"]"#,
+            "boolean",
+            "queue",
+            "DIFFERENT-HOST-ONLY-CANARY",
+        );
+        let approvals = standalone_contracts(&implicit).unwrap();
+        let archive = pack(&implicit, &approvals, &[], &[]).unwrap();
+        let equivalent = pack(
+            &explicit,
+            &standalone_contracts(&explicit).unwrap(),
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(archive, equivalent);
+        let checked =
+            Verified::verify(&archive.bytes, &archive.digest).unwrap();
+        let import = &checked.metadata().imports["tasks"];
+        assert_eq!(import.service, "garden-records.tasks");
+        assert_eq!(
+            import.queries.iter().cloned().collect::<Vec<_>>(),
+            ["list"]
+        );
+        assert_eq!(
+            import.commands.iter().cloned().collect::<Vec<_>>(),
+            ["finish"]
+        );
+        let Pin::Available(pin) = &checked.pins()["tasks"] else {
+            panic!("missing local schema pin")
+        };
+        assert_eq!(pin.provider.as_str(), "garden-records");
+        let Resolution::Available(approved) = &approvals["tasks"] else {
+            panic!("missing approved local service")
+        };
+        assert_eq!(pin.as_ref(), &approved.public);
+        assert_eq!(archive.files, ["src/client.luau", "src/layout.luau"]);
+        assert!(
+            !archive
+                .bytes
+                .windows(b"HOST-ONLY-CANARY".len())
+                .any(|part| part == b"HOST-ONLY-CANARY")
+        );
+
+        for changed in [
+            fixture("", "string", "queue", "HOST-ONLY-CANARY"),
+            fixture("", "boolean", "online_only", "HOST-ONLY-CANARY"),
+        ] {
+            assert!(
+                pack(&changed, &approvals, &[], &[])
+                    .unwrap_err()
+                    .contains("local service shape changed")
+            );
+            let updated = pack(
+                &changed,
+                &standalone_contracts(&changed).unwrap(),
+                &[],
+                &[],
+            )
+            .unwrap();
+            assert_ne!(updated.digest, archive.digest);
+            assert!(Verified::verify(&updated.bytes, &archive.digest).is_err());
+            let updated =
+                Verified::verify(&updated.bytes, &updated.digest).unwrap();
+            assert_ne!(updated.pins()["tasks"], checked.pins()["tasks"]);
+        }
     }
 
     #[test]

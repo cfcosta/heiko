@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use heiko_luau_plugins_host::{
-    client_bundle::pack_from_directory,
+    client_bundle::{pack_from_directory, standalone_contracts},
     runtime::{Files, PLUGIN},
 };
 
@@ -20,8 +20,8 @@ pub(super) fn pack(folder: &Path, output: &Path) -> Result<(), String> {
         }
         Err(error) => return Err(format!("client-assets.txt: {error}")),
     };
-    let bundle =
-        pack_from_directory(folder, &files, &Default::default(), &assets)?;
+    let contracts = standalone_contracts(&files)?;
+    let bundle = pack_from_directory(folder, &files, &contracts, &assets)?;
     std::fs::write(output, &bundle.bytes)
         .map_err(|error| format!("{}: {error}", output.display()))?;
     let digest = output.with_extension("sha256");
