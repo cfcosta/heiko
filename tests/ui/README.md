@@ -136,15 +136,18 @@ an action path. Neither test mode enumerates unmodeled controls, arbitrary
 host states or all possible histories. For disk persistence, use the real
 host tests described above.
 
-### Replaying open findings
+### Replaying issue regressions
 
-The [open issue probes](../../audits/ui/open_issues.luau) assert the desired
-behavior for #135 through #143. Run them explicitly with
-`target/release/heiko-plugin test audits/ui`, or add `--filter '#143'`
-for one finding. They exercise a fake host, including Remove. They fail
-while the issues remain open. When fixing an issue, move its passing
-regression into the corresponding feature suite here and cover variations
-in the model. The local-folder probe uses a proposed accessible name.
+Keep Luau test files directly under `tests/ui`. The runner only discovers
+files at the top level when given an explicit suite directory (#160).
+
+The files named `regression_*.luau` hold the headless replays for
+#135 through #157 and #159. The [MCP editor tests](mcp_save.luau) cover
+#158. These tests run with the regular suite. Use
+`target/release/heiko-plugin test tests/ui --filter '#143'` to isolate a
+numbered regression. Earlier issue reports may refer to the previous
+`audits/ui` location. Run the probes with the simulated host, including
+repository removal and failed writes.
 
 ### Nightly exploration
 
@@ -163,8 +166,17 @@ fixture to a route family. Both viewports exercise search, cancellation and
 submission or the corresponding onboarding action. Add new fixtures to the
 family table. [fault_workflow.luau](fault_workflow.luau) injects unrelated
 and matching shipping failures and repeated repository fetch failures.
-The [pairing probe](../../audits/ui/pairing.luau) isolates the cancelled
-answer shortcut in the demo driver (#144).
+
+[Run entry](run_entry_workflow.luau) checks project inheritance across
+five entry paths and a failed request arriving during typing elsewhere.
+[Onboarding](onboarding_workflow.luau) varies clone completion order,
+retry, Skip and keyboard submission. [Model retries](model_workflow.luau)
+check the original model and effort after a default change.
+[Plugin workflows](plugin_workflow.luau) exercise agent configuration,
+failed creation, retry and delayed scheduling. [Workspace](workspace_workflow.luau)
+covers selection, pending actions, host rejection and refreshed files.
+The [fork machine](regression_fork_workflow.luau) repeats submission
+while a fork is pending.
 
 ### Measuring transitions
 
@@ -186,8 +198,11 @@ offscreen centers and intercepted clicks are listed under `excluded`.
 Each eligible control gets one isolated click after reset. The driver
 checks horizontal layout, records element changes and workspace event
 kinds, and compares supported selectors against an expected route,
-overlay, local selection or single command kind. Failures include the viewport, fixture
-and selector. Check the payload in a workflow test when identity matters.
+overlay, local selection or command. Some command checks also validate
+the destination and arguments, including issue identity, plan version
+and which scheduled item is being cancelled. Other checks cover only
+the command kind. Failures include the viewport, fixture and selector.
+Use workflow tests for full payloads and response ordering.
 
 Divide `route + overlay + command + selection` by `clicked` for the fraction of clicks
 with a passing outcome check. `unmodeled` clicks still get a layout check.

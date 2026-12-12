@@ -1,4 +1,3 @@
--- Desired behavior for open findings. Keep outside the gating suite until fixed.
 local t = require("heiko").test
 
 local function click(app, id)

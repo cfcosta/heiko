@@ -1,5 +1,3 @@
--- Reproductions for open UI issues. Run explicitly with heiko-plugin test audits/ui.
--- Each assertion describes the desired behavior. Move it to tests/ui with the fix.
 local t = require("heiko").test
 
 local function click(app, id)
