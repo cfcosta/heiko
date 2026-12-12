@@ -1,0 +1,70 @@
+local t = require("heiko").test
+local g = t.gen
+
+local function draft(app)
+	for _, item in ipairs(app:elements()) do
+		if item.id == "composer-input" then return item.text end
+	end
+	error("missing composer")
+end
+
+local function inspect_commands(app)
+	for _, event in ipairs(app:take_events()) do
+		if type(event) == "table" then
+			t.equal(event.NewRun, nil)
+			t.equal(event.Say, nil)
+		end
+	end
+end
+
+local function consume(app, phone, command, token, keyboard)
+	if phone then app:phone() else app:desktop() end
+	app:open("new-run")
+	app:click("composer-input")
+	app:type(token)
+	app:take_events()
+	if keyboard then app:key("enter") else app:click("slash-" .. command) end
+	inspect_commands(app)
+	if command == "models" then
+		app:assert_route("Models")
+	else
+		app:assert_route("NewRun")
+		t.equal(draft(app), "")
+		app:click(phone and "tab-inbox" or "nav-inbox")
+	end
+	app:click(phone and "phone-new-run-btn" or "nav-new-run")
+	app:assert_route("NewRun")
+	t.equal(draft(app), "")
+	-- A later host update reprojects workspace state into the editor.
+	app:seed_run({ id = "other", title = "Other run", project = "heiko-agent" })
+	t.equal(draft(app), "")
+end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	for _, command in ipairs({ "clear", "models" }) do
+		t.screen(mode .. " slash suggestion consumes /" .. command .. " across navigation", function(app)
+			consume(app, mode == "phone", command, "/", false)
+		end)
+	end
+end
+
+t.screen_property("slash click and Enter consume the same source draft", function(draw, app)
+	local phone = draw(g.booleans())
+	local command = draw(g.sampled_from({ "clear", "models" }))
+	local keyboard = draw(g.booleans())
+	local length = keyboard and #command or draw(g.integers({ min = 0, max = #command }))
+	consume(app, phone, command, "/" .. string.sub(command, 1, length), keyboard)
+end, { cases = 12 })
+
+t.screen("inserting the goal command keeps it editable and shared", function(app)
+	app:open("new-run")
+	app:click("composer-input")
+	app:type("/go")
+	app:take_events()
+	app:click("slash-goal")
+	t.equal(draft(app), "/goal ")
+	inspect_commands(app)
+	app:click("nav-inbox")
+	app:click("nav-new-run")
+	t.equal(draft(app), "/goal ")
+end)

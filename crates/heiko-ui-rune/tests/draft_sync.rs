@@ -1431,3 +1431,65 @@ fn dismissing_the_slash_toolbar_leaves_the_peer_draft_untouched() {
     );
     assert_converged(&desktop, &phone);
 }
+
+#[test]
+fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
+    for command in ["clear", "models"] {
+        let catalog = make_catalog(&[("alpha", "Alpha"), ("beta", "Beta")]);
+        let mut desktop =
+            make_workspace_runner(70, (1440.0, 900.0), &catalog, Route::NewRun);
+        let mut phone =
+            make_workspace_runner(71, (390.0, 844.0), &catalog, Route::NewRun);
+
+        desktop
+            .state_mut()
+            .select_workspace_project(&ProjectId::from("beta"));
+        desktop.state_mut().navigate_workspace(Route::NewRun);
+        desktop.set_composer("other project");
+        send_deltas(&mut desktop, &mut phone, 100);
+
+        desktop
+            .state_mut()
+            .select_workspace_project(&ProjectId::from("alpha"));
+        desktop.state_mut().navigate_workspace(Route::NewRun);
+        desktop.set_composer("/");
+        let seed = extract_class_a_deltas(
+            &desktop.state_mut().take_workspace_events(),
+        );
+        for delta in &seed {
+            phone.state_mut().apply_host_update(
+                &HostUpdate::ClassADelta(Box::new(delta.clone())),
+                101,
+            );
+        }
+        assert_eq!(phone.state().composer_text(), "/");
+
+        desktop.click(&format!("slash-{command}")).unwrap();
+        let events = desktop.state_mut().take_workspace_events();
+        assert_eq!(events.len(), 1, "one causal clear, got {events:?}");
+        assert!(
+            matches!(&events[0], WorkspaceEvent::Ui { event, class_a: Some(_) }
+            if event.plugin == COMPOSER_DRAFT_PLUGIN
+                && event.key == "draft.new.alpha"
+                && event.value.is_none())
+        );
+        for delta in extract_class_a_deltas(&events).into_iter().chain(seed) {
+            phone.state_mut().apply_host_update(
+                &HostUpdate::ClassADelta(Box::new(delta)),
+                102,
+            );
+        }
+        desktop.state_mut().navigate_workspace(Route::NewRun);
+        assert_eq!(desktop.state().composer_text(), "");
+        assert_eq!(phone.state().composer_text(), "");
+        assert_converged(&desktop, &phone);
+
+        for runner in [&mut desktop, &mut phone] {
+            runner
+                .state_mut()
+                .select_workspace_project(&ProjectId::from("beta"));
+            runner.state_mut().navigate_workspace(Route::NewRun);
+            assert_eq!(runner.state().composer_text(), "other project");
+        }
+    }
+}

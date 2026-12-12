@@ -2116,15 +2116,10 @@ impl RuneShellState {
                     let name = format!("/{}", parts.next().unwrap_or_default());
                     let args =
                         parts.next().unwrap_or_default().trim().to_owned();
+                    if self.consume_builtin_slash_command(&name) {
+                        return;
+                    }
                     self.clear_composer_draft_in_workspace();
-                    if name == "/clear" {
-                        self.composer_images.clear();
-                        return;
-                    }
-                    if name == "/models" {
-                        self.apply(ShellAction::Navigate(ShellRoute::Models));
-                        return;
-                    }
                     self.commands
                         .push(ShellCommand::RunSlashCommand { name, args });
                     self.events.push(ShellEvent::PromptSubmitted {
@@ -2402,13 +2397,7 @@ impl RuneShellState {
             }
             ShellAction::ApplySlashCommand(cmd) => {
                 self.dismiss_slash_suggestions();
-                if cmd == "/clear" {
-                    self.composer.clear();
-                    self.composer_images.clear();
-                } else if cmd == "/models" {
-                    self.composer.clear();
-                    self.apply(ShellAction::Navigate(ShellRoute::Models));
-                } else {
+                if !self.consume_builtin_slash_command(&cmd) {
                     self.set_composer_text(format!("{cmd} "));
                 }
             }
@@ -2939,6 +2928,22 @@ impl RuneShellState {
                 image,
             ));
         }
+    }
+
+    /// Both Enter and the suggestion list consume built-ins on the source route.
+    fn consume_builtin_slash_command(&mut self, command: &str) -> bool {
+        match command {
+            "/clear" => {
+                self.clear_composer_draft_in_workspace();
+                self.composer_images.clear();
+            }
+            "/models" => {
+                self.clear_composer_draft_in_workspace();
+                self.apply(ShellAction::Navigate(ShellRoute::Models));
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Clears the live Rune composer and emits a causal Class A clear for the
