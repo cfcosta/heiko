@@ -146,3 +146,51 @@ Each step lands on main by itself and leaves the phone working.
 - A plugin's view that reads the computer's own window state, rather
   than the UI state, shows the computer's on the phone. 0045 already
   made such state data, so this is a bug in that plugin.
+
+## Proposed amendment for local presentation
+
+This amendment proposes a restricted presentation VM on desktop and
+phone. The preceding decision records the original remote-view design.
+Its compatibility protocol continues to carry host-built data trees.
+[ADR 0072's proposed amendment](0072-delta-crdt-and-blake3-merkle-sync.md#proposed-amendment-for-local-presentation)
+assigns the corresponding synchronization responsibilities. See the
+[Luau UI and synchronization research](../research/luau-ui-sync.md)
+for experiments and rollout gates.
+
+| Responsibility                       | Execution and authority                                                                                     |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Layout and rendering                 | The device evaluates bundled or locally approved Luau in a restricted client VM and draws a validated plan. |
+| Focus, IME, clipboard and activation | The native window owns physical input, binding lifetimes, route changes and approval prompts.               |
+| Sign-in, pairing and recovery        | Trusted native controls remain available before pairing and when a chosen package fails.                    |
+| Project reads and operations         | The host authorizes a pinned service under the authenticated origin, owns its store and projects results.   |
+| Legacy plugin contributions          | The host builds phone-reachable trees for exact scoped view requests. The native adapter draws the data.    |
+| Source, assets and consent           | The device verifies and stages a published package, and records local consent for its approved scope.       |
+
+The client VM receives validated public inputs and owns local
+presentation state. Its imports are limited to the client SDK and the
+approved package graph. Service handles identify the commands and
+queries exposed to the package. The trusted adapter decides whether an
+activation may use a handle. Host services own plugin storage, secrets,
+network access and command execution.
+
+A release announcement identifies the selected publication. A device may
+stage the package only through the verified release and local approval
+flow. Bind consent to the host, publisher, package, API and granted scope.
+Expanded permissions require a fresh decision. Retain a previously
+approved version for recovery while its permissions remain valid. Apply a
+disable or revocation when learned, and recheck authority at the host
+before a service acts. Offline display reflects the last known authority
+and data freshness.
+
+### Lifecycle and fallback
+
+| Step            | Execution, authority and visible behavior                                                                                                                                                                                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold start      | The device loads the bundled root before pairing. Native pairing and recovery controls own any credential input. A previously verified choice may render with its authorized cached projections marked stale.                                                                                            |
+| Missing package | The native window opens the bundled root or its recovery surface. It shows the missing or incompatible version and lets the person choose an approved version once available.                                                                                                                            |
+| Offline edit    | The native reducer updates an independently owned Class A draft. An operation explicitly allowed offline enters the protected Class C outbox with its captured inputs and base revision. Other operations keep the draft and ask for a connection.                                                       |
+| Host refusal    | The host checks the current grant and revision. The native pending-work surface shows the refusal, conflict or need for review. It preserves the draft and its submitted versions for recovery.                                                                                                          |
+| Reconnect       | The trusted adapter resumes the same pairing's durable requests and private receipt lookups, then refreshes scoped reads. It clears stale private data when access is denied. Switching pairings invalidates the old requests and callbacks according to [ADR 0081](0081-the-phone-shows-its-outbox.md). |
+
+The amendment records a proposal. Each platform enables the client path
+through a separately tested rollout.

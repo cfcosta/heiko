@@ -249,3 +249,33 @@ acknowledges execution.
   convergence of interactive reconciliation under arbitrary edits.
 - **End-to-end models:** Un-ignore all ADR 0047 acceptance tests in
   `network_model.rs`, `offline_model.rs`, and `phone_model.rs`.
+
+## Proposed amendment for local presentation
+
+The [proposed amendment to ADR 0046](0046-the-phone-draws-what-the-computer-builds.md#proposed-amendment-for-local-presentation)
+defines what runs in the restricted local Luau VM, the trusted native
+window and the host. This proposal applies the accepted three classes at
+that boundary and keeps verified presentation files in a device cache.
+
+| Data                       | Ownership and persistence                                                                                                                                                                                                              |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local interaction          | Route, focus, preedit, scroll and other window state belong to the device's native window or the current mount.                                                                                                                        |
+| Class A fields             | Devices edit declared shared fields and draft text through the existing CRDT. Stable workflow and field keys survive a change in presentation package.                                                                                 |
+| Class B projections        | The host publishes read-only projections and small release descriptors for reconciliation. Authorized private query pages go to the requesting connection and initially live only in memory.                                           |
+| Class C operations         | The phone persists the immutable operation, submission frontier and delivery dot together. The host records durable admission and the eventual result in its protected ledger. Outcome lookups are scoped to the authenticated origin. |
+| Approved source and assets | The device verifies each immutable release by digest and stores its complete approved files outside `replica.cbor`. Local consent governs activation.                                                                                  |
+| Credentials and grants     | Trusted storage owns the pairing and local approval records. The host owns service grants and checks them again at execution.                                                                                                          |
+
+The negotiated Class C delivery acknowledgement confirms durable
+admission. The state remains pending until a private receipt establishes
+the result. The native adapter persists terminal receipts before
+confirming consumption. An applied effect may still need a fresh read to
+be reflected in the current layout. Refusal or uncertainty keeps the
+submitted draft available for review. For approved offline methods, the
+device replays the frozen operation through its original pairing. A new
+pairing starts a new authority scope.
+
+The approved source cache has its own verification and activation flow.
+Only the versioned descriptor participates in shared release
+reconciliation. Pairing establishes the transport relationship. Local
+consent is required for presentation installation.
