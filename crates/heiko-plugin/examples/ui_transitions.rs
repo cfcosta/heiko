@@ -15,6 +15,8 @@ mod actions;
 mod platform;
 #[path = "ui_transitions/plugins.rs"]
 mod plugins;
+#[path = "ui_transitions/setup.rs"]
+mod setup;
 
 type App = dyn ScreenSession;
 
@@ -270,6 +272,9 @@ impl Transition<'_> {
                 }
                 _ => Ok(None),
             };
+        }
+        if let Some(kind) = self.setup_action(id, commands)? {
+            return Ok(Some(kind));
         }
         if let Some(project) = id.strip_prefix("project-") {
             // Leaving a live pairing flow must also stop the pending attempt.

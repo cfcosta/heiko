@@ -1,12 +1,12 @@
 //! Expectations for controls whose IDs identify a command or linked object.
 //! Unknown actions stay in the coverage gaps.
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Transition, label};
 
 pub(super) type Outcome = Result<Option<&'static str>, String>;
 
-fn check(ok: bool, kind: &'static str, expected: &str) -> Outcome {
+pub(super) fn check(ok: bool, kind: &'static str, expected: &str) -> Outcome {
     if ok {
         Ok(Some(kind))
     } else {
@@ -15,6 +15,52 @@ fn check(ok: bool, kind: &'static str, expected: &str) -> Outcome {
 }
 
 impl Transition<'_> {
+    pub(super) fn ui_change(
+        &self,
+        commands: &[&str],
+        plugin: &str,
+        key: &str,
+        value: Value,
+    ) -> Outcome {
+        let event = &self.events[0]["Ui"]["event"];
+        check(
+            self.from == self.to
+                && commands == ["Ui"]
+                && event["plugin"] == plugin
+                && event["key"] == key
+                && event.get("value") == Some(&value),
+            "selection",
+            &format!("{plugin} UI change to {key}"),
+        )
+    }
+
+    pub(super) fn plugin_command(
+        &self,
+        commands: &[&str],
+        plugin: &str,
+        payload: Value,
+    ) -> Outcome {
+        let sent = &self.events[0]["PluginAct"];
+        check(
+            self.from == self.to
+                && commands == ["PluginAct"]
+                && sent["plugin"] == plugin
+                && sent["action"] == payload,
+            "command",
+            &format!(
+                "one {plugin} action with the expected target and arguments"
+            ),
+        )
+    }
+
+    pub(super) fn local_route(
+        &self,
+        commands: &[&str],
+        route: &str,
+    ) -> Outcome {
+        check(self.to == route && commands.is_empty(), "route", route)
+    }
+
     pub(super) fn action(&self, id: &str, commands: &[&str]) -> Outcome {
         let event = &self.events[0];
         let local = self.from == self.to && commands.is_empty();
