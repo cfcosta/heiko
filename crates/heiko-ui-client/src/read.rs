@@ -190,8 +190,28 @@ impl Page {
         query: &Query,
         schema: &BTreeMap<String, FieldType>,
     ) -> Result<Self, Failure> {
-        if query.returns != QueryResult::Rows {
-            return Err(invalid("rows", "query declares a graph result"));
+        match &query.returns {
+            QueryResult::Rows => {}
+            QueryResult::Graph(_) => {
+                return Err(invalid("rows", "query declares a graph result"));
+            }
+            QueryResult::Record(_) => {
+                let id = query.record_target(&key.scope.arguments).ok_or_else(
+                    || invalid("rows", "record query needs a native ID"),
+                )?;
+                if key.cursor.is_some()
+                    || page.next.is_some()
+                    || page.rows.len() > 1
+                    || page.rows.first().is_some_and(|row| {
+                        row.id != id || row.revision != page.snapshot
+                    })
+                {
+                    return Err(invalid(
+                        "rows",
+                        "result is outside the requested record",
+                    ));
+                }
+            }
         }
         let limit = u32::from(query.limit) as usize;
         if page.rows.len() > limit {

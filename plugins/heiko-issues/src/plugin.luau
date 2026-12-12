@@ -1045,6 +1045,11 @@ return heiko.plugin({
 			records = { prefix = "issue/" },
 			queries = { graph = graph.project },
 		},
+		issue_edit = {
+			records = { prefix = "issue/" },
+			queries = { read = heiko.records.record },
+			commands = { edit = heiko.records.transaction("issue_edit") },
+		},
 	},
 	tools = tools,
 	actions = actions,

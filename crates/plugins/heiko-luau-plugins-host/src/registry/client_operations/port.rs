@@ -24,7 +24,7 @@ use crate::store::client_receipts;
 struct Provider(WeakRegistry);
 
 impl Registry {
-    pub(crate) fn client_service_port(&self) -> Port {
+    pub fn client_service_port(&self) -> Port {
         Arc::new(Provider(self.downgrade()))
     }
 }

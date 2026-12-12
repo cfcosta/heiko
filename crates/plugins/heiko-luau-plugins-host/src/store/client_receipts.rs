@@ -398,6 +398,7 @@ impl ReadRecord<'_> {
             target,
             rows,
             revision,
+            now: heiko_clock::Clock::now(&heiko_clock::SystemClock),
         }))
     }
 }

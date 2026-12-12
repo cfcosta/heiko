@@ -829,6 +829,8 @@ fn client_remote_acceptance_waits_for_persistence_and_rejects_failed_admission()
     });
 }
 
+mod issue_service;
+
 mod remote_lookup {
     use std::{path::Path, time::Duration};
 

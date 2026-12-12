@@ -2,7 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::contract::{QueryResult, Service, ServiceContract};
+use heiko_ui_client::contract::{
+    CommandHandler,
+    QueryResult,
+    Service,
+    ServiceContract,
+};
 use serde::Deserialize;
 
 pub(crate) const DESCRIBE: &str = include_str!("client_services.luau");
@@ -11,6 +16,7 @@ pub(crate) const DESCRIBE: &str = include_str!("client_services.luau");
 pub struct RegisteredService {
     pub schema: Service,
     pub prefix: String,
+    pub transaction_modules: BTreeMap<String, String>,
 }
 
 pub type Registered = BTreeMap<String, RegisteredService>;
@@ -52,15 +58,34 @@ impl Description {
                 let (expected, spelling) = match schema.queries[handler].returns {
                     QueryResult::Rows => ("records_list", "heiko.records.list"),
                     QueryResult::Graph(_) => ("function", "a graph projection function"),
+                    QueryResult::Record(_) => ("records_record", "heiko.records.record"),
                 };
                 require_handler(&root, "queries", handler, kind, expected, spelling)?;
             }
+            let mut transaction_modules = BTreeMap::new();
             for (handler, kind) in &observed.commands {
-                require_handler(&root, "commands", handler, kind, "function", "a row patch function")?;
+                if schema.commands[handler].handler == CommandHandler::Transaction
+                    && let Some(module) = kind.strip_prefix("transaction_module:")
+                    && valid_module(module)
+                {
+                    transaction_modules.insert(handler.clone(), module.to_owned());
+                    continue;
+                }
+                require_handler(&root, "commands", handler, kind, "function", "a declared row handler")?;
             }
-            Ok((name.clone(), RegisteredService { schema: schema.clone(), prefix: prefix.to_owned() }))
+            Ok((name.clone(), RegisteredService { schema: schema.clone(), prefix: prefix.to_owned(), transaction_modules }))
         }).collect()
     }
+}
+
+fn valid_module(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !matches!(name, "heiko" | "plugin" | "agent")
+        && !name.starts_with("heiko_")
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+        })
 }
 
 fn require_handler(

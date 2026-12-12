@@ -1153,6 +1153,15 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 .map_err(|error| checked(error.to_string()))?;
         let services =
             description.validate(&contract.schema).map_err(checked)?;
+        for (service, registered) in &services {
+            for (method, module) in &registered.transaction_modules {
+                if !files.libs.contains_key(module) {
+                    return Err(checked(format!(
+                        "services.{service}.commands.{method}: missing transaction module {module:?}"
+                    )));
+                }
+            }
+        }
         (description.declaration, services)
     } else {
         (result?, BTreeMap::new())

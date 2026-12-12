@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
-use crate::{ContractError, decode_json};
+use crate::{ContractError, RecordId, decode_json, read::FieldValue};
 
 pub const MAX_QUERY_LIMIT: u32 = 1000;
 const MAX_COMMAND_ARGUMENTS: usize = 8;
@@ -62,6 +62,50 @@ pub struct Query {
 pub enum QueryResult {
     Rows,
     Graph(GraphShape),
+    Record(RecordQuery),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordQuery {
+    /// The revision-bound edit that consumes this query's returned row.
+    pub edit: String,
+}
+
+impl Query {
+    pub fn record_target(
+        &self,
+        arguments: &BTreeMap<String, FieldValue>,
+    ) -> Option<RecordId> {
+        if !matches!(self.returns, QueryResult::Record(_))
+            || arguments.len() != 1
+        {
+            return None;
+        }
+        let FieldValue::String(id) = arguments.get("id")? else {
+            return None;
+        };
+        if id.is_empty()
+            || id.len() > 1024
+            || id.trim() != id
+            || matches!(id.as_str(), "." | "..")
+            || id.contains(['/', '\\'])
+            || id.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Some(RecordId::new(id))
+    }
+
+    pub fn accepts_arguments(
+        &self,
+        arguments: &BTreeMap<String, FieldValue>,
+    ) -> bool {
+        match self.returns {
+            QueryResult::Record(_) => self.record_target(arguments).is_some(),
+            QueryResult::Rows | QueryResult::Graph(_) => arguments.is_empty(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +379,21 @@ impl ServiceContract {
                 check_identifier(query, &format!("{name}.queries.{query}"))?;
             }
             for (query, result) in &service.queries {
+                if let QueryResult::Record(record) = &result.returns {
+                    if u32::from(result.limit) != 1
+                        || service.commands.get(&record.edit).is_none_or(
+                            |edit| {
+                                edit.handler != CommandHandler::Transaction
+                                    || edit.row_revision != RowRevision::Project
+                            },
+                        )
+                    {
+                        return Err(ContractError {
+                            path: format!("{name}.queries.{query}"),
+                            message: "a record read requires limit one and a declared project edit".to_owned(),
+                        });
+                    }
+                }
                 let QueryResult::Graph(graph) = &result.returns else {
                     continue;
                 };

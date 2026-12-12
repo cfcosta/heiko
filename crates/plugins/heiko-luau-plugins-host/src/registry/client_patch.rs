@@ -227,17 +227,24 @@ fn evaluate<T>(
     run: impl FnOnce(Patch<'_>) -> Result<T, Failure>,
 ) -> Result<T, Error> {
     let mut modules = request.provider.files.libs.clone();
-    let mut entry = "provider-entry".to_owned();
-    while modules.contains_key(&entry) {
-        entry.push('_');
-    }
-    modules.insert(entry.clone(), request.provider.files.source.clone());
+    let direct = request.service.transaction_modules.get(request.command);
+    let entry = if let Some(module) = direct {
+        module.clone()
+    } else {
+        let mut entry = "provider-entry".to_owned();
+        while modules.contains_key(&entry) {
+            entry.push('_');
+        }
+        modules.insert(entry.clone(), request.provider.files.source.clone());
+        entry
+    };
     run(Patch {
         package: PackageId::new(request.provider.declaration.name.clone()),
         modules,
         entry: &entry,
         service: request.service_name,
         command: request.command,
+        direct: direct.is_some(),
     })
     .map_err(Error::Evaluation)
 }

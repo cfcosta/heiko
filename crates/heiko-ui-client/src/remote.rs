@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     PackageId,
+    contract::QueryResult,
     operation::{OperationId, Status},
     read::{Cursor, FieldValue, QueryKey, QueryScope, RawPage},
     release::chunks::ChunkRequest,
@@ -90,7 +91,9 @@ impl ClientQuery {
     pub fn key(&self, host: &str, principal: &str) -> Option<QueryKey> {
         let query = self.pin.queries.get(&self.method)?;
         if self.project.is_empty()
-            || !self.arguments.is_empty()
+            || !query.accepts_arguments(&self.arguments)
+            || (matches!(query.returns, QueryResult::Record(_))
+                && self.cursor.is_some())
             || !self.pin.fingerprints_match()
             || self.limit != u32::from(query.limit)
         {

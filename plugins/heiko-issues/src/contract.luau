@@ -14,4 +14,22 @@ return {
 			},
 		},
 	},
+	issue_edit = {
+		version = 1,
+		scope = "project",
+		row = { title = "string", description = "string" },
+		queries = {
+			read = { limit = 1, returns = { record = { edit = "edit" } } },
+		},
+		commands = {
+			edit = {
+				target = "row",
+				returns = "row",
+				handler = "transaction",
+				row_revision = "project",
+				offline = "queue",
+				arguments = { title = "string", description = "string" },
+			},
+		},
+	},
 }

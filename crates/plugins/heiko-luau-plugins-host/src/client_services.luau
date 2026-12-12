@@ -40,7 +40,16 @@ local function kinds(handlers, path)
 	local result = {}
 	for _, name in ipairs(names(handlers, path)) do
 		local handler = rawget(handlers, name)
-		result[name] = if rawequal(handler, heiko.records.list) then "records_list" else type(handler)
+		if rawequal(handler, heiko.records.list) then
+			result[name] = "records_list"
+		elseif rawequal(handler, heiko.records.record) then
+			result[name] = "records_record"
+		elseif type(handler) == "table" and #names(handler, path .. "." .. name) == 1
+			and type(rawget(handler, "__heiko_transaction_module")) == "string" then
+			result[name] = "transaction_module:" .. rawget(handler, "__heiko_transaction_module")
+		else
+			result[name] = type(handler)
+		end
 	end
 	return result
 end

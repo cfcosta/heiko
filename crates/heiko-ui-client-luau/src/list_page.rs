@@ -7,11 +7,11 @@ use heiko_ui_client::{
     ContributionId,
     RecordId,
     binding::{LocalControl, MountId},
-    contract::{Command, MAX_COMMAND_ARGUMENT_BYTES},
+    contract::{Command, MAX_COMMAND_ARGUMENT_BYTES, QueryResult},
     diagnostic::SourceSpan,
     plan::{BindingRef, Limits, Node, NodeKey, Plan},
     points::{Availability, Contribution, Point, Registry},
-    read::{QueryKey, QueryScope, ReadState},
+    read::{FieldValue, QueryKey, QueryScope, ReadState},
     resolve::{PublicPin, Resolution, Resolutions},
     route::PageAddress,
 };
@@ -49,6 +49,7 @@ struct Imports(Pins);
 struct Query {
     alias: String,
     method: String,
+    arguments: BTreeMap<String, FieldValue>,
 }
 
 impl UserData for Query {
@@ -215,7 +216,7 @@ impl ListPage {
                 service: pin.name.clone(),
                 version: pin.version,
                 query: self.query.method.clone(),
-                arguments: BTreeMap::new(),
+                arguments: self.query.arguments.clone(),
             },
             cursor: None,
         }
@@ -309,15 +310,36 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
     };
     for (alias, pin) in &imports.0 {
         let service = lua.create_table()?;
-        for method in pin.queries.keys() {
+        for (method, descriptor) in &pin.queries {
             let query = Query {
                 alias: alias.clone(),
                 method: method.clone(),
+                arguments: BTreeMap::new(),
             };
+            let descriptor = descriptor.clone();
             service.raw_set(
                 method.as_str(),
-                lua.create_function(move |lua, ()| {
-                    lua.create_userdata(query.clone())
+                lua.create_function(move |lua, mut values: MultiValue| {
+                    let mut query = query.clone();
+                    if matches!(descriptor.returns, QueryResult::Record(_)) {
+                        let Some(Value::String(id)) = values.pop_front() else {
+                            return Err(Error::runtime(
+                                "a record read needs one ID",
+                            ));
+                        };
+                        query.arguments.insert(
+                            "id".to_owned(),
+                            FieldValue::String(id.to_str()?.to_owned()),
+                        );
+                        if !values.is_empty()
+                            || !descriptor.accepts_arguments(&query.arguments)
+                        {
+                            return Err(Error::runtime(
+                                "a record read needs one valid ID",
+                            ));
+                        }
+                    }
+                    lua.create_userdata(query)
                 })?,
             )?;
         }
@@ -579,6 +601,59 @@ return ui.project_page {
             &resolutions,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn client_issue_service_binds_one_read_id_from_luau() {
+        let contract = FIXTURE_CONTRACT
+            .replace(r#""returns":"rows","limit":50"#, r#""returns":{"record":{"edit":"finish"}},"limit":1"#)
+            .replace(r#""returns":"row""#, r#""returns":"row","handler":"transaction","row_revision":"project""#);
+        let source =
+            CHECKLIST.replace("tasks.list()", r#"tasks.list("original")"#);
+        let list = fixture_with_contract(&source, &contract);
+        let query = key(&list);
+        assert_eq!(
+            query.scope.arguments,
+            BTreeMap::from([(
+                "id".into(),
+                FieldValue::String("original".into())
+            )])
+        );
+        let pin = list.query_pin();
+        let revision = Revision::new("r-1");
+        let raw = RawPage {
+            snapshot: revision.clone(),
+            rows: vec![RawRecord {
+                id: RecordId::new("original"),
+                revision,
+                fields: BTreeMap::from([
+                    ("title".into(), json!("Issue")),
+                    ("done".into(), json!(false)),
+                ]),
+            }],
+            next: None,
+        };
+        let read = ReadPage::validate(
+            query.clone(),
+            raw.clone(),
+            &pin.queries["list"],
+            &pin.row,
+        )
+        .unwrap();
+        let frame =
+            render(&list, mount(&list), &ReadState::Ready(read), Layout::Stack)
+                .unwrap();
+        assert_eq!(
+            frame.targets.values().next().unwrap().record.id,
+            RecordId::new("original")
+        );
+
+        let mut forged = raw;
+        forged.rows[0].id = RecordId::new("foreign");
+        assert!(
+            ReadPage::validate(query, forged, &pin.queries["list"], &pin.row)
+                .is_err()
+        );
     }
 
     #[test]

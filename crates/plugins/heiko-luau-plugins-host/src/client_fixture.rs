@@ -496,25 +496,53 @@ impl Fixture {
                         project: self.project.clone(),
                         pin: service.pin.clone(),
                         operation: Operation::Query(key.scope.query.clone()),
-                        arguments: serde_json::json!({}),
+                        arguments: serde_json::to_value(&key.scope.arguments)
+                            .expect("typed query arguments"),
                     },
                 )
                 .await
                 .map_err(|error| format!("{error:?}"))?,
             _ => {
-                let mut rows = Vec::new();
-                for (_, raw) in
-                    service.store.session().await.list(&service.prefix).await?
-                {
-                    rows.push(
-                        serde_json::from_value(raw)
-                            .map_err(|error| error.to_string())?,
-                    );
+                let query = &service.pin.queries[&key.scope.query];
+                let store = service.store.session().await;
+                let rows = if matches!(
+                    query.returns,
+                    heiko_ui_client::contract::QueryResult::Record(_)
+                ) {
+                    let id = query
+                        .record_target(&key.scope.arguments)
+                        .ok_or("record query needs a native ID")?;
+                    store
+                        .get(&format!("{}{}", service.prefix, id.as_str()))
+                        .await?
+                        .into_iter()
+                        .collect()
+                } else {
+                    store
+                        .list(&service.prefix)
+                        .await?
+                        .into_iter()
+                        .map(|(_, row)| row)
+                        .collect::<Vec<_>>()
+                };
+                let rows = rows
+                    .into_iter()
+                    .map(serde_json::from_value::<RawRecord>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| error.to_string())?;
+                let snapshot = if matches!(
+                    query.returns,
+                    heiko_ui_client::contract::QueryResult::Record(_)
+                ) {
+                    rows.first().map(|row| row.revision.clone())
+                } else {
+                    None
                 }
+                .unwrap_or_else(|| Revision::new("fixture-snapshot"));
                 Page::validate(
                     key.clone(),
                     RawPage {
-                        snapshot: Revision::new("fixture-snapshot"),
+                        snapshot,
                         rows,
                         next: None,
                     },

@@ -16,6 +16,7 @@
 
 local graph = require("graph")
 local heiko = require("heiko")
+local issue_edit = require("issue_edit")
 
 local issues = {}
 
@@ -283,17 +284,7 @@ end
 function issues.update(store, now, args)
 	local all = issues.all(store)
 	local issue = find(all, args.id)
-	local title = opt(args.title)
-	if title ~= nil then
-		if type(title) ~= "string" or heiko.text.trim(title) == "" then
-			fail("a title is a text")
-		end
-		issue.title = title
-	end
-	local desc = opt(args.description)
-	if desc ~= nil then
-		issue.description = tostring(desc)
-	end
+	issue_edit.fields(issue, opt(args.title), opt(args.description), heiko.text.trim)
 	issue.type = kind(args.type) or issue.type
 	issue.priority = issues.priority(args.priority) or issue.priority
 	issue.labels = strings(args.labels, "labels") or issue.labels

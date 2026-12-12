@@ -3,7 +3,7 @@
 use heiko_ui_client::{
     RecordId,
     Revision,
-    contract::{CommandHandler, FieldType, RowRevision},
+    contract::{CommandHandler, FieldType, QueryResult, RowRevision},
     read::{RawRecord, Record},
 };
 use heiko_ui_client_luau::record_transaction::{
@@ -124,12 +124,37 @@ impl Registry {
         {
             return Err(Error::InvalidRequest);
         }
-        let Operation::Command(method) = &call.operation else {
+        if !matches!(call.operation, Operation::Command(_)) {
             return Err(Error::InvalidRequest);
-        };
-        let (key, digest) = self
-            .with_authorized(&caller, &call, None, |authorized| {
-                let command = &authorized.service.schema.commands[method];
+        }
+        let row = self.read_edit_record(&caller, &call, id).await?;
+        row.map(|row| {
+            Record::validate(row, &call.pin.row, "edit base")
+                .map_err(|_| Error::InvalidRecord)
+        })
+        .transpose()
+    }
+
+    pub(super) async fn read_edit_record(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        id: &RecordId,
+    ) -> Result<Option<RawRecord>, Error> {
+        let (key, edit, digest) = self
+            .with_authorized(caller, call, None, |authorized| {
+                let edit = match &call.operation {
+                    Operation::Command(method) => method,
+                    Operation::Query(method) => {
+                        let QueryResult::Record(query) =
+                            &authorized.service.schema.queries[method].returns
+                        else {
+                            return Err(Error::InvalidRequest);
+                        };
+                        &query.edit
+                    }
+                };
+                let command = &authorized.service.schema.commands[edit];
                 if command.handler != CommandHandler::Transaction
                     || command.row_revision != RowRevision::Project
                 {
@@ -137,6 +162,7 @@ impl Registry {
                 }
                 Ok((
                     format!("{}{}", authorized.service.prefix, id.as_str()),
+                    edit.clone(),
                     authorized.provider.digest.clone(),
                 ))
             })
@@ -152,20 +178,18 @@ impl Registry {
             .get_many(&[key.clone(), REVISION_KEY.to_owned()])
             .await
             .map_err(Error::Storage)?;
-        self.with_authorized(&caller, &call, Some(&digest), |authorized| {
+        self.with_authorized(caller, call, Some(&digest), |authorized| {
             let Some(row) = stored.get(&key) else {
                 return Ok(None);
             };
-            let fields = &authorized.service.schema.row;
-            let base = Scope::of(&authorized, method).project(
-                id,
-                row,
-                stored.get(REVISION_KEY),
-                fields,
-            )?;
-            Record::validate(base, fields, "edit base")
+            Scope::of(&authorized, &edit)
+                .project(
+                    id,
+                    row,
+                    stored.get(REVISION_KEY),
+                    &authorized.service.schema.row,
+                )
                 .map(Some)
-                .map_err(|_| Error::InvalidRecord)
         })
         .map_err(Error::Refused)?
     }

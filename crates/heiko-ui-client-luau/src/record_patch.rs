@@ -32,6 +32,7 @@ pub struct Patch<'a> {
     pub entry: &'a str,
     pub service: &'a str,
     pub command: &'a str,
+    pub direct: bool,
 }
 
 impl Patch<'_> {
@@ -72,9 +73,13 @@ impl Patch<'_> {
         );
         vm.evaluate(&location, Phase::Update, cancel, |lua| {
             let declaration = Table::from_lua(require(lua, self.entry)?, lua)?;
-            let services: Table = declaration.raw_get("services")?;
-            let service: Table = services.raw_get(self.service)?;
-            let commands: Table = service.raw_get("commands")?;
+            let commands = if self.direct {
+                declaration
+            } else {
+                let services: Table = declaration.raw_get("services")?;
+                let service: Table = services.raw_get(self.service)?;
+                service.raw_get("commands")?
+            };
             let command: Function = commands.raw_get(self.command)?;
             run(lua, command)
         })

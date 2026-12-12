@@ -121,21 +121,23 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
             || service
                 .queries
                 .values()
-                .any(|query| query.returns == QueryResult::Rows)
+                .any(|query| !matches!(query.returns, QueryResult::Graph(_)))
         {
             write_row(&mut source, &row, &identity, &service.row);
         }
         if service
             .queries
             .values()
-            .any(|query| query.returns == QueryResult::Rows)
+            .any(|query| !matches!(query.returns, QueryResult::Graph(_)))
         {
             writeln!(source, "type {query_type} = {{ read each: (self: {query_type}, render: ({row}) -> Piece) -> List }}").unwrap();
         }
         let mut methods = String::new();
         for (name, query) in &service.queries {
             let result = match &query.returns {
-                QueryResult::Rows => query_type.clone(),
+                QueryResult::Rows | QueryResult::Record(_) => {
+                    query_type.clone()
+                }
                 QueryResult::Graph(shape) => {
                     let graph =
                         type_symbol(&format!("client-graph-{}", name), alias);
@@ -149,8 +151,17 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
                     graph
                 }
             };
-            writeln!(methods, "    read {}: () -> {result},", table_key(name))
-                .unwrap();
+            let arguments = if matches!(query.returns, QueryResult::Record(_)) {
+                "string"
+            } else {
+                ""
+            };
+            writeln!(
+                methods,
+                "    read {}: ({arguments}) -> {result},",
+                table_key(name)
+            )
+            .unwrap();
         }
         write!(source, "type {api} = {{\n{methods}").unwrap();
         for (name, command) in &service.commands {
@@ -322,9 +333,14 @@ fn provider(contract: &ServiceContract) -> String {
                         )
                     }
                 };
+                let kind = if command.handler == CommandHandler::Transaction {
+                    " | { read __heiko_transaction_module: string }"
+                } else {
+                    ""
+                };
                 writeln!(
                     source,
-                    "        {}: ({parameters}) -> {result},",
+                    "        {}: (({parameters}) -> {result}){kind},",
                     table_key(method),
                 )
                 .unwrap();
@@ -373,7 +389,7 @@ fn write_transaction(
         writeln!(source, "    {}: {},", table_key(field), field_type(*kind))
             .unwrap();
     }
-    writeln!(source, "}}\ntype {transaction} = {{\n    read get: (string) -> ({row} | number)?,\n    read list: (string) -> {{ read [number]: {{ read key: string, read value: {row} }} }},\n    read put: (string, {row}) -> (),\n    read bump: () -> number,\n}}").unwrap();
+    writeln!(source, "}}\ntype {transaction} = {{\n    read now: number,\n    read trim_text: (string) -> string,\n    read get: (string) -> ({row} | number)?,\n    read list: (string) -> {{ read [number]: {{ read key: string, read value: {row} }} }},\n    read put: (string, {row}) -> (),\n    read bump: () -> number,\n}}").unwrap();
 }
 
 fn test() -> String {

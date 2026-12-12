@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use super::{
     Registry,
     client_authority::{Call, Caller, Operation, Refusal},
+    client_edit_base,
 };
 use crate::{
     client_services::RegisteredService,
@@ -35,6 +36,63 @@ impl Registry {
         caller: Caller,
         call: Call,
     ) -> Result<Page, Error> {
+        if let Operation::Query(method) = &call.operation
+            && let Some(query) = call.pin.queries.get(method)
+            && matches!(query.returns, QueryResult::Record(_))
+        {
+            let arguments = serde_json::from_value(call.arguments.clone())
+                .map_err(|_| Error::InvalidArguments)?;
+            let id = query
+                .record_target(&arguments)
+                .ok_or(Error::InvalidArguments)?;
+            let row = self
+                .read_edit_record(&caller, &call, &id)
+                .await
+                .map_err(|error| match error {
+                    client_edit_base::Error::Refused(reason) => {
+                        Error::Refused(reason)
+                    }
+                    client_edit_base::Error::InvalidRequest => {
+                        Error::InvalidArguments
+                    }
+                    client_edit_base::Error::InvalidRecord => {
+                        Error::InvalidRecord {
+                            key: id.as_str().to_owned(),
+                            message: "invalid edit record".to_owned(),
+                        }
+                    }
+                    client_edit_base::Error::Storage(problem) => {
+                        Error::Storage(problem)
+                    }
+                })?;
+            let snapshot = row.as_ref().map_or_else(
+                || Revision::new("absent"),
+                |row| row.revision.clone(),
+            );
+            return Page::validate(
+                QueryKey {
+                    scope: QueryScope {
+                        host: caller.host,
+                        principal: caller.principal,
+                        provider: call.pin.provider.clone(),
+                        service: call.pin.name.clone(),
+                        version: call.pin.version,
+                        project: call.project,
+                        query: method.clone(),
+                        arguments,
+                    },
+                    cursor: None,
+                },
+                RawPage {
+                    snapshot,
+                    rows: row.into_iter().collect(),
+                    next: None,
+                },
+                query,
+                &call.pin.row,
+            )
+            .map_err(Error::Result);
+        }
         let reserved = self
             .reserve_client_service(caller, call.clone())
             .map_err(Error::Refused)?;

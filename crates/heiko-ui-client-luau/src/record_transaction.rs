@@ -34,6 +34,7 @@ pub struct Store {
     pub target: String,
     pub rows: BTreeMap<String, Value>,
     pub revision: Option<Value>,
+    pub now: i64,
 }
 
 #[derive(Default)]
@@ -86,6 +87,13 @@ fn table(
     staged: &Arc<Mutex<Changes>>,
 ) -> mlua::Result<Table> {
     let tx = lua.create_table()?;
+    tx.raw_set("now", store.now)?;
+    tx.raw_set(
+        "trim_text",
+        lua.create_function(|_, value: mlua::LuaString| {
+            Ok(value.to_str()?.trim().to_owned())
+        })?,
+    )?;
 
     let data = Arc::clone(store);
     let changes = Arc::clone(staged);

@@ -12,6 +12,12 @@ heiko.records = table.freeze({
 	list = function()
 		error("records.list is available through the client service port", 2)
 	end,
+	record = function()
+		error("records.record is available through the client service port", 2)
+	end,
+	transaction = function(module)
+		return table.freeze({ __heiko_transaction_module = module })
+	end,
 })
 
 -- A plugin: its table, checked.

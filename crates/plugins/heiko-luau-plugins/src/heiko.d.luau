@@ -725,7 +725,11 @@ type Heiko = {
 	count: HeikoCount,
 	values: HeikoValues,
 	store: HeikoStore,
-	records: { list: () -> never },
+	records: {
+		list: () -> never,
+		record: () -> never,
+		transaction: (string) -> { read __heiko_transaction_module: string },
+	},
 	files: HeikoFiles,
 	http: HeikoHttp,
 	time: HeikoTime,
