@@ -169,9 +169,9 @@ fn refusal(reason: Refusal) -> Admission {
         Refusal::WrongHost
         | Refusal::UnknownProject
         | Refusal::CallerNotApproved
-        | Refusal::GrantRequired => Admission::Denied,
+        | Refusal::GrantRequired
+        | Refusal::ProviderDisabled => Admission::Denied,
         Refusal::ProviderChanged
-        | Refusal::ProviderDisabled
         | Refusal::ProviderUnavailable
         | Refusal::SchemaChanged
         | Refusal::MethodNotImported => Admission::Unsupported,

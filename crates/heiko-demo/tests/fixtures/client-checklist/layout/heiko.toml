@@ -1,0 +1,12 @@
+name = "garden-layout"
+version = "1.0.0"
+description = "Alternate checklist integration fixture"
+
+[client]
+api = 1
+
+[client.imports.tasks]
+service = "garden-records.tasks"
+version = 1
+queries = ["list"]
+commands = ["finish"]

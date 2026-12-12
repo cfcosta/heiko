@@ -2,7 +2,7 @@
 //! and outgoing command queue for Heiko's Rune interface (ADR 0045, ADR 0075).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -758,6 +758,11 @@ pub struct RuneShellState {
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
+    pub(crate) client_pages: BTreeMap<
+        (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
+        std::sync::Arc<crate::shell::client_page::Mounted>,
+    >,
+    pub(crate) client_submissions: Vec<crate::shell::client_page::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
     pub fetched_trees: FetchedTreeCache,
@@ -893,6 +898,8 @@ impl RuneShellState {
             ))),
             workspace_backed: false,
             pending_workspace_events: Vec::new(),
+            client_pages: BTreeMap::new(),
+            client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_fork: None,

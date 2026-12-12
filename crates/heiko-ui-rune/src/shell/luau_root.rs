@@ -200,12 +200,21 @@ impl Live {
         let Ok(event) = Event::capture(handle, Source::Pointer) else {
             return;
         };
+        let pages = state
+            .client_pages
+            .iter()
+            .filter_map(|(key, page)| {
+                (Some(page.query().scope.project.as_str())
+                    == current.owner.project.as_deref())
+                .then(|| key.clone())
+            })
+            .collect::<KnownPages>();
         let _ = state.activate_navigation(
             &mut self.dispatcher,
             &self.registry,
             &current.owner,
             event,
-            &KnownPages::new(),
+            &pages,
             |_| unreachable!("root navigation uses direct bindings"),
         );
     }

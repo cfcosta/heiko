@@ -4034,6 +4034,10 @@ fn plugin_page_screen(
     t: &Theme,
     mount_modal: &dyn Fn(El),
 ) -> El {
+    if let Some(page) = s.draw_client_page(plugin_name, page, layout.is_phone())
+    {
+        return page;
+    }
     let Some(erased) = registry().get(plugin_name) else {
         return page_shell(
             layout,

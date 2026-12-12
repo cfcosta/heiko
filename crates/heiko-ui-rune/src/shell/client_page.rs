@@ -1,0 +1,268 @@
+//! A mounted Luau project page with native action handles.
+
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+
+use heiko_ui_client::{
+    ContributionId,
+    PackageId,
+    RecordId,
+    activation::{Dispatcher, Effect, Event, Proposal, Source, Target},
+    binding::{Handle, LocalControl, MountId, Owner, Registry},
+    operation::{Frozen, OperationId, SubmittedFields},
+    plan::NodeKey,
+    read::{QueryKey, ReadState},
+    route::PageAddress,
+};
+use heiko_ui_client_luau::{
+    Cancellation,
+    list_page::{Frame, Layout, ListPage},
+};
+use heiko_ui_data::theme::Palette;
+use heiko_ui_plugin::client_services::Origin;
+use heiko_ui_tree_rune::client::{Draw, control_id};
+use rune::{El, text};
+
+use crate::RuneShellState;
+
+#[derive(Clone)]
+pub struct Submission {
+    pub origin: Origin,
+    pub operation: Frozen,
+    pub initiator: MountId,
+}
+
+pub struct Mounted {
+    source: ListPage,
+    owner: Owner,
+    origin: Origin,
+    query: QueryKey,
+    mount: MountId,
+    live: Mutex<Live>,
+}
+
+struct Live {
+    frame: Option<Frame>,
+    bindings: Registry<Target>,
+    dispatcher: Dispatcher,
+}
+
+impl Mounted {
+    pub fn new(
+        source: ListPage,
+        origin: Origin,
+        project: String,
+        window: u64,
+    ) -> Result<Arc<Self>, String> {
+        let id = &source.page().contribution;
+        if id.package != origin.package {
+            return Err(
+                "the project page does not belong to this client".to_owned()
+            );
+        }
+        let owner = Owner {
+            window,
+            surface: format!("page:{}", id.contribution.as_str()),
+            package: id.package.clone(),
+            contribution: id.contribution.clone(),
+            project: Some(project.clone()),
+        };
+        let query = source.query(
+            origin.host.clone(),
+            origin.principal.clone(),
+            project,
+        );
+        let mut bindings = Registry::default();
+        let mount = bindings
+            .mount(owner.clone())
+            .map_err(|error| format!("{error:?}"))?;
+        let mounted = Arc::new(Self {
+            source,
+            owner,
+            origin,
+            query,
+            mount,
+            live: Mutex::new(Live {
+                frame: None,
+                bindings,
+                dispatcher: Dispatcher::default(),
+            }),
+        });
+        mounted.publish(&ReadState::Loading)?;
+        Ok(mounted)
+    }
+
+    pub fn address(&self) -> PageAddress {
+        self.source.page().address()
+    }
+
+    pub fn mount(&self) -> MountId {
+        self.mount
+    }
+
+    pub fn query(&self) -> &QueryKey {
+        &self.query
+    }
+
+    pub fn publish(&self, read: &ReadState) -> Result<(), String> {
+        let candidate = self
+            .source
+            .render(
+                self.mount,
+                &self.query,
+                read,
+                Layout::Stack,
+                Cancellation::default(),
+            )
+            .map_err(|error| error.to_string())?;
+        let targets = candidate.targets.iter().map(|(local, row)| {
+            (
+                local.clone(),
+                Target::Direct(Effect::Service(Box::new(Proposal {
+                    scope: row.scope.clone(),
+                    pin: row.pin.clone(),
+                    command: row.command.clone(),
+                    record: row.record.clone(),
+                    arguments: Default::default(),
+                }))),
+            )
+        });
+        let mut live = self.live.lock().expect("mounted project page");
+        live.bindings
+            .paint(self.mount, targets)
+            .map_err(|error| format!("{error:?}"))?;
+        live.frame = Some(candidate);
+        Ok(())
+    }
+
+    pub fn finish(&self, id: OperationId) -> bool {
+        self.live
+            .lock()
+            .expect("mounted project page")
+            .dispatcher
+            .finish(id)
+    }
+
+    /// Resolves a live native control before a test or accessibility
+    /// caller asks Rune to hit it.
+    pub fn control(&self, record: &RecordId, key: &str) -> Option<String> {
+        let local = LocalControl {
+            entity: Some(record.clone()),
+            key: NodeKey(key.to_owned()),
+        };
+        self.live
+            .lock()
+            .expect("mounted project page")
+            .bindings
+            .control_key(self.mount, &local)
+            .map(|key| control_id(&key))
+    }
+
+    fn draw(self: &Arc<Self>, compact: bool) -> El {
+        let live = self.live.lock().expect("mounted project page");
+        let frame = live.frame.as_ref().expect("initial client page");
+        let page = Arc::downgrade(self);
+        Draw {
+            palette: &Palette::HEIKO,
+            registry: &live.bindings,
+            mount: self.mount,
+            bindings: &frame.bindings,
+            on_press: Rc::new(move |state, handle| {
+                if let Some(page) = page.upgrade() {
+                    page.press(state, handle);
+                }
+            }),
+            child: &|_| None,
+            compact,
+        }
+        .render(&frame.plan)
+        .map(|frame| frame.view.key("client-project-page").w_full().h_full())
+        .unwrap_or_else(text)
+    }
+
+    fn press(self: &Arc<Self>, state: &mut RuneShellState, handle: Handle) {
+        let address = self.address();
+        let visible = state.with_workspace(|workspace| {
+            matches!(workspace.route(), heiko_ui_state::route::Route::Plugin { plugin, page, .. }
+                if plugin == address.package.as_str() && page == address.page.as_str())
+                && workspace.active_project_id().as_ref().map(|id| id.as_str()) == self.owner.project.as_deref()
+        });
+        let active = state.client_pages.get(&(address.package, address.page));
+        if !visible || !active.is_some_and(|active| Arc::ptr_eq(self, active)) {
+            return;
+        }
+        let Ok(event) = Event::capture(handle, Source::Pointer) else {
+            return;
+        };
+        let mut live = self.live.lock().expect("mounted project page");
+        let Live {
+            dispatcher,
+            bindings,
+            ..
+        } = &mut *live;
+        let accepted = dispatcher.activate(
+            bindings, &self.owner, event,
+            |effect| matches!(effect, Effect::Service(proposal) if proposal.scope == self.query.scope),
+            |_| unreachable!("client list pages use direct service bindings"),
+        );
+        let Ok(accepted) = accepted else {
+            return;
+        };
+        let Effect::Service(proposal) = accepted.effect else {
+            unreachable!("only service bindings may leave the page");
+        };
+        match Frozen::submit(
+            accepted.request,
+            &proposal,
+            &SubmittedFields::new(),
+        ) {
+            Ok(operation) => state.client_submissions.push(Submission {
+                origin: self.origin.clone(),
+                operation,
+                initiator: self.mount,
+            }),
+            Err(_) => {
+                dispatcher.finish(accepted.request);
+            }
+        }
+    }
+}
+
+impl RuneShellState {
+    pub fn mount_client_page(
+        &mut self,
+        page: Arc<Mounted>,
+    ) -> Result<(), String> {
+        let address = page.address();
+        let key = (address.package, address.page);
+        let std::collections::btree_map::Entry::Vacant(entry) =
+            self.client_pages.entry(key)
+        else {
+            return Err("this project page is already mounted".to_owned());
+        };
+        entry.insert(page);
+        Ok(())
+    }
+
+    pub fn take_client_submissions(&mut self) -> Vec<Submission> {
+        std::mem::take(&mut self.client_submissions)
+    }
+
+    pub(crate) fn draw_client_page(
+        &self,
+        plugin: &str,
+        page: &str,
+        compact: bool,
+    ) -> Option<El> {
+        let mounted = self
+            .client_pages
+            .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
+        let project =
+            self.with_workspace(|workspace| workspace.active_project_id());
+        (project.as_ref().map(|id| id.as_str())
+            == mounted.owner.project.as_deref())
+        .then(|| mounted.draw(compact))
+    }
+}

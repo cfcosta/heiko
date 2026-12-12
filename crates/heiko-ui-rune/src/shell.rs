@@ -41,6 +41,7 @@ use crate::{
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
+pub mod client_page;
 mod frame;
 mod luau_root;
 pub mod navigation;
