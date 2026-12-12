@@ -745,7 +745,7 @@ pub fn apply_plugin_request(
             });
         }
         Request::Composer(text) => {
-            state.set_composer_text(text);
+            state.put_plugin_composer_text(text);
         }
         Request::RunDetails => {
             state.inspector_open = true;
@@ -864,6 +864,162 @@ pub fn link_to_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[hegel::test(test_cases = 16)]
+    fn plugin_composer_keeps_project_drafts_and_submits_the_slash_command(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        use heiko_agent::tool::RunId;
+        use heiko_ui_state::{
+            catalog::{Catalog, Project},
+            update::HostUpdate,
+        };
+        use rune::{Key, KeyEvent, Mods};
+
+        use crate::{RuneScreenRunner, ShellAction, ShellCommand, ShellRoute};
+
+        let in_chat = tc.draw(gs::booleans());
+        let existing_draft = tc.draw(gs::booleans());
+        let other_project = tc.draw(gs::booleans());
+        let compact = tc.draw(gs::booleans());
+        let (project, other) = if other_project {
+            ("beta", "alpha")
+        } else {
+            ("alpha", "beta")
+        };
+        let viewport = if compact {
+            (390.0, 844.0)
+        } else {
+            (1440.0, 900.0)
+        };
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![
+                    Project::new("alpha", "Alpha", []),
+                    Project::new("beta", "Beta", []),
+                ],
+                ..Catalog::default()
+            }),
+            1,
+        );
+        for (id, text) in [
+            (other, "Unrelated draft"),
+            (project, if existing_draft { "Existing draft" } else { "" }),
+        ] {
+            state.apply(ShellAction::SelectProject(id.to_owned()));
+            state.navigate_workspace(Route::NewRun);
+            state.set_composer_text(text);
+        }
+        let plugin_route = Route::Plugin {
+            plugin: "heiko-luau-plugins".into(),
+            page: "yours".into(),
+            params: BTreeMap::new(),
+        };
+        let chat_id = RunId("test-chat".into());
+        if in_chat {
+            let mut run =
+                RunView::new(chat_id.clone(), "Test chat", "coder", "model");
+            run.project = project.into();
+            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+            state.navigate_workspace(Route::Run(chat_id));
+            state.set_composer_text("Old chat draft");
+        } else {
+            state.navigate_workspace(plugin_route.clone());
+        }
+        let mut runner = RuneScreenRunner::new(state, viewport);
+        if in_chat {
+            runner.click("composer-input").unwrap();
+        }
+        let activate = |runner: &mut RuneScreenRunner| {
+            let state = runner.state_mut();
+            state.take_workspace_events();
+            state.drain_commands();
+            apply_plugin_request(
+                state,
+                "heiko-luau-plugins",
+                Request::Composer("/plugin ".to_owned()),
+            );
+            assert!(
+                state
+                    .take_workspace_events()
+                    .iter()
+                    .all(|event| matches!(event, WorkspaceEvent::Ui { .. }))
+            );
+            runner.invalidate();
+            runner.settle();
+        };
+        activate(&mut runner);
+        let existing = if !in_chat && existing_draft {
+            "Existing draft"
+        } else {
+            ""
+        };
+        let expected = format!("/plugin {existing}");
+        let destination = if in_chat {
+            ShellRoute::Run("test-chat".into())
+        } else {
+            ShellRoute::NewRun
+        };
+        assert_eq!(runner.state().route, destination);
+        assert_eq!(runner.state().selected_project.as_deref(), Some(project));
+        assert_eq!(runner.state().composer_text(), expected);
+        if !in_chat {
+            runner.state_mut().navigate_workspace(plugin_route);
+            if compact {
+                runner.resize(1440.0, 900.0);
+            } else {
+                runner.resize(390.0, 844.0);
+            }
+            activate(&mut runner);
+            assert_eq!(runner.state().composer_text(), expected);
+        }
+        runner.send_key(KeyEvent {
+            key: Key::Text(" details".into()),
+            mods: Mods::default(),
+        });
+        assert_eq!(
+            runner.state().composer_text(),
+            format!("{expected} details")
+        );
+
+        runner.state_mut().apply(ShellAction::SubmitPrompt);
+        let commands = runner.state_mut().drain_commands();
+        let submitted: Vec<_> = commands
+            .into_iter()
+            .filter_map(|command| match command {
+                ShellCommand::RunSlashCommand { name, args } => {
+                    Some((name, args))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            submitted,
+            [(
+                "/plugin".to_owned(),
+                format!("{existing} details").trim().to_owned()
+            )]
+        );
+        for (id, text) in [
+            (
+                project,
+                if in_chat && existing_draft {
+                    "Existing draft"
+                } else {
+                    ""
+                },
+            ),
+            (other, "Unrelated draft"),
+        ] {
+            runner
+                .state_mut()
+                .apply(ShellAction::SelectProject(id.to_owned()));
+            runner.state_mut().navigate_workspace(Route::NewRun);
+            assert_eq!(runner.state().composer_text(), text);
+        }
+    }
 
     #[test]
     fn secret_plugin_input_never_projects_into_ui_state() {

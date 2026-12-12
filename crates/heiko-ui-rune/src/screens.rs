@@ -2126,6 +2126,16 @@ fn composer_bar(
             state.apply(ShellAction::SubmitPrompt);
         });
 
+    let field = if s.focus_plugin_composer {
+        field.on_mount(|state: &mut RuneShellState, tx| {
+            if std::mem::take(&mut state.focus_plugin_composer) {
+                tx.focus_when_shown("composer-input", false);
+            }
+        })
+    } else {
+        field
+    };
+
     let input_area = if s.composer_images.is_empty() {
         field
     } else {

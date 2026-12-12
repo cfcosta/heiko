@@ -230,3 +230,38 @@ t.screen("native plugin status is read-only while Luau changes reach the host", 
 	t.equal(events[1].PluginAct.action.plugin, "heiko-orchestrate")
 	t.equal(events[1].PluginAct.action.enabled, false)
 end)
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("#161 Write a plugin opens and focuses a fresh prompt on " .. mode, function(app)
+		app[mode](app)
+		app:open("plugins-yours")
+		app:take_events()
+		app:assert_hittable("Write a plugin")
+		app:click("Write a plugin")
+		app:assert_route("NewRun")
+		app:type("describe changes")
+		local function prompt()
+			for _, el in ipairs(app:elements()) do
+				if el.id == "composer-input" then return el.text end
+			end
+		end
+		t.equal(prompt(), "/plugin describe changes")
+		for _, event in ipairs(app:take_events()) do
+			t.equal(event.NewRun == nil and event.Say == nil and event.PluginAct == nil, true)
+		end
+		app:open("plugins-yours")
+		app:click("Write a plugin")
+		t.equal(prompt(), "/plugin describe changes")
+	end)
+end
+
+t.screen("#161 Write a plugin retains an existing New Run draft", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:click("composer-input")
+	app:type("existing description")
+	app:open("plugins-yours")
+	app:click("Write a plugin")
+	app:assert_route("NewRun")
+	app:assert_text("/plugin existing description")
+end)

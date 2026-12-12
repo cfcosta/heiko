@@ -217,6 +217,17 @@ impl Transition<'_> {
                 Err(message.to_owned())
             }
         };
+        if self.screen == "plugins-yours"
+            && label(self.before, id) == Some("Write a plugin")
+        {
+            return expect(
+                to == "NewRun"
+                    && label(self.after, "composer-input") == Some("/plugin ")
+                    && commands.iter().all(|command| *command == "Ui"),
+                "command",
+                "Write a plugin must open the prefilled composer without submitting",
+            );
+        }
         if id.starts_with("setup-repo-") {
             return match (selection(self.before), selection(self.after)) {
                 (Some(a), Some(b))

@@ -817,6 +817,7 @@ pub struct RuneShellState {
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
     composer_draft_key: Option<String>,
+    pub(crate) focus_plugin_composer: bool,
     pub route: ShellRoute,
     pub layout: ShellLayout,
     pub viewport_width: f32,
@@ -900,6 +901,7 @@ impl RuneShellState {
             synced_plugin_inputs: HashMap::new(),
             pr_inputs: HashMap::new(),
             composer_draft_key: None,
+            focus_plugin_composer: false,
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
             viewport_width,
@@ -3362,6 +3364,40 @@ impl RuneShellState {
                 );
             }
         }
+    }
+
+    /// Opens a composer for a plugin request from a page that has none.
+    pub(crate) fn put_plugin_composer_text(&mut self, mut text: String) {
+        let has_composer = if self.workspace_backed {
+            self.with_workspace(|ws| {
+                ws.composer_draft_key().is_some()
+                    && (!self.is_compact()
+                        || !matches!(ws.route(), Route::Inbox { .. }))
+                    && ws.composer_target_run().is_none_or(|target| {
+                        !ws.synced
+                            .runs
+                            .iter()
+                            .any(|run| run.id == target && run.ending.is_some())
+                    })
+            })
+        } else {
+            self.has_active_composer()
+        };
+        if !has_composer {
+            self.apply(ShellAction::Navigate(ShellRoute::NewRun));
+            if self.composer.text.starts_with(&text) {
+                text.clone_from(&self.composer.text);
+            } else if !self.composer.text.is_empty() && !text.is_empty() {
+                if !text.ends_with(char::is_whitespace) {
+                    text.push('\n');
+                }
+                text.push_str(&self.composer.text);
+            } else if text.is_empty() {
+                text.clone_from(&self.composer.text);
+            }
+            self.focus_plugin_composer = true;
+        }
+        self.set_composer_text(text);
     }
 
     /// Current composer text.
