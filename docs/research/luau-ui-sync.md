@@ -69,6 +69,57 @@ may define new methods over its existing authority without adding a Rust
 enum variant for each screen. A new native capability still needs an
 implementation and a grant.
 
+## Confirm a row command in a client component
+
+For a package that imports `tasks.finish`, the following component records
+the confirmation locally. The native mount supplies `edits.task` when
+dispatching a captured input event. It refers to the row snapshot the
+person opened. A newer read can change the visible title while the Save
+still uses the original base.
+
+```luau
+--!strict
+local h = require("heiko")
+local ui = h.ui
+
+type Props = {}
+type Inputs = { title: string, note: string }
+type Model = { confirming: boolean, result: string }
+
+local component: h.ClientComponent<Props, Inputs, Model> = {
+    init = function()
+        return { confirming = false, result = "" }
+    end,
+    view = function(model, inputs)
+        if model.result ~= "" then
+            return ui.text(model.result)
+        end
+        if model.confirming then
+            return ui.button("Finish " .. inputs.title, ui.local_event("save"), "save")
+        end
+        return ui.button("Review " .. inputs.title, ui.local_event("review"), "review")
+    end,
+    update = function(model, event, inputs, edits)
+        if event.kind == "service_outcome" then
+            return { confirming = false, result = event.outcome.status }, nil
+        end
+        if event.name == "review" then
+            return { confirming = true, result = "" }, nil
+        end
+        if event.name == "save" and model.confirming then
+            local action = h.services.tasks.finish(assert(edits.task), { note = inputs.note })
+            return { confirming = false, result = "waiting" }, { ui.submit(action) }
+        end
+        return model, nil
+    end,
+}
+return component
+```
+
+The native adapter validates the next plan and the submitted action
+before publishing them. Only a terminal answer for the same request
+reaches the update handler as a service outcome.
+
 Luau can run loops, import modules and use [`heiko.machine`](../../crates/plugins/heiko-luau-plugins/src/heiko.luau)
 for the complete interaction. A client helper could offer `await` syntax
 while mounted. Anything that must survive process death needs an explicit

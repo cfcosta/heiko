@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::{
     PackageId,
-    binding::{MountId, Owner},
+    activation::Target,
+    binding::{MountId, Owner, Registry},
     bundle::{Pin, Verified, module_name},
     read::ReadState,
     resolve::PublicPin,
@@ -17,7 +18,12 @@ use crate::{
     FailureKind,
     Phase,
     Program,
-    component::{Checkpoint, Component, Installation},
+    component::{
+        Checkpoint,
+        Component,
+        Installation,
+        actions::{ActionError, ActionMount},
+    },
     composer,
     contributions::Collection,
     imports::import_sites,
@@ -124,6 +130,40 @@ pub fn stage_component(
         previous,
         cancel,
     )
+}
+
+pub struct ActionInput<'a> {
+    pub owner: Owner,
+    pub props: Value,
+    pub inputs: &'a Value,
+    pub checkpoint: Option<(Installation, Option<&'a Checkpoint>)>,
+}
+
+pub fn stage_action_component(
+    verified: &Verified,
+    approval: &Approval<'_>,
+    input: ActionInput<'_>,
+    registry: &mut Registry<Target>,
+    cancel: &Cancellation,
+) -> Result<ActionMount, ActionError> {
+    let (program, module) =
+        program(verified, approval).map_err(ActionError::Component)?;
+    let (installation, saved) = match input.checkpoint {
+        Some((installation, saved)) => (Some(installation), saved),
+        None => (None, None),
+    };
+    let component = Component::install_scoped(
+        program,
+        module,
+        input.props,
+        input.inputs,
+        approval.pins.clone(),
+        installation,
+        saved,
+        cancel,
+    )
+    .map_err(ActionError::Component)?;
+    ActionMount::bind(component, input.owner, registry)
 }
 
 pub fn stage_composer<'a>(

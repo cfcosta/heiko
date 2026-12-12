@@ -224,6 +224,12 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
                 "__heiko_button_source",
                 list_page::button_source(lua)?,
             )?;
+            environment.raw_set(
+                "__heiko_local_event",
+                component::actions::local_event(lua)?,
+            )?;
+            environment
+                .raw_set("__heiko_submit", component::actions::submit(lua)?)?;
             let meta = lua.create_table()?;
             meta.raw_set("__index", lua.globals())?;
             meta.set_readonly(true);

@@ -349,13 +349,22 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
             service.raw_set(
                 method.as_str(),
                 lua.create_function(move |lua, mut values: MultiValue| {
-                    let Some(Value::Table(row)) = values.pop_front() else {
-                        return Err(Error::runtime(
-                            "a command needs an issued row",
-                        ));
-                    };
+                    let subject = values.pop_front();
                     let arguments =
                         command_arguments(&pin.commands[&command], values)?;
+                    let row = match subject {
+                        Some(Value::Table(row)) => row,
+                        Some(Value::UserData(edit)) => {
+                            return crate::component::actions::bind_edit(
+                                lua, &edit, &pin, &command, arguments,
+                            );
+                        }
+                        _ => {
+                            return Err(Error::runtime(
+                                "a command needs an issued row or edit base",
+                            ));
+                        }
+                    };
                     let rendering =
                         lua.app_data_ref::<Rendering>().ok_or_else(|| {
                             Error::runtime("a command needs a current page row")

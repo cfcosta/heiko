@@ -1,11 +1,17 @@
 //! Stages one component frame and publishes it only when all phases succeed.
 
-use std::num::{NonZeroU32, NonZeroU64};
+use std::{
+    collections::BTreeMap,
+    num::{NonZeroU32, NonZeroU64},
+};
 
 use heiko_ui_client::{
     PackageId,
-    plan::{Limits as PlanLimits, Node, NodeKey, Plan},
+    activation::{Effect, Target},
+    binding::{LocalControl, MountId},
+    plan::{BindingRef, Limits as PlanLimits, Node, NodeKey, Plan},
     read::QueryKey,
+    resolve::PublicPin,
     route::Route,
 };
 use mlua::{
@@ -31,6 +37,10 @@ use crate::{
     require,
 };
 
+pub mod actions;
+
+type Pins = BTreeMap<String, PublicPin>;
+
 const MAX_VALUE_DEPTH: usize = 40;
 const MAX_VALUE_ITEMS: usize = 8192;
 const MAX_VALUE_BYTES: usize = 128 * 1024;
@@ -53,6 +63,8 @@ pub struct Frame {
     pub model: Data,
     pub subscriptions: Vec<QueryKey>,
     pub plan: Plan,
+    pub bindings: BTreeMap<BindingRef, LocalControl>,
+    pub targets: BTreeMap<LocalControl, Target>,
 }
 
 /// Stable per-device name of one mounted instance and its approved generation.
@@ -82,6 +94,7 @@ pub struct Component {
     frame: Frame,
     schema: Option<NonZeroU32>,
     installation: Option<Installation>,
+    pins: Option<Pins>,
 }
 
 impl Component {
@@ -92,7 +105,7 @@ impl Component {
         inputs: &Data,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
-        Self::prepare(program, module, props, inputs, None, None, cancel)
+        Self::prepare(program, module, props, inputs, None, None, None, cancel)
     }
 
     /// Opens a specific native instance using a device-local checkpoint
@@ -113,6 +126,29 @@ impl Component {
             inputs,
             Some(installation),
             saved,
+            None,
+            cancel,
+        )
+    }
+
+    pub(crate) fn install_scoped(
+        program: Program,
+        module: String,
+        props: Data,
+        inputs: &Data,
+        pins: Pins,
+        installation: Option<Installation>,
+        saved: Option<&Checkpoint>,
+        cancel: &Cancellation,
+    ) -> Result<Self, Failure> {
+        Self::prepare(
+            program,
+            module,
+            props,
+            inputs,
+            installation,
+            saved,
+            Some(pins),
             cancel,
         )
     }
@@ -124,6 +160,7 @@ impl Component {
         inputs: &Data,
         installation: Option<Installation>,
         saved: Option<&Checkpoint>,
+        pins: Option<Pins>,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
         if installation.as_ref().is_some_and(|installation| {
@@ -155,7 +192,7 @@ impl Component {
                 message: "component installation generation is stale".into(),
             });
         }
-        let mut vm = ClientVm::new(program.clone())?;
+        let mut vm = new_vm(&program, pins.as_ref())?;
         let (schema, has_migration) =
             vm.evaluate(&source, Phase::Load, cancel.clone(), |lua| {
                 let component = Table::from_lua(require(lua, &module)?, lua)?;
@@ -220,7 +257,15 @@ impl Component {
                 output(lua, result)
             })?,
         };
-        let frame = candidate(&mut vm, &module, model, &props, inputs, cancel)?;
+        let frame = candidate(
+            &mut vm,
+            &module,
+            model,
+            &props,
+            inputs,
+            pins.is_some(),
+            cancel,
+        )?;
         Ok(Self {
             program,
             module,
@@ -228,6 +273,7 @@ impl Component {
             frame,
             schema,
             installation,
+            pins,
         })
     }
 
@@ -260,13 +306,14 @@ impl Component {
             instance: saved.installation.instance.clone(),
             generation,
         };
-        let next = Self::install(
+        let next = Self::prepare(
             program,
             self.module.clone(),
             self.props.clone(),
             inputs,
-            installation,
+            Some(installation),
             Some(&saved),
+            self.pins.clone(),
             cancel,
         )?;
         *self = next;
@@ -293,18 +340,28 @@ impl Component {
         inputs: &Data,
         cancel: &Cancellation,
     ) -> Result<&Frame, Failure> {
-        let mut vm = ClientVm::new(self.program.clone())?;
-        let next = candidate(
-            &mut vm,
-            &self.module,
-            self.frame.model.clone(),
-            &props,
-            inputs,
-            cancel,
-        )?;
+        let next = self.prepare_redraw(&props, inputs, cancel)?;
         self.props = props;
         self.frame = next;
         Ok(&self.frame)
+    }
+
+    fn prepare_redraw(
+        &self,
+        props: &Data,
+        inputs: &Data,
+        cancel: &Cancellation,
+    ) -> Result<Frame, Failure> {
+        let mut vm = new_vm(&self.program, self.pins.as_ref())?;
+        candidate(
+            &mut vm,
+            &self.module,
+            self.frame.model.clone(),
+            props,
+            inputs,
+            self.pins.is_some(),
+            cancel,
+        )
     }
 
     pub fn activate(
@@ -315,7 +372,7 @@ impl Component {
     ) -> Result<Vec<Intent>, Failure> {
         // Fresh candidate VMs keep closure or global side effects from
         // surviving a failed evaluation or influencing the next redraw.
-        let mut vm = ClientVm::new(self.program.clone())?;
+        let mut vm = new_vm(&self.program, self.pins.as_ref())?;
         let source = format!("src/{}.luau", self.module);
         let (model, intents) =
             vm.evaluate(&source, Phase::Update, cancel.clone(), |lua| {
@@ -335,11 +392,68 @@ impl Component {
             model,
             &self.props,
             inputs,
+            self.pins.is_some(),
             cancel,
         )?;
         self.frame = next;
         Ok(intents)
     }
+
+    fn scoped_step(
+        &self,
+        mount: MountId,
+        event: &Data,
+        inputs: &Data,
+        edits: &BTreeMap<String, actions::Edit>,
+        allow_submit: bool,
+        cancel: &Cancellation,
+    ) -> Result<(Frame, Option<Effect>), Failure> {
+        let mut vm = new_vm(&self.program, self.pins.as_ref())?;
+        let source = format!("src/{}.luau", self.module);
+        let (model, intent) =
+            vm.evaluate(&source, Phase::Update, cancel.clone(), |lua| {
+                let component =
+                    Table::from_lua(require(lua, &self.module)?, lua)?;
+                let update: Function = component.raw_get("update")?;
+                let edit_inputs = actions::edit_inputs(lua, edits)?;
+                let model = snapshot(lua, &self.frame.model)?;
+                let event = snapshot(lua, event)?;
+                let inputs = snapshot(lua, inputs)?;
+                if allow_submit {
+                    lua.set_app_data(actions::Updating { mount });
+                }
+                let result = update.call::<(Value, Value)>((
+                    model,
+                    event,
+                    inputs,
+                    edit_inputs,
+                ));
+                lua.remove_app_data::<actions::Updating>();
+                let (model, intent) = result?;
+                Ok((
+                    output(lua, model)?,
+                    actions::submitted(intent, allow_submit)?,
+                ))
+            })?;
+        let frame = candidate(
+            &mut vm,
+            &self.module,
+            model,
+            &self.props,
+            inputs,
+            true,
+            cancel,
+        )?;
+        Ok((frame, intent))
+    }
+}
+
+fn new_vm(program: &Program, pins: Option<&Pins>) -> Result<ClientVm, Failure> {
+    let vm = ClientVm::new(program.clone())?;
+    if let Some(pins) = pins {
+        crate::list_page::install_pins(&vm.lua, pins.clone());
+    }
+    Ok(vm)
 }
 
 fn candidate(
@@ -348,6 +462,7 @@ fn candidate(
     model: Data,
     props: &Data,
     inputs: &Data,
+    scoped: bool,
     cancel: &Cancellation,
 ) -> Result<Frame, Failure> {
     let source = format!("src/{module}.luau");
@@ -362,19 +477,35 @@ fn candidate(
                 select.call((snapshot(lua, &model)?, snapshot(lua, props)?))?;
             list(lua, selected, MAX_SELECTIONS)
         })?;
-    let plan = vm.evaluate(&source, Phase::View, cancel.clone(), |lua| {
-        let component = Table::from_lua(require(lua, module)?, lua)?;
-        let view: Function = component.raw_get("view")?;
-        let data =
-            view.call((snapshot(lua, &model)?, snapshot(lua, inputs)?))?;
-        let root: Node = serde_json::from_value(output(lua, data)?)
-            .map_err(Error::external)?;
-        Plan::new(root, PlanLimits::default()).map_err(Error::external)
-    })?;
+    let (plan, bindings, targets) =
+        vm.evaluate(&source, Phase::View, cancel.clone(), |lua| {
+            let component = Table::from_lua(require(lua, module)?, lua)?;
+            let view: Function = component.raw_get("view")?;
+            let args = (snapshot(lua, &model)?, snapshot(lua, inputs)?);
+            if scoped {
+                lua.set_app_data(actions::Drawing);
+            }
+            let data = view.call(args);
+            lua.remove_app_data::<actions::Drawing>();
+            let data = data?;
+            let (data, bindings, targets) = if scoped {
+                let (data, controls) = actions::lower(lua, data)?;
+                (data, controls.bindings, controls.targets)
+            } else {
+                (data, BTreeMap::new(), BTreeMap::new())
+            };
+            let root: Node = serde_json::from_value(output(lua, data)?)
+                .map_err(Error::external)?;
+            let plan = Plan::new(root, PlanLimits::default())
+                .map_err(Error::external)?;
+            Ok((plan, bindings, targets))
+        })?;
     Ok(Frame {
         model,
         subscriptions,
         plan,
+        bindings,
+        targets,
     })
 }
 

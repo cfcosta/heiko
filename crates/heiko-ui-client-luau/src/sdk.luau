@@ -19,6 +19,8 @@ local function copy(value)
 end
 
 install_pure(heiko, array, copy)
+heiko.ui.local_event = __heiko_local_event
+heiko.ui.submit = __heiko_submit
 local function declaration(point, spec, fields)
 	local descriptor = { point = point }
 	for key, value in pairs(spec) do
