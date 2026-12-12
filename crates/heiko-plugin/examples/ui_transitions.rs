@@ -167,6 +167,176 @@ fn contract(
     Ok(Some("command"))
 }
 
+fn label<'a>(elements: &'a Value, id: &str) -> Option<&'a str> {
+    elements.as_array()?.iter().find(|el| el["id"] == id)?["text"].as_str()
+}
+
+// The active project is rendered first in the switcher, before the other
+// projects. Resolve its identity independently of the clicked selector.
+fn active_project(elements: &Value) -> Option<&str> {
+    elements.as_array()?.iter().find_map(|el| {
+        if el["kind"] != "button" {
+            return None;
+        }
+        el["id"].as_str()?.strip_prefix("project-")
+    })
+}
+
+struct Transition<'a> {
+    mode: &'a str,
+    from: &'a Value,
+    to: &'a Value,
+    before: &'a Value,
+    after: &'a Value,
+    events: &'a Value,
+}
+
+impl Transition<'_> {
+    fn check(
+        &self,
+        id: &str,
+        commands: &[&str],
+    ) -> Result<Option<&'static str>, String> {
+        let from = self.from.as_str().ok_or("missing route")?;
+        let to = self.to.as_str().ok_or("missing destination")?;
+        let local = from == to && commands.is_empty();
+        let expect = |ok: bool, kind: &'static str, message: &str| {
+            if ok {
+                Ok(Some(kind))
+            } else {
+                Err(message.to_owned())
+            }
+        };
+        if let Some(project) = id.strip_prefix("project-") {
+            let opened = commands == ["OpenProjects"]
+                && self.events[0]["OpenProjects"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|v| v == project));
+            return expect(
+                active_project(self.after) == Some(project)
+                    && (to == from
+                        || to == "Inbox { done: false, item: None }")
+                    && (commands.is_empty() || opened),
+                "selection",
+                "wrong active project, route or open project set",
+            );
+        }
+        if id.starts_with("run-tree-toggle-") {
+            let text = label(self.before, id).ok_or("missing branch label")?;
+            let name = text
+                .strip_prefix("Collapse runs under ")
+                .ok_or("expected expanded branch")?;
+            let expected = format!("Expand runs under {name}");
+            let runs = |els: &Value| {
+                els.as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|el| {
+                        el["id"]
+                            .as_str()
+                            .is_some_and(|s| s.starts_with("nav-run-"))
+                    })
+                    .count()
+            };
+            return expect(
+                local
+                    && label(self.after, id) == Some(expected.as_str())
+                    && runs(self.after) < runs(self.before),
+                "selection",
+                "expected only branch collapse",
+            );
+        }
+        if let Some(run) = id.strip_prefix("inbox-item-inbox-") {
+            let expected = if self.mode == "phone" {
+                format!("Run(RunId({run:?}))")
+            } else {
+                format!("Inbox {{ done: false, item: Some(\"inbox-{run}\") }}")
+            };
+            return expect(
+                to == expected,
+                "route",
+                "wrong inbox preview or run",
+            );
+        }
+        if let Some((entry, page)) = match id {
+            "nav-plugin-heiko-luau-plugins-1" => {
+                Some(("heiko-suggestions", "suggested"))
+            }
+            "nav-plugin-heiko-luau-plugins-2" => {
+                Some(("heiko-constitution", "rules"))
+            }
+            _ => None,
+        } {
+            let project =
+                active_project(self.before).ok_or("missing active project")?;
+            let expected = format!(
+                r#"Plugin {{ plugin: "heiko-luau-plugins", page: "luau-plugins", params: {{"entry": "{entry}", "page": "{page}", "project": "{project}"}} }}"#
+            );
+            return expect(
+                to == expected,
+                "route",
+                "wrong plugin page or project",
+            );
+        }
+        match id {
+            "composer-submit"
+                if label(self.before, "composer-input") == Some("") =>
+            {
+                expect(
+                    local && label(self.after, "composer-input") == Some(""),
+                    "command",
+                    "empty submission must stay idle",
+                )
+            }
+            "btn-inspector" if self.mode == "phone" => expect(
+                local && label(self.after, "inspector-drawer").is_some(),
+                "overlay",
+                "missing inspector drawer",
+            ),
+            "btn-inspector" => expect(
+                local
+                    && label(self.before, "shell-inspector").is_some()
+                    && label(self.after, "shell-inspector").is_none(),
+                "overlay",
+                "inspector did not close",
+            ),
+            "inspector-events-toggle" => expect(
+                local
+                    && label(self.before, "inspector-events-list").is_none()
+                    && label(self.after, "inspector-events-list").is_some(),
+                "overlay",
+                "events did not expand",
+            ),
+            "issue-start-run" => {
+                let issue = self.events[0]["NewRun"]["issue"]
+                    .as_str()
+                    .ok_or("missing launch issue")?;
+                expect(
+                    commands == ["NewRun"]
+                        && from == format!("Issue {{ issue: {issue:?} }}")
+                        && from == to,
+                    "command",
+                    "wrong issue launch",
+                )
+            }
+            _ if id.starts_with("ws-toggle-run-")
+                || id.starts_with("ws-conflict-exclude-") =>
+            {
+                expect(
+                    commands == ["SetRunWorkspaceExcluded"]
+                        && self.events[0]["SetRunWorkspaceExcluded"]["run"]
+                            == id
+                                .trim_start_matches("ws-toggle-run-")
+                                .trim_start_matches("ws-conflict-exclude-"),
+                    "command",
+                    "wrong workspace run",
+                )
+            }
+            _ => contract(id, from, to, commands, self.after),
+        }
+    }
+}
+
 fn selection(elements: &Value) -> Option<u32> {
     elements.as_array()?.iter().find_map(|el| {
         let (n, total) = el["text"].as_str()?.split_once(" of ")?;
@@ -267,13 +437,15 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
                 _ => Ok(None),
             }
         } else {
-            contract(
-                &id,
-                from.as_str().ok_or("missing route")?,
-                to.as_str().ok_or("missing destination")?,
-                &commands,
-                &after,
-            )
+            Transition {
+                mode,
+                from: &from,
+                to: &to,
+                before: &before,
+                after: &after,
+                events: &events,
+            }
+            .check(&id, &commands)
         };
         let changed = after != before;
         let layout = app.call(json!({"op":"assert_layout_clean"})).err();
@@ -377,6 +549,39 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_project_drift_and_misdirected_commands() {
+        let page = json!("Workspace");
+        let projects = json!([{"kind":"button","id":"project-a"},{"kind":"button","id":"project-b"}]);
+        let events = json!([{"SetRunWorkspaceExcluded":{"run":"a"}}]);
+        let edge = Transition {
+            mode: "desktop",
+            from: &page,
+            to: &page,
+            before: &projects,
+            after: &projects,
+            events: &events,
+        };
+        assert!(edge.check("project-b", &[]).is_err());
+        assert!(
+            edge.check("ws-toggle-run-b", &["SetRunWorkspaceExcluded"])
+                .is_err()
+        );
+        assert_eq!(
+            edge.check("ws-toggle-run-a", &["SetRunWorkspaceExcluded"]),
+            Ok(Some("command"))
+        );
+        let issue = json!(r#"Issue { issue: "is-a" }"#);
+        let wrong = json!([{"NewRun":{"issue":"is-b"}}]);
+        let launch = Transition {
+            from: &issue,
+            to: &issue,
+            events: &wrong,
+            ..edge
+        };
+        assert!(launch.check("issue-start-run", &["NewRun"]).is_err());
+    }
 
     #[test]
     fn reject_wrong_target_missing_overlay_and_duplicate_write() {
