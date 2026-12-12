@@ -4,6 +4,8 @@ Research proposal, 2026-12-12. The measurements use `b0dfd76304d6`.
 The interface experiments ran outside the application checkout.
 The [plugin authoring study](luau-plugin-authoring.md) and
 [sync study](luau-ui-sync.md) give the revisions for their own probes.
+The [implementation audit](luau-ui-audit.md) records the gaps found in the
+first client builds and the evidence needed to change the default.
 
 ## What should be configurable?
 
