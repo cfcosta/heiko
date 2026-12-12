@@ -14,7 +14,7 @@ use crate::{
     RecordId,
     RecordRef,
     Revision,
-    contract::{FieldType, Query},
+    contract::{FieldType, Query, QueryResult},
 };
 
 /// A read is shared only by consumers with the same authorization and scope.
@@ -190,6 +190,9 @@ impl Page {
         query: &Query,
         schema: &BTreeMap<String, FieldType>,
     ) -> Result<Self, Failure> {
+        if query.returns != QueryResult::Rows {
+            return Err(invalid("rows", "query declares a graph result"));
+        }
         let limit = u32::from(query.limit) as usize;
         if page.rows.len() > limit {
             return Err(Failure::Overflow { limit });

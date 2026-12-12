@@ -1,6 +1,10 @@
 //! The public, versioned schema for a project service.
 
-use std::{collections::BTreeMap, fmt, num::NonZeroU32};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    num::NonZeroU32,
+};
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 
@@ -48,10 +52,47 @@ pub struct Query {
     pub limit: QueryLimit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryResult {
     Rows,
+    Graph(GraphShape),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphShape {
+    pub links: GraphLinkShape,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphLinkShape {
+    /// Maximum links per record. The query limit bounds records and picker IDs.
+    pub limit: QueryLimit,
+    pub kinds: Vec<GraphLinkKind>,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphLinkKind {
+    Blocks,
+    Parent,
+    FoundWhile,
+    Related,
+}
+
+impl GraphLinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Parent => "parent",
+            Self::FoundWhile => "found_while",
+            Self::Related => "related",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +167,30 @@ impl ServiceContract {
             }
             for query in service.queries.keys() {
                 check_identifier(query, &format!("{name}.queries.{query}"))?;
+            }
+            for (query, result) in &service.queries {
+                let QueryResult::Graph(graph) = &result.returns else {
+                    continue;
+                };
+                let kinds = &graph.links.kinds;
+                if kinds.is_empty()
+                    || kinds.iter().collect::<BTreeSet<_>>().len()
+                        != kinds.len()
+                {
+                    return Err(ContractError {
+                        path: format!(
+                            "{name}.queries.{query}.returns.graph.links.kinds"
+                        ),
+                        message: "graph link kinds must be nonempty and unique"
+                            .to_owned(),
+                    });
+                }
+                if !service.commands.is_empty() {
+                    return Err(ContractError {
+                        path: format!("{name}.commands"),
+                        message: "graph services are read-only".to_owned(),
+                    });
+                }
             }
             for command in service.commands.keys() {
                 let path = format!("{name}.commands.{command}");

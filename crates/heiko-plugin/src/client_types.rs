@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use heiko_ui_client::{
-    contract::{FieldType, ServiceContract},
+    contract::{FieldType, GraphShape, QueryResult, ServiceContract},
     resolve::{PublicPin, Resolution, Resolutions},
     type_names::{string_literal, table_key, type_symbol},
 };
@@ -85,17 +85,43 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         let row = type_symbol("client-row", alias);
         let query_type = type_symbol("client-query", alias);
         let api = type_symbol("client-service", alias);
-        write_row(&mut source, &row, &identity, &service.row);
-        writeln!(source, "type {query_type} = {{ read each: (self: {query_type}, render: ({row}) -> Piece) -> List }}").unwrap();
-        writeln!(source, "type {api} = {{").unwrap();
-        for name in service.queries.keys() {
-            writeln!(
-                source,
-                "    read {}: () -> {query_type},",
-                table_key(name)
-            )
-            .unwrap();
+        if service.queries.is_empty()
+            || !service.commands.is_empty()
+            || service
+                .queries
+                .values()
+                .any(|query| query.returns == QueryResult::Rows)
+        {
+            write_row(&mut source, &row, &identity, &service.row);
         }
+        if service
+            .queries
+            .values()
+            .any(|query| query.returns == QueryResult::Rows)
+        {
+            writeln!(source, "type {query_type} = {{ read each: (self: {query_type}, render: ({row}) -> Piece) -> List }}").unwrap();
+        }
+        let mut methods = String::new();
+        for (name, query) in &service.queries {
+            let result = match &query.returns {
+                QueryResult::Rows => query_type.clone(),
+                QueryResult::Graph(shape) => {
+                    let graph =
+                        type_symbol(&format!("client-graph-{}", name), alias);
+                    write_graph(
+                        &mut source,
+                        &graph,
+                        &service.row,
+                        shape,
+                        u32::from(query.limit),
+                    );
+                    graph
+                }
+            };
+            writeln!(methods, "    read {}: () -> {result},", table_key(name))
+                .unwrap();
+        }
+        write!(source, "type {api} = {{\n{methods}").unwrap();
         for name in service.commands.keys() {
             writeln!(
                 source,
@@ -113,6 +139,36 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     );
     return_module(&mut source, "SDK");
     source
+}
+
+fn write_graph(
+    source: &mut String,
+    name: &str,
+    fields: &std::collections::BTreeMap<String, FieldType>,
+    shape: &GraphShape,
+    max_records: u32,
+) {
+    let record = format!("{name}_record");
+    let kinds = shape
+        .links
+        .kinds
+        .iter()
+        .map(|kind| string_literal(kind.as_str()))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    writeln!(source, "type {record} = {{\n    read fields: {{").unwrap();
+    for (field, ty) in fields {
+        writeln!(
+            source,
+            "        read {}: {},",
+            table_key(field),
+            field_type(*ty)
+        )
+        .unwrap();
+    }
+    writeln!(source, "    }},\n    read links: {{ read [number]: {{ read kind: {kinds}, read id: string }} }},\n}}").unwrap();
+    writeln!(source, "-- At most {max_records} picker IDs and records, with {} links per record.", u32::from(shape.links.limit)).unwrap();
+    writeln!(source, "export type {name} = {{\n    read status: \"complete\",\n    read project: string,\n    read snapshot: string,\n    read epic: string?,\n    read picker: {{ read [number]: string }},\n    read records: {{ read [string]: {record} }},\n}} | {{\n    read status: \"incomplete\",\n    read project: string,\n    read snapshot: string,\n    read reason: \"bounds\" | \"link_closure\",\n}}").unwrap();
 }
 
 fn write_row(
@@ -508,6 +564,79 @@ end)
             true,
         );
         check(path, LAYOUT, false);
+    }
+
+    #[test]
+    fn client_graph_shape_declarations_expose_scoped_read_only_graphs() {
+        let contract = ServiceContract::parse_json(
+            r#"{"graph":{"version":1,"scope":"project","row":{"title":"string","type":"string","column":"string"},"queries":{"read":{"returns":{"graph":{"links":{"kinds":["blocks","parent"],"limit":2}}},"limit":4}}}}"#,
+        ).unwrap();
+        let schema = &contract.0["graph"];
+        let inventory = [PublishedService {
+            provider: PackageId::new("heiko-issues"),
+            name: "issues.graph".into(),
+            schema: schema.clone(),
+        }];
+        let pin = resolve(
+            &PackageId::new("layout"),
+            &[],
+            &inventory,
+            &BTreeMap::new(),
+            [(
+                "issues".into(),
+                ServiceImport {
+                    service: "issues.graph".into(),
+                    version: schema.version,
+                    queries: ["read".into()].into(),
+                    commands: Default::default(),
+                    optional: false,
+                },
+            )],
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let modules = emit(&contract, &pin);
+        assert!(modules.client.contains(
+            "At most 4 picker IDs and records, with 2 links per record"
+        ));
+        assert!(!modules.client.contains("$heiko.service"));
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(dir.path(), modules);
+        let consumer = r#"
+local h = require("./client")
+local projection = h.services.issues.read()
+local revision: string = projection.snapshot
+if projection.status == "incomplete" then
+    local reason: "bounds" | "link_closure" = projection.reason
+    return tostring(reason)
+end
+local selected: string? = projection.epic
+local first: string = projection.picker[1]
+local epic = projection.records["E"]
+local blocker = projection.records["A"]
+local blocked = projection.records["B"]
+local relation: "blocks" | "parent" = blocked.links[2].kind
+local target: string = blocked.links[2].id
+return epic.fields.title .. blocker.fields.title .. target
+"#;
+        check(dir.path(), consumer, true);
+        for (before, after) in [
+            ("blocked.links[2].kind", "blocked.links[2].missing"),
+            (
+                "\"blocks\" | \"parent\" = blocked.links[2].kind",
+                "\"related\" = blocked.links[2].kind",
+            ),
+            (
+                "local target: string",
+                "blocked.links[2].id = \"other\"\nlocal target: string",
+            ),
+            ("epic.fields.title ..", "h.services.issues.finish(epic) .."),
+            ("projection.reason", "projection.records[\"E\"]"),
+        ] {
+            let mutated = consumer.replace(before, after);
+            assert_ne!(mutated, consumer);
+            check(dir.path(), &mutated, false);
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod binding;
 pub mod bundle;
 pub mod contract;
 pub mod diagnostic;
+pub mod graph;
 pub mod imports;
 pub mod luau_sdk;
 pub mod operation;
