@@ -671,3 +671,70 @@ fn custom_entry_discovery_matches_explicit_package_selection() {
         text(&output)
     );
 }
+
+#[test]
+fn starter_reset_button_dispatches_its_rendered_action_at_both_widths() {
+    let temp = tempfile::tempdir().unwrap();
+    let made = heiko_plugin(
+        &["new", "dx-notes", "--in", temp.path().to_str().unwrap()],
+        &source(),
+    );
+    assert!(made.status.success(), "{}", text(&made));
+    let folder = temp.path().join("dx-notes");
+    let path = folder.to_str().unwrap();
+    let entry = folder.join("src/plugin.luau");
+    let original = fs::read_to_string(&entry).unwrap();
+    let binding = "ui.button(\"Start again\", \"reset\")";
+    assert!(original.contains(binding));
+    fs::write(
+        &entry,
+        original.replace(binding, "ui.button(\"Start again\", \"resett\")"),
+    )
+    .unwrap();
+    let broken = heiko_plugin(&["test", path, "--json"], &source());
+    assert_eq!(broken.status.code(), Some(1), "{}", text(&broken));
+    let report: Vec<serde_json::Value> =
+        serde_json::from_slice(&broken.stdout).unwrap();
+    assert!(
+        report[0]["tests"].as_array().unwrap().iter().any(|case| {
+            case["name"] == "it greets by name, builds a step, and resets"
+                && case["passed"] == false
+        }),
+        "{}",
+        text(&broken)
+    );
+    fs::write(&entry, original).unwrap();
+
+    fs::write(folder.join("tests/reset_button.luau"), r#"
+local t = require("heiko").test
+for _, width in ipairs({390, 1440}) do
+    t.screen("starter_reset_button real click at " .. width, function(app)
+        local run = t.run({})
+        run:tool("dx_notes_greet", {name = "Ada"})
+        t.equal(run.state.greeted, 1)
+        app:resize(width, 900)
+        app:render_tree(run:view().inspector)
+        app:assert_hittable("Start again")
+        app:take_tree_actions()
+        app:click("Start again")
+        local actions = app:take_tree_actions()
+        t.equal(#actions, 1)
+        local prefix = "luau/plugin/"
+        t.equal(string.sub(actions[1].action, 1, #prefix), prefix)
+        run:action(string.sub(actions[1].action, #prefix + 1), actions[1].args or {})
+        t.equal(run.state.greeted, 0)
+        t.equal(run:view(), {})
+    end)
+end
+"#).unwrap();
+    let clicked = heiko_plugin(
+        &["test", path, "--filter", "starter_reset_button", "--json"],
+        &source(),
+    );
+    assert!(clicked.status.success(), "{}", text(&clicked));
+    let report: Vec<serde_json::Value> =
+        serde_json::from_slice(&clicked.stdout).unwrap();
+    let cases = report[0]["tests"].as_array().unwrap();
+    assert_eq!(cases.len(), 2, "{}", text(&clicked));
+    assert!(cases.iter().all(|case| case["passed"] == true));
+}
