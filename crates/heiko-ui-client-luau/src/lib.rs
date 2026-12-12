@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use heiko_ui_client::ApiVersion;
+use heiko_ui_client::{ApiVersion, PackageId};
 use mlua::{
     Error,
     FromLua,
@@ -17,8 +17,13 @@ use mlua::{
     Value,
 };
 
+mod budget;
+pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
+
 /// Sources already selected for one client bundle and its local SDK.
+#[derive(Clone)]
 pub struct Program {
+    pub package: PackageId,
     pub api: ApiVersion,
     pub modules: BTreeMap<String, String>,
     pub sdk: String,
@@ -27,6 +32,7 @@ pub struct Program {
 /// A new VM owns its globals and module cache.
 pub struct ClientVm {
     lua: Lua,
+    package: PackageId,
 }
 
 #[derive(Default)]
@@ -37,7 +43,21 @@ struct Imports {
 }
 
 impl ClientVm {
-    pub fn new(program: Program) -> Result<Self> {
+    pub fn new(program: Program) -> std::result::Result<Self, Failure> {
+        Self::with_limits(program, Limits::default(), budget::monotonic_clock())
+    }
+
+    pub fn with_limits(
+        program: Program,
+        limits: Limits,
+        clock: Clock,
+    ) -> std::result::Result<Self, Failure> {
+        let package = program.package.clone();
+        Self::build(program, limits, clock)
+            .map_err(|error| budget::initialization_failure(package, error))
+    }
+
+    fn build(program: Program, limits: Limits, clock: Clock) -> Result<Self> {
         let ApiVersion::V1 = program.api;
         let libraries = StdLib::TABLE
             | StdLib::STRING
@@ -80,13 +100,51 @@ impl ClientVm {
             "require",
             lua.create_function(|lua, name: String| require(lua, &name))?,
         )?;
+        budget::install(&lua, limits, clock)?;
         lua.sandbox(true)?;
-        Ok(Self { lua })
+        Ok(Self {
+            lua,
+            package: program.package,
+        })
     }
 
-    /// Loads a module once and returns its value in this VM.
-    pub fn load<T: FromLua>(&self, name: &str) -> Result<T> {
-        T::from_lua(require(&self.lua, name)?, &self.lua)
+    /// Loads a module once and reads a string without returning an executable value.
+    pub fn load_string(
+        &mut self,
+        name: &str,
+        cancellation: Cancellation,
+    ) -> std::result::Result<String, Failure> {
+        self.load(name, cancellation)
+    }
+
+    fn load<T: FromLua>(
+        &mut self,
+        name: &str,
+        cancellation: Cancellation,
+    ) -> std::result::Result<T, Failure> {
+        self.evaluate(
+            &format!("src/{name}.luau"),
+            Phase::Load,
+            cancellation,
+            |lua| T::from_lua(require(lua, name)?, lua),
+        )
+    }
+
+    pub(crate) fn evaluate<T>(
+        &mut self,
+        source: &str,
+        phase: Phase,
+        cancellation: Cancellation,
+        run: impl FnOnce(&Lua) -> Result<T>,
+    ) -> std::result::Result<T, Failure> {
+        budget::evaluate(
+            &self.lua,
+            &self.package,
+            source,
+            phase,
+            cancellation,
+            run,
+        )
     }
 }
 
@@ -113,6 +171,7 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
         }
         source
     };
+    budget::entering_import(lua, name);
     let result = lua
         .load(source.as_bytes())
         .set_name(format!("=src/{name}.luau"))
@@ -122,13 +181,16 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
         .expect("VM imports")
         .loading
         .remove(name);
-    let value = result?;
-    let key = lua.create_registry_value(value.clone())?;
-    lua.app_data_mut::<Imports>()
-        .expect("VM imports")
-        .loaded
-        .insert(name.to_owned(), key);
-    Ok(value)
+    let result = result.and_then(|value| {
+        let key = lua.create_registry_value(value.clone())?;
+        lua.app_data_mut::<Imports>()
+            .expect("VM imports")
+            .loaded
+            .insert(name.to_owned(), key);
+        Ok(value)
+    });
+    budget::leaving_import(lua, name, &result);
+    result
 }
 
 #[cfg(test)]
@@ -137,6 +199,7 @@ mod tests {
 
     fn fixture(formatter: &str, entry: &str) -> Program {
         Program {
+            package: PackageId::new("fixture"),
             api: ApiVersion::V1,
             modules: BTreeMap::from([
                 ("client".into(), entry.into()),
@@ -160,15 +223,24 @@ left.calls += 1
 assert(left.calls == 1)
 return left.label
 "#;
-        let a =
+        let mut a =
             ClientVm::new(fixture("return { calls = 0, label = 'A' }", entry))
                 .unwrap();
-        let b =
+        let mut b =
             ClientVm::new(fixture("return { calls = 0, label = 'B' }", entry))
                 .unwrap();
-        assert_eq!(a.load::<String>("client").unwrap(), "A");
-        assert_eq!(b.load::<String>("client").unwrap(), "B");
-        assert_eq!(a.load::<String>("client").unwrap(), "A");
+        assert_eq!(
+            a.load_string("client", Cancellation::default()).unwrap(),
+            "A"
+        );
+        assert_eq!(
+            b.load_string("client", Cancellation::default()).unwrap(),
+            "B"
+        );
+        assert_eq!(
+            a.load_string("client", Cancellation::default()).unwrap(),
+            "A"
+        );
     }
 
     #[test]
@@ -178,15 +250,26 @@ return left.label
             ("return require('plugin')", "plugin"),
             ("return require('test-helper')", "test-helper"),
             ("return require('../../private.luau')", "../../private.luau"),
-            ("return require('heiko').store.read()", "index nil with 'read'"),
+            (
+                "return require('heiko').store.read()",
+                "index nil with 'read'",
+            ),
         ] {
-            let vm = ClientVm::new(fixture("return {}", entry)).unwrap();
-            let error = vm.load::<Value>("client").unwrap_err().to_string();
+            let mut vm = ClientVm::new(fixture("return {}", entry)).unwrap();
+            let error = vm
+                .load::<Value>("client", Cancellation::default())
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("src/client.luau:1"), "{error}");
             assert!(error.contains(denied), "{error}");
-            let fresh =
+            let mut fresh =
                 ClientVm::new(fixture("return {}", "return 'ready'")).unwrap();
-            assert_eq!(fresh.load::<String>("client").unwrap(), "ready");
+            assert_eq!(
+                fresh
+                    .load_string("client", Cancellation::default())
+                    .unwrap(),
+                "ready"
+            );
         }
     }
 }
