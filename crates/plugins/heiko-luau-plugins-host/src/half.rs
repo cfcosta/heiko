@@ -483,6 +483,10 @@ impl HostHalf for LuauPluginsHost {
             std::sync::Arc::new(LuauPackageRuntime)
                 as std::sync::Arc<dyn heiko_ui_plugin::luau::LuauPackages>,
         );
+        services.offer_unique(
+            heiko_ui_plugin::services::names::CLIENT_SERVICES,
+            host.client_service_port(),
+        );
         services.offer(
             heiko_ui_plugin::services::names::AGENT_POLICY,
             std::sync::Arc::new(crate::slots::LuauAgentPolicy::from_registry(

@@ -3,19 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::{PackageId, resolve::PublicPin};
+pub use heiko_ui_plugin::client_services::Origin as Caller;
 use serde_json::Value;
 
 use super::Registry;
 use crate::{client_services::RegisteredService, runtime::Loaded};
-
-/// Assigned by the host transport or local trusted window. Never deserialized
-/// from a client payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Caller {
-    pub host: String,
-    pub principal: String,
-    pub package: PackageId,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Operation {

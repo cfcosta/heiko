@@ -1,0 +1,324 @@
+use std::sync::Arc;
+
+use heiko_ui_client::{
+    operation::{Frozen, OperationId, Outcome, Status},
+    read::{Failure, Page},
+};
+use heiko_ui_plugin::{
+    client_services::{ClientServices, Error, Origin, Port, Read, Submission},
+    registry::HostFuture,
+};
+
+use super::super::{
+    Registry,
+    WeakRegistry,
+    client_authority::{Call, Operation, Refusal},
+    client_records,
+};
+use crate::store::client_receipts;
+
+struct Provider(WeakRegistry);
+
+impl Registry {
+    pub(crate) fn client_service_port(&self) -> Port {
+        Arc::new(Provider(self.downgrade()))
+    }
+}
+
+impl ClientServices for Provider {
+    fn read<'a>(
+        &'a self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'a, Result<Page, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            host.query_client_records(
+                origin,
+                Call {
+                    project: call.project,
+                    pin: call.pin,
+                    operation: Operation::Query(call.method),
+                    arguments: serde_json::to_value(call.arguments)
+                        .expect("typed arguments"),
+                },
+            )
+            .await
+            .map_err(read_error)
+        })
+    }
+
+    fn submit<'a>(
+        &'a self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            let admission = host
+                .reserve_records_operation(&origin, &operation)
+                .await
+                .map_err(ledger_error)?;
+            if admission != Outcome::Accepted {
+                return Ok(Submission::Refused(admission));
+            }
+            let id = operation.request().id;
+            Ok(Submission::Accepted(Box::pin(async move {
+                host.execute_records_operation(&origin, id)
+                    .await
+                    .map(|outcome| outcome.unwrap_or(Outcome::NeedsReview))
+                    .map_err(ledger_error)
+            })))
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        origin: Origin,
+        project: String,
+        operation: OperationId,
+    ) -> HostFuture<'a, Result<Status, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            host.records_operation_status(&origin, &project, operation)
+                .await
+                .map_err(ledger_error)
+        })
+    }
+}
+
+fn read_error(error: client_records::Error) -> Error {
+    match error {
+        client_records::Error::Refused(
+            Refusal::ProviderChanged
+            | Refusal::ProviderDisabled
+            | Refusal::ProviderUnavailable
+            | Refusal::SchemaChanged
+            | Refusal::MethodNotImported,
+        ) => Error::Unavailable,
+        client_records::Error::Refused(_) => Error::Denied,
+        client_records::Error::Storage(_) => Error::Storage,
+        client_records::Error::Result(Failure::Overflow { limit }) => {
+            Error::Overflow { limit }
+        }
+        client_records::Error::InvalidArguments
+        | client_records::Error::InvalidRecord { .. }
+        | client_records::Error::Result(_) => Error::Invalid,
+    }
+}
+
+fn ledger_error(error: client_receipts::Error) -> Error {
+    match error {
+        client_receipts::Error::ChangedPayload => Error::ChangedPayload,
+        client_receipts::Error::InvalidOrigin => Error::Denied,
+        client_receipts::Error::Storage(_) => Error::Storage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    use heiko_luau_plugins::LuauPluginsUi;
+    use heiko_ui_client::read::FieldValue;
+    use heiko_ui_plugin::{
+        Services,
+        client_services::port,
+        registry::HostState,
+        services::names::CLIENT_SERVICES,
+    };
+
+    use super::*;
+    use crate::{
+        half::LuauPluginsHost,
+        registry::{
+            client_authority::tests::{caller, pin},
+            client_operations::tests::{host, operation, record, seed},
+        },
+        store::Fuse,
+    };
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Call {
+        Read(Origin, Box<Read>),
+        Submit(Origin, Box<Frozen>),
+        Status(Origin, String, OperationId),
+    }
+
+    #[derive(Default)]
+    struct Fake(Mutex<Vec<Call>>);
+
+    impl ClientServices for Fake {
+        fn read<'a>(
+            &'a self,
+            origin: Origin,
+            read: Read,
+        ) -> HostFuture<'a, Result<Page, Error>> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(Call::Read(origin, Box::new(read)));
+            Box::pin(async { Err(Error::Denied) })
+        }
+
+        fn submit<'a>(
+            &'a self,
+            origin: Origin,
+            operation: Frozen,
+        ) -> HostFuture<'a, Result<Submission, Error>> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(Call::Submit(origin, Box::new(operation)));
+            Box::pin(async { Ok(Submission::Refused(Outcome::Unsupported)) })
+        }
+
+        fn status<'a>(
+            &'a self,
+            origin: Origin,
+            project: String,
+            operation: OperationId,
+        ) -> HostFuture<'a, Result<Status, Error>> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(Call::Status(origin, project, operation));
+            Box::pin(async { Ok(Status::NeedsReview) })
+        }
+    }
+
+    #[tokio::test]
+    async fn client_service_port_uses_the_same_typed_registry_for_all_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, provider) = host(dir.path(), Fuse::never()).await;
+        let origin = caller("owner");
+        let request = operation(&provider, "finish", BTreeMap::new());
+        let read = Read {
+            project: "work".to_owned(),
+            pin: pin(&provider, true),
+            method: "list".to_owned(),
+            arguments: BTreeMap::new(),
+        };
+        let fake = Arc::new(Fake::default());
+        let offered = Services::default()
+            .offer_unique(CLIENT_SERVICES, fake.clone() as Port);
+        let service = port(&offered).unwrap();
+        assert_eq!(
+            service.read(origin.clone(), read.clone()).await,
+            Err(Error::Denied)
+        );
+        assert!(matches!(
+            service.submit(origin.clone(), request.clone()).await,
+            Ok(Submission::Refused(Outcome::Unsupported))
+        ));
+        let id = request.request().id;
+        assert_eq!(
+            service.status(origin.clone(), "work".to_owned(), id).await,
+            Ok(Status::NeedsReview)
+        );
+        assert_eq!(
+            *fake.0.lock().unwrap(),
+            [
+                Call::Read(origin.clone(), Box::new(read)),
+                Call::Submit(origin.clone(), Box::new(request)),
+                Call::Status(origin, "work".to_owned(), id),
+            ]
+        );
+        let second = Services::default()
+            .offer_unique(CLIENT_SERVICES, Arc::new(Fake::default()) as Port);
+        assert!(matches!(
+            port(&offered.clone().and(&second)),
+            Err(Error::Unavailable)
+        ));
+        assert!(matches!(
+            port(&second.and(&offered)),
+            Err(Error::Unavailable)
+        ));
+        assert!(matches!(
+            port(&Services::default()),
+            Err(Error::Unavailable)
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_service_port_runs_a_real_provider_through_the_host_half() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, provider) = host(dir.path(), Fuse::never()).await;
+        seed(&host).await;
+        let owner = caller("owner");
+        let state: HostState = Box::new(host.clone());
+        let plugins = heiko_ui_plugin::Registry::new()
+            .with(LuauPluginsUi)
+            .host(LuauPluginsHost);
+        let plugin = plugins.get(crate::NAME).unwrap();
+        let provided = plugin.provide(&state, Services::default());
+        let service = port(&provided).unwrap();
+        assert!(matches!(
+            port(&plugin.provide(&state, provided.clone())),
+            Err(Error::Unavailable)
+        ));
+        let read = Read {
+            project: "work".to_owned(),
+            pin: pin(&provider, true),
+            method: "list".to_owned(),
+            arguments: BTreeMap::new(),
+        };
+        let initial = service.read(owner.clone(), read.clone()).await.unwrap();
+        assert_eq!(initial.key().scope.principal, owner.principal);
+        assert_eq!(initial.key().scope.host, owner.host);
+        let request = operation(&provider, "finish", BTreeMap::new());
+        assert_eq!(initial.rows()[0].reference, request.request().target);
+        let id = request.request().id;
+        let Submission::Accepted(finish) =
+            service.submit(owner.clone(), request).await.unwrap()
+        else {
+            panic!("records submission accepted");
+        };
+        assert_eq!(
+            service
+                .status(owner.clone(), "work".to_owned(), id)
+                .await
+                .unwrap(),
+            Status::Pending
+        );
+        assert_eq!(record(&host).await["done"], false);
+        let outcome = finish.await.unwrap();
+        let Outcome::Applied { resource } = &outcome else {
+            panic!("write applied: {outcome:?}");
+        };
+        let page = service.read(owner.clone(), read.clone()).await.unwrap();
+        assert_eq!(page.rows()[0].reference, resource.record);
+        assert_eq!(page.rows()[0].fields["done"], FieldValue::Boolean(true));
+        assert_eq!(
+            service
+                .status(owner.clone(), "work".to_owned(), id)
+                .await
+                .unwrap(),
+            Status::Terminal {
+                version: 1,
+                outcome: outcome.clone()
+            },
+        );
+
+        for missing in [false, true] {
+            {
+                let mut state = host.0.state.write().unwrap();
+                if missing {
+                    state.disabled.clear();
+                    state.active.clear();
+                } else {
+                    state.disabled.insert("first".to_owned());
+                }
+            }
+            assert_eq!(
+                service.read(owner.clone(), read.clone()).await,
+                Err(Error::Unavailable)
+            );
+        }
+        assert_eq!(record(&host).await["done"], true);
+        assert_eq!(
+            record(&host).await["revision"],
+            resource.record.revision.as_str()
+        );
+    }
+}

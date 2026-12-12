@@ -1,0 +1,73 @@
+//! Host service boundary for validated client commands and private reads.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use heiko_ui_client::{
+    PackageId,
+    operation::{Frozen, OperationId, Outcome, Status},
+    read::{FieldValue, Page},
+    resolve::PublicPin,
+};
+
+use crate::{Services, registry::HostFuture};
+
+/// Set by an authenticated connection or trusted local caller. It is not
+/// part of any client-serialized input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub host: String,
+    pub principal: String,
+    pub package: PackageId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub project: String,
+    pub pin: PublicPin,
+    pub method: String,
+    pub arguments: BTreeMap<String, FieldValue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Unavailable,
+    Denied,
+    Invalid,
+    Overflow { limit: usize },
+    ChangedPayload,
+    Storage,
+}
+
+/// The pending future may be driven only after durable admission. A caller
+/// can acknowledge delivery before awaiting the result.
+pub enum Submission {
+    Accepted(HostFuture<'static, Result<Outcome, Error>>),
+    Refused(Outcome),
+}
+
+pub trait ClientServices: Send + Sync {
+    fn read<'a>(
+        &'a self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'a, Result<Page, Error>>;
+
+    fn submit<'a>(
+        &'a self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>>;
+
+    fn status<'a>(
+        &'a self,
+        origin: Origin,
+        project: String,
+        operation: OperationId,
+    ) -> HostFuture<'a, Result<Status, Error>>;
+}
+
+pub type Port = Arc<dyn ClientServices>;
+
+pub fn port(services: &Services) -> Result<&Port, Error> {
+    services.get::<Port>().ok_or(Error::Unavailable)
+}

@@ -16,6 +16,7 @@ use super::{
 };
 use crate::store::client_receipts::{Admission, Completion, Error};
 
+mod port;
 mod status;
 
 impl Registry {

@@ -6,7 +6,7 @@
 
 use std::{
     any::{Any, TypeId},
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, hash_map::Entry},
     sync::{Arc, Mutex},
 };
 
@@ -52,6 +52,8 @@ pub mod names {
     /// Luau package compilation and evaluation
     /// (`Arc<dyn crate::luau::LuauPackages>`, ADR 0069).
     pub const LUAU_PACKAGES: &str = "heiko.luau-packages";
+    /// Private client reads and durable commands ([`crate::client_services::Port`]).
+    pub const CLIENT_SERVICES: &str = "heiko.client-services";
     /// Autonomous agent orchestration policy
     /// (`Arc<dyn crate::agent_policy::AgentPolicy>`, ADR 0070).
     pub const AGENT_POLICY: &str = "heiko.agent-policy";
@@ -60,7 +62,7 @@ pub mod names {
     pub const AGENTS: &str = "heiko.agents";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 19] = [
+    pub const ALL: [&str; 20] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -78,6 +80,7 @@ pub mod names {
         APP,
         VCS,
         LUAU_PACKAGES,
+        CLIENT_SERVICES,
         AGENT_POLICY,
         AGENTS,
     ];
@@ -102,7 +105,8 @@ pub struct Services {
 struct Value {
     /// The service's name; none for the kernel's own.
     name: Option<&'static str>,
-    value: Arc<dyn Any + Send + Sync>,
+    value: Option<Arc<dyn Any + Send + Sync>>,
+    unique: bool,
 }
 
 struct Scope {
@@ -114,7 +118,7 @@ impl Services {
     /// These services and `value`, the kernel's own, which every plugin
     /// is given; it replaces one of its type.
     pub fn with<T: Send + Sync + 'static>(self, value: T) -> Self {
-        self.put(None, value)
+        self.put(None, value, false)
     }
 
     /// These services and `value`, the service named `name`, which only
@@ -125,19 +129,31 @@ impl Services {
         name: &'static str,
         value: T,
     ) -> Self {
-        self.put(Some(name), value)
+        self.put(Some(name), value, false)
+    }
+
+    /// Offers a service that becomes unavailable if two providers claim it.
+    pub fn offer_unique<T: Send + Sync + 'static>(
+        self,
+        name: &'static str,
+        value: T,
+    ) -> Self {
+        self.put(Some(name), value, true)
     }
 
     fn put<T: Send + Sync + 'static>(
         mut self,
         name: Option<&'static str>,
         value: T,
+        unique: bool,
     ) -> Self {
-        Arc::make_mut(&mut self.values).insert(
+        insert(
+            Arc::make_mut(&mut self.values),
             TypeId::of::<T>(),
             Value {
                 name,
-                value: Arc::new(value),
+                value: Some(Arc::new(value)),
+                unique,
             },
         );
         self
@@ -154,7 +170,7 @@ impl Services {
             undeclared(scope.plugin, name);
             return None;
         }
-        value.value.downcast_ref()
+        value.value.as_ref()?.downcast_ref()
     }
 
     /// The plugin this view is scoped to, or `None` on an unscoped host
@@ -196,7 +212,7 @@ impl Services {
     pub fn and(mut self, other: &Services) -> Self {
         let values = Arc::make_mut(&mut self.values);
         for (id, value) in other.values.iter() {
-            values.insert(*id, value.clone());
+            insert(values, *id, value.clone());
         }
         self
     }
@@ -207,6 +223,25 @@ impl Services {
             .values()
             .filter_map(|value| value.name)
             .collect()
+    }
+}
+
+fn insert(values: &mut HashMap<TypeId, Value>, id: TypeId, value: Value) {
+    match values.entry(id) {
+        Entry::Occupied(mut current)
+            if current.get().unique || value.unique =>
+        {
+            let current = current.get_mut();
+            current.name = current.name.or(value.name);
+            current.unique = true;
+            current.value = None;
+        }
+        Entry::Occupied(mut current) => {
+            current.insert(value);
+        }
+        Entry::Vacant(slot) => {
+            slot.insert(value);
+        }
     }
 }
 
@@ -244,15 +279,32 @@ impl<'a> Provide<'a> {
         name: &'static str,
         value: T,
     ) {
-        if !self.names.iter().any(|declared| declared == name) {
-            eprintln!(
-                "heiko-ui-plugin: {} provides the service {name}, which it \
-                 does not declare; it is refused",
-                self.plugin
-            );
-            return;
+        if self.permits(name) {
+            self.services =
+                std::mem::take(&mut self.services).offer(name, value);
         }
-        self.services = std::mem::take(&mut self.services).offer(name, value);
+    }
+
+    pub fn offer_unique<T: Send + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        value: T,
+    ) {
+        if self.permits(name) {
+            self.services =
+                std::mem::take(&mut self.services).offer_unique(name, value);
+        }
+    }
+
+    fn permits(&self, name: &'static str) -> bool {
+        if self.names.iter().any(|declared| declared == name) {
+            return true;
+        }
+        eprintln!(
+            "heiko-ui-plugin: {} provides the service {name}, which it does not declare; it is refused",
+            self.plugin
+        );
+        false
     }
 
     pub(crate) fn into_services(self) -> Services {

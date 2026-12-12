@@ -356,6 +356,7 @@ impl UiPlugin for LuauPluginsUi {
             ])
             .provides(&[
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
+                heiko_ui_plugin::services::names::CLIENT_SERVICES,
                 heiko_ui_plugin::services::names::AGENT_POLICY,
             ])
     }

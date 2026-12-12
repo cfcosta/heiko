@@ -160,6 +160,9 @@ pub fn service(name: &str) -> Option<Luau> {
         names::LUAU_PACKAGES => Luau::Excluded(
             "the host's own Luau package compiler/runner service, used by host halves to evaluate packages",
         ),
+        names::CLIENT_SERVICES => Luau::Excluded(
+            "the authenticated host port used to mediate private client reads and durable commands",
+        ),
         names::AGENT_POLICY => Luau::Hook("agent_policy"),
         names::AGENTS => Luau::Hook("heiko.cmd.agents"),
         names::AGENT_REPO => Luau::Hook("env.run.repo_kind"),
