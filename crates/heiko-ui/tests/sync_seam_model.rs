@@ -1468,7 +1468,12 @@ fn sync_seam_model_preserves_durability_idempotency_and_convergence(
         .min_size(4)
         .max_size(32),
     );
+    run_seam_ops(ops);
+}
 
+/// Runs `ops` against a fresh harness with manual phone saves, checking
+/// the step invariants after each and convergence at the end.
+fn run_seam_ops(ops: Vec<SeamOp>) {
     let mut h = SyncSeamHarness::new();
     h.auto_save = false;
     for (step_idx, op) in ops.into_iter().enumerate() {
@@ -1522,6 +1527,21 @@ fn sync_seam_model_preserves_durability_idempotency_and_convergence(
 // ---------------------------------------------------------------------------
 // Deterministic edge-case regression tests
 // ---------------------------------------------------------------------------
+
+/// The case the seam model found on main: a phone edit and a host run
+/// update cross; the phone reads one update, the next is lost. When the
+/// phone's machine leaves the session it must also close the socket so it
+/// reconnects from the last update it applied; the harness kept the dead
+/// socket open, so the edit never reached the host.
+#[test]
+fn lost_update_after_crossing_edit_reconnects_and_delivers_the_edit() {
+    run_seam_ops(vec![
+        SeamOp::PhoneHideProject(0),
+        SeamOp::HostUpsertRun(0),
+        SeamOp::DeliverDown,
+        SeamOp::DropDown,
+    ]);
+}
 
 #[test]
 fn out_of_order_commit_up_holds_ack_until_earlier_dot_commits() {
