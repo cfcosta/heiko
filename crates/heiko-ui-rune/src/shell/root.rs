@@ -128,6 +128,9 @@ impl RuneShellState {
 
     /// The exact root that this window's frame draws.
     pub fn root(&self) -> Choice {
+        if super::native_setup(self) {
+            return Choice::Bundled;
+        }
         match &self.window_root {
             ActiveRoot::Bundled => Choice::Bundled,
             ActiveRoot::Installed { id, .. } => Choice::Installed(id.clone()),

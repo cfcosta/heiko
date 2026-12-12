@@ -1,5 +1,7 @@
 //! Native window framing and interaction around the selected content.
 
+use std::cell::Cell;
+
 use heiko_ui_kit_rune::theme::{Theme, radius, size};
 use rune::{ClipboardContent, Cx, El, Tx, col, el};
 
@@ -15,6 +17,34 @@ pub struct ContentFrame<'a> {
     pub titlebar_inset: f32,
     pub theme: &'a Theme,
     pub mount_modal: &'a dyn Fn(El),
+    body_mounted: &'a Cell<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BodyAlreadyMounted;
+
+impl ContentFrame<'_> {
+    /// Temporary bridge until each route has a client body. Never exported
+    /// as a Luau UI component or placed by an arbitrary client plan.
+    pub(crate) fn mount_legacy_body(
+        &self,
+        state: &RuneShellState,
+    ) -> Result<El, BodyAlreadyMounted> {
+        if self.body_mounted.replace(true) {
+            return Err(BodyAlreadyMounted);
+        }
+        Ok(el()
+            .key("legacy-root-body")
+            .w_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .grow(1.0)
+            .child(crate::screens::render_screen(
+                state,
+                self.layout,
+                self.mount_modal,
+            )))
+    }
 }
 
 pub(super) fn render(
@@ -36,6 +66,7 @@ pub(super) fn render(
 
     let modals = std::cell::RefCell::new(Vec::new());
     let mount_modal = |modal| modals.borrow_mut().push(modal);
+    let body_mounted = Cell::new(false);
     let base = contents(
         s,
         ContentFrame {
@@ -43,6 +74,7 @@ pub(super) fn render(
             titlebar_inset,
             theme: &t,
             mount_modal: &mount_modal,
+            body_mounted: &body_mounted,
         },
     );
 
@@ -304,5 +336,322 @@ mod tests {
             runner.paste_content(content());
             assert_eq!(runner.state().composer_images.len(), 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use std::sync::Arc;
+
+    use heiko_agent::tool::RunId;
+    use heiko_crdt::dot::ReplicaId;
+    use heiko_ui_client::{
+        ApiVersion,
+        ClientContribution,
+        ContributionId,
+        PackageId,
+    };
+    use heiko_ui_plugin::{
+        Manifest,
+        Page,
+        UiPlugin,
+        ViewCx,
+        tree::{ButtonSize, Kind, Node},
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        setup::SetupStep,
+        update::HostUpdate,
+        view::RunView,
+        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    };
+    use rune::{Ime, Key, KeyEvent, Mods, text};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{
+        RuneScreenRunner,
+        shell::root::{Catalog as Roots, Choice, Render},
+    };
+
+    fn root(id: &str) -> ClientContribution {
+        ClientContribution {
+            api: ApiVersion::V1,
+            package: PackageId::new(id),
+            contribution: ContributionId::new("root"),
+        }
+    }
+
+    fn legacy_layout(bottom: bool) -> Render {
+        Arc::new(move |state, frame| {
+            let body = frame.mount_legacy_body(state).unwrap();
+            assert!(matches!(
+                frame.mount_legacy_body(state),
+                Err(BodyAlreadyMounted)
+            ));
+            let nav = el()
+                .key("alternate-nav")
+                .role("button")
+                .min_h(36.0)
+                .center()
+                .child(text("Open run"))
+                .on_press::<RuneShellState>(|state| {
+                    state.navigate_workspace(Route::Run(RunId("r-71".into())))
+                });
+            let children = if bottom {
+                vec![body, nav]
+            } else {
+                vec![nav, body]
+            };
+            col()
+                .key("alternate-layout")
+                .w_full()
+                .h_full()
+                .children(children)
+        })
+    }
+
+    fn navigation(rects: &[rune::ElementInfo]) -> [f32; 4] {
+        rects
+            .iter()
+            .find(|element| {
+                element.key.as_deref() == Some("alternate-nav")
+                    && !element.exiting
+            })
+            .expect("the alternate navigation is actually rendered")
+            .rect
+    }
+
+    struct BodyPlugin;
+
+    impl UiPlugin for BodyPlugin {
+        type State = ();
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            "body-fixture"
+        }
+
+        fn declaration(&self) -> heiko_ui_plugin::Declaration {
+            heiko_ui_plugin::Declaration::default()
+        }
+
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new().page(Page::new("body", |view| {
+                if view.ui_value("open").is_some() {
+                    Node::Modal {
+                        title: "Body dialog".to_owned(),
+                        children: vec![Node::button(
+                            "Confirm body action",
+                            Kind::Plain,
+                            ButtonSize::Large,
+                            "confirm",
+                            json!({"item": "a"}),
+                        )],
+                        dismiss: None,
+                    }
+                } else {
+                    Node::button(
+                        "Open body dialog",
+                        Kind::Plain,
+                        ButtonSize::Large,
+                        "open",
+                        Value::Null,
+                    )
+                }
+            }))
+        }
+
+        fn on_action(
+            &self,
+            action: &str,
+            args: &Value,
+            view: &mut ViewCx<'_, Self>,
+        ) {
+            if action == "open" {
+                view.handle.set_local_ui("open", Some(Value::Bool(true)));
+            } else {
+                view.handle.set_local_ui("open", None);
+                view.handle.act(json!({"action": action, "args": args, "origin": view.params}));
+            }
+        }
+    }
+
+    #[test]
+    fn client_legacy_body_preserves_plugin_subtree_and_modal_owner() {
+        heiko_ui_state::plugins::install_if_unset(|| {
+            heiko_ui_plugin::Registry::new().with(BodyPlugin)
+        });
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.navigate_workspace(Route::Plugin {
+            plugin: "body-fixture".to_owned(),
+            page: "body".to_owned(),
+            params: [("source".to_owned(), "fixture".to_owned())].into(),
+        });
+        state.take_workspace_events();
+        let mut roots = Roots::default();
+        roots
+            .register(root("above"), Ok(legacy_layout(false)))
+            .unwrap();
+        roots
+            .register(root("below"), Ok(legacy_layout(true)))
+            .unwrap();
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (1440.0, 900.0),
+            &roots,
+            &Choice::Installed(root("above")),
+        )
+        .unwrap();
+        let control = |runner: &RuneScreenRunner, label: &str| {
+            let controls: Vec<_> = runner
+                .elements()
+                .into_iter()
+                .filter(|element| {
+                    !element.exiting
+                        && element.role == "button"
+                        && element.label.as_deref() == Some(label)
+                })
+                .collect();
+            assert_eq!(controls.len(), 1, "{label}");
+            controls[0].key.clone().unwrap()
+        };
+        runner.click(&control(&runner, "Open body dialog")).unwrap();
+        runner
+            .choose_root(&roots, &Choice::Installed(root("below")))
+            .unwrap();
+        let dialogs: Vec<_> = runner
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                element.role == "dialog"
+                    && element.label.as_deref() == Some("Body dialog")
+                    && !element.exiting
+            })
+            .collect();
+        assert_eq!(dialogs.len(), 1);
+        assert!(!dialogs[0].path.contains("legacy-root-body"));
+        runner
+            .click(&control(&runner, "Confirm body action"))
+            .unwrap();
+        let pending = runner.state_mut().take_workspace_events();
+        assert!(
+            matches!(pending.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            if plugin == "body-fixture" && action == &json!({"action": "confirm", "args": {"item": "a"}, "origin": {"source": "fixture"}}))
+        );
+    }
+
+    #[test]
+    fn client_legacy_body_keeps_editor_and_ime_active_across_layout_changes() {
+        let mut workspace =
+            HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
+        workspace.apply(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                projects: vec![Project::new("work", "Work", [])],
+                ..Default::default()
+            })),
+            0,
+        );
+        workspace.apply(
+            &HostUpdate::Run(Box::new(
+                RunView::new(RunId("r-71".into()), "Run", "coder", "model")
+                    .in_project("work", "work"),
+            )),
+            0,
+        );
+        workspace.navigate(Route::inbox());
+        let mut roots = Roots::default();
+        let above = root("above");
+        let below = root("below");
+        roots
+            .register(above.clone(), Ok(legacy_layout(false)))
+            .unwrap();
+        roots
+            .register(below.clone(), Ok(legacy_layout(true)))
+            .unwrap();
+        let mut runner = RuneScreenRunner::with_root(
+            RuneShellState::from_workspace(workspace, 1440.0),
+            (1440.0, 900.0),
+            &roots,
+            &Choice::Installed(above),
+        )
+        .unwrap();
+        let top = navigation(&runner.elements());
+        runner.click("alternate-nav").unwrap();
+        let route = Route::Run(RunId("r-71".into()));
+        assert_eq!(
+            runner
+                .state()
+                .with_workspace(|workspace| workspace.route().clone()),
+            route
+        );
+        runner.click("composer-input").unwrap();
+        for letter in ["a", "b"] {
+            runner.send_key(KeyEvent {
+                key: Key::Text(letter.to_owned()),
+                mods: Mods::default(),
+            });
+        }
+        runner.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+        assert!(runner.state().composer.is_composing());
+        let _ = runner.state_mut().take_workspace_events();
+        runner
+            .choose_root(&roots, &Choice::Installed(below.clone()))
+            .unwrap();
+        assert_ne!(navigation(&runner.elements()), top);
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert!(runner.state().composer.is_composing());
+        assert_eq!(runner.state().composer_text(), "ab");
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref()
+                    == Some("composer-input")
+                    && element.focused)
+        );
+        runner.ime(Ime::Commit("日本".into()));
+        assert_eq!(runner.state().composer_text(), "ab日本");
+        assert_eq!(
+            runner
+                .state()
+                .with_workspace(|workspace| workspace.route().clone()),
+            route
+        );
+        runner.resize(390.0, 844.0);
+        assert_eq!(runner.state().composer_text(), "ab日本");
+        runner.state_mut().apply(ShellAction::GoBack);
+        assert_eq!(
+            runner
+                .state()
+                .with_workspace(|workspace| workspace.route().clone()),
+            Route::inbox()
+        );
+
+        runner
+            .state_mut()
+            .navigate_workspace(Route::Setup(SetupStep::Welcome));
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(runner.root(), Choice::Bundled);
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref() == Some("setup-root"))
+        );
+        runner.state_mut().navigate_workspace(Route::inbox());
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(runner.root(), Choice::Installed(below));
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref() == Some("alternate-nav"))
+        );
     }
 }
