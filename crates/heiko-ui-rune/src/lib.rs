@@ -2,6 +2,7 @@
 
 mod active_screen;
 pub mod bridge;
+pub mod client_consent;
 mod issues_screen;
 mod legacy_pages;
 pub mod machines;

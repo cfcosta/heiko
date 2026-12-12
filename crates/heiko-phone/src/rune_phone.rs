@@ -150,6 +150,15 @@ impl PhoneRuneState {
     }
 
     fn attach(mut self, platform: Platform) -> std::io::Result<Self> {
+        let approvals =
+            heiko_ui_rune::client_consent::DiskStore::at(&platform.dir);
+        if let Err(error) =
+            self.shell.configure_client_consent(Arc::new(approvals))
+        {
+            eprintln!(
+                "heiko-phone: could not read local client approvals: {error}"
+            );
+        }
         let RemoteChannels {
             events_tx,
             mut updates_rx,
@@ -569,7 +578,8 @@ fn phone_bridge_slot() -> &'static Mutex<Option<LivePhoneBridge>> {
     PHONE_BRIDGE.get_or_init(|| Mutex::new(None))
 }
 
-fn setup_phone_bridge(_shell: &mut RuneShellState, waker: Waker) {
+fn setup_phone_bridge(shell: &mut RuneShellState, waker: Waker) {
+    shell.set_client_consent_waker(waker.clone());
     if let Ok(slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_ref()
     {
@@ -590,6 +600,7 @@ fn poll_phone_bridge(
         changed = bridge.state.poll();
         std::mem::swap(&mut bridge.state.shell, shell);
     }
+    changed |= shell.poll_client_consent();
     for text in shell.take_clipboard() {
         tx.copy(text);
         changed = true;

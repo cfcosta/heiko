@@ -58,6 +58,9 @@ pub(super) fn render(
     let effective_width = if s.phone_preview { 390.0 } else { width };
     let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
+    if let Some(prompt) = super::client_consent::prompt(s, cx, &t) {
+        return prompt;
+    }
 
     let titlebar_inset = if s.phone_preview {
         0.0
@@ -86,6 +89,13 @@ pub(super) fn render(
             .h_full()
             .child(el().w_full().min_h(0.0).grow(1.0).child(base))
             .child(controls);
+    }
+    if let Some(controls) = super::client_consent::controls(s, &t) {
+        base = col()
+            .w_full()
+            .h_full()
+            .child(controls)
+            .child(el().w_full().min_h(0.0).grow(1.0).child(base));
     }
 
     if s.packaged_root_recovery {

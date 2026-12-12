@@ -837,6 +837,7 @@ pub struct RuneShellState {
         heiko_ui_state::client_operations::Notice,
     >,
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
+    pub(crate) client_consent: crate::client_consent::Consent,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -957,6 +958,7 @@ impl RuneShellState {
             run_alert: None,
             client_operations: BTreeMap::new(),
             client_scope: None,
+            client_consent: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
@@ -1344,6 +1346,7 @@ impl RuneShellState {
         let ws = ws_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.client_consent.observe(ws.client_release());
         if self.pending_open_fork.as_ref().is_some_and(
             |(source, project, _)| {
                 ws.route() != source

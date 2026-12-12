@@ -820,7 +820,7 @@ impl HeadlessWorkspace {
         }
     }
 
-    fn observe_client_release(&mut self) {
+    pub fn observe_client_release(&mut self) {
         if let Ok(notice) = self.synced.catalog.client_release() {
             let _ = self.client_release.observe(notice);
         }

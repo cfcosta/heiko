@@ -41,6 +41,7 @@ use crate::{
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
+mod client_consent;
 pub mod client_page;
 mod frame;
 mod luau_root;
@@ -98,6 +99,9 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 
 /// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if s.client_consent.offer.is_some() {
+        return false;
+    }
     shortcuts::handle(s, ev)
 }
 

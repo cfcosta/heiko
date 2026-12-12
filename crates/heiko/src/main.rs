@@ -615,7 +615,8 @@ fn install_demo_driver(driver: DemoDriver) {
     }
 }
 
-fn setup_live_bridge(_state: &mut RuneShellState, waker: Waker) {
+fn setup_live_bridge(state: &mut RuneShellState, waker: Waker) {
+    state.set_client_consent_waker(waker.clone());
     if let Ok(slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_ref()
     {
@@ -628,7 +629,7 @@ fn poll_live_bridge(
     _now: f64,
     tx: &mut Tx,
 ) -> bool {
-    let mut changed = false;
+    let mut changed = state.poll_client_consent();
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
         && bridge.poll(state)
@@ -1824,13 +1825,30 @@ fn main() {
             Ok((host, events)) => {
                 let catalog = host.catalog_now();
                 let signed_in = host.signed_in();
+                let host_id = host.replica_id();
                 let (host, channels) = host.drive(events);
                 install_live_bridge(LiveBridge::start(
                     host,
                     channels,
                     instance_lock,
                 ));
-                build_live_state(&args, Some(catalog), signed_in)
+                let mut state =
+                    build_live_state(&args, Some(catalog), signed_in);
+                state.update_workspace(|ws| {
+                    ws.bind_client_release_host(Some(host_id));
+                    ws.observe_client_release();
+                    ((), Vec::new())
+                });
+                let approvals =
+                    heiko_ui_rune::client_consent::DiskStore::at(&data_dir);
+                if let Err(error) =
+                    state.configure_client_consent(Arc::new(approvals))
+                {
+                    eprintln!(
+                        "heiko: could not read local client approvals: {error}"
+                    );
+                }
+                state
             }
             Err(error) => {
                 eprintln!("heiko-rune: cannot start agents: {error:#}");
