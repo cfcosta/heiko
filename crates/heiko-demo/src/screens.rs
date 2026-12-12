@@ -563,7 +563,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("uploads", |ws, _| open_uploads(ws)),
     ("scheduled", |ws, _| open_scheduled(ws, "scheduled")),
-    ("scheduled-composing", |ws, _| open_scheduled(ws, "composing")),
+    ("scheduled-composing", |ws, _| {
+        open_scheduled(ws, "composing")
+    }),
     ("scheduled-rescheduling", |ws, _| {
         open_scheduled(ws, "rescheduling");
     }),
@@ -714,7 +716,9 @@ fn plan_first_at(ws: &mut HeadlessWorkspace, fixture: &str) {
             0,
         );
     }
-    for body in crate::luau_records_of(heiko_luau_plugins::names::PLAN, &records) {
+    for body in
+        crate::luau_records_of(heiko_luau_plugins::names::PLAN, &records)
+    {
         let _ = ws.apply(
             &HostUpdate::PluginFold {
                 run: run.clone(),

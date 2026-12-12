@@ -1446,11 +1446,7 @@ impl RuneShellState {
             let pos = list.iter().position(|e| e.id == steer_id)?;
             Some(list.remove(pos).text)
         });
-        if self
-            .pending_steers
-            .get(run_id)
-            .is_some_and(Vec::is_empty)
-        {
+        if self.pending_steers.get(run_id).is_some_and(Vec::is_empty) {
             self.pending_steers.remove(run_id);
         }
         if let Some(text) = recovered {
@@ -1502,11 +1498,8 @@ impl RuneShellState {
                     .collect();
                 let request = uuid::Uuid::new_v4().to_string();
                 self.run_alert = None;
-                self.pending_open_fork = Some((
-                    Route::Run(run.clone()),
-                    None,
-                    request.clone(),
-                ));
+                self.pending_open_fork =
+                    Some((Route::Run(run.clone()), None, request.clone()));
                 self.pending_workspace_events.push(WorkspaceEvent::Fork {
                     run,
                     turn,

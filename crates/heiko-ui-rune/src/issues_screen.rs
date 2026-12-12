@@ -41,11 +41,7 @@ use rune::{
 use serde_json::{Value, json};
 
 use crate::{
-    plugins::{
-        apply_plugin_request,
-        contributions_by,
-        dispatch_plugin_action,
-    },
+    plugins::{apply_plugin_request, contributions_by, dispatch_plugin_action},
     screens::page_shell,
     state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
@@ -1005,7 +1001,8 @@ pub(crate) fn is_editing(
     issue: &str,
 ) -> bool {
     s.with_workspace(|ws| {
-        ws.synced.ui_state.get(plugin, &editing_key(issue)) == Some(&Value::Bool(true))
+        ws.synced.ui_state.get(plugin, &editing_key(issue))
+            == Some(&Value::Bool(true))
     })
 }
 
@@ -1043,7 +1040,9 @@ pub(crate) fn open_issue_edit(
     {
         let key = draft_key(&issue.id, field);
         let input = format!("{plugin}:{key}");
-        state.plugin_inputs.insert(input.clone(), TextEdit::new(value.clone()));
+        state
+            .plugin_inputs
+            .insert(input.clone(), TextEdit::new(value.clone()));
         state
             .synced_plugin_inputs
             .insert(input, (plugin.to_owned(), key.clone()));
@@ -1159,13 +1158,10 @@ fn issue_triage_bar(
         priorities = priorities.child(chip);
     }
 
-    let mut actions = row()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .gap(sp(1.5));
+    let mut actions = row().min_w(0.0).flex_wrap().center_y().gap(sp(1.5));
     for answer in &issue.triage {
-        actions = actions.child(triage_button(plugin, project, &issue.id, answer, t));
+        actions =
+            actions.child(triage_button(plugin, project, &issue.id, answer, t));
     }
     if edit_action.is_some() {
         let head = issue.clone();
@@ -1198,7 +1194,11 @@ fn triage_button(
     answer: &MoveAnswer,
     t: &Theme,
 ) -> El {
-    let to = answer.args.get("to").and_then(Value::as_str).unwrap_or_default();
+    let to = answer
+        .args
+        .get("to")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let kind = if to == "done" {
         BtnKind::Secondary
     } else {
@@ -1301,7 +1301,8 @@ fn issue_edit_form(
             .key("issue-edit-save")
             .focusable(true)
             .on_press(move |state: &mut RuneShellState| {
-                let title = draft_text(state, plugin, &head.id, "title", &head.title);
+                let title =
+                    draft_text(state, plugin, &head.id, "title", &head.title);
                 let description = draft_text(
                     state,
                     plugin,

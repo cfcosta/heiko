@@ -167,9 +167,7 @@ pub fn render_screen(
             Route::Workspace => {
                 crate::workspace_screen::workspace_screen(s, layout, &t)
             }
-            Route::Active => {
-                crate::active_screen::active_screen(s, layout, &t)
-            }
+            Route::Active => crate::active_screen::active_screen(s, layout, &t),
             Route::Setup(step) => {
                 render_setup_shell(s, step, layout.is_phone(), 0.0, &t)
             }
@@ -271,7 +269,9 @@ pub fn render_screen(
         ShellRoute::Workspace => {
             crate::workspace_screen::workspace_screen(s, layout, &t)
         }
-        ShellRoute::Active => crate::active_screen::active_screen(s, layout, &t),
+        ShellRoute::Active => {
+            crate::active_screen::active_screen(s, layout, &t)
+        }
         ShellRoute::Setup => render_setup_shell(
             s,
             heiko_ui_state::setup::SetupStep::Welcome,
@@ -1519,18 +1519,16 @@ fn render_ended_run_bar(
     t: &Theme,
 ) -> El {
     let (headline, parent_target) = match ending {
-        Ending::Merged { .. } => (
-            "Merged. This run takes no more messages.",
-            None,
-        ),
+        Ending::Merged { .. } => {
+            ("Merged. This run takes no more messages.", None)
+        }
         Ending::Landed { on, .. } => (
             "Landed on its parent. This run takes no more messages.",
             Some(on.clone()),
         ),
-        Ending::Dropped => (
-            "Dropped. This run takes no more messages.",
-            parent.cloned(),
-        ),
+        Ending::Dropped => {
+            ("Dropped. This run takes no more messages.", parent.cloned())
+        }
     };
 
     let mut actions = row().center_y().flex_wrap().gap(sp(2.0));
@@ -2773,14 +2771,12 @@ fn render_turn_checkpoint(turn: u32, t: &Theme) -> El {
         ))
 }
 
-fn render_pending_steer(
-    run_id: &str,
-    steer: &PendingSteer,
-    t: &Theme,
-) -> El {
+fn render_pending_steer(run_id: &str, steer: &PendingSteer, t: &Theme) -> El {
     let (status_text, status_color, recoverable) = match steer.delivery {
         SteeringDelivery::Sending => ("Sending…", t.dim, false),
-        SteeringDelivery::Queued => ("Queued · waiting for agent", t.blue, false),
+        SteeringDelivery::Queued => {
+            ("Queued · waiting for agent", t.blue, false)
+        }
         SteeringDelivery::Cancelled => {
             ("Not read · the run was cancelled", t.red, true)
         }
@@ -2832,7 +2828,13 @@ fn render_pending_steer(
                 .min_w(0.0)
                 .gap(sp(1.0))
                 .child(pieces::you_message("C", &steer.text, t))
-                .child(col().w_full().min_w(0.0).pl(size::FEED_ICON + sp(3.0)).child(meta)),
+                .child(
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .pl(size::FEED_ICON + sp(3.0))
+                        .child(meta),
+                ),
         )
 }
 
@@ -3049,11 +3051,9 @@ fn render_step_body(
                                 .color(t.dim)
                                 .shrink_by(0.0),
                         )
-                        .child(
-                            heiko_ui_tree_rune::prose::draw_marked(
-                                &m.text, &m.spans, palette,
-                            ),
-                        ),
+                        .child(heiko_ui_tree_rune::prose::draw_marked(
+                            &m.text, &m.spans, palette,
+                        )),
                 );
             }
             col()
@@ -3066,17 +3066,16 @@ fn render_step_body(
                 .radius(radius::CONTROL)
                 .child(list)
         }
-        Body::Names { names, .. } => row()
-            .w_full()
-            .min_w(0.0)
-            .flex_wrap()
-            .gap(sp(2.0))
-            .children(names.iter().map(|n| {
-                text(&n.text)
-                    .font(text_style(Type::CODE))
-                    .color(note_subject_color(n.tone, t))
-                    .selectable(true)
-            })),
+        Body::Names { names, .. } => {
+            row().w_full().min_w(0.0).flex_wrap().gap(sp(2.0)).children(
+                names.iter().map(|n| {
+                    text(&n.text)
+                        .font(text_style(Type::CODE))
+                        .color(note_subject_color(n.tone, t))
+                        .selectable(true)
+                }),
+            )
+        }
         Body::Calls {
             calls, after, foot, ..
         } => {
@@ -3084,7 +3083,12 @@ fn render_step_body(
             for inner in calls {
                 let inner_card = ToolCard::inner(inner);
                 stack = stack.child(render_live_tool_card(
-                    s, run, &inner_card, body_w, false, t,
+                    s,
+                    run,
+                    &inner_card,
+                    body_w,
+                    false,
+                    t,
                 ));
             }
             for extra in after {
@@ -3328,7 +3332,8 @@ fn render_live_tool_card(
         .is_none()
         .then(|| fallback_tool_body(card))
         .flatten();
-    let always_open = matches!(step.body, Some(Body::Tree { folds: false, .. }));
+    let always_open =
+        matches!(step.body, Some(Body::Tree { folds: false, .. }));
     let has_body = step.body.is_some() || fallback.is_some();
     let is_expanded = always_open
         || s.expanded_cards
@@ -3403,9 +3408,7 @@ fn render_live_tool_card(
         let body_el = if let Some(body) = step.body.as_ref() {
             Some(render_step_body(s, run, card, drew, body, body_w, t))
         } else {
-            fallback
-                .as_ref()
-                .map(|fb| render_fallback_tool_body(fb, t))
+            fallback.as_ref().map(|fb| render_fallback_tool_body(fb, t))
         };
         if let Some(body_el) = body_el {
             out = out.child(
@@ -3981,7 +3984,12 @@ fn more_phone_screen(
     t: &Theme,
 ) -> El {
     let nav_items: [(&str, &str, Route, ShellRoute); 6] = [
-        ("more-active", "Active work", Route::Active, ShellRoute::Active),
+        (
+            "more-active",
+            "Active work",
+            Route::Active,
+            ShellRoute::Active,
+        ),
         (
             "more-workspace",
             "Workspace",

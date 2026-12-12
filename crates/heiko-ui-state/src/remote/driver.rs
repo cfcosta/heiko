@@ -17,13 +17,7 @@ use std::{
 };
 
 use heiko_crdt::canonical;
-use heiko_remote::{
-    ClientError,
-    Credentials,
-    Sender,
-    client,
-    outbox::Outbox,
-};
+use heiko_remote::{ClientError, Credentials, Sender, client, outbox::Outbox};
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot, watch},
@@ -805,7 +799,7 @@ impl DriverActor {
             self.save_retry_task.take(),
         ]
         .into_iter()
-            .flatten()
+        .flatten()
         {
             task.abort();
         }

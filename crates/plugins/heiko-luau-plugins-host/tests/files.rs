@@ -218,7 +218,10 @@ fn a_blob_is_saved_beside_never_over_a_file() {
     std::fs::write(&first, "changed by the person").unwrap();
     let second = format!("{downloads}/notes (2).txt");
     assert_eq!(save(&first), Ok(json!(second)));
-    assert_eq!(std::fs::read_to_string(&first).unwrap(), "changed by the person");
+    assert_eq!(
+        std::fs::read_to_string(&first).unwrap(),
+        "changed by the person"
+    );
     assert_eq!(std::fs::read_to_string(&second).unwrap(), "a note");
     let bare = format!("{downloads}/README");
     std::fs::write(&bare, "there").unwrap();

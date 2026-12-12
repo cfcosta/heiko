@@ -207,7 +207,10 @@ mod tests {
             },
         ] {
             let applied = ws.apply_remote(out.clone(), 1);
-            assert_eq!(applied.outcome, ReplicaOutcome::Frontend(Box::new(out)));
+            assert_eq!(
+                applied.outcome,
+                ReplicaOutcome::Frontend(Box::new(out))
+            );
             assert!(applied.events.is_empty() && applied.ups.is_empty());
         }
         let host = host_with_projects(&["alpha"]);
@@ -227,7 +230,10 @@ mod tests {
     /// the computer) and still hands it on for the status line.
     #[test]
     fn pairing_updates_are_recorded_and_handed_on() {
-        use crate::{pairing::{Computer, PairingUpdate}, route::Route};
+        use crate::{
+            pairing::{Computer, PairingUpdate},
+            route::Route,
+        };
 
         let mut ws = phone();
         ws.navigate(Route::Pair(PairStep::Scan));
@@ -338,7 +344,10 @@ mod tests {
                 assert!(applied.persist_replica);
                 published = true;
             } else {
-                assert_eq!(ws.synced.catalog, before.catalog, "no partial state");
+                assert_eq!(
+                    ws.synced.catalog, before.catalog,
+                    "no partial state"
+                );
             }
             ups.extend(applied.ups);
         }
@@ -349,7 +358,8 @@ mod tests {
         // A forged answer for a fresh reconcile is rejected whole.
         let moved = host_with_projects(&["gamma"]);
         let moved_merkle = ClassBMerkle::from_synced(&moved, &views);
-        let moved_root = moved_merkle.root_digest(&moved.crdt, &DotContext::new());
+        let moved_root =
+            moved_merkle.root_digest(&moved.crdt, &DotContext::new());
         let shown = ws.synced.clone();
         let heartbeat = ws.apply_remote(
             RemoteOut::RootHeartbeat {

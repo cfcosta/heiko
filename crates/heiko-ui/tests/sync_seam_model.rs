@@ -914,9 +914,11 @@ impl SyncSeamHarness {
         let Some(conn) = self.phone_conn_id else {
             return false;
         };
-        let Some((_, down)) = self.down_wire.iter_mut().find(|(c, d)| {
-            *c == conn && matches!(d, Down::Message { .. })
-        }) else {
+        let Some((_, down)) = self
+            .down_wire
+            .iter_mut()
+            .find(|(c, d)| *c == conn && matches!(d, Down::Message { .. }))
+        else {
             return false;
         };
         let Down::Message { seq, body } = down else {
@@ -1732,14 +1734,22 @@ fn failed_then_recovered_outbox_write_delivers_both_edits_and_survives_restart()
 
     h.phone_hide_project(1);
     assert!(h.complete_phone_save(true, false));
-    let ids: Vec<u64> = h.up_wire.iter().filter_map(|(_, up)| up.id()).collect();
-    assert_eq!(ids, vec![1, 2], "both edits, in order, on the live connection");
+    let ids: Vec<u64> =
+        h.up_wire.iter().filter_map(|(_, up)| up.id()).collect();
+    assert_eq!(
+        ids,
+        vec![1, 2],
+        "both edits, in order, on the live connection"
+    );
 
     while h.deliver_next_up() {}
     while h.commit_pending_up(false, true, true) {}
     while h.deliver_next_down() {}
     while h.complete_phone_save(true, true) {}
-    assert!(h.phone_machine.outbox().is_empty(), "the host acknowledged both");
+    assert!(
+        h.phone_machine.outbox().is_empty(),
+        "the host acknowledged both"
+    );
 
     h.phone_restart();
     h.quiesce_and_assert_convergence();
@@ -1769,7 +1779,11 @@ fn phone_restart_before_save_commits_keeps_only_committed_edits() {
     h.up_wire.clear();
     h.phone_hide_project(1);
     h.phone_restart();
-    assert_eq!(h.oracle_durable_edits.len(), 1, "only edit #1 was committed");
+    assert_eq!(
+        h.oracle_durable_edits.len(),
+        1,
+        "only edit #1 was committed"
+    );
     h.quiesce_and_assert_convergence();
 }
 
@@ -1845,17 +1859,20 @@ fn merkle_reconcile_across_a_moving_host_generation_never_shows_a_mix() {
     let mut h = SyncSeamHarness::new();
     while h.deliver_next_down() {}
     let device = h.device_id.clone().expect("paired");
-    let host_runs_root =
-        |h: &mut SyncSeamHarness| {
-            h.mirror.class_b_merkle_for(&h.host_synced, &device).runs.root()
-        };
+    let host_runs_root = |h: &mut SyncSeamHarness| {
+        h.mirror
+            .class_b_merkle_for(&h.host_synced, &device)
+            .runs
+            .root()
+    };
 
     // Drift: three runs the phone never heard about.
     for idx in 0..3 {
         h.host_upsert_run(idx, 10 + idx);
         assert!(h.drop_next_down());
     }
-    let mut advertised = vec![h.phone_ws.root_digest().runs, host_runs_root(&mut h)];
+    let mut advertised =
+        vec![h.phone_ws.root_digest().runs, host_runs_root(&mut h)];
 
     // Start a reconcile against this generation, then move the host on
     // before the phone's probes are answered.

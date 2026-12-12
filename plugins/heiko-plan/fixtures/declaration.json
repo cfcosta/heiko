@@ -27,9 +27,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "plan"
-        ],
+        "required": ["plan"],
         "type": "object"
       },
       "step": true,
@@ -58,14 +56,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "/plan",
-    "approve",
-    "cancel_edit",
-    "edit",
-    "save",
-    "stop"
-  ],
+  "actions": ["/plan", "approve", "cancel_edit", "edit", "save", "stop"],
   "events": [],
   "fills": [],
   "compaction": null,
@@ -86,7 +77,5 @@
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,
-  "drafts": [
-    "heiko-plan-editor"
-  ]
+  "drafts": ["heiko-plan-editor"]
 }

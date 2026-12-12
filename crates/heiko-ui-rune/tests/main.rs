@@ -3541,7 +3541,8 @@ fn details_panel_shows_only_run_repositories_and_handles_zero_and_historical() {
 
     let inspector_texts = |run_repos: Vec<RepoId>| -> Vec<String> {
         let run_id = AgentRunId("run-repo-scope".into());
-        let mut run = RunView::new(run_id.clone(), "Scoped", "coder", "gpt-5.4");
+        let mut run =
+            RunView::new(run_id.clone(), "Scoped", "coder", "gpt-5.4");
         run.project = proj_a.clone();
         run.repos = run_repos;
 
@@ -3605,7 +3606,8 @@ fn retry_and_stop_formatting_property_preserves_diagnostics() {
     hegel::hegel(|tc: TestCase| {
         let attempt = tc.draw(gs::integers::<u32>().min_value(1).max_value(20));
         let secs = tc.draw(gs::integers::<u64>().min_value(1).max_value(300));
-        let retry_label = format_retry_label(attempt, Duration::from_secs(secs));
+        let retry_label =
+            format_retry_label(attempt, Duration::from_secs(secs));
         assert!(retry_label.contains(&format!("attempt {attempt}")));
         assert!(retry_label.contains("Retrying"));
 
@@ -3630,7 +3632,7 @@ fn retry_and_stop_formatting_property_preserves_diagnostics() {
 
 #[test]
 fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_and_phone()
-{
+ {
     use std::time::Duration;
 
     use heiko_agent::{
@@ -3664,7 +3666,8 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
 
     let build_state = |width: f32| {
         let run_id = AgentRunId("run-diag-1".into());
-        let mut run = RunView::new(run_id.clone(), "Retry test", "coder", "gpt-5.4");
+        let mut run =
+            RunView::new(run_id.clone(), "Retry test", "coder", "gpt-5.4");
         run.project = project.clone();
         run.repos = vec![repo.clone()];
 
@@ -3690,7 +3693,9 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
             &RunEvent::RunEnd {
                 run: run_id.clone(),
                 parent: None,
-                stop: StopReason::Error("upstream 503 gateway failure".to_owned()),
+                stop: StopReason::Error(
+                    "upstream 503 gateway failure".to_owned(),
+                ),
                 cost: 0.0,
             },
             4,
@@ -3700,7 +3705,8 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
     };
 
     // Desktop: visible in transcript, Details error block, and Events list.
-    let mut desktop = RuneScreenRunner::new(build_state(1440.0), (1440.0, 900.0));
+    let mut desktop =
+        RuneScreenRunner::new(build_state(1440.0), (1440.0, 900.0));
     desktop.settle();
     let desk_texts: Vec<String> = desktop
         .elements()
@@ -3825,7 +3831,7 @@ fn terminal_endings_property_refuse_submit_without_clearing_draft() {
 
 #[test]
 fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_keeps_it()
-{
+ {
     use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
     use heiko_ui_state::{
         route::Route,
@@ -4133,9 +4139,8 @@ fn steering_delivery_state_machine_property() {
                                 | SteeringDelivery::Failed
                         )
                     }) {
-                        let id = state.pending_steers_for("run-steer-prop")
-                            [pos]
-                            .id;
+                        let id =
+                            state.pending_steers_for("run-steer-prop")[pos].id;
                         state.set_composer_text("");
                         state.recover_pending_steer("run-steer-prop", id);
                         assert_eq!(state.composer.text, model[pos].0);
@@ -4245,7 +4250,9 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         ws.synced.runs[0]
             .items
             .iter()
-            .filter(|i| matches!(i, Item::User(t) if t == "focus on unit tests"))
+            .filter(
+                |i| matches!(i, Item::User(t) if t == "focus on unit tests"),
+            )
             .count()
     });
     assert_eq!(user_items, 1, "read steering message must not duplicate");
@@ -4278,12 +4285,7 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         .click(&recover_key)
         .expect("click Restore to composer");
     assert_eq!(runner.state().composer.text, "focus on unit tests");
-    assert!(
-        runner
-            .state()
-            .pending_steers_for("run-steer-ui")
-            .is_empty()
-    );
+    assert!(runner.state().pending_steers_for("run-steer-ui").is_empty());
 }
 
 #[test]
@@ -4338,7 +4340,10 @@ fn steering_messages_unread_at_stop_follow_the_host() {
     end(&mut state, &run, StopReason::Cancelled);
     let left = state.pending_steers_for("run-steer-cancel").to_vec();
     assert_eq!(left.len(), 2);
-    assert!(left.iter().all(|p| p.delivery == SteeringDelivery::Cancelled));
+    assert!(
+        left.iter()
+            .all(|p| p.delivery == SteeringDelivery::Cancelled)
+    );
 
     // Stopped on its own: the host goes on with both, joined, as one resumed
     // message; they leave the pending list and show once in the transcript.
@@ -4475,7 +4480,8 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
     install_if_unset(|| Registry::new().with(TestMcpUi));
 
     let run_id = AgentRunId("run-tools-1".into());
-    let run = RunView::new(run_id.clone(), "Tool inspection", "coder", "gpt-5.4");
+    let run =
+        RunView::new(run_id.clone(), "Tool inspection", "coder", "gpt-5.4");
 
     let mut state = RuneShellState::new_workspace(1440.0);
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
@@ -4519,8 +4525,10 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
             run: run_id.clone(),
             parent: None,
             call_id: "c-failed".into(),
-            output: ToolOutput::text("boom first line\nboom second detail line")
-                .into(),
+            output: ToolOutput::text(
+                "boom first line\nboom second detail line",
+            )
+            .into(),
             is_error: true,
         },
         5,
@@ -4558,7 +4566,11 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
         .into_iter()
         .filter_map(|el| el.text)
         .collect();
-    assert!(!collapsed_texts.iter().any(|t| t.contains("generic line alpha")));
+    assert!(
+        !collapsed_texts
+            .iter()
+            .any(|t| t.contains("generic line alpha"))
+    );
     assert!(
         !collapsed_texts
             .iter()
@@ -4582,7 +4594,8 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
     assert!(
         generic_texts
             .iter()
-            .any(|t| t.contains("generic line alpha") && t.contains("generic line beta")),
+            .any(|t| t.contains("generic line alpha")
+                && t.contains("generic line beta")),
         "expanded generic tool card should show full output: {generic_texts:?}"
     );
     assert!(
@@ -4730,7 +4743,9 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
     );
 
     // Click Turn 1 fork button -> emits WorkspaceEvent::Fork with turn: Some(1).
-    runner.click("fork-turn-1").expect("click Fork here on turn 1");
+    runner
+        .click("fork-turn-1")
+        .expect("click Fork here on turn 1");
     let events = runner.state_mut().take_workspace_events();
     let req_id = events
         .iter()

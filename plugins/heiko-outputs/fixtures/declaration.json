@@ -12,13 +12,8 @@
     "transcript": false,
     "archive": false,
     "chats": false,
-    "files": [
-      "workspace",
-      "~/Downloads"
-    ],
-    "writes": [
-      "~/Downloads"
-    ]
+    "files": ["workspace", "~/Downloads"],
+    "writes": ["~/Downloads"]
   },
   "settings": null,
   "tools": [
@@ -41,9 +36,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "path"
-        ],
+        "required": ["path"],
         "type": "object"
       },
       "step": true,
@@ -73,10 +66,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "open_run",
-    "save"
-  ],
+  "actions": ["open_run", "save"],
   "events": [],
   "fills": [],
   "compaction": null,
@@ -84,9 +74,7 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": [
-    "outputs"
-  ],
+  "pages": ["outputs"],
   "project_nav": {
     "label": "Outputs",
     "page": "outputs",

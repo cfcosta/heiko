@@ -2233,12 +2233,13 @@ mod tests {
         host_synced.runs.push(sample_run("r-0", "s-2"));
         let mut host_index = ClassBMerkleIndex::new();
         let digests = |index: &mut ClassBMerkleIndex, synced: &Synced| {
-            index.root_digests_for_devices(
-                synced,
-                &synced.crdt,
-                vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-            )
-            .swap_remove(0)
+            index
+                .root_digests_for_devices(
+                    synced,
+                    &synced.crdt,
+                    vec![("phone".into(), DotContext::new(), BTreeMap::new())],
+                )
+                .swap_remove(0)
         };
         let (_, generation, root) = digests(&mut host_index, &host_synced);
         let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([12; 16]));

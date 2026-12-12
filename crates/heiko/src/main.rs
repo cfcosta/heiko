@@ -23,7 +23,14 @@ mod scripted_demo;
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
-    host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut, MirrorPublisher},
+    host::{
+        Host,
+        HostChannels,
+        HostConfig,
+        HostEventsTx,
+        HostOut,
+        MirrorPublisher,
+    },
     mirror::Mirrored,
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};

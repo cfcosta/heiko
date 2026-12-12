@@ -20,7 +20,7 @@ plan afterwards, the old "yes" still reads as consent.
 
 - **A built-in plugin, `heiko-plan`, off by default** like the goal and
   the schedule: turned on under Plugins, then `/plan <task>` in a run or
-  the new-run composer turns *plan first* on for that run.
+  the new-run composer turns _plan first_ on for that run.
 - **The plan is versioned.** `plan_propose { plan }` (kind `people`)
   adds a version written by the agent; the person's Edit, saved, adds a
   version written by them. A version is never changed; the run keeps the

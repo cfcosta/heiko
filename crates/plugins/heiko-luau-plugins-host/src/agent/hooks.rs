@@ -58,10 +58,7 @@ fn tokens_after(tokens: u64, before: &[Message], after: &[Message]) -> u64 {
 /// What the tool `name` does (ADR 0060), for `before_tool`: the kind one
 /// of the active Luau plugins declares for it, else the kind of one of
 /// heiko's own tools; `None` for a tool no one says.
-fn tool_kind(
-    actives: &[super::Active],
-    name: &str,
-) -> Option<&'static str> {
+fn tool_kind(actives: &[super::Active], name: &str) -> Option<&'static str> {
     actives
         .iter()
         .flat_map(|active| active.loaded.declaration.tools.iter())

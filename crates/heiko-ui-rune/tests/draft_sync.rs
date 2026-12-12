@@ -1197,7 +1197,9 @@ fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
         make_workspace_runner(60, (1440.0, 900.0), &catalog, Route::NewRun);
     let mut phone =
         make_workspace_runner(61, (390.0, 844.0), &catalog, Route::NewRun);
-    desktop.click("composer-input").expect("focus desktop composer");
+    desktop
+        .click("composer-input")
+        .expect("focus desktop composer");
     phone.click("composer-input").expect("focus phone composer");
     (desktop, phone)
 }
@@ -1233,7 +1235,10 @@ fn undo_key() -> KeyEvent {
 }
 
 fn assert_converged(desktop: &RuneScreenRunner, phone: &RuneScreenRunner) {
-    assert_eq!(desktop.state().composer_text(), phone.state().composer_text());
+    assert_eq!(
+        desktop.state().composer_text(),
+        phone.state().composer_text()
+    );
     let root = |r: &RuneScreenRunner| {
         r.state().with_workspace(|ws| ws.synced.crdt.root_hash())
     };
@@ -1286,7 +1291,10 @@ fn issue_88_undo_after_a_remote_edit_keeps_the_remote_text() {
         "nothing typed here since the remote edit: undo has nothing to take"
     );
 
-    desktop.state_mut().composer.set_caret("> hello world".len());
+    desktop
+        .state_mut()
+        .composer
+        .set_caret("> hello world".len());
     type_str(&mut desktop, "!");
     desktop.send_key(undo_key());
     assert_eq!(desktop.state().composer_text(), "> hello world");
@@ -1318,7 +1326,10 @@ fn issue_88_remote_edit_during_ime_composition_keeps_the_composition() {
     type_str(&mut phone, "Z");
     send_deltas(&mut phone, &mut desktop, 11);
     assert_eq!(desktop.state().composer_text(), "Zab");
-    assert!(desktop.state().composer.is_composing(), "composition survives");
+    assert!(
+        desktop.state().composer.is_composing(),
+        "composition survives"
+    );
     assert_eq!(
         desktop.state().composer.preedit().map(|(text, _)| text),
         Some("にほ")
@@ -1380,8 +1391,7 @@ fn issue_88_disjoint_rewrite_against_concurrent_backspace_keeps_the_delete() {
         extract_class_a_deltas(&desktop.state_mut().take_workspace_events());
     let from_phone =
         extract_class_a_deltas(&phone.state_mut().take_workspace_events());
-    for (to, deltas) in
-        [(&mut phone, from_desktop), (&mut desktop, from_phone)]
+    for (to, deltas) in [(&mut phone, from_desktop), (&mut desktop, from_phone)]
     {
         for delta in deltas {
             to.state_mut().apply_host_update(

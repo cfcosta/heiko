@@ -61,11 +61,7 @@ mod tests {
     };
 
     use super::{driver::OutboxWriter, *};
-    use crate::{
-        WorkspaceEvent,
-        pairing::PairRequest,
-        phones::PhoneUp,
-    };
+    use crate::{WorkspaceEvent, pairing::PairRequest, phones::PhoneUp};
 
     /// What a session the phone replaced says, as when it paired with
     /// another computer, is dropped: that it was revoked would forget the
@@ -264,7 +260,9 @@ mod tests {
         writer.save(SaveId(2), outbox.clone());
         outbox.push(heiko_remote::Payload::encode_wire(&"three").unwrap());
         writer.save(SaveId(3), outbox.clone());
-        gate_tx.send(Err(std::io::Error::other("disk full"))).unwrap();
+        gate_tx
+            .send(Err(std::io::Error::other("disk full")))
+            .unwrap();
         let (save, result) =
             reports.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(save, SaveId(1));
@@ -311,9 +309,7 @@ mod tests {
     }
 
     fn edit(machine: &mut RemoteMachine, n: u64) -> MachineStep {
-        machine.handle(MachineEvent::SendUp(PhoneUp::Name(format!(
-            "edit-{n}"
-        ))))
+        machine.handle(MachineEvent::SendUp(PhoneUp::Name(format!("edit-{n}"))))
     }
 
     fn saves(step: &MachineStep) -> Vec<(SaveId, Outbox)> {
@@ -361,11 +357,18 @@ mod tests {
             result: Err("disk full".into()),
         });
         assert!(sent(&failed).is_empty(), "a failed save sends nothing");
-        assert!(failed.outs.iter().any(|o| matches!(o, RemoteOut::Alert { .. })));
-        assert!(failed.commands.iter().any(|c| matches!(
-            c,
-            DriverCommand::WaitSaveRetry { .. }
-        )));
+        assert!(
+            failed
+                .outs
+                .iter()
+                .any(|o| matches!(o, RemoteOut::Alert { .. }))
+        );
+        assert!(
+            failed
+                .commands
+                .iter()
+                .any(|c| matches!(c, DriverCommand::WaitSaveRetry { .. }))
+        );
 
         let second = edit(&mut machine, 2);
         let [(save2, ref snapshot)] = saves(&second)[..] else {
@@ -539,7 +542,11 @@ mod tests {
                                     "sent #{id} before a stored snapshot held it"
                                 );
                                 if let Some(&prev) = got.last() {
-                                    assert_eq!(id, prev + 1, "gap on {conn_id}");
+                                    assert_eq!(
+                                        id,
+                                        prev + 1,
+                                        "gap on {conn_id}"
+                                    );
                                 } else {
                                     assert!(
                                         id <= self.taken + 1,
@@ -562,8 +569,9 @@ mod tests {
                     .machine
                     .handle(MachineEvent::SessionDisconnected { from });
                 self.absorb(step);
-                let step =
-                    self.machine.handle(MachineEvent::SessionRetryReady { from });
+                let step = self
+                    .machine
+                    .handle(MachineEvent::SessionRetryReady { from });
                 self.absorb(step);
                 self.conn += 1;
                 let mut executed = DotContext::new();
@@ -571,11 +579,12 @@ mod tests {
                 for id in 1..=self.taken {
                     executed.insert(heiko_remote::Dot::new(replica, id));
                 }
-                let step = self.machine.handle(MachineEvent::SessionConnected {
-                    from,
-                    conn_id: self.conn,
-                    executed,
-                });
+                let step =
+                    self.machine.handle(MachineEvent::SessionConnected {
+                        from,
+                        conn_id: self.conn,
+                        executed,
+                    });
                 self.absorb(step);
             }
 
@@ -1427,7 +1436,8 @@ mod outbox_view_tests {
         let mut step = machine.handle(event);
         let mut next = 0;
         while next < step.commands.len() {
-            if let DriverCommand::SaveOutbox { save, .. } = step.commands[next] {
+            if let DriverCommand::SaveOutbox { save, .. } = step.commands[next]
+            {
                 let saved = machine.handle(MachineEvent::OutboxSaved {
                     save,
                     result: Ok(()),
@@ -1453,27 +1463,31 @@ mod outbox_view_tests {
 
     fn connect(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
         let from = From::Session(machine.session_gen());
-        handle(machine, MachineEvent::SessionConnected {
-            from,
-            conn_id,
-            executed: DotContext::new(),
-        })
+        handle(
+            machine,
+            MachineEvent::SessionConnected {
+                from,
+                conn_id,
+                executed: DotContext::new(),
+            },
+        )
     }
 
     fn disconnect(machine: &mut RemoteMachine) -> MachineStep {
         let from = From::Session(machine.session_gen());
-        handle(machine, MachineEvent::SessionDisconnected {
-            from,
-        })
+        handle(machine, MachineEvent::SessionDisconnected { from })
     }
 
     fn ack(machine: &mut RemoteMachine, up: u64) -> MachineStep {
         let from = From::Session(machine.session_gen());
-        handle(machine, MachineEvent::SessionDown {
-            from,
-            cursor: None,
-            down: Down::Ack { up },
-        })
+        handle(
+            machine,
+            MachineEvent::SessionDown {
+                from,
+                cursor: None,
+                down: Down::Ack { up },
+            },
+        )
     }
 
     /// The last list of waiting requests `step` tells the interface.
@@ -1559,13 +1573,17 @@ mod outbox_view_tests {
         fn retry(&mut self, tc: TestCase) {
             let from = From::Session(self.machine.session_gen());
             let step = if tc.draw(gs::booleans()) {
-                handle(&mut self.machine, MachineEvent::SessionRetryReady {
-                    from,
-                })
+                handle(
+                    &mut self.machine,
+                    MachineEvent::SessionRetryReady { from },
+                )
             } else {
-                handle(&mut self.machine, MachineEvent::Workspace(
-                    WorkspaceEvent::Pair(PairRequest::Retry),
-                ))
+                handle(
+                    &mut self.machine,
+                    MachineEvent::Workspace(WorkspaceEvent::Pair(
+                        PairRequest::Retry,
+                    )),
+                )
             };
             self.check(&step);
         }
@@ -1588,9 +1606,12 @@ mod outbox_view_tests {
         fn discard(&mut self, tc: TestCase) {
             let id = tc.draw(gs::integers::<u64>().max_value(self.last + 1));
             let was = self.waiting.iter().any(|(waiting, _)| *waiting == id);
-            let step = handle(&mut self.machine, MachineEvent::Workspace(
-                WorkspaceEvent::Pair(PairRequest::Discard(id)),
-            ));
+            let step = handle(
+                &mut self.machine,
+                MachineEvent::Workspace(WorkspaceEvent::Pair(
+                    PairRequest::Discard(id),
+                )),
+            );
             let saved = step
                 .commands
                 .iter()
@@ -1630,27 +1651,30 @@ mod outbox_view_tests {
             connect(&mut machine, conn);
             disconnect(&mut machine);
             let from = From::Session(machine.session_gen());
-            handle(&mut machine, MachineEvent::SessionRetryReady {
-                from,
-            });
+            handle(&mut machine, MachineEvent::SessionRetryReady { from });
         }
         let sends: Vec<(u64, u32)> =
             machine.waiting().iter().map(|w| (w.id, w.sends)).collect();
         assert_eq!(sends, [(1, 3), (2, 3)]);
 
-        let step = handle(&mut machine, MachineEvent::Workspace(
-            WorkspaceEvent::Pair(PairRequest::Discard(1)),
-        ));
+        let step = handle(
+            &mut machine,
+            MachineEvent::Workspace(WorkspaceEvent::Pair(
+                PairRequest::Discard(1),
+            )),
+        );
         assert_eq!(told(&step).unwrap().len(), 1);
         let step = connect(&mut machine, 4);
         let sent: Vec<u64> = step
             .commands
             .iter()
             .filter_map(|c| match c {
-                DriverCommand::SendUps { ups: frames, .. } => Some(frames.iter().map(|f| match f {
-                    heiko_remote::Up::Up { id, .. } => *id,
-                    heiko_remote::Up::Ephemeral { .. } => 0,
-                })),
+                DriverCommand::SendUps { ups: frames, .. } => {
+                    Some(frames.iter().map(|f| match f {
+                        heiko_remote::Up::Up { id, .. } => *id,
+                        heiko_remote::Up::Ephemeral { .. } => 0,
+                    }))
+                }
                 _ => None,
             })
             .flatten()
@@ -1686,13 +1710,19 @@ mod outbox_view_tests {
     fn waiting_requests_say_what_they_ask() {
         let mut machine =
             boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
-        handle(&mut machine, MachineEvent::Workspace(WorkspaceEvent::CloseRun {
-            run: RunId("r".into()),
-            class_a: None,
-        }));
-        handle(&mut machine, MachineEvent::Workspace(WorkspaceEvent::Pair(
-            PairRequest::Name("Pixel".into()),
-        )));
+        handle(
+            &mut machine,
+            MachineEvent::Workspace(WorkspaceEvent::CloseRun {
+                run: RunId("r".into()),
+                class_a: None,
+            }),
+        );
+        handle(
+            &mut machine,
+            MachineEvent::Workspace(WorkspaceEvent::Pair(PairRequest::Name(
+                "Pixel".into(),
+            ))),
+        );
         let what: BTreeMap<u64, String> = machine
             .waiting()
             .into_iter()

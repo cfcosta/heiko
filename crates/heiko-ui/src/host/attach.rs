@@ -229,7 +229,8 @@ impl Host {
                                 batch
                                     .iter()
                                     .filter_map(|ev| {
-                                        publisher_bg.apply_event(&mut ws, ev, now)
+                                        publisher_bg
+                                            .apply_event(&mut ws, ev, now)
                                     })
                                     .collect()
                             };
@@ -241,7 +242,9 @@ impl Host {
                         HostOut::Streamed(ev) => {
                             let now = now_wall().as_nanos();
                             let close = publisher_bg.apply_event(
-                                &mut ws_bg.lock().expect("headless workspace lock"),
+                                &mut ws_bg
+                                    .lock()
+                                    .expect("headless workspace lock"),
                                 &ev,
                                 now,
                             );
@@ -258,7 +261,9 @@ impl Host {
                         HostOut::Update(update) => {
                             let now = now_wall().as_nanos();
                             let events = publisher_bg.apply(
-                                &mut ws_bg.lock().expect("headless workspace lock"),
+                                &mut ws_bg
+                                    .lock()
+                                    .expect("headless workspace lock"),
                                 &update,
                                 now,
                             );
@@ -504,7 +509,10 @@ pub fn apply_and_publish(
     now: u64,
 ) -> (Vec<Feed>, Vec<WorkspaceEvent>) {
     let applied = ws.apply(update, now);
-    (reactor.publish_update(update, applied.mirror_updates), applied.events)
+    (
+        reactor.publish_update(update, applied.mirror_updates),
+        applied.events,
+    )
 }
 
 /// [`apply_and_publish`] for a run's streamed `event`.

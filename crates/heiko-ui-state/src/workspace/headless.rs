@@ -853,7 +853,9 @@ impl HeadlessWorkspace {
     /// The host Class B generation a staged reconcile is pinned to, while
     /// one is in progress.
     pub fn reconciling_generation(&self) -> Option<u64> {
-        self.merkle_session.as_ref().map(|session| session.generation)
+        self.merkle_session
+            .as_ref()
+            .map(|session| session.generation)
     }
 
     /// Computes this phone workspace's BLAKE3 [`RootDigest`] over Class A CRDT

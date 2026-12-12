@@ -1023,7 +1023,10 @@ impl FugueMaxOracle {
                 .iter()
                 .position(|sibling| {
                     let sibling_right = self.origins[sibling].1;
-                    key < (std::cmp::Reverse(right_pos(sibling_right)), *sibling)
+                    key < (
+                        std::cmp::Reverse(right_pos(sibling_right)),
+                        *sibling,
+                    )
                 })
                 .unwrap_or(siblings.len());
             siblings.insert(at, id);

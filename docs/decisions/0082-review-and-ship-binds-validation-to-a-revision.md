@@ -35,15 +35,15 @@ run that stopped (or any run with a pull request set) shows a
 screen walks four steps, Review / Open / Checks / Merge, with one main
 action at a time:
 
-| Stage | Main action |
-| --- | --- |
-| Ready for review (finished, nothing written) | Write pull request |
-| Draft (written, matches the run) | Open pull request (and Write again) |
-| Draft out of date (the run committed after) | Write again |
-| In review (open, something left) | none: the blockers say what |
-| Ready to merge | Merge |
-| Writing, Opening, Merging | none: waiting on the host |
-| Merged, Closed | none |
+| Stage                                        | Main action                         |
+| -------------------------------------------- | ----------------------------------- |
+| Ready for review (finished, nothing written) | Write pull request                  |
+| Draft (written, matches the run)             | Open pull request (and Write again) |
+| Draft out of date (the run committed after)  | Write again                         |
+| In review (open, something left)             | none: the blockers say what         |
+| Ready to merge                               | Merge                               |
+| Writing, Opening, Merging                    | none: waiting on the host           |
+| Merged, Closed                               | none                                |
 
 The stage and everything on the screen come from one function,
 `heiko_ui_state::ship::review_ship`, of the run (its status and heads),

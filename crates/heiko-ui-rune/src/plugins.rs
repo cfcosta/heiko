@@ -54,7 +54,10 @@ pub fn plugin_input_key(plugin: &str, key: &str, secret: bool) -> String {
 
 /// The `ui_state` key a buffered plugin input projects to, if any: only
 /// non-secret `.draft` inputs of `plugin`.
-fn projected_draft_key<'a>(plugin: &str, field_key: &'a str) -> Option<&'a str> {
+fn projected_draft_key<'a>(
+    plugin: &str,
+    field_key: &'a str,
+) -> Option<&'a str> {
     field_key
         .strip_prefix(plugin)
         .and_then(|rest| rest.strip_prefix(':'))
@@ -746,7 +749,10 @@ mod tests {
         assert_eq!(projected_draft_key("heiko-constitution", &secret), None);
         assert_eq!(projected_draft_key("heiko-constitution-x", &plain), None);
         assert_eq!(
-            projected_draft_key("heiko-constitution", "heiko-constitution:rule"),
+            projected_draft_key(
+                "heiko-constitution",
+                "heiko-constitution:rule"
+            ),
             None
         );
     }

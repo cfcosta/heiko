@@ -400,14 +400,6 @@ mod sub_agents;
 mod ui_state;
 mod uploads;
 
-use self::{
-    config::*,
-    history::*,
-    instructions::PluginContext,
-    pull_request::*,
-    repos::*,
-    run_table::{RunTable, SessionRun},
-};
 pub use self::{
     attach::MirrorPublisher,
     config::{HostConfig, megamerge_workspace_name},
@@ -419,6 +411,14 @@ pub use self::{
     repos::NotAdded,
     run_table::Unshown,
     startup::CUT_OFF,
+};
+use self::{
+    config::*,
+    history::*,
+    instructions::PluginContext,
+    pull_request::*,
+    repos::*,
+    run_table::{RunTable, SessionRun},
 };
 
 /// How many past runs history shows.

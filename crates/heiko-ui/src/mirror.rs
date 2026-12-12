@@ -481,7 +481,10 @@ impl MirrorReactor {
         update: &HostUpdate,
     ) -> (Vec<heiko_ui_plugin::app::Feed>, Option<WorkspaceEvent>) {
         let out = synced.apply_update(flows, hlc, now, update);
-        (self.publish_update(update, out.mirror_updates), out.close_run)
+        (
+            self.publish_update(update, out.mirror_updates),
+            out.close_run,
+        )
     }
 
     /// Applies streamed `event` to `synced` and returns what phones are sent

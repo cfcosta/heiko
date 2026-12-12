@@ -700,12 +700,14 @@ async fn save(
     path: &Path,
 ) -> Result<PathBuf, String> {
     use tokio::io::AsyncWriteExt as _;
-    let data = self::blob(dir, blob)
-        .await
-        .map_err(|error| format!("Cannot read the blob for {input}: {error:#}"))?;
+    let data = self::blob(dir, blob).await.map_err(|error| {
+        format!("Cannot read the blob for {input}: {error:#}")
+    })?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
-        .map_err(|error| format!("Cannot read the blob for {input}: {error}"))?;
+        .map_err(|error| {
+            format!("Cannot read the blob for {input}: {error}")
+        })?;
     let failed =
         |error: std::io::Error| format!("Cannot save {input}: {error}");
     if let Some(parent) = path.parent() {

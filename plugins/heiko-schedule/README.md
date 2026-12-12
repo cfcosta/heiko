@@ -13,17 +13,17 @@ package, with the tests and the fixtures the demo shows of it.
 
 ## What it provides
 
-| File                  | What it is                                                                |
-| --------------------- | ------------------------------------------------------------------------- |
-| `src/plugin.luau`     | The tools, `start`, the person's actions, the `wake` job and the view     |
-| `src/wake.luau`       | The limits, names, the lifecycle machine, and the message a chat wakes on |
-| `tests/follow_ups.luau` | The person's follow-ups, and the lifecycle machine on hegel            |
-| `tests/ui.luau`       | The demo's follow-up screens, rendered, on the desktop and a phone        |
-| `tests/plugin.luau`   | The tools, the job, `start` and the view, as cases                        |
-| `tests/wake.luau`     | Names and the message, as properties                                      |
-| `tests/wakes.luau`    | Waking against a model, with heiko closing as it wakes chats              |
-| `tests/projects.luau` | Several projects against a model: each keeps only its own wake-ups        |
-| `fixtures/`           | What the demo shows of it, and what it declares                           |
+| File                    | What it is                                                                |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `src/plugin.luau`       | The tools, `start`, the person's actions, the `wake` job and the view     |
+| `src/wake.luau`         | The limits, names, the lifecycle machine, and the message a chat wakes on |
+| `tests/follow_ups.luau` | The person's follow-ups, and the lifecycle machine on hegel               |
+| `tests/ui.luau`         | The demo's follow-up screens, rendered, on the desktop and a phone        |
+| `tests/plugin.luau`     | The tools, the job, `start` and the view, as cases                        |
+| `tests/wake.luau`       | Names and the message, as properties                                      |
+| `tests/wakes.luau`      | Waking against a model, with heiko closing as it wakes chats              |
+| `tests/projects.luau`   | Several projects against a model: each keeps only its own wake-ups        |
+| `fixtures/`             | What the demo shows of it, and what it declares                           |
 
 ## How it fits
 
