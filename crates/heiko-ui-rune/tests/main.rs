@@ -41,6 +41,31 @@ const ALL_ROUTES: &[&str] = &[
     "pairing",
 ];
 
+fn move_request(
+    events: &[heiko_ui_state::workspace::WorkspaceEvent],
+    project: &heiko_ui_plugin::ProjectId,
+    target: &heiko_agent::tool::RunId,
+    title: &str,
+) -> String {
+    use heiko_ui_state::workspace::WorkspaceEvent;
+    let [
+        WorkspaceEvent::MoveWorkspaceToRun {
+            project: actual_project,
+            target_run,
+            title: actual_title,
+            request: Some(request),
+        },
+    ] = events
+    else {
+        panic!("expected one identified Move, got {events:?}");
+    };
+    assert_eq!(actual_project, project);
+    assert_eq!(target_run, target);
+    assert_eq!(actual_title, title);
+    assert!(!request.is_empty());
+    request.clone()
+}
+
 #[test]
 fn chat_text_can_be_drag_selected_and_copied() {
     use heiko_ui_state::{
@@ -1136,6 +1161,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             ProjectWorkspaceSnapshot,
             QueuedWorkspaceRoute,
             WorkspaceDependencyBlock,
+            WorkspaceOperation,
             WorkspaceOriginSync,
             WorkspaceRunStatus,
             WorkspaceSidebarIndicator,
@@ -1553,23 +1579,16 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         if is_phone {
             assert_phone_events_allowed(&events, "phone/dirty/move-to-run");
         }
-        assert!(
-            events.iter().any(|ev| matches!(
-                ev,
-                WorkspaceEvent::MoveWorkspaceToRun {
-                    target_run,
-                    title,
-                    ..
-                } if *target_run == run_a && title == "Clamp retry delay"
-            )),
-            "{vp_label}: expected MoveWorkspaceToRun with typed summary, got {events:?}"
-        );
+        let request =
+            move_request(&events, &project, &run_a, "Clamp retry delay");
 
         // Resolve the pending Move before exercising Fork from dependency.
         runner.state_mut().apply_host_update(
-            &HostUpdate::Alert {
-                title: "Could not move changes to the run".into(),
-                message: "target busy".into(),
+            &HostUpdate::ProjectWorkspaceRejected {
+                project: project.clone(),
+                operation: WorkspaceOperation::Move,
+                request,
+                error: "target busy".into(),
             },
             4,
         );
@@ -2703,6 +2722,7 @@ fn workspace_screen_audit_issues_121_through_126() {
             ProjectWorkspaceRun,
             ProjectWorkspaceSnapshot,
             QueuedWorkspaceRoute,
+            WorkspaceOperation,
             WorkspaceRepoEditIdentity,
             WorkspaceRunStatus,
         },
@@ -3193,7 +3213,8 @@ fn workspace_screen_audit_issues_121_through_126() {
         .click("ws-btn-move-to-run")
         .expect("first Move to run click");
     let first_move = runner.state_mut().take_workspace_events();
-    assert_eq!(first_move.len(), 1);
+    let request =
+        move_request(&first_move, &project, &run_a, "My move summary");
     assert_clean_ui(&runner, "125/pending-move");
     assert!(
         runner
@@ -3208,14 +3229,48 @@ fn workspace_screen_audit_issues_121_through_126() {
         "repeat click while move is pending must not emit a duplicate request"
     );
 
-    // Host failure preserves summary and re-enables Move.
-    runner.state_mut().apply_host_update(
-        &HostUpdate::Alert {
-            title: "Could not move changes to the run".into(),
+    let reject =
+        |project, operation, request| HostUpdate::ProjectWorkspaceRejected {
+            project,
+            operation,
+            request,
+            error: "lock timeout".into(),
+        };
+    for update in [
+        HostUpdate::Alert {
+            title: "Unrelated notification".into(),
             message: "lock timeout".into(),
         },
-        12,
-    );
+        reject(
+            ProjectId("other-project".into()),
+            WorkspaceOperation::Move,
+            request.clone(),
+        ),
+        reject(
+            project.clone(),
+            WorkspaceOperation::Extract,
+            request.clone(),
+        ),
+        reject(
+            project.clone(),
+            WorkspaceOperation::Move,
+            format!("older-{request}"),
+        ),
+    ] {
+        runner.state_mut().apply_host_update(&update, 12);
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.state().with_workspace(|ws| {
+            matches!(ws.project_workspace_view_model(&project).move_feedback, Some(heiko_ui_state::project_workspace::WorkspaceMoveFeedback::Pending { .. }))
+        }));
+        let _ = runner.click("ws-btn-move-to-run");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+    }
+
+    // Host failure preserves summary and re-enables Move.
+    let original_reply =
+        reject(project.clone(), WorkspaceOperation::Move, request.clone());
+    runner.state_mut().apply_host_update(&original_reply, 12);
     runner.invalidate();
     runner.settle();
     assert_clean_ui(&runner, "125/failed-move");
@@ -3228,7 +3283,19 @@ fn workspace_screen_audit_issues_121_through_126() {
     runner
         .click("ws-btn-move-to-run")
         .expect("retry Move to run");
-    assert_eq!(runner.state_mut().take_workspace_events().len(), 1);
+    let retry = runner.state_mut().take_workspace_events();
+    assert_ne!(
+        move_request(&retry, &project, &run_a, "My move summary"),
+        request
+    );
+    runner.state_mut().apply_host_update(&original_reply, 12);
+    runner.invalidate();
+    runner.settle();
+    assert!(runner.state().with_workspace(|ws| {
+        matches!(ws.project_workspace_view_model(&project).move_feedback, Some(heiko_ui_state::project_workspace::WorkspaceMoveFeedback::Pending { .. }))
+    }));
+    let _ = runner.click("ws-btn-move-to-run");
+    assert!(runner.state_mut().take_workspace_events().is_empty());
     let mut queued_snap = one_b.clone();
     queued_snap.revision = 7;
     queued_snap.queued_route = Some(QueuedWorkspaceRoute {

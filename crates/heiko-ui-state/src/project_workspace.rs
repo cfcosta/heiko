@@ -3521,25 +3521,146 @@ mod tests {
         #[rule(weight = 2)]
         fn deliver_host_move_or_extract_failure(&mut self, tc: TestCase) {
             let now = self.tick();
-            let update = if tc.draw(gs::booleans()) {
-                self.view.on_move_failed(None, "move rejected".into());
-                HostUpdate::Alert {
-                    title: "Could not move changes to the run".into(),
-                    message: "move rejected".into(),
-                }
-            } else {
-                self.view.on_extract_failed(None, "extract rejected".into());
-                HostUpdate::Alert {
-                    title: "Could not start a new run from Workspace".into(),
-                    message: "extract rejected".into(),
-                }
+            if tc.draw(gs::booleans()) {
+                check_move_rejection_schedule(tc, &self.project);
+                self.view.on_move_failed(None, "busy".into());
+                self.check(&[], None, None);
+                return;
+            }
+            let Some(request) = self
+                .view
+                .pending_extract
+                .as_ref()
+                .and_then(|p| p.request.clone())
+            else {
+                return;
+            };
+            self.view.on_extract_failed(Some(&request), "busy".into());
+            let update = HostUpdate::ProjectWorkspaceRejected {
+                project: self.project.clone(),
+                operation: WorkspaceOperation::Extract,
+                request,
+                error: "busy".into(),
             };
             self.desktop_ws.apply(&update, now);
             let phone_up =
-                update.for_phones().expect("alert crosses to phones");
+                update.for_phones().expect("rejection crosses to phones");
             self.phone_ws.apply(&phone_up, now);
             self.check(&[], None, None);
         }
+    }
+
+    fn check_move_rejection_schedule(tc: TestCase, project: &ProjectId) {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
+        let mut dirty = base_snapshot(1);
+        assert_eq!(&dirty.project, project);
+        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
+            repo: "api".into(),
+            path: "src/auth.rs".into(),
+            kind: ChangeKind::Modified,
+            added: 2,
+            removed: 0,
+            diff: None,
+        });
+        let cross_phone = tc.draw(gs::booleans());
+        let apply = |ws: &mut HeadlessWorkspace, update: HostUpdate| {
+            let update = if cross_phone {
+                let bytes =
+                    canonical::encode_wire(&update.for_phones().unwrap())
+                        .unwrap();
+                canonical::decode(&bytes).unwrap()
+            } else {
+                update
+            };
+            ws.apply(&update, 1);
+        };
+        apply(&mut ws, HostUpdate::ProjectWorkspace(Box::new(dirty)));
+        let summary = "Keep the typed summary";
+        ws.project_workspace_intent(
+            project.clone(),
+            ProjectWorkspaceIntent::EditCommitTitle(summary.into()),
+        );
+        let submit = |ws: &mut HeadlessWorkspace| {
+            ws.project_workspace_intent(
+                project.clone(),
+                ProjectWorkspaceIntent::ClickMoveToRun,
+            )
+        };
+        let submitted = |events: Vec<WorkspaceEvent>| match events.as_slice() {
+            [
+                WorkspaceEvent::MoveWorkspaceToRun {
+                    project: actual_project,
+                    target_run,
+                    title,
+                    request: Some(id),
+                },
+            ] => {
+                assert_eq!(actual_project, project);
+                assert_eq!(target_run, &run_id("run-a"));
+                assert_eq!(title, summary);
+                assert!(!id.is_empty());
+                id.clone()
+            }
+            _ => panic!("expected one identified Move, got {events:?}"),
+        };
+        let request = submitted(submit(&mut ws));
+        let reject = |project, operation, request| {
+            HostUpdate::ProjectWorkspaceRejected {
+                project,
+                operation,
+                request,
+                error: "busy".into(),
+            }
+        };
+        let mut unrelated = [
+            HostUpdate::Alert {
+                title: "Notification".into(),
+                message: "busy".into(),
+            },
+            reject(
+                ProjectId("other".into()),
+                WorkspaceOperation::Move,
+                request.clone(),
+            ),
+            reject(
+                project.clone(),
+                WorkspaceOperation::Extract,
+                request.clone(),
+            ),
+            reject(
+                project.clone(),
+                WorkspaceOperation::Move,
+                format!("old-{request}"),
+            ),
+        ];
+        for last in (1..unrelated.len()).rev() {
+            let index = tc.draw(gs::integers::<usize>().max_value(last));
+            unrelated.swap(index, last);
+        }
+        let pending = |ws: &HeadlessWorkspace| {
+            assert!(matches!(
+                ws.project_workspace_view_model(project).move_feedback,
+                Some(WorkspaceMoveFeedback::Pending { .. })
+            ));
+        };
+        for update in unrelated {
+            apply(&mut ws, update);
+            pending(&ws);
+            assert!(submit(&mut ws).is_empty());
+        }
+        let reply =
+            reject(project.clone(), WorkspaceOperation::Move, request.clone());
+        apply(&mut ws, reply.clone());
+        let failed = ws.project_workspace_view_model(project);
+        assert!(matches!(
+            failed.move_feedback,
+            Some(WorkspaceMoveFeedback::Failed { .. })
+        ));
+        assert_eq!(failed.commit_title, summary);
+        assert_ne!(submitted(submit(&mut ws)), request);
+        apply(&mut ws, reply);
+        pending(&ws);
+        assert!(submit(&mut ws).is_empty());
     }
 
     #[test]
