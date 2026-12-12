@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 #[path = "ui_transitions/actions.rs"]
 mod actions;
+#[path = "ui_transitions/platform.rs"]
+mod platform;
 #[path = "ui_transitions/plugins.rs"]
 mod plugins;
 
@@ -23,6 +25,7 @@ fn open(app: &mut App, screen: &str, mode: &str) -> Result<(), String> {
     }
     app.call(json!({"op":"open","screen":screen}))?;
     app.call(json!({"op":"take_events"}))?;
+    platform::Requests::drain(app)?;
     Ok(())
 }
 
@@ -214,6 +217,49 @@ impl Transition<'_> {
                 Err(message.to_owned())
             }
         };
+        if id.starts_with("setup-repo-") {
+            return match (selection(self.before), selection(self.after)) {
+                (Some(a), Some(b))
+                    if a.abs_diff(b) == 1
+                        && from == to
+                        && commands.is_empty() =>
+                {
+                    Ok(Some("selection"))
+                }
+                _ => Err("expected a single local selection change".into()),
+            };
+        }
+        if self.screen == "mcp-add" {
+            let label = label(self.before, id);
+            let elements = self.after.as_array().ok_or("missing elements")?;
+            let dialog = elements
+                .iter()
+                .any(|el| el["kind"] == "dialog" && el["text"] == "Add server");
+            let invalid = elements.iter().any(|el| {
+                el["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("The entry is not JSON"))
+            });
+            return match label {
+                Some("Cancel")
+                    if !dialog && from == to && commands == ["Ui"] =>
+                {
+                    Ok(Some("overlay"))
+                }
+                Some("Save")
+                    if dialog
+                        && invalid
+                        && from == to
+                        && commands.is_empty() =>
+                {
+                    Ok(Some("overlay"))
+                }
+                Some("Cancel" | "Save") => {
+                    Err("incorrect MCP editor dismissal or validation".into())
+                }
+                _ => Ok(None),
+            };
+        }
         if let Some(project) = id.strip_prefix("project-") {
             // Leaving a live pairing flow must also stop the pending attempt.
             let commands = if matches!(from, "Pair(Scan)" | "Pair(Address)") {
@@ -420,63 +466,19 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let after = app.call(json!({"op":"elements"}))?;
-        let checked = if id.starts_with("setup-repo-") {
-            match (selection(&before), selection(&after)) {
-                (Some(a), Some(b))
-                    if a.abs_diff(b) == 1
-                        && from == to
-                        && commands.is_empty() =>
-                {
-                    Ok(Some("selection"))
-                }
-                _ => Err("expected a single local selection change".into()),
-            }
-        } else if screen == "mcp-add" {
-            let label = before
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|el| el["id"] == id)
-                .and_then(|el| el["text"].as_str());
-            let elements = after.as_array().ok_or("missing elements")?;
-            let dialog = elements
-                .iter()
-                .any(|el| el["kind"] == "dialog" && el["text"] == "Add server");
-            let invalid = elements.iter().any(|el| {
-                el["text"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("The entry is not JSON"))
-            });
-            match label {
-                Some("Cancel")
-                    if !dialog && from == to && commands == ["Ui"] =>
-                {
-                    Ok(Some("overlay"))
-                }
-                Some("Save")
-                    if dialog
-                        && invalid
-                        && from == to
-                        && commands.is_empty() =>
-                {
-                    Ok(Some("overlay"))
-                }
-                Some("Cancel" | "Save") => {
-                    Err("incorrect MCP editor dismissal or validation".into())
-                }
-                _ => Ok(None),
-            }
-        } else {
-            Transition {
-                screen,
-                mode,
-                from: &from,
-                to: &to,
-                before: &before,
-                after: &after,
-                events: &events,
-            }
-            .check(&id, &commands)
+        let requests = platform::Requests::drain(app)?;
+        let transition = Transition {
+            screen,
+            mode,
+            from: &from,
+            to: &to,
+            before: &before,
+            after: &after,
+            events: &events,
+        };
+        let checked = match requests.check(&transition, &id, &commands) {
+            Ok(None) => transition.check(&id, &commands),
+            result => result,
         };
         let changed = after != before;
         let layout = app.call(json!({"op":"assert_layout_clean"})).err();
@@ -489,6 +491,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             json!({
                 "to":to, "events":commands, "changed":changed,
                 "layout":layout, "contract":kind, "error":error,
+                "desktop_actions":requests.kinds(), "copies":requests.clipboard.len(),
             }),
         );
     }
