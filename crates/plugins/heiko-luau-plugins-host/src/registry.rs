@@ -41,6 +41,8 @@ use crate::{
     runtime::{Files, Loaded, load},
 };
 
+pub mod client_authority;
+
 /// How often trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);
 
@@ -82,6 +84,7 @@ struct Shared {
     /// kept; one is let go as its run goes on again.
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
+    client_service_policy: RwLock<client_authority::Policy>,
     /// Versions read from runs' workspaces, by their files' digest: how
     /// loading and testing them went, which their files alone decide.
     /// Each is loaded and tested once; what it may reach is weighed
@@ -380,6 +383,7 @@ impl Registry {
             live: Default::default(),
             idle: Default::default(),
             state: RwLock::default(),
+            client_service_policy: RwLock::default(),
             tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
             default_disabled: BTreeSet::new(),
