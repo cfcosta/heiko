@@ -10,7 +10,7 @@ use std::{
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     project_workspace::{ProjectWorkspaceIntent, WorkspaceSidebarIndicator},
@@ -417,6 +417,7 @@ pub struct PluginEntry {
 /// Repository entry shown on the Repositories screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoEntry {
+    pub id: RepoId,
     pub name: String,
     pub branch: String,
     pub changed_files: usize,
@@ -733,7 +734,7 @@ pub struct RuneShellState {
     /// Current logical viewport `(width, height)`.
     pub window_size: (f32, f32),
     /// Expanded repository row name on the Repositories screen.
-    pub repo_row_menu: Option<String>,
+    pub repo_row_menu: Option<RepoId>,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
@@ -1845,11 +1846,13 @@ impl RuneShellState {
         ];
         state.repositories = vec![
             RepoEntry {
+                id: RepoId("heiko".to_owned()),
                 name: "heiko".to_owned(),
                 branch: "rune-shell".to_owned(),
                 changed_files: 4,
             },
             RepoEntry {
+                id: RepoId("docs".to_owned()),
                 name: "docs".to_owned(),
                 branch: "main".to_owned(),
                 changed_files: 0,

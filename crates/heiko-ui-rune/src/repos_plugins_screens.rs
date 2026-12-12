@@ -183,8 +183,8 @@ pub(crate) fn repositories_screen(
     rows = rows.child(row().w_full().justify_end().child(add_btn));
 
     for repo in &s.repositories {
-        let name = repo.name.clone();
-        let expanded = s.repo_row_menu.as_deref() == Some(repo.name.as_str());
+        let id = repo.id.clone();
+        let expanded = s.repo_row_menu.as_ref() == Some(&id);
         let status_text = match repo.changed_files {
             0 => "Clean".to_owned(),
             1 => "1 change".to_owned(),
@@ -192,6 +192,7 @@ pub(crate) fn repositories_screen(
         };
 
         let mut card = col()
+            .key(format!("repo-card-{}", repo.id.0))
             .w_full()
             .min_w(0.0)
             .radius(radius::CARD)
@@ -213,11 +214,10 @@ pub(crate) fn repositories_screen(
                     .gap(sp(2.0))
                     .cursor(Cursor::Pointer)
                     .on_press(move |state: &mut RuneShellState| {
-                        if state.repo_row_menu.as_deref() == Some(name.as_str())
-                        {
+                        if state.repo_row_menu.as_ref() == Some(&id) {
                             state.repo_row_menu = None;
                         } else {
-                            state.repo_row_menu = Some(name.clone());
+                            state.repo_row_menu = Some(id.clone());
                         }
                     })
                     .child(
@@ -275,7 +275,7 @@ pub(crate) fn repositories_screen(
                     ws.synced
                         .catalog
                         .listed()
-                        .find(|entry| entry.name == repo.name)
+                        .find(|entry| entry.id == repo.id)
                         .map(|entry| entry.project.0.clone())
                 })
             } else {
@@ -342,5 +342,5 @@ pub(crate) fn repositories_screen(
         rows = rows.child(card);
     }
 
-    page_shell(layout, "Repositories", rows, t)
+    page_shell(layout, "Repositories", rows, t).key("repositories-scroll")
 }

@@ -429,8 +429,9 @@ impl RuneSession {
                     return Err(format!("unknown demo screen {screen:?}"));
                 }
                 if screen == "repository-open" {
-                    self.runner.state_mut().repo_row_menu =
-                        Some("heiko-plugins".to_owned());
+                    self.runner.state_mut().repo_row_menu = Some(
+                        heiko_ui_plugin::RepoId("heiko-plugins".to_owned()),
+                    );
                 } else {
                     self.runner.state_mut().repo_row_menu = None;
                 }

@@ -157,3 +157,54 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:assert_hittable("get-started")
 	end)
 end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " repository search opens actions for the matched repository", function(app)
+		app[mode](app)
+		app:open("repositories")
+		app:click("repo-heiko-agent")
+		app:click("btn-search")
+		app:type("docbert")
+		app:key("escape")
+		app:assert_hittable("repo-remove-heiko-agent")
+
+		for _, activate in ipairs({ "click", "enter" }) do
+			app:click("btn-search")
+			app:type(activate == "click" and "docbert" or "heiko-plugins")
+			local repo = activate == "click" and "docbert" or "heiko-plugins"
+			if activate == "click" then
+				app:click("search-repo-" .. repo)
+			else
+				app:key("enter")
+			end
+			app:assert_route("Repositories")
+			app:assert_hittable("repo-update-" .. repo)
+			t.equal(find_by_id(app, "repo-remove-heiko-agent"), nil)
+			app:take_events()
+			app:click("repo-update-" .. repo)
+			t.equal(app:take_events(), { { UpdateRepo = { repo = repo } } })
+			app:click("repo-remove-" .. repo)
+			t.equal(app:take_events(), { { RemoveRepo = { repo = repo } } })
+		end
+	end)
+end
+
+t.screen("repository search reveals an offscreen row and drops its actions when removed", function(app)
+	app:phone()
+	app:open("inbox")
+	local repos = {}
+	for n = 1, 28 do repos[n] = "repo-" .. n end
+	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	app:click("btn-search")
+	app:type("repositories")
+	app:key("enter")
+	t.equal(pcall(function() app:assert_hittable("repo-repo-28") end), false)
+
+	app:click("btn-search")
+	app:type("repo-28")
+	app:key("enter")
+	app:assert_hittable("repo-update-repo-28")
+	repos[28] = nil
+	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	t.equal(find_by_id(app, "repo-remove-repo-28"), nil)
+end)

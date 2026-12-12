@@ -575,11 +575,20 @@ pub(crate) fn project_workspace_into_shell(
     shell.repositories = catalog
         .listed()
         .map(|repo| RepoEntry {
+            id: repo.id.clone(),
             name: repo.name.clone(),
             branch: repo.trunk.clone().unwrap_or_else(|| "main".to_owned()),
             changed_files: repo.open_prs as usize,
         })
         .collect();
+
+    if shell
+        .repo_row_menu
+        .as_ref()
+        .is_some_and(|id| !shell.repositories.iter().any(|repo| &repo.id == id))
+    {
+        shell.repo_row_menu = None;
+    }
 
     let default_agent = if catalog.agent.is_empty() {
         "coder"

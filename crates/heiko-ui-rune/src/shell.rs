@@ -1637,10 +1637,11 @@ enum SearchTarget {
     Workspace(Route),
     PluginLink(&'static str, heiko_ui_plugin::Link),
     Project(String),
+    Repository(heiko_ui_plugin::RepoId),
 }
 
 impl SearchTarget {
-    fn activate(self, state: &mut RuneShellState) {
+    fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
             Self::Shell(route) => state.apply(ShellAction::Navigate(route)),
             Self::Workspace(route) => state.navigate_workspace(route),
@@ -1651,6 +1652,20 @@ impl SearchTarget {
             Self::Project(id) => {
                 state.apply(ShellAction::SelectProject(id));
                 state.apply(ShellAction::CloseSearch);
+            }
+            Self::Repository(id) => {
+                state.apply(ShellAction::Navigate(ShellRoute::Repositories));
+                state.repo_row_menu = state
+                    .repositories
+                    .iter()
+                    .any(|repo| repo.id == id)
+                    .then(|| id.clone());
+                if state.repo_row_menu.is_some() {
+                    tx.scroll_into_view_in(
+                        "repositories-scroll",
+                        format!("repo-card-{}", id.0),
+                    );
+                }
             }
         }
     }
@@ -1869,7 +1884,7 @@ fn search_palette_overlay(
                     None,
                     repo.name.clone(),
                     "repo",
-                    SearchTarget::Shell(ShellRoute::Repositories),
+                    SearchTarget::Repository(repo.id.clone()),
                 );
             }
         }
@@ -1901,8 +1916,8 @@ fn search_palette_overlay(
             .focusable(true)
             .focus_selected(is_active)
             .motion(tok::motion::SNAPPY)
-            .on_press(move |state: &mut RuneShellState| {
-                target.clone().activate(state);
+            .on_press_tx(move |state: &mut RuneShellState, tx| {
+                target.clone().activate(state, tx);
             }),
         );
     }
@@ -1943,10 +1958,10 @@ fn search_palette_overlay(
         });
     if !targets.is_empty() {
         let targets = targets.clone();
-        input = input.on_submit(move |state: &mut RuneShellState, _tx| {
+        input = input.on_submit(move |state: &mut RuneShellState, tx| {
             // Enter opens the active result, exactly (issue #107).
             if let Some(index) = state.search_cursor.active(targets.len()) {
-                targets[index].clone().activate(state);
+                targets[index].clone().activate(state, tx);
             }
         });
     }

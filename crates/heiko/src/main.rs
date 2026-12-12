@@ -1496,8 +1496,8 @@ fn open_rich_demo_screen(
         (ok, events)
     });
     if opened {
-        state.repo_row_menu =
-            (screen == "repository-open").then(|| "heiko-plugins".to_owned());
+        state.repo_row_menu = (screen == "repository-open")
+            .then(|| heiko_ui_plugin::RepoId("heiko-plugins".to_owned()));
         match screen {
             "inbox-land" => state.toggle_card("rotation-jitter", "j3"),
             "log" => state.toggle_card("retry-after", heiko_demo::LOG_CALL),

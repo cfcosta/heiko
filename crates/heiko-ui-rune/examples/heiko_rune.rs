@@ -50,11 +50,13 @@ fn init_sample() -> RuneShellState {
     ];
     state.repositories = vec![
         RepoEntry {
+            id: heiko_ui_plugin::RepoId("heiko-agent".to_owned()),
             name: "heiko-agent".to_owned(),
             branch: "main".to_owned(),
             changed_files: 3,
         },
         RepoEntry {
+            id: heiko_ui_plugin::RepoId("heiko-plugins".to_owned()),
             name: "heiko-plugins".to_owned(),
             branch: "main".to_owned(),
             changed_files: 0,
