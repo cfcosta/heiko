@@ -5,6 +5,7 @@ mod draft_sync;
 mod issue_triage;
 mod launch;
 mod outbox;
+mod pull_request;
 mod search;
 
 use hegel::{TestCase, generators as gs};

@@ -32,7 +32,17 @@ use heiko_ui_state::{
     },
     workspace::{WorkspaceEvent, replies},
 };
-use rune::{Color, El, col, row, text};
+use rune::{
+    Color,
+    El,
+    TextEdit,
+    col,
+    edit_access,
+    hairline,
+    row,
+    text,
+    text_input,
+};
 
 use crate::{
     screens::page_shell,
@@ -845,6 +855,123 @@ fn ship_button(
 /// A run's Review & ship screen (ADR 0082): where its work stands from
 /// review to merge, the validation bound to the revision it ran on, and
 /// the one next step.
+/// A repository's name as shown: its short name, else `owner/name`.
+fn shown_name<'a>(name: &'a str, repo: &'a str) -> &'a str {
+    if name.is_empty() { repo } else { name }
+}
+
+/// One repository's pull request on the pull request screen.
+struct PrCardRepo<'a> {
+    repo: &'a str,
+    name: &'a str,
+    head: &'a str,
+    base: &'a str,
+    state: Option<(String, Color)>,
+}
+
+/// `repo`'s pull request in full (issue #104): where it goes, its
+/// title and its whole description, as fields while it can be opened.
+fn pr_text_card(
+    s: &RuneShellState,
+    run: &RunId,
+    repo: PrCardRepo<'_>,
+    editable: bool,
+    t: &Theme,
+) -> El {
+    let (title, body) = s
+        .with_workspace(|ws| ws.pull_request_text(run, repo.repo))
+        .unwrap_or_default();
+    let mut where_row = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .child(
+            text(format!("{} ({} -> {})", repo.name, repo.head, repo.base))
+                .key(format!("pr-where-{}", repo.repo))
+                .font(text_style(Type::PATH))
+                .color(t.accent_text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    if let Some((state, color)) = repo.state {
+        where_row = where_row
+            .child(text(state).font(text_style(Type::CAPTION)).color(color));
+    }
+    let mut card = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(3.5))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(where_row);
+    if !editable {
+        card = card
+            .child(
+                text(title)
+                    .key(format!("pr-title-{}", repo.repo))
+                    .font(text_style(Type::BODY))
+                    .color(t.bright)
+                    .wrap(),
+            )
+            .child(hairline(t.hairline).w_full());
+        if !body.is_empty() {
+            card = card.child(
+                text(body)
+                    .key(format!("pr-body-{}", repo.repo))
+                    .font(text_style(Type::BODY))
+                    .color(t.text)
+                    .wrap(),
+            );
+        }
+        return card;
+    }
+    let key = (run.clone(), repo.repo.to_owned());
+    let stored = s.pr_inputs.get(&key);
+    let title_edit = stored.map_or_else(
+        || TextEdit::new(title.clone()),
+        |input| input.title.clone(),
+    );
+    let body_edit = stored.map_or_else(
+        || TextEdit::new(body.clone()),
+        |input| input.body.clone(),
+    );
+    let field = |edit: &TextEdit, which: &'static str, single: bool| {
+        let (run, repo_id) = (run.clone(), repo.repo.to_owned());
+        let (run2, repo2) = (run.clone(), repo_id.clone());
+        let mut input = text_input(edit, text_style(Type::BODY))
+            .key(format!("pr-{which}-{repo_id}"))
+            .color(t.text)
+            .placeholder(if single { "Title" } else { "Description" }, t.dim)
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(2.0))
+            .radius(radius::CARD)
+            .border(size::LINE, t.border)
+            .on_edit(edit_access(move |s: &mut RuneShellState| {
+                let input = s.pr_input(&run, &repo_id);
+                if single {
+                    &mut input.title
+                } else {
+                    &mut input.body
+                }
+            }))
+            .on_input_change(move |s: &mut RuneShellState, _tx| {
+                s.sync_pr_input(&run2, &repo2);
+            });
+        if single {
+            input = input.single_line();
+        }
+        input
+    };
+    card.child(field(&title_edit, "title", true))
+        .child(field(&body_edit, "body", false))
+}
+
 pub(crate) fn pull_request_screen(
     s: &RuneShellState,
     run_id: &RunId,
@@ -972,15 +1099,38 @@ pub(crate) fn pull_request_screen(
         body = body.child(validation);
     }
 
+    // Each pull request in full, as opening sends it, then the commits;
+    // they follow the actions, which stay in reach on a phone (#104).
+    let mut details: Vec<El> = Vec::new();
     if let Some(pr) = &pr_opt {
-        let short_body = pr.short_body();
-        if !short_body.is_empty() {
-            body = body.child(
-                text(short_body)
-                    .font(text_style(Type::BODY))
-                    .color(t.text)
-                    .wrap(),
-            );
+        let editable = s.with_workspace(|ws| ws.can_edit_pull_request(run_id));
+        details.push(pr_text_card(
+            s,
+            run_id,
+            PrCardRepo {
+                repo: &pr.repo,
+                name: shown_name(&pr.repo_name, &pr.repo),
+                head: &pr.head,
+                base: &pr.base,
+                state: None,
+            },
+            editable,
+            t,
+        ));
+        for sib in &pr.siblings {
+            details.push(pr_text_card(
+                s,
+                run_id,
+                PrCardRepo {
+                    repo: &sib.repo,
+                    name: shown_name(&sib.repo_name, &sib.repo),
+                    head: &sib.head,
+                    base: &sib.base,
+                    state: Some(pr_state_badge(&sib.state, t)),
+                },
+                editable,
+                t,
+            ));
         }
         if !pr.commits.is_empty() {
             let mut commits_card = card(t).child(
@@ -991,59 +1141,7 @@ pub(crate) fn pull_request_screen(
             for commit in &pr.commits {
                 commits_card = commits_card.child(commit_row(commit, t));
             }
-            body = body.child(commits_card);
-        }
-        if !pr.siblings.is_empty() {
-            let mut siblings_card = card(t).child(
-                text("Additional repositories")
-                    .font(text_style(Type::CAPTION))
-                    .color(t.dim),
-            );
-            for sib in &pr.siblings {
-                let sib_repo = if sib.repo_name.is_empty() {
-                    sib.repo.as_str()
-                } else {
-                    sib.repo_name.as_str()
-                };
-                let (sib_state, sib_color) = pr_state_badge(&sib.state, t);
-                siblings_card = siblings_card.child(
-                    col()
-                        .w_full()
-                        .min_w(0.0)
-                        .gap(sp(0.75))
-                        .child(
-                            row()
-                                .w_full()
-                                .min_w(0.0)
-                                .center_y()
-                                .justify_between()
-                                .gap(sp(2.0))
-                                .child(
-                                    text(format!(
-                                        "{sib_repo} ({} -> {})",
-                                        sib.head, sib.base
-                                    ))
-                                    .font(text_style(Type::PATH))
-                                    .color(t.accent_text)
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                                )
-                                .child(
-                                    text(sib_state)
-                                        .font(text_style(Type::CAPTION))
-                                        .color(sib_color),
-                                ),
-                        )
-                        .child(
-                            text(&sib.title)
-                                .font(text_style(Type::BODY))
-                                .color(t.text_soft)
-                                .wrap(),
-                        ),
-                );
-            }
-            body = body.child(siblings_card);
+            details.push(commits_card);
         }
     }
 
@@ -1081,6 +1179,6 @@ pub(crate) fn pull_request_screen(
             }),
     );
 
-    body = body.child(action_bar(layout, buttons));
+    body = body.child(action_bar(layout, buttons)).children(details);
     page_shell(layout, "Review & ship", body, t)
 }

@@ -15,7 +15,7 @@ use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    pull_request::{Checks, PrState, PullRequest, Revisions},
+    pull_request::{Checks, PrDraftEdit, PrState, PullRequest, Revisions},
     update::HostUpdate,
     view::{Ending, Origin, RunView},
     workspace::WorkspaceEvent,
@@ -128,6 +128,21 @@ pub struct ShipFlow {
     pub pending: Option<Pending>,
     /// Why the last request failed, until the next one.
     pub error: Option<String>,
+    /// The person's edits of the draft's titles and descriptions, by
+    /// repository, until it opens (issue #104): opening sends these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<PrDraftEdit>,
+}
+
+/// `repo`'s title and description as drafted in `pr`.
+fn drafted<'a>(pr: &'a PullRequest, repo: &str) -> Option<(&'a str, &'a str)> {
+    if pr.repo == repo {
+        return Some((pr.title.as_str(), pr.body.as_str()));
+    }
+    pr.siblings
+        .iter()
+        .find(|sib| sib.repo == repo)
+        .map(|sib| (sib.title.as_str(), sib.body.as_str()))
 }
 
 /// Every run's [`ShipFlow`] that holds something.
@@ -139,6 +154,53 @@ pub struct ShipFlows {
 impl ShipFlows {
     pub fn get(&self, run: &RunId) -> Option<&ShipFlow> {
         self.entries.get(run)
+    }
+
+    /// `repo`'s title and description in `run`'s set `pr` as opening
+    /// will send them: the person's edit, else the draft (issue #104).
+    pub fn text<'a>(
+        &'a self,
+        run: &RunId,
+        pr: &'a PullRequest,
+        repo: &str,
+    ) -> Option<(&'a str, &'a str)> {
+        let edit = self
+            .entries
+            .get(run)
+            .and_then(|flow| flow.edits.iter().find(|e| e.repo == repo));
+        match edit {
+            Some(edit) => Some((edit.title.as_str(), edit.body.as_str())),
+            None => drafted(pr, repo),
+        }
+    }
+
+    /// Edits `repo`'s title and description in `run`'s set `pr` (issue
+    /// #104). An edit back to the draft is no edit; a repository the set
+    /// does not hold is ignored.
+    pub fn edit(
+        &mut self,
+        run: &RunId,
+        pr: &PullRequest,
+        repo: &str,
+        title: String,
+        body: String,
+    ) {
+        let Some((d_title, d_body)) = drafted(pr, repo) else {
+            return;
+        };
+        let changed = title != d_title || body != d_body;
+        let flow = self.entries.entry(run.clone()).or_default();
+        flow.edits.retain(|e| e.repo != repo);
+        if changed {
+            flow.edits.push(PrDraftEdit {
+                repo: repo.to_owned(),
+                title,
+                body,
+            });
+        }
+        if *flow == ShipFlow::default() {
+            self.entries.remove(run);
+        }
     }
 
     /// The event that asks the host for `intent` on `run`, when `view`
@@ -160,15 +222,28 @@ impl ShipFlows {
             ),
             ShipIntent::Open => {
                 let pr = pr?;
+                // What the screen shows is what opens (issue #104).
+                let (title, body) = self
+                    .text(run, pr, &pr.repo)
+                    .map(|(t, b)| (t.to_owned(), b.to_owned()))
+                    .unwrap_or_default();
+                let sibling_edits =
+                    self.entries.get(run).map_or_else(Vec::new, |flow| {
+                        flow.edits
+                            .iter()
+                            .filter(|e| e.repo != pr.repo)
+                            .cloned()
+                            .collect()
+                    });
                 (
                     WorkspaceEvent::CreatePullRequest {
                         run: run.clone(),
-                        title: pr.title.clone(),
-                        body: pr.body.clone(),
+                        title,
+                        body,
                         draft: pr.draft,
                         keep_pushing: pr.keep_pushing,
                         reviewers: Vec::new(),
-                        sibling_edits: Vec::new(),
+                        sibling_edits,
                     },
                     Pending::Opening,
                 )
@@ -178,13 +253,13 @@ impl ShipFlows {
                 Pending::Merging,
             ),
         };
-        self.entries.insert(
-            run.clone(),
-            ShipFlow {
-                pending: Some(pending),
-                error: None,
-            },
-        );
+        let flow = self.entries.entry(run.clone()).or_default();
+        flow.pending = Some(pending);
+        flow.error = None;
+        if intent == ShipIntent::Write {
+            // Written again, the draft is new: earlier edits are gone.
+            flow.edits.clear();
+        }
         Some(event)
     }
 
@@ -237,11 +312,23 @@ impl ShipFlows {
                     ShipFlow {
                         pending: None,
                         error: Some(error),
+                        edits: Vec::new(),
                     },
                 );
             }
             return;
         };
+        let open = match update {
+            HostUpdate::PullRequest { pr, .. } => pr.is_open(),
+            HostUpdate::PullRequestState { state, .. } => {
+                state.is_open_or_done()
+            }
+            _ => false,
+        };
+        if open {
+            // Opened, the texts are the forge's now.
+            flow.edits.clear();
+        }
         match flow.pending {
             Some(pending) if answers.contains(&pending) => {
                 flow.pending = None;
@@ -580,6 +667,9 @@ pub fn offers_review(run: &RunView, pr: Option<&PullRequest>) -> bool {
                 Some(Ending::Landed { .. } | Ending::Dropped)
             ))
 }
+
+#[cfg(test)]
+mod edits;
 
 #[cfg(test)]
 mod tests {

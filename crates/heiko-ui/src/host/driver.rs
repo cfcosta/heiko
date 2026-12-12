@@ -1198,8 +1198,25 @@ fn handle_workspace_event(
             sibling_edits,
         } => {
             let Some(prepared) = handler.draft(run) else {
+                // Answered, so a waiting screen is released (issue #113).
+                send_update(
+                    out,
+                    HostUpdate::ShipFailed {
+                        run: run.clone(),
+                        error: "No pull request is prepared for this run."
+                            .to_owned(),
+                    },
+                );
                 return;
             };
+            // Every screen shows the opening at once (issue #113).
+            send_update(
+                out,
+                HostUpdate::PullRequestState {
+                    run: run.clone(),
+                    state: PrState::Creating,
+                },
+            );
             let job = {
                 let (run, title, body, reviewers, sibling_edits) = (
                     run.clone(),

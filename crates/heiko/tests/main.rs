@@ -21,6 +21,7 @@ mod megamerge;
 mod notify;
 mod perf;
 mod plugin_services;
+mod pr_open;
 mod pr_shipping_model;
 mod push;
 mod reasoning;

@@ -697,6 +697,41 @@ impl HeadlessWorkspace {
         )
     }
 
+    /// `repo`'s pull request title and description in `run`, as opening
+    /// will send them: the person's edit, else the draft (issue #104).
+    pub fn pull_request_text(
+        &self,
+        run: &RunId,
+        repo: &str,
+    ) -> Option<(String, String)> {
+        let pr = self.synced.pull_requests.get(run)?;
+        self.ship
+            .text(run, pr, repo)
+            .map(|(title, body)| (title.to_owned(), body.to_owned()))
+    }
+
+    /// Whether `run`'s draft can be edited now: while it can be opened.
+    pub fn can_edit_pull_request(&self, run: &RunId) -> bool {
+        self.review_ship(run).actions.contains(&ShipIntent::Open)
+    }
+
+    /// Edits `repo`'s pull request title and description in `run` before
+    /// it opens (issue #104).
+    pub fn edit_pull_request(
+        &mut self,
+        run: &RunId,
+        repo: &str,
+        title: String,
+        body: String,
+    ) {
+        if !self.can_edit_pull_request(run) {
+            return;
+        }
+        if let Some(pr) = self.synced.pull_requests.get(run) {
+            self.ship.edit(run, pr, repo, title, body);
+        }
+    }
+
     /// Asks the host for `intent` on `run`, when its Review & ship
     /// screen offers it and no request is waiting for an answer.
     pub fn ship(

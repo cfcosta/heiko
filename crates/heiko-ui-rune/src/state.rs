@@ -697,6 +697,13 @@ pub type FetchedTreeCache = Arc<
     >,
 >;
 
+/// One pull request's title and description fields (issue #104).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PrInput {
+    pub(crate) title: TextEdit,
+    pub(crate) body: TextEdit,
+}
+
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
@@ -761,6 +768,11 @@ pub struct RuneShellState {
     /// `(plugin, key)` so remote CRDT merges update already-mounted fields
     /// while secret inputs remain strictly local.
     pub(crate) synced_plugin_inputs: HashMap<String, (String, String)>,
+    /// The pull request title and description fields, by run and
+    /// repository (issue #104): their text is the workspace's
+    /// [`HeadlessWorkspace::pull_request_text`], kept here for the
+    /// cursor.
+    pub(crate) pr_inputs: HashMap<(heiko_agent::tool::RunId, String), PrInput>,
     /// Last composer draft key projected from `HeadlessWorkspace`, used to
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
@@ -838,6 +850,7 @@ impl RuneShellState {
             phone_name: TextEdit::default(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
+            pr_inputs: HashMap::new(),
             composer_draft_key: None,
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
@@ -1177,6 +1190,18 @@ impl RuneShellState {
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
         self.setup_first_task
             .pull_from_workspace(ws.fields.first_task.text().to_owned());
+        self.pr_inputs.retain(|(run, repo), input| {
+            let Some((title, body)) = ws.pull_request_text(run, repo) else {
+                return false;
+            };
+            if input.title.text != title {
+                input.title = TextEdit::new(title);
+            }
+            if input.body.text != body {
+                input.body = TextEdit::new(body);
+            }
+            true
+        });
         let model_search = ws.fields.model_search.text().to_owned();
         if self.model_search.text != model_search {
             self.model_search = TextEdit::new(model_search);
@@ -2901,6 +2926,44 @@ impl RuneShellState {
         if let Some(ev) = event {
             self.pending_workspace_events.push(ev);
         }
+    }
+
+    /// The title and description fields of `repo`'s pull request in
+    /// `run`, seeded from the workspace (issue #104).
+    pub(crate) fn pr_input(
+        &mut self,
+        run: &heiko_agent::tool::RunId,
+        repo: &str,
+    ) -> &mut PrInput {
+        let key = (run.clone(), repo.to_owned());
+        if !self.pr_inputs.contains_key(&key) {
+            let (title, body) = self
+                .with_workspace(|ws| ws.pull_request_text(run, repo))
+                .unwrap_or_default();
+            self.pr_inputs.insert(
+                key.clone(),
+                PrInput {
+                    title: TextEdit::new(title),
+                    body: TextEdit::new(body),
+                },
+            );
+        }
+        self.pr_inputs.get_mut(&key).expect("inserted above")
+    }
+
+    /// Writes `repo`'s pull request fields in `run` into the workspace,
+    /// which is what opening sends (issue #104).
+    pub(crate) fn sync_pr_input(
+        &mut self,
+        run: &heiko_agent::tool::RunId,
+        repo: &str,
+    ) {
+        let input = self.pr_input(run, repo);
+        let (title, body) = (input.title.text.clone(), input.body.text.clone());
+        self.update_workspace(|ws| {
+            ws.edit_pull_request(run, repo, title, body);
+            ((), Vec::new())
+        });
     }
 
     /// Mirrors a live non-secret plugin input edit into `HeadlessWorkspace`'s
