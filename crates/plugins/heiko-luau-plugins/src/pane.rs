@@ -177,6 +177,7 @@ pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
                 submit: Some(format!("{submit}{key}")),
                 keep: true,
                 secret: false,
+                local: false,
                 focus: None,
             }])
         }
@@ -354,6 +355,7 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
             submit: Some(format!("{SET_SECRET}{name}")),
             keep: false,
             secret: true,
+            local: false,
             focus: None,
         });
     }

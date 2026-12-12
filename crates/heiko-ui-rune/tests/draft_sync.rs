@@ -668,6 +668,7 @@ fn plugin_test_view(
                 submit: Some("add_rule".into()),
                 keep: false,
                 secret: false,
+                local: false,
                 focus: None,
             },
             Node::Input {
@@ -677,6 +678,7 @@ fn plugin_test_view(
                 submit: Some("save_key".into()),
                 keep: false,
                 secret: true,
+                local: false,
                 focus: None,
             },
         ],

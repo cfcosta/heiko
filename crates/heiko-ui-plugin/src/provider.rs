@@ -441,6 +441,7 @@ pub fn oauth_paste_input(
         submit: Some(OAUTH_PASTE.into()),
         keep: false,
         secret: true,
+        local: false,
         focus: None,
     }
 }

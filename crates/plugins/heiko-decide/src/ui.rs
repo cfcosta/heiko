@@ -175,6 +175,7 @@ fn key_card(data: &Data) -> Vec<Node> {
             submit: Some(KEY.into()),
             keep: false,
             secret: true,
+            local: false,
             focus: None,
         }),
         _ => {}

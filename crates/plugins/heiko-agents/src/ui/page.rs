@@ -523,6 +523,7 @@ fn new_agent_tree(
             submit: None,
             keep: true,
             secret: false,
+            local: false,
             focus: None,
         },
     ];
@@ -552,6 +553,7 @@ fn new_agent_tree(
         submit: None,
         keep: true,
         secret: false,
+        local: false,
         focus: None,
     });
     // The model is kept by its id, the default's too, so the choice

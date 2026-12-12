@@ -377,6 +377,7 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
         submit: None,
         keep: true,
         secret: false,
+        local: false,
         focus: None,
     });
     // Drawn as dots, kept out of the shared UI state; Enter saves it.
@@ -387,6 +388,7 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
         submit: Some(format!("{SAVE_SECRET}:{}", agent.name)),
         keep: false,
         secret: true,
+        local: false,
         focus: None,
     });
     rows

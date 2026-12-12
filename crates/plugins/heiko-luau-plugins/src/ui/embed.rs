@@ -204,6 +204,7 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
             submit,
             keep,
             secret,
+            local,
             focus,
         } => {
             let id = own(id);
@@ -219,6 +220,7 @@ pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
                 submit,
                 keep,
                 secret,
+                local,
                 focus,
             }
         }

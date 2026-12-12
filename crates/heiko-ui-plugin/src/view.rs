@@ -300,6 +300,19 @@ pub enum Request {
         key: String,
         value: Option<Value>,
     },
+    /// Keeps a value in this window only, including drafts with credentials.
+    LocalUi {
+        key: String,
+        value: Option<Value>,
+    },
+    /// Submits a local editor and closes it only after the matching save.
+    /// The status key exposes pending state and a recoverable error to the page.
+    SaveUi {
+        action: Value,
+        editor: String,
+        drafts: Vec<String>,
+        status: String,
+    },
     /// Asks the plugin's host half to carry out `action`, whose answer
     /// is the picture `key` the interface keeps
     /// ([`crate::tree::Node::Image`]).
@@ -330,6 +343,8 @@ impl Request {
                 | Self::Copy(_)
                 | Self::Note(_)
                 | Self::SetupDone
+                | Self::LocalUi { .. }
+                | Self::SaveUi { .. }
         )
     }
 }
@@ -371,6 +386,30 @@ impl Handle {
         self.request(Request::Ui {
             key: key.into(),
             value,
+        });
+    }
+
+    /// Sets a window-local UI value without writing it to shared state.
+    pub fn set_local_ui(&self, key: impl Into<String>, value: Option<Value>) {
+        self.request(Request::LocalUi {
+            key: key.into(),
+            value,
+        });
+    }
+
+    /// Saves the editor's current inputs and waits for a correlated host result.
+    pub fn save_ui(
+        &self,
+        action: impl Serialize,
+        editor: String,
+        drafts: Vec<String>,
+        status: String,
+    ) {
+        self.request(Request::SaveUi {
+            action: serde_json::to_value(action).unwrap_or_default(),
+            editor,
+            drafts,
+            status,
         });
     }
 

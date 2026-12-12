@@ -138,6 +138,9 @@ pub fn with_plugin<R>(
                 .unwrap_or_default()
         };
         let mut ui_state = ws.synced.ui_state.of(name).clone();
+        if let Some(local) = state.local_plugin_ui.get(name) {
+            ui_state.extend(local.clone());
+        }
         for (field_key, edit) in &state.plugin_inputs {
             if let Some(key) = projected_draft_key(name, field_key) {
                 ui_state
@@ -257,8 +260,11 @@ pub(crate) fn plugin_tree_with_modals(
     mount: Option<&dyn Fn(El)>,
 ) -> El {
     let palette = &Palette::HEIKO;
-    let ui_snapshot: BTreeMap<String, Value> =
+    let mut ui_snapshot =
         state.with_workspace(|ws| ws.synced.ui_state.of(plugin).clone());
+    if let Some(local) = state.local_plugin_ui.get(plugin) {
+        ui_snapshot.extend(local.clone());
+    }
     let compact = state.is_compact();
     let window = if state.phone_preview {
         (390.0, 844.0)
@@ -274,6 +280,7 @@ pub(crate) fn plugin_tree_with_modals(
     let t = Theme::heiko();
     let input_hook = |spec: InputSpec<RuneShellState>| -> El {
         let secret = spec.secret;
+        let shared = !secret && !spec.local;
         let field_key = plugin_input_key(plugin, &spec.key, secret);
         let fallback_edit = if secret {
             TextEdit::new("").secure()
@@ -300,7 +307,7 @@ pub(crate) fn plugin_tree_with_modals(
             .w_full()
             .min_w(0.0)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
-                if !secret {
+                if shared {
                     s.synced_plugin_inputs
                         .entry(edit_key.clone())
                         .or_insert_with(|| {
@@ -319,7 +326,7 @@ pub(crate) fn plugin_tree_with_modals(
                 })
             }));
 
-        if !secret {
+        if shared {
             let plugin_for_change = plugin.to_owned();
             let draft_key_for_change = spec.key.clone();
             ti = ti.on_input_change(move |s: &mut RuneShellState, _tx| {
@@ -353,7 +360,7 @@ pub(crate) fn plugin_tree_with_modals(
                         if let Some(ed) = s.plugin_inputs.get_mut(&key) {
                             ed.clear();
                         }
-                        if !secret {
+                        if shared {
                             s.clear_plugin_input_draft_in_workspace(
                                 &plugin_for_submit,
                                 &draft_key_for_submit,
@@ -502,6 +509,81 @@ pub fn dispatch_plugin_reply(
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PendingPluginSave {
+    request: String,
+    drafts: Vec<(String, Option<Value>)>,
+    status: String,
+    abandoned: bool,
+}
+
+fn local_draft(
+    state: &RuneShellState,
+    plugin: &str,
+    key: &str,
+) -> Option<Value> {
+    state
+        .plugin_inputs
+        .get(&plugin_input_key(plugin, key, false))
+        .map(|edit| Value::String(edit.text.clone()))
+        .or_else(|| state.local_plugin_ui.get(plugin)?.get(key).cloned())
+}
+
+fn set_local_ui(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    key: String,
+    value: Option<Value>,
+) {
+    if value.is_none()
+        && let Some(save) = state.plugin_saves.get_mut(&(plugin, key.clone()))
+    {
+        save.abandoned = true;
+    }
+    state
+        .plugin_inputs
+        .remove(&plugin_input_key(plugin, &key, false));
+    state
+        .local_plugin_ui
+        .entry(plugin)
+        .or_default()
+        .insert(key, value.unwrap_or(Value::Null));
+}
+
+pub(crate) fn finish_plugin_save(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    error: Option<&str>,
+) {
+    let Some(key) = state.plugin_saves.iter().find_map(|(key, save)| {
+        (key.0 == plugin && save.request == request).then(|| key.clone())
+    }) else {
+        return;
+    };
+    let save = state
+        .plugin_saves
+        .remove(&key)
+        .expect("matching plugin save");
+    let (plugin, editor) = key;
+    let status = (!save.abandoned)
+        .then_some(error)
+        .flatten()
+        .map(|error| serde_json::json!({"error": error}));
+    set_local_ui(state, plugin, save.status, status);
+    if error.is_none()
+        && !save.abandoned
+        && save.drafts.iter().all(|(key, submitted)| {
+            &local_draft(state, plugin, key) == submitted
+        })
+    {
+        set_local_ui(state, plugin, editor, None);
+        for (key, _) in save.drafts {
+            set_local_ui(state, plugin, key, None);
+        }
+    }
+}
+
 /// Carries out one plugin [`Request`] on `state` and queues any resulting
 /// [`WorkspaceEvent`]s for the host.
 pub fn apply_plugin_request(
@@ -519,6 +601,51 @@ pub fn apply_plugin_request(
                     action,
                     asker: None,
                     request: None,
+                });
+        }
+        Request::LocalUi { key, value } => {
+            set_local_ui(state, plugin, key, value)
+        }
+        Request::SaveUi {
+            action,
+            editor,
+            drafts,
+            status,
+        } => {
+            let key = (plugin, editor);
+            if state.plugin_saves.contains_key(&key) {
+                return;
+            }
+            let request = uuid::Uuid::new_v4().to_string();
+            let drafts = drafts
+                .into_iter()
+                .map(|key| {
+                    let value = local_draft(state, plugin, &key);
+                    (key, value)
+                })
+                .collect();
+            set_local_ui(
+                state,
+                plugin,
+                status.clone(),
+                Some(serde_json::json!({"pending": true})),
+            );
+            state.plugin_saves.insert(
+                key,
+                PendingPluginSave {
+                    request: request.clone(),
+                    drafts,
+                    status,
+                    abandoned: false,
+                },
+            );
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginAct {
+                    plugin: plugin.to_owned(),
+                    action,
+                    asker: None,
+                    request: Some(request),
                 });
         }
         Request::Navigate(link) => {

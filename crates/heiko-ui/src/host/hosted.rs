@@ -145,29 +145,37 @@ impl Host {
                 .cloned()
             },
             move |plugin, repo, value| {
-                {
-                    let mut settings = settings.lock().expect("not poisoned");
-                    match repo {
-                        Some(repo) => {
-                            settings
-                                .project_plugins
-                                .entry(repo.to_owned())
-                                .or_default()
-                                .insert(plugin.to_owned(), value);
-                        }
-                        None => {
-                            settings.plugins.insert(plugin.to_owned(), value);
-                        }
-                    }
-                }
+                let plugin = plugin.to_owned();
+                let repo = repo.map(str::to_owned);
                 let (settings, path, saving) =
                     (settings.clone(), path.clone(), saving.clone());
                 Box::pin(async move {
+                    let change = |settings: &mut ModelSettings| {
+                        let plugins = match &repo {
+                            Some(repo) => settings
+                                .project_plugins
+                                .entry(repo.clone())
+                                .or_default(),
+                            None => &mut settings.plugins,
+                        };
+                        plugins.insert(plugin.clone(), value.clone());
+                    };
+                    let kept = settings.clone();
+                    let write = change;
                     saving
                         .save(
-                            || settings.lock().expect("not poisoned").clone(),
-                            async move |settings| {
-                                write_settings(&path, &settings).await
+                            || {
+                                let mut next = settings
+                                    .lock()
+                                    .expect("not poisoned")
+                                    .clone();
+                                change(&mut next);
+                                next
+                            },
+                            |next| async move {
+                                write_settings(&path, &next).await?;
+                                write(&mut kept.lock().expect("not poisoned"));
+                                Ok(())
                             },
                         )
                         .await

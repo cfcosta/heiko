@@ -72,6 +72,31 @@ pub struct Editor {
     pub problem: Option<String>,
 }
 
+fn editor_scope<'a>(view: &'a ViewCx<'_, McpUi>) -> Option<&'a str> {
+    view.param("project")
+        .or_else(|| view.scope())
+        .filter(|scope| !scope.is_empty())
+}
+
+fn scope_key(key: &str, project: Option<&str>) -> String {
+    match project {
+        Some(project) => format!("{key}.project.{project}"),
+        None => format!("{key}.global"),
+    }
+}
+
+pub fn editor_key(project: Option<&str>) -> String {
+    scope_key(EDITOR, project)
+}
+
+pub fn editor_input(input: &str, project: Option<&str>) -> String {
+    scope_key(input, project)
+}
+
+pub fn save_status_key(project: Option<&str>) -> String {
+    scope_key("editor-save", project)
+}
+
 /// What the host answered a prompt: its messages fill the composer; a
 /// failure says why and puts the command back to fix.
 pub(super) fn answered(handle: &Handle, reply: Reply) {
@@ -96,19 +121,24 @@ pub struct Held {
     pub open: BTreeSet<String>,
     pub name: String,
     pub entry: String,
+    pub saving: bool,
+    pub save_error: Option<String>,
+    pub editor_project: Option<String>,
 }
 
 impl Held {
     pub fn of(view: &ViewCx<'_, McpUi>) -> Self {
+        let project = editor_scope(view);
         let draft = |input: &str| {
-            view.ui_value(&draft_key(input))
+            view.ui_value(&draft_key(&editor_input(input, project)))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned()
         };
+        let status = view.ui_value(&save_status_key(project));
         Self {
             editor: view
-                .ui_value(EDITOR)
+                .ui_value(&editor_key(project))
                 .and_then(|value| serde_json::from_value(value.clone()).ok()),
             removing: view
                 .ui_value(REMOVING)
@@ -120,6 +150,13 @@ impl Held {
                 .unwrap_or_default(),
             name: draft(NAME_INPUT),
             entry: draft(ENTRY_INPUT),
+            saving: status
+                .and_then(|value| value["pending"].as_bool())
+                .unwrap_or(false),
+            editor_project: project.map(str::to_owned),
+            save_error: status
+                .and_then(|value| value["error"].as_str())
+                .map(str::to_owned),
         }
     }
 }
@@ -174,39 +211,81 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
                 enabled,
             });
         }
-        ADD => open(handle, Editor::default(), String::new()),
-        EDIT => {
-            let entry = args.get("entry").unwrap_or(&Value::Null);
-            let entry = super::entry_text(entry);
-            let editor = Editor {
-                editing: text("name"),
-                problem: None,
+        ADD | EDIT => {
+            let project = editor_scope(view);
+            let held = Held::of(view);
+            if held.editor.is_some() {
+                return;
+            }
+            let (editor, entry) = if action == EDIT {
+                let entry = super::entry_text(
+                    args.get("entry").unwrap_or(&Value::Null),
+                );
+                (
+                    Editor {
+                        editing: text("name"),
+                        problem: None,
+                    },
+                    entry,
+                )
+            } else {
+                (Editor::default(), String::new())
             };
-            open(handle, editor, entry);
+            open(handle, project, editor, entry);
         }
         CANCEL => {
-            handle.set_ui(EDITOR, None);
+            let project = editor_scope(view);
+            handle.set_local_ui(editor_key(project), None);
+            for input in [NAME_INPUT, ENTRY_INPUT] {
+                handle.set_local_ui(
+                    draft_key(&editor_input(input, project)),
+                    None,
+                );
+            }
+            if !Held::of(view).saving {
+                handle.set_local_ui(save_status_key(project), None);
+            }
             handle.set_ui(REMOVING, None);
         }
         SAVE => {
-            let editing = text("editing");
+            let held = Held::of(view);
+            if held.saving {
+                return;
+            }
+            let Some(mut editor) = held.editor else {
+                return;
+            };
             let (_, servers) = servers_of(view);
+            let project = editor_scope(view);
+            let key = editor_key(project);
             match checked(
-                editing.as_deref(),
-                &text("name").unwrap_or_default(),
-                &text("entry").unwrap_or_default(),
+                editor.editing.as_deref(),
+                &held.name,
+                &held.entry,
                 &servers.user_names,
             ) {
                 Ok(act) => {
-                    handle.act(act);
-                    handle.set_ui(EDITOR, None);
+                    if editor.problem.take().is_some() {
+                        handle.set_local_ui(
+                            &key,
+                            serde_json::to_value(editor).ok(),
+                        );
+                    }
+                    handle.save_ui(
+                        act,
+                        key,
+                        [NAME_INPUT, ENTRY_INPUT]
+                            .into_iter()
+                            .map(|input| {
+                                draft_key(&editor_input(input, project))
+                            })
+                            .collect(),
+                        save_status_key(project),
+                    );
                 }
                 Err(problem) => {
-                    let editor = Editor {
-                        editing,
-                        problem: Some(problem),
-                    };
-                    handle.set_ui(EDITOR, serde_json::to_value(editor).ok());
+                    editor.problem = Some(problem);
+                    handle.set_local_ui(key, serde_json::to_value(editor).ok());
                 }
             }
         }
@@ -236,12 +315,15 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
 }
 
 /// Opens `editor`, its name empty and its entry `entry`.
-fn open(handle: &Handle, editor: Editor, entry: String) {
-    handle.set_ui(EDITOR, serde_json::to_value(editor).ok());
-    handle.set_ui(draft_key(NAME_INPUT), None);
-    handle.set_ui(
-        draft_key(ENTRY_INPUT),
-        (!entry.is_empty()).then_some(Value::String(entry)),
+fn open(handle: &Handle, project: Option<&str>, editor: Editor, entry: String) {
+    handle.set_local_ui(editor_key(project), serde_json::to_value(editor).ok());
+    handle.set_local_ui(
+        draft_key(&editor_input(NAME_INPUT, project)),
+        Some(Value::String(String::new())),
+    );
+    handle.set_local_ui(
+        draft_key(&editor_input(ENTRY_INPUT, project)),
+        Some(Value::String(entry)),
     );
 }
 
@@ -316,7 +398,11 @@ pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
         page.extend(files);
     }
     if let Some(editor) = &held.editor {
-        page.push(editor_card(editor, held));
+        page.push(editor_card(
+            held.editor_project.as_deref().or(project),
+            editor,
+            held,
+        ));
     }
     Node::stack(page)
 }
@@ -503,7 +589,7 @@ fn config_files_section(servers: &Servers) -> Option<Vec<Node>> {
 
 /// The editor of a server the page adds, over the page: its name, and
 /// its entry as the files write it. A click outside it cancels.
-fn editor_card(editor: &Editor, held: &Held) -> Node {
+fn editor_card(project: Option<&str>, editor: &Editor, held: &Held) -> Node {
     let title = match &editor.editing {
         Some(_) => "Edit server",
         None => "Add server",
@@ -518,17 +604,18 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
         match &editor.editing {
             Some(editing) => Node::mono(editing.clone()),
             None => Node::Input {
-                id: NAME_INPUT.into(),
+                id: editor_input(NAME_INPUT, project),
                 placeholder: Some("linear".into()),
                 multiline: false,
                 submit: None,
                 keep: false,
                 secret: false,
+                local: true,
                 focus: None,
             },
         },
         Node::Input {
-            id: ENTRY_INPUT.into(),
+            id: editor_input(ENTRY_INPUT, project),
             placeholder: Some(
                 "{ \"command\": \"uvx\", \"args\": [\"mcp-server-git\"] }"
                     .into(),
@@ -537,10 +624,11 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
             submit: None,
             keep: false,
             secret: false,
+            local: true,
             focus: None,
         },
     ];
-    if let Some(why) = &editor.problem {
+    if let Some(why) = editor.problem.as_ref().or(held.save_error.as_ref()) {
         body.push(Node::problem(why));
     }
     body.push(Node::row([
@@ -550,16 +638,20 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
             CANCEL,
             Value::Null,
         ),
-        Node::primary_button(
-            "Save",
-            ButtonSize::default(),
-            SAVE,
-            json!({
-                "editing": editor.editing,
-                "name": held.name,
-                "entry": held.entry,
-            }),
-        ),
+        if held.saving {
+            Node::text("Saving…")
+        } else {
+            Node::primary_button(
+                if held.save_error.is_some() {
+                    "Retry save"
+                } else {
+                    "Save"
+                },
+                ButtonSize::default(),
+                SAVE,
+                Value::Null,
+            )
+        },
     ]));
     Node::Modal {
         title: title.into(),

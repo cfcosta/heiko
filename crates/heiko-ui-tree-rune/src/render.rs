@@ -96,6 +96,7 @@ pub struct InputSpec<S: 'static> {
     pub multiline: bool,
     pub keep: bool,
     pub secret: bool,
+    pub local: bool,
     pub focus: Option<u64>,
     pub on_submit: Option<OnSubmit<S>>,
 }
@@ -1872,6 +1873,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                 submit,
                 keep,
                 secret,
+                local,
                 focus,
             } => {
                 let key = self.state_key(draft_key(id));
@@ -1894,6 +1896,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                         multiline: *multiline,
                         keep: *keep,
                         secret: *secret,
+                        local: *local,
                         focus: *focus,
                         on_submit,
                     }),
@@ -1930,6 +1933,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                         multiline: false,
                         keep: true,
                         secret: false,
+                        local: false,
                         focus: *focus,
                         on_submit,
                     }),

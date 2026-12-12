@@ -446,7 +446,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             });
             match label {
                 Some("Cancel")
-                    if !dialog && from == to && commands == ["Ui", "Ui"] =>
+                    if !dialog && from == to && commands == ["Ui"] =>
                 {
                     Ok(Some("overlay"))
                 }
@@ -454,15 +454,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
                     if dialog
                         && invalid
                         && from == to
-                        && commands == ["Ui"]
-                        && events[0]["Ui"]["event"]["plugin"]
-                            == "heiko-mcp"
-                        && events[0]["Ui"]["event"]["key"] == "editor"
-                        && events[0]["Ui"]["event"]["value"]["problem"]
-                            .as_str()
-                            .is_some_and(|s| {
-                                s.contains("The entry is not JSON")
-                            }) =>
+                        && commands.is_empty() =>
                 {
                     Ok(Some("overlay"))
                 }

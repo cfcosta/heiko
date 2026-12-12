@@ -797,6 +797,12 @@ pub struct RuneShellState {
     pub pair_address: SyncedEdit,
     pub pair_code: SyncedEdit,
     pub phone_name: TextEdit,
+    pub(crate) local_plugin_ui: HashMap<
+        &'static str,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    >,
+    pub(crate) plugin_saves:
+        HashMap<(&'static str, String), crate::plugins::PendingPluginSave>,
     pub plugin_inputs: HashMap<String, TextEdit>,
     /// Non-secret plugin inputs mapped from `"{plugin}:{key}"` to
     /// `(plugin, key)` so remote CRDT merges update already-mounted fields
@@ -888,6 +894,8 @@ impl RuneShellState {
             pair_address: SyncedEdit::default(),
             pair_code: SyncedEdit::default(),
             phone_name: TextEdit::default(),
+            local_plugin_ui: HashMap::new(),
+            plugin_saves: HashMap::new(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
             pr_inputs: HashMap::new(),
@@ -1080,6 +1088,12 @@ impl RuneShellState {
             error,
         } = update
         {
+            crate::plugins::finish_plugin_save(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
             crate::issues_screen::finish_issue_edit(
                 self,
                 plugin,

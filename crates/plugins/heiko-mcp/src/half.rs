@@ -258,6 +258,7 @@ pub struct Host {
     servers: Mutex<Vec<ServerConfig>>,
     /// The user's servers, one connection each for every project.
     shared: Pool,
+    settings_save: tokio::sync::Mutex<()>,
     scopes: Mutex<Scopes>,
     /// The sign-ins waiting for the browser, by grant: a new one for the
     /// same grant ends the old.
@@ -287,6 +288,7 @@ impl Host {
             servers: Mutex::default(),
             shared: Pool::new(Environment::process(None).with_auth(auth)),
             scopes: Mutex::default(),
+            settings_save: tokio::sync::Mutex::default(),
             signing_in: Mutex::default(),
             refresh: None,
             watched: Mutex::default(),
@@ -1614,6 +1616,8 @@ async fn act(
             }
         }
         act => {
+            let _save = host.settings_save.lock().await;
+            let settings: Settings = cx.settings(NAME);
             let place = match act {
                 Act::Approve { project, .. }
                 | Act::Later { project, .. }

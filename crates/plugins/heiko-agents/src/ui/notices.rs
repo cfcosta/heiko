@@ -167,6 +167,7 @@ fn actions(
                 submit: Some(format!("{ANSWER}:{name}/{key}")),
                 keep: false,
                 secret: false,
+                local: false,
                 focus: None,
             }];
             if !answer.trim().is_empty() {

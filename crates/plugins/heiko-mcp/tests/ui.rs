@@ -1033,6 +1033,8 @@ struct Window_ {
     asked: Asked,
     ui: BTreeMap<String, Value>,
     acts: Vec<Act>,
+    project: Option<String>,
+    saving: Option<(String, Vec<String>, String)>,
 }
 
 impl Window_ {
@@ -1040,7 +1042,10 @@ impl Window_ {
     fn held(&self) -> page::Held {
         let draft = |input: &str| {
             self.ui
-                .get(&tree::draft_key(input))
+                .get(&tree::draft_key(&page::editor_input(
+                    input,
+                    self.project.as_deref(),
+                )))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned()
@@ -1048,7 +1053,7 @@ impl Window_ {
         page::Held {
             editor: self
                 .ui
-                .get(page::EDITOR)
+                .get(&page::editor_key(self.project.as_deref()))
                 .map(|value| serde_json::from_value(value.clone()).unwrap()),
             removing: self
                 .ui
@@ -1062,12 +1067,24 @@ impl Window_ {
                 .unwrap_or_default(),
             name: draft(page::NAME_INPUT),
             entry: draft(page::ENTRY_INPUT),
+            saving: self.saving.is_some(),
+            save_error: None,
+            editor_project: None,
         }
     }
 
     /// Types `text` in the input `id`, as its editor keeps it.
     fn type_in(&mut self, id: &str, text: &str) {
-        self.ui.insert(tree::draft_key(id), json!(text));
+        let id = page::editor_input(id, self.project.as_deref());
+        self.ui.insert(tree::draft_key(&id), json!(text));
+    }
+
+    fn finish_save(&mut self) {
+        let (editor, drafts, status) =
+            self.saving.take().expect("save in progress");
+        for key in drafts.into_iter().chain([editor, status]) {
+            self.ui.remove(&key);
+        }
     }
 
     /// Carries out what the page asked, as the interface would.
@@ -1077,11 +1094,26 @@ impl Window_ {
                 Request::Ui {
                     key,
                     value: Some(value),
+                }
+                | Request::LocalUi {
+                    key,
+                    value: Some(value),
                 } => {
                     self.ui.insert(key, value);
                 }
-                Request::Ui { key, value: None } => {
+                Request::Ui { key, value: None }
+                | Request::LocalUi { key, value: None } => {
                     self.ui.remove(&key);
+                }
+                Request::SaveUi {
+                    action,
+                    editor,
+                    drafts,
+                    status,
+                } => {
+                    self.acts.push(serde_json::from_value(action).unwrap());
+                    self.ui.insert(status.clone(), json!({"pending": true}));
+                    self.saving = Some((editor, drafts, status));
                 }
                 Request::Act(action) => {
                     self.acts.push(serde_json::from_value(action).unwrap());
@@ -1096,6 +1128,7 @@ impl Window_ {
     /// it in the page's tree, and carries out its action as the
     /// interface would.
     fn click(&mut self, project: Option<&str>, servers: &Servers, label: &str) {
+        self.project = project.map(str::to_owned);
         let (repos, params, data) = match project {
             Some(project) => (
                 BTreeMap::from([(project.to_owned(), servers.clone())]),
@@ -1167,6 +1200,9 @@ fn the_editor_sends_what_it_may() {
         "{ \"command\": \"uvx\", \"args\": [\"mcp-server-git\"] }",
     );
     window.click(repo, &servers, "Save");
+    assert!(window.held().editor.is_some());
+    assert!(window.held().saving);
+    window.finish_save();
     assert_eq!(window.held().editor, None);
     // Edit opens on the server's entry as it is.
     window.click(repo, &servers, "Edit");
@@ -1178,6 +1214,7 @@ fn the_editor_sends_what_it_may() {
     );
     window.type_in(page::ENTRY_INPUT, "{ \"command\": \"git-mcp\" }");
     window.click(repo, &servers, "Save");
+    window.finish_save();
     // Cancel closes the editor, and forgets a removal asked.
     window.click(repo, &servers, "Add a server");
     window.click(repo, &servers, "Remove");

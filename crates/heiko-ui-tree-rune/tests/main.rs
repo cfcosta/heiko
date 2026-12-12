@@ -363,6 +363,7 @@ fn all_node_variants() -> Vec<Node> {
             submit: Some("send".into()),
             keep: false,
             secret: false,
+            local: false,
             focus: None,
         },
         Node::Search {

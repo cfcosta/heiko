@@ -483,6 +483,9 @@ pub enum Node {
         /// gives it to the plugin.
         #[serde(default)]
         secret: bool,
+        /// Keep the visible draft in this window, outside shared UI state.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local: bool,
         /// Raised to give it the keys: each new number moves them here
         /// once, so drawing again never takes them back.
         #[serde(default)]
