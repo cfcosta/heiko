@@ -140,6 +140,8 @@ pub struct Command {
     pub arguments: BTreeMap<String, FieldType>,
     #[serde(default, skip_serializing_if = "CommandHandler::is_patch")]
     pub handler: CommandHandler,
+    #[serde(default, skip_serializing_if = "RowRevision::is_record")]
+    pub row_revision: RowRevision,
 }
 
 #[derive(
@@ -155,6 +157,22 @@ pub enum CommandHandler {
 impl CommandHandler {
     fn is_patch(&self) -> bool {
         *self == Self::Patch
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RowRevision {
+    #[default]
+    Record,
+    Project,
+}
+
+impl RowRevision {
+    fn is_record(&self) -> bool {
+        *self == Self::Record
     }
 }
 
@@ -344,6 +362,16 @@ impl ServiceContract {
                 let path = format!("{name}.commands.{command}");
                 check_identifier(command, &path)?;
                 descriptor.validate_schema(&format!("{path}.arguments"))?;
+                if descriptor.row_revision == RowRevision::Project
+                    && descriptor.handler != CommandHandler::Transaction
+                {
+                    return Err(ContractError {
+                        path: format!("{path}.row_revision"),
+                        message:
+                            "a project revision requires a transaction handler"
+                                .to_owned(),
+                    });
+                }
                 if service.queries.contains_key(command) {
                     return Err(ContractError {
                         path,

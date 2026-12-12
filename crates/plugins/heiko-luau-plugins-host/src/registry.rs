@@ -42,6 +42,7 @@ use crate::{
 };
 
 pub mod client_authority;
+pub mod client_edit_base;
 pub mod client_graph;
 pub mod client_operations;
 mod client_patch;

@@ -6,7 +6,7 @@ use heiko_ui_client::{
     PackageId,
     RecordRef,
     Revision,
-    contract::CommandHandler,
+    contract::{CommandHandler, RowRevision},
     read::{RawRecord, Record},
 };
 use heiko_ui_client_luau::{
@@ -17,7 +17,10 @@ use heiko_ui_client_luau::{
 };
 use serde_json::Value;
 
-use super::client_records::{record, valid_record_id};
+use super::{
+    client_edit_base,
+    client_records::{record, valid_record_id},
+};
 use crate::{client_services::RegisteredService, runtime::Loaded};
 
 #[derive(Debug)]
@@ -96,10 +99,56 @@ pub(super) fn apply_transaction(
         store.rows.get(&store.target).cloned(),
         CommandHandler::Transaction,
     )?;
-    let staged = evaluate(&request, |patch| {
+    let (row, revision) = stage(&request, store, &raw)?;
+    let prefix = &request.service.prefix;
+    let key = format!("{prefix}{}", request.target.id.as_str());
+    let staged = record(prefix, &key, row)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    if staged.revision != raw.revision {
+        return Err(Error::Invalid(
+            "the native request owns the row revision".to_owned(),
+        ));
+    }
+    let (updated, stored) = finish(&request, staged, fresh)?;
+    Ok((updated, stored, revision))
+}
+
+pub(super) fn apply_project_transaction(
+    request: Command<'_>,
+    store: Store,
+    scope: &client_edit_base::Scope<'_>,
+) -> Result<(Record, Value, u64), Error> {
+    checked_schema(
+        &request,
+        CommandHandler::Transaction,
+        RowRevision::Project,
+    )?;
+    let current = store.rows.get(&store.target).ok_or(Error::Missing)?;
+    let fields = &request.service.schema.row;
+    let id = &request.target.id;
+    let base = scope
+        .project(id, current, store.revision.as_ref(), fields)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    check_revision(&request, &base)?;
+    let (stored, revision) = stage(&request, store, &base)?;
+    let updated = scope
+        .project(id, &stored, Some(&Value::from(revision)), fields)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    let record =
+        Record::validate(updated, fields, "project transaction result")
+            .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    Ok((record, stored, revision))
+}
+
+fn stage(
+    request: &Command<'_>,
+    store: Store,
+    raw: &RawRecord,
+) -> Result<(Value, u64), Error> {
+    let staged = evaluate(request, |patch| {
         store.run(
             patch,
-            &serde_json::to_value(&raw).expect("record data is serializable"),
+            &serde_json::to_value(raw).expect("record data is serializable"),
             request.arguments,
             Cancellation::default(),
         )
@@ -118,17 +167,7 @@ pub(super) fn apply_transaction(
         ));
     }
 
-    let prefix = &request.service.prefix;
-    let key = format!("{prefix}{}", request.target.id.as_str());
-    let staged = record(prefix, &key, row)
-        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
-    if staged.revision != raw.revision {
-        return Err(Error::Invalid(
-            "the native request owns the row revision".to_owned(),
-        ));
-    }
-    let (updated, stored) = finish(&request, staged, fresh)?;
-    Ok((updated, stored, revision))
+    Ok((row, revision))
 }
 
 fn checked_record(
@@ -136,6 +175,23 @@ fn checked_record(
     current: Option<Value>,
     kind: CommandHandler,
 ) -> Result<RawRecord, Error> {
+    checked_schema(request, kind, RowRevision::Record)?;
+    let prefix = &request.service.prefix;
+    let key = format!("{prefix}{}", request.target.id.as_str());
+    let current = current.ok_or(Error::Missing)?;
+    let raw = record(prefix, &key, current)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    check_revision(request, &raw)?;
+    Record::validate(raw.clone(), &request.service.schema.row, "record")
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    Ok(raw)
+}
+
+fn checked_schema(
+    request: &Command<'_>,
+    kind: CommandHandler,
+    revision: RowRevision,
+) -> Result<(), Error> {
     let target = request.target;
     if !valid_record_id(&target.id) || target.revision.as_str().is_empty() {
         return Err(Error::Invalid(
@@ -147,26 +203,23 @@ fn checked_record(
         .schema
         .commands
         .get(request.command)
-        .filter(|spec| spec.handler == kind)
+        .filter(|spec| spec.handler == kind && spec.row_revision == revision)
         .ok_or_else(|| {
             Error::Invalid("unknown row command handler".to_owned())
         })?;
     schema
         .validate_arguments(request.arguments)
-        .map_err(|error| Error::Invalid(error.to_string()))?;
-    let prefix = &request.service.prefix;
-    let key = format!("{prefix}{}", target.id.as_str());
-    let current = current.ok_or(Error::Missing)?;
-    let raw = record(prefix, &key, current)
-        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
-    if raw.revision != target.revision {
-        return Err(Error::Conflict {
-            actual: raw.revision,
-        });
+        .map_err(|error| Error::Invalid(error.to_string()))
+}
+
+fn check_revision(request: &Command<'_>, row: &RawRecord) -> Result<(), Error> {
+    if row.revision == request.target.revision {
+        Ok(())
+    } else {
+        Err(Error::Conflict {
+            actual: row.revision.clone(),
+        })
     }
-    Record::validate(raw.clone(), &request.service.schema.row, "record")
-        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
-    Ok(raw)
 }
 
 fn evaluate<T>(

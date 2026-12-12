@@ -3,7 +3,7 @@
 use heiko_ui_client::{
     RecordRef,
     Revision,
-    contract::CommandHandler,
+    contract::{CommandHandler, RowRevision},
     operation::{Frozen, OperationId, Outcome, Request, Resource},
 };
 use serde_json::Value;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::{
     Registry,
     client_authority::{Call, Caller, Operation, Refusal},
+    client_edit_base,
     client_patch::{self, Command},
     client_records::valid_record_id,
 };
@@ -26,6 +27,8 @@ use crate::store::client_receipts::{
 
 #[cfg(test)]
 mod custom_transaction_tests;
+#[cfg(test)]
+mod edit_base_tests;
 mod port;
 mod retention;
 mod status;
@@ -181,6 +184,25 @@ impl Registry {
                 };
                 let fresh = || Revision::new(Uuid::now_v7().to_string());
                 match scoped {
+                    Some(scoped)
+                        if authorized.service.schema.commands
+                            [&request.method]
+                            .row_revision
+                            == RowRevision::Project =>
+                    {
+                        let scope = client_edit_base::Scope::of(
+                            &authorized,
+                            &request.method,
+                        );
+                        client_patch::apply_project_transaction(
+                            command, scoped, &scope,
+                        )
+                        .map(
+                            |(updated, row, revision)| {
+                                (updated, row, Some(revision))
+                            },
+                        )
+                    }
                     Some(scoped) => {
                         client_patch::apply_transaction(command, scoped, fresh)
                             .map(|(updated, row, revision)| {

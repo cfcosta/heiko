@@ -9,6 +9,7 @@ use heiko_ui_client::{
         FieldType,
         GraphShape,
         QueryResult,
+        RowRevision,
         ServiceContract,
     },
     resolve::{PublicPin, Resolution, Resolutions},
@@ -270,25 +271,14 @@ fn provider(contract: &ServiceContract) -> String {
         let row = type_symbol("provider-row", name);
         let patch = type_symbol("provider-patch", name);
         let registration = type_symbol("provider-service", name);
-        let transaction_row = type_symbol("provider-transaction-row", name);
-        let transaction = type_symbol("provider-transaction", name);
         write_row(&mut source, &row, name, &service.row);
-        if service
-            .commands
-            .values()
-            .any(|command| command.handler == CommandHandler::Transaction)
-        {
-            writeln!(source, "type {transaction_row} = {{\n    id: string,\n    revision: string,").unwrap();
-            for (field, kind) in &service.row {
-                writeln!(
-                    source,
-                    "    {}: {},",
-                    table_key(field),
-                    field_type(*kind)
-                )
-                .unwrap();
+        for mode in [RowRevision::Record, RowRevision::Project] {
+            if service.commands.values().any(|command| {
+                command.handler == CommandHandler::Transaction
+                    && command.row_revision == mode
+            }) {
+                write_transaction(&mut source, name, mode, &service.row);
             }
-            writeln!(source, "}}\ntype {transaction} = {{\n    read get: (string) -> ({transaction_row} | number)?,\n    read list: (string) -> {{ read [number]: {{ read key: string, read value: {transaction_row} }} }},\n    read put: (string, {transaction_row}) -> (),\n    read bump: () -> number,\n}}").unwrap();
         }
         writeln!(source, "export type {patch} = {{").unwrap();
         for (field, kind) in &service.row {
@@ -312,11 +302,11 @@ fn provider(contract: &ServiceContract) -> String {
         }
         if !service.commands.is_empty() {
             source.push_str("    commands: {\n");
-            for (name, command) in &service.commands {
+            for (method, command) in &service.commands {
                 let arguments = command_arguments(command);
                 let (parameters, result) = match command.handler {
                     CommandHandler::Patch => {
-                        (format!("{row}{arguments}"), &patch)
+                        (format!("{row}{arguments}"), patch.clone())
                     }
                     CommandHandler::Transaction => {
                         let arguments = if arguments.is_empty() {
@@ -324,16 +314,18 @@ fn provider(contract: &ServiceContract) -> String {
                         } else {
                             &arguments
                         };
+                        let (transaction_row, transaction) =
+                            transaction_types(name, command.row_revision);
                         (
                             format!("{row}{arguments}, {transaction}"),
-                            &transaction_row,
+                            transaction_row,
                         )
                     }
                 };
                 writeln!(
                     source,
                     "        {}: ({parameters}) -> {result},",
-                    table_key(name),
+                    table_key(method),
                 )
                 .unwrap();
             }
@@ -355,6 +347,33 @@ fn provider(contract: &ServiceContract) -> String {
     }
     return_module(&mut source, "SDK");
     source
+}
+
+fn transaction_types(service: &str, mode: RowRevision) -> (String, String) {
+    let domain = match mode {
+        RowRevision::Record => "provider-transaction",
+        RowRevision::Project => "provider-project-transaction",
+    };
+    let transaction = type_symbol(domain, service);
+    (format!("{transaction}_row"), transaction)
+}
+
+fn write_transaction(
+    source: &mut String,
+    name: &str,
+    mode: RowRevision,
+    fields: &std::collections::BTreeMap<String, FieldType>,
+) {
+    let (row, transaction) = transaction_types(name, mode);
+    writeln!(source, "type {row} = {{\n    id: string,").unwrap();
+    if mode == RowRevision::Record {
+        source.push_str("    revision: string,\n");
+    }
+    for (field, kind) in fields {
+        writeln!(source, "    {}: {},", table_key(field), field_type(*kind))
+            .unwrap();
+    }
+    writeln!(source, "}}\ntype {transaction} = {{\n    read get: (string) -> ({row} | number)?,\n    read list: (string) -> {{ read [number]: {{ read key: string, read value: {row} }} }},\n    read put: (string, {row}) -> (),\n    read bump: () -> number,\n}}").unwrap();
 }
 
 fn test() -> String {

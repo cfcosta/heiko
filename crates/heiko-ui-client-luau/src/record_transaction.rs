@@ -17,6 +17,17 @@ use crate::{
 
 /// The revision key used by existing project stores.
 pub const REVISION_KEY: &str = "rev";
+const MAX_EXACT_REVISION: u64 = (1 << 53) - 1;
+
+/// Legacy Luau stores can represent an integer revision as a JSON number
+/// with an integral fractional part. Keep the same counter in both modes.
+pub fn project_revision(value: &Value) -> Option<u64> {
+    let number = value.as_f64()?;
+    (number >= 0.0
+        && number <= MAX_EXACT_REVISION as f64
+        && number.fract() == 0.0)
+        .then_some(number as u64)
+}
 
 pub struct Store {
     pub prefix: String,
@@ -156,7 +167,6 @@ fn table(
     tx.raw_set(
         "bump",
         lua.create_function(move |_, supplied: mlua::MultiValue| {
-            const MAX_EXACT: u64 = (1 << 53) - 1;
             let mut changes = changes.lock().expect("attempt staging");
             if changes.revision.is_some() || !supplied.is_empty() {
                 return Err(Error::runtime(
@@ -165,9 +175,8 @@ fn table(
             }
             let next = match &data.revision {
                 None => 1,
-                Some(value) => value
-                    .as_u64()
-                    .filter(|old| *old < MAX_EXACT)
+                Some(value) => project_revision(value)
+                    .filter(|old| *old < MAX_EXACT_REVISION)
                     .map(|old| old + 1)
                     .ok_or_else(|| {
                         Error::runtime("invalid project revision")
