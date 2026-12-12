@@ -1420,12 +1420,10 @@ impl HeadlessWorkspace {
     /// Class A delta, so every device closes it.
     pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
         let stamp = self.hlc.tick(now);
-        let delta = self.synced.crdt.set_closed(
-            run,
-            true,
-            self.hlc.replica(),
-            stamp,
-        );
+        let delta =
+            self.synced
+                .crdt
+                .set_closed(run, true, self.hlc.replica(), stamp);
         self.synced.crdt.project_closed(&mut self.synced.closed);
         WorkspaceEvent::CloseRun {
             run: run.clone(),
@@ -2014,6 +2012,39 @@ impl HeadlessWorkspace {
         }
     }
 
+    /// Sets a plugin's UI key `(plugin, key)` to `value` at `now`, through
+    /// the Class A CRDT, and returns the [`WorkspaceEvent::Ui`] carrying
+    /// its delta. Written to the projected UI state alone, a value lost to
+    /// an older one the CRDT still held (the computer's echo of an earlier
+    /// write), the next time the CRDT was projected.
+    pub fn set_plugin_ui(
+        &mut self,
+        plugin: impl Into<String>,
+        key: impl Into<String>,
+        value: Option<serde_json::Value>,
+        now: u64,
+    ) -> WorkspaceEvent {
+        let event = UiEvent {
+            plugin: plugin.into(),
+            key: key.into(),
+            value,
+        };
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.set_ui(
+            event.plugin.clone(),
+            event.key.clone(),
+            event.value.clone(),
+            self.hlc.replica(),
+            stamp,
+        );
+        self.synced.ui_state.apply(&event);
+        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        WorkspaceEvent::Ui {
+            event,
+            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        }
+    }
+
     /// Writes `text` as the collaborative draft `(plugin, key)` at `now`,
     /// an empty string clearing it, and returns the causal Class A
     /// [`WorkspaceEvent::Ui`] delta; returns `None` when the draft already
@@ -2268,6 +2299,107 @@ mod inbox_scope_tests {
             }
             if matches!(ws.route(), Route::Inbox { .. }) {
                 assert_eq!(ws.composer_target_run(), ws.inbox_preview_run());
+            }
+        }
+    }
+}
+
+/// A plugin's UI writes go through the Class A CRDT (the MCP editor that
+/// closed as the person typed in it).
+#[cfg(test)]
+mod plugin_ui_tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_crdt::dot::Hlc;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::class_a::ClassAState;
+
+    const PLUGIN: &str = "heiko-mcp";
+
+    /// The computer's echo of an earlier write: `key` set to `value` at
+    /// `millis` by another replica.
+    fn echo(key: &str, value: Option<Value>, millis: u64) -> HostUpdate {
+        let mut host = ClassAState::new();
+        let delta = host.set_ui(
+            PLUGIN,
+            key,
+            value,
+            ReplicaId::from_bytes([9; 16]),
+            Hlc {
+                millis,
+                logical: 0,
+                replica: ReplicaId::from_bytes([9; 16]),
+            },
+        );
+        HostUpdate::ClassADelta(Box::new(delta))
+    }
+
+    fn shown(ws: &HeadlessWorkspace, key: &str) -> Option<Value> {
+        ws.synced.ui_state.get(PLUGIN, key).cloned()
+    }
+
+    /// The editor opened after the computer echoed it closed stays open
+    /// when a draft is typed: the echo is older than the opening.
+    #[test]
+    fn an_older_echo_never_closes_what_was_opened_since() {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        ws.apply(&echo("editor", None, 1_000), 1);
+        let opened =
+            ws.set_plugin_ui(PLUGIN, "editor", Some(json!({})), 2_000_000_000);
+        assert!(matches!(
+            opened,
+            WorkspaceEvent::Ui {
+                class_a: Some(_),
+                ..
+            }
+        ));
+        ws.set_plugin_draft(
+            PLUGIN,
+            "mcp-entry.draft",
+            "{}".into(),
+            3_000_000_000,
+        );
+        assert_eq!(shown(&ws, "editor"), Some(json!({})));
+    }
+
+    /// Local writes, drafts and older echoes in any order: what shows is
+    /// the last local write.
+    #[hegel::test(test_cases = 150)]
+    fn the_last_local_write_shows_whatever_older_echoes_arrive(tc: TestCase) {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut last: Option<Value> = None;
+        let mut wrote = false;
+        let mut now: u64 = 1_000_000_000;
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
+        for _ in 0..steps {
+            now += 1_000_000_000;
+            match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => {
+                    let value = tc
+                        .draw(gs::booleans())
+                        .then(|| json!(tc.draw(gs::integers::<u8>())));
+                    ws.set_plugin_ui(PLUGIN, "editor", value.clone(), now);
+                    last = value;
+                    wrote = true;
+                }
+                1 => {
+                    let n = tc.draw(gs::integers::<u8>());
+                    ws.set_plugin_draft(
+                        PLUGIN,
+                        "mcp-entry.draft",
+                        n.to_string(),
+                        now,
+                    );
+                }
+                _ => {
+                    let value = tc.draw(gs::booleans()).then(|| json!("stale"));
+                    // Echoed before anything this replica wrote.
+                    ws.apply(&echo("editor", value, 1), now);
+                }
+            }
+            if wrote {
+                assert_eq!(shown(&ws, "editor"), last);
             }
         }
     }

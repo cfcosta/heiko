@@ -23,7 +23,6 @@ use heiko_ui_plugin::{
     ProjectId,
     Request,
     RunInfo,
-    UiEvent,
     points::{self, AtSetup, SetupView},
     tree::{Act, Node},
 };
@@ -511,20 +510,9 @@ pub fn apply_plugin_request(
         }
         Request::Ui { key, value } => {
             state.plugin_inputs.remove(&format!("{plugin}:{key}"));
-            let event = UiEvent {
-                plugin: plugin.to_owned(),
-                key: key.clone(),
-                value: value.clone(),
-            };
+            let now = heiko_ui_state::class_a::now_nanos();
             state.update_workspace(|ws| {
-                ws.synced.ui_state.apply(&event);
-                (
-                    (),
-                    vec![WorkspaceEvent::Ui {
-                        event,
-                        class_a: None,
-                    }],
-                )
+                ((), vec![ws.set_plugin_ui(plugin, key, value, now)])
             });
         }
         Request::Settings { project, value } => {
