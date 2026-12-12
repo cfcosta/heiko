@@ -42,6 +42,7 @@ use crate::{
 };
 
 pub mod client_authority;
+pub mod client_records;
 
 /// How often trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);

@@ -1,0 +1,299 @@
+//! Bounded native reads for opted-in project records.
+
+use std::collections::BTreeMap;
+
+use heiko_ui_client::{
+    RecordId,
+    Revision,
+    read::{Failure, Page, QueryKey, QueryScope, RawPage, RawRecord},
+};
+use sha2::{Digest, Sha256};
+
+use super::{
+    Registry,
+    client_authority::{Call, Caller, Operation, Refusal},
+};
+use crate::{
+    client_services::RegisteredService,
+    store::{ListOpts, Session},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    Refused(Refusal),
+    InvalidArguments,
+    Storage(String),
+    InvalidRecord { key: String, message: String },
+    Result(Failure),
+}
+
+impl Registry {
+    /// The native list marker reads at most the declared limit plus one.
+    pub async fn query_client_records(
+        &self,
+        caller: Caller,
+        call: Call,
+    ) -> Result<Page, Error> {
+        let reserved = self
+            .reserve_client_service(caller, call.clone())
+            .map_err(Error::Refused)?;
+        let store = self
+            .stores()
+            .of(call.pin.provider.as_str(), &call.project)
+            .await
+            .map_err(Error::Storage)?;
+        let session = store.session().await;
+        let (key, service) = reserved
+            .start(|authorized| {
+                let Operation::Query(query) = &authorized.call.operation else {
+                    return Err(Error::InvalidArguments);
+                };
+                if !authorized
+                    .call
+                    .arguments
+                    .as_object()
+                    .is_some_and(serde_json::Map::is_empty)
+                {
+                    return Err(Error::InvalidArguments);
+                }
+                let scope = QueryScope {
+                    host: authorized.caller.host.clone(),
+                    principal: authorized.caller.principal.clone(),
+                    provider: authorized.call.pin.provider.clone(),
+                    project: authorized.call.project.clone(),
+                    service: authorized.call.pin.name.clone(),
+                    version: authorized.call.pin.version,
+                    query: query.clone(),
+                    arguments: BTreeMap::new(),
+                };
+                Ok((
+                    QueryKey {
+                        scope,
+                        cursor: None,
+                    },
+                    authorized.service.clone(),
+                ))
+            })
+            .map_err(Error::Refused)??;
+        list(&session, key, &service).await
+    }
+}
+
+async fn list(
+    session: &Session,
+    key: QueryKey,
+    service: &RegisteredService,
+) -> Result<Page, Error> {
+    let query = &service.schema.queries[&key.scope.query];
+    let limit = u32::from(query.limit) as usize;
+    let records = session
+        .list_range(
+            &service.prefix,
+            ListOpts {
+                limit: Some(limit + 1),
+                ..ListOpts::default()
+            },
+        )
+        .await
+        .map_err(Error::Storage)?;
+    if records.len() > limit {
+        return Err(Error::Result(Failure::Overflow { limit }));
+    }
+    let rows = records
+        .into_iter()
+        .map(|(key, value)| record(&service.prefix, &key, value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let snapshot = serde_json::to_vec(&(&key.scope, &rows))
+        .expect("canonical JSON fields");
+    let snapshot = Revision::new(
+        Sha256::digest(snapshot)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    );
+    Page::validate(
+        key,
+        RawPage {
+            snapshot,
+            rows,
+            next: None,
+        },
+        query,
+        &service.schema.row,
+    )
+    .map_err(Error::Result)
+}
+
+pub(super) fn valid_record_id(id: &RecordId) -> bool {
+    let id = id.as_str();
+    !id.trim().is_empty()
+        && !matches!(id, "." | "..")
+        && !id.contains(['/', '\\'])
+        && !id.chars().any(char::is_control)
+}
+
+pub(super) fn record(
+    prefix: &str,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<RawRecord, Error> {
+    let problem = |message| Error::InvalidRecord {
+        key: key.to_owned(),
+        message,
+    };
+    let raw: RawRecord = serde_json::from_value(value)
+        .map_err(|error| problem(error.to_string()))?;
+    if !valid_record_id(&raw.id)
+        || key.strip_prefix(prefix) != Some(raw.id.as_str())
+        || raw.revision.as_str().is_empty()
+    {
+        return Err(problem(
+            "record identity or revision does not match its store key"
+                .to_owned(),
+        ));
+    }
+    Ok(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::registry::client_authority::tests::{
+        call,
+        caller,
+        pin,
+        registry,
+    };
+
+    async fn seed(
+        registry: &Registry,
+        project: &str,
+        count: usize,
+        different: bool,
+    ) {
+        let store = registry.stores().of("first", project).await.unwrap();
+        let mut session = store.session().await;
+        for index in 0..count {
+            let id = format!("row-{index:02}");
+            session.put(
+                &format!("task/{id}"),
+                json!({
+                    "id": id, "revision": "0007", "done": different,
+                }),
+            );
+        }
+        session.put("tasks-sibling/row-00", json!({"private": "keep out"}));
+        session.put("task-private/row-00", json!({"private": "keep out"}));
+        session.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn client_record_list_keeps_project_and_bounded_complete_list_semantics()
+     {
+        let (registry, provider, _) = registry().await;
+        let query = |project: &str| {
+            let mut call = call(
+                pin(&provider, false),
+                project,
+                Operation::Query("list".to_owned()),
+            );
+            call.arguments = json!({});
+            call
+        };
+        let empty = registry
+            .query_client_records(caller("owner"), query("work"))
+            .await
+            .unwrap();
+        assert!(empty.rows().is_empty());
+        seed(&registry, "work", 1, false).await;
+        seed(&registry, "home", 1, true).await;
+        let work = registry
+            .query_client_records(caller("owner"), query("work"))
+            .await
+            .unwrap();
+        let home = registry
+            .query_client_records(caller("guest"), query("home"))
+            .await
+            .unwrap();
+        assert_eq!(work.rows()[0].reference, home.rows()[0].reference);
+        assert_ne!(work.rows()[0].fields, home.rows()[0].fields);
+        assert_ne!(work.snapshot(), home.snapshot());
+        assert_eq!(
+            registry
+                .query_client_records(caller("owner"), query("work"))
+                .await
+                .unwrap(),
+            work
+        );
+
+        seed(&registry, "work", 50, false).await;
+        let full = registry
+            .query_client_records(caller("owner"), query("work"))
+            .await
+            .unwrap();
+        assert_eq!(full.rows().len(), 50);
+        assert_eq!(full.rows()[49].reference.id.as_str(), "row-49");
+        assert!(full.next().is_none());
+        seed(&registry, "work", 51, false).await;
+        assert_eq!(
+            registry
+                .query_client_records(caller("owner"), query("work"))
+                .await,
+            Err(Error::Result(Failure::Overflow { limit: 50 }))
+        );
+    }
+
+    #[tokio::test]
+    async fn client_record_list_rejects_bad_rows_without_touching_the_store() {
+        let (registry, provider, _) = registry().await;
+        let query = || {
+            let mut call = call(
+                pin(&provider, false),
+                "work",
+                Operation::Query("list".to_owned()),
+            );
+            call.arguments = json!({});
+            call
+        };
+        let store = registry.stores().of("first", "work").await.unwrap();
+        for (key, value) in [
+            (
+                "task/../wrong",
+                json!({"id":"../wrong","revision":"r0","done":true}),
+            ),
+            (
+                "task/a",
+                json!({"id":"a","revision":"r0","done":true,"secret":true}),
+            ),
+        ] {
+            let mut session = store.session().await;
+            session.put(key, value.clone());
+            session.commit().await.unwrap();
+            let result = registry
+                .query_client_records(caller("owner"), query())
+                .await;
+            assert!(matches!(
+                result,
+                Err(Error::InvalidRecord { .. }
+                    | Error::Result(Failure::Invalid(_)))
+            ));
+            let mut session = store.session().await;
+            assert_eq!(session.get(key).await.unwrap(), Some(value));
+            session.delete(key);
+            session.commit().await.unwrap();
+        }
+        let spoofed = call(
+            pin(&provider, false),
+            "work",
+            Operation::Query("list".to_owned()),
+        );
+        assert_eq!(
+            registry
+                .query_client_records(caller("owner"), spoofed)
+                .await,
+            Err(Error::InvalidArguments)
+        );
+    }
+}

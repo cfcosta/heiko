@@ -209,7 +209,7 @@ impl Executor {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::Cell;
 
     use heiko_ui_client::{
@@ -254,7 +254,7 @@ return h.plugin({uses = {store=true}, services = {tasks = {
         load(name, files).await.unwrap()
     }
 
-    fn caller(principal: &str) -> Caller {
+    pub(in crate::registry) fn caller(principal: &str) -> Caller {
         Caller {
             host: "desk".to_owned(),
             principal: principal.to_owned(),
@@ -262,7 +262,7 @@ return h.plugin({uses = {store=true}, services = {tasks = {
         }
     }
 
-    fn pin(loaded: &Loaded, write: bool) -> PublicPin {
+    pub(in crate::registry) fn pin(loaded: &Loaded, write: bool) -> PublicPin {
         let provider = PublishedService {
             provider: PackageId::new(loaded.declaration.name.clone()),
             name: "checklist.tasks".to_owned(),
@@ -332,7 +332,7 @@ return h.plugin({uses = {store=true}, services = {tasks = {
         }
     }
 
-    async fn registry() -> (Registry, Loaded, Loaded) {
+    pub(in crate::registry) async fn registry() -> (Registry, Loaded, Loaded) {
         let root = tempfile::tempdir().unwrap();
         let registry = Registry::at(
             root.path().join("plugins"),
@@ -358,7 +358,11 @@ return h.plugin({uses = {store=true}, services = {tasks = {
         (registry, first, second)
     }
 
-    fn call(pin: PublicPin, project: &str, operation: Operation) -> Call {
+    pub(in crate::registry) fn call(
+        pin: PublicPin,
+        project: &str,
+        operation: Operation,
+    ) -> Call {
         Call {
             project: project.to_owned(),
             pin,
