@@ -40,6 +40,17 @@ impl HostEventsTx {
         }
     }
 
+    pub(crate) fn page_reply(
+        &self,
+        delivery: crate::legacy_page_actions::Delivery,
+    ) {
+        if let Some(host) = self.host.upgrade() {
+            host.runtime_handle().spawn(async move {
+                let _ = delivery.send().await;
+            });
+        }
+    }
+
     pub(crate) fn client_request(&self, remote: RemoteClientRequest) {
         let Some(host) = self.host.upgrade() else {
             return;

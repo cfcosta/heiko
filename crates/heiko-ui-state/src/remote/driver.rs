@@ -329,6 +329,10 @@ enum RemoteIn {
         operation: Frozen,
     },
     ClientObserved(Observation),
+    LegacyPage {
+        scope: ClientScope,
+        request: heiko_ui_plugin::wire::legacy_page::Request,
+    },
     ClientRead {
         scope: ClientScope,
         input: super::ClientReadInput,
@@ -376,6 +380,14 @@ impl RemoteEventsTx {
 
     pub fn observe_client(&self, observation: Observation) {
         let _ = self.tx.send(RemoteIn::ClientObserved(observation));
+    }
+
+    pub fn legacy_page(
+        &self,
+        scope: ClientScope,
+        request: heiko_ui_plugin::wire::legacy_page::Request,
+    ) {
+        let _ = self.tx.send(RemoteIn::LegacyPage { scope, request });
     }
 
     pub fn client_read(
@@ -534,6 +546,12 @@ impl DriverActor {
                 let step = self
                     .machine
                     .handle(MachineEvent::ClientObserved(observation));
+                self.apply_step(step).await;
+            }
+            RemoteIn::LegacyPage { scope, request } => {
+                let step = self
+                    .machine
+                    .handle(MachineEvent::LegacyPage { scope, request });
                 self.apply_step(step).await;
             }
             RemoteIn::ClientRead { scope, input } => {

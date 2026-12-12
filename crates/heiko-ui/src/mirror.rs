@@ -24,6 +24,7 @@ use heiko_ui_plugin::{
     app::{
         App,
         ClientDelivery,
+        ClientOrigin,
         ClientReply,
         ClientRequest,
         ClientUp,
@@ -34,7 +35,7 @@ use heiko_ui_plugin::{
         Up,
     },
     client_services::Origin,
-    wire::{Built, ViewKey},
+    wire::{Built, ViewKey, legacy_page::Request as PageActionRequest},
 };
 use heiko_ui_state::{
     class_a::ClassAState,
@@ -61,6 +62,11 @@ pub(crate) enum Ask {
     Mirrored(Option<Sink>),
     ExecutedLookup(Option<ExecutedLookup>),
     Snapshot(Reply),
+    LegacyPage {
+        origin: ClientOrigin,
+        request: PageActionRequest,
+        reply: ClientReply,
+    },
     ClientService(RemoteClientRequest),
     Event {
         device: String,
@@ -299,6 +305,18 @@ impl App for Mirror {
     }
 
     fn client_up(&self, up: ClientUp) {
+        if up.delivery.is_none()
+            && let Ok(request) =
+                canonical::decode::<PageActionRequest>(&up.body)
+        {
+            self.ask(Ask::LegacyPage {
+                origin: up.origin,
+                request,
+                reply: up.reply,
+            });
+            up.commit.confirm();
+            return;
+        }
         if let Some(request) = RemoteClientRequest::decode(up) {
             self.ask(Ask::ClientService(request));
         }
@@ -414,6 +432,12 @@ impl PhoneViewSubscriptions {
         })
     }
 
+    fn subscribed(&self, device: &str, key: &ViewKey) -> bool {
+        self.views
+            .get(key)
+            .is_some_and(|(_, devices)| devices.contains(device))
+    }
+
     /// The views `device` draws, as last built, without what plugins
     /// only the computer may reach put in them: what its view cache
     /// holds.
@@ -465,6 +489,16 @@ pub struct MirrorStep {
     pub events: Vec<(WorkspaceEvent, Option<Commit>)>,
     /// A service request whose origin came from the authenticated carrier.
     pub client_service: Option<RemoteClientRequest>,
+    pub(crate) page_reply: Option<crate::legacy_page_actions::Delivery>,
+}
+
+impl MirrorStep {
+    /// Delivers a response through the authenticated connection that requested it.
+    pub async fn send_page_reply(&mut self) {
+        if let Some(delivery) = self.page_reply.take() {
+            let _ = delivery.send().await;
+        }
+    }
 }
 
 /// Pure, toolkit-free, Tokio-free reactor unifying phone mirroring across
@@ -478,6 +512,7 @@ pub struct MirrorStep {
 #[derive(Default)]
 pub struct MirrorReactor {
     phones: PhoneViewSubscriptions,
+    page_bindings: crate::legacy_page_actions::Bindings,
     mirrored: bool,
     executed_lookup: Option<ExecutedLookup>,
     merkle_index: ClassBMerkleIndex,
@@ -517,6 +552,7 @@ impl MirrorReactor {
         self.mirrored = mirrored;
         if !mirrored {
             self.phones.forget_all();
+            self.page_bindings.clear();
             self.executed_lookup = None;
             self.merkle_index = ClassBMerkleIndex::new();
         }
@@ -744,6 +780,7 @@ impl MirrorReactor {
     /// Removes `device` and its view subscriptions.
     pub fn leave(&mut self, device: &str) {
         self.phones.leave(device);
+        self.page_bindings.leave(device);
         self.merkle_index.invalidate_device(device);
     }
 
@@ -766,6 +803,14 @@ impl MirrorReactor {
             }
             PhoneUp::Event(WorkspaceEvent::DropViews(keys)) => {
                 self.phones.drop_views(device, &keys);
+                self.page_bindings.drop_views(device, &keys);
+                if let Some(commit) = commit {
+                    commit.confirm();
+                }
+            }
+            PhoneUp::Event(event)
+                if crate::legacy_page_actions::requires_binding(&event) =>
+            {
                 if let Some(commit) = commit {
                     commit.confirm();
                 }
@@ -847,6 +892,21 @@ impl MirrorReactor {
                 let bytes = self.snapshot(target.synced());
                 step.snapshot = Some((reply, bytes));
             }
+            Ask::LegacyPage {
+                origin,
+                request,
+                reply,
+            } => {
+                let (delivery, event) = self.page_bindings.handle(
+                    origin,
+                    request,
+                    reply,
+                    target.synced(),
+                    |device, key| self.phones.subscribed(device, key),
+                );
+                step.page_reply = delivery;
+                step.events.extend(event.map(|event| (event, None)));
+            }
             Ask::ClientService(request) => step.client_service = Some(request),
             Ask::Seen(device) => self.phones.see(&device),
             Ask::Event {
@@ -867,6 +927,7 @@ impl MirrorReactor {
             }
             Ask::DropViews { device, keys } => {
                 self.phones.drop_views(&device, &keys);
+                self.page_bindings.drop_views(&device, &keys);
             }
             Ask::MerkleProbe {
                 device,
@@ -943,6 +1004,7 @@ impl MirrorReactor {
             )
             .then(|| crate::legacy_page::build(synced, key))
         }) {
+            self.page_bindings.changed(key);
             for device in subscribers {
                 devices
                     .entry(device.clone())
@@ -1174,7 +1236,9 @@ pub fn snapshot(synced: &Synced) -> Vec<Vec<u8>> {
 /// and none of its entries in a phone's Class A state.
 pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
     let blocked = |event: &WorkspaceEvent| {
-        !event.from_phone() || event.plugin().is_some_and(computer_only)
+        !event.from_phone()
+            || event.plugin().is_some_and(computer_only)
+            || crate::legacy_page_actions::requires_binding(event)
     };
     match canonical::decode::<PhoneUp>(&body) {
         Ok(PhoneUp::Event(ref event)) if blocked(event) => None,

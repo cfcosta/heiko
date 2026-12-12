@@ -7,6 +7,8 @@ use heiko_ui_state::{WorkspaceEvent, route::Route};
 
 use crate::state::RuneShellState;
 
+mod actions;
+
 pub(crate) fn keys(
     plugin: &str,
     page: &str,
@@ -39,6 +41,7 @@ pub(crate) fn keys(
 pub(crate) struct RemoteLegacyPages {
     connected: bool,
     subscribed: Option<[ViewKey; 2]>,
+    actions: actions::Actions,
 }
 
 impl RuneShellState {
@@ -55,6 +58,7 @@ impl RuneShellState {
         if let Some(remote) = &mut self.remote_legacy_pages {
             remote.connected = connected;
             remote.subscribed = None;
+            remote.actions.clear();
         }
     }
 
@@ -67,22 +71,7 @@ impl RuneShellState {
             return Vec::new();
         }
 
-        let current =
-            match self.with_workspace(|workspace| workspace.route().clone()) {
-                Route::Plugin {
-                    plugin,
-                    page,
-                    params,
-                } if self.mounted_client_page(&plugin, &page).is_none() => {
-                    Some(keys(
-                        &plugin,
-                        &page,
-                        &params,
-                        Layout::of(self.is_compact(), self.screen_width()),
-                    ))
-                }
-                _ => None,
-            };
+        let current = self.selected_legacy_page();
         let remote = self
             .remote_legacy_pages
             .as_mut()
@@ -91,6 +80,7 @@ impl RuneShellState {
             return Vec::new();
         }
 
+        remote.actions.clear();
         let mut events = Vec::new();
         if let Some(old) = remote.subscribed.take() {
             events.push(WorkspaceEvent::DropViews(old.into()));
@@ -100,6 +90,24 @@ impl RuneShellState {
         }
         remote.subscribed = current;
         events
+    }
+
+    fn selected_legacy_page(&self) -> Option<[ViewKey; 2]> {
+        match self.with_workspace(|workspace| workspace.route().clone()) {
+            Route::Plugin {
+                plugin,
+                page,
+                params,
+            } if self.mounted_client_page(&plugin, &page).is_none() => {
+                Some(keys(
+                    &plugin,
+                    &page,
+                    &params,
+                    Layout::of(self.is_compact(), self.screen_width()),
+                ))
+            }
+            _ => None,
+        }
     }
 }
 

@@ -468,6 +468,22 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
     ) {
     }
 
+    /// A rendered page control that can generate a scoped host action on a
+    /// paired phone. The host binds the returned intent to the rendered view.
+    fn bound_phone_page_action(
+        &self,
+        _page: &str,
+        _action: &str,
+        _args: &Value,
+    ) -> Option<Value> {
+        None
+    }
+
+    /// The intent needs a private view binding even on the legacy phone path.
+    fn requires_phone_page_binding(&self, _intent: &Value) -> bool {
+        false
+    }
+
     /// Advances a workflow on the active page after a host update.
     fn page_updated(
         &self,

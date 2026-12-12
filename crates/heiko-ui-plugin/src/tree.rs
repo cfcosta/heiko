@@ -922,16 +922,41 @@ fn table_rows<'de, D: Deserializer<'de>>(
 impl Node {
     /// Keeps display content without dispatching actions, opening links, or
     /// requesting more data when an approved legacy page is drawn on a phone.
-    pub fn into_read_only(mut self) -> Self {
-        fn project(nodes: &mut Vec<Node>) {
+    pub fn into_read_only(self) -> Self {
+        self.with_bound_phone_controls(&mut |_, _| None)
+    }
+
+    /// Preserves only buttons for which an authenticated host supplied a
+    /// private handle. Every other effect is removed.
+    pub fn with_bound_phone_controls(
+        mut self,
+        bind: &mut impl FnMut(&str, &Value) -> Option<String>,
+    ) -> Self {
+        fn project(
+            nodes: &mut Vec<Node>,
+            bind: &mut impl FnMut(&str, &Value) -> Option<String>,
+        ) {
             *nodes = std::mem::take(nodes)
                 .into_iter()
-                .map(Node::into_read_only)
+                .map(|node| node.with_bound_phone_controls(bind))
                 .collect();
+        }
+        fn unavailable_control(text: String) -> Node {
+            if text.is_empty() {
+                Node::Stack {
+                    children: Vec::new(),
+                }
+            } else {
+                Node::Toned {
+                    text,
+                    tone: Tone::Neutral,
+                    mono: false,
+                }
+            }
         }
         match &mut self {
             Self::Header { meta, actions, .. } => {
-                project(meta);
+                project(meta, bind);
                 actions.clear();
             }
             Self::Server {
@@ -941,22 +966,24 @@ impl Node {
                 ..
             } => {
                 command.clear();
-                project(children);
+                project(children, bind);
                 actions.clear();
             }
             Self::RuleRow { actions, .. } => actions.clear(),
-            Self::Table { rows, .. } => rows.iter_mut().for_each(project),
-            Self::List { items } => project(items),
+            Self::Table { rows, .. } => {
+                rows.iter_mut().for_each(|row| project(row, bind))
+            }
+            Self::List { items } => project(items, bind),
             Self::Stack { children }
             | Self::Row { children }
             | Self::Line { children }
             | Self::Scroll { children, .. }
             | Self::Card { children }
-            | Self::Setting { children, .. } => project(children),
+            | Self::Setting { children, .. } => project(children, bind),
             Self::Ask {
                 children, answers, ..
             } => {
-                project(children);
+                project(children, bind);
                 answers.clear();
             }
             Self::Change {
@@ -969,7 +996,7 @@ impl Node {
                 *to = None;
                 *action = None;
                 *args = Value::Null;
-                project(trailing);
+                project(trailing, bind);
             }
             Self::Note {
                 to, action, args, ..
@@ -997,11 +1024,11 @@ impl Node {
                 if *open {
                     pieces.append(children);
                 }
-                project(&mut pieces);
+                project(&mut pieces, bind);
                 return Self::Stack { children: pieces };
             }
             Self::Keys { children, .. } => {
-                project(children);
+                project(children, bind);
                 return Self::Stack {
                     children: std::mem::take(children),
                 };
@@ -1014,7 +1041,7 @@ impl Node {
                     });
                     children.append(&mut tab.children);
                 }
-                project(&mut children);
+                project(&mut children, bind);
                 return Self::Stack { children };
             }
             Self::Markdown { text } | Self::Link { label: text, .. } => {
@@ -1022,17 +1049,22 @@ impl Node {
                     text: std::mem::take(text),
                 };
             }
-            Self::Button { label, .. } | Self::Switch { label, .. } => {
-                if !label.is_empty() {
-                    return Self::Toned {
-                        text: std::mem::take(label),
-                        tone: Tone::Neutral,
-                        mono: false,
-                    };
+            Self::Button {
+                label,
+                action,
+                args,
+                ..
+            } => {
+                if let Some(token) = bind(action, args) {
+                    *action =
+                        crate::wire::legacy_page::HANDLE_ACTION.to_owned();
+                    *args = Value::String(token);
+                } else {
+                    return unavailable_control(std::mem::take(label));
                 }
-                return Self::Stack {
-                    children: Vec::new(),
-                };
+            }
+            Self::Switch { label, .. } => {
+                return unavailable_control(std::mem::take(label));
             }
             Self::Modal { .. }
             | Self::Image { .. }

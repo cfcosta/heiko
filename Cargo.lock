@@ -3977,6 +3977,7 @@ dependencies = [
  "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
+ "heiko-ui-rune",
  "heiko-ui-state",
  "qrcode",
  "serde",

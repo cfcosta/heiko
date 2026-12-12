@@ -152,6 +152,8 @@ impl HeadlessWorkspace {
             | RemoteOut::NavigateBack
             | RemoteOut::ClientOperation { .. }
             | RemoteOut::ClientScopeChanged(_)
+            | RemoteOut::LegacyPageReply { .. }
+            | RemoteOut::LegacyPageDisconnected
             | RemoteOut::ClientRead { .. }
             | RemoteOut::ClientOperationDiscarded { .. }
             | RemoteOut::Alert { .. }) => {

@@ -20,6 +20,8 @@
 //! (heiko-ui-state) for the outbox file, and heiko-remote's server tests
 //! for the socket.
 
+mod legacy_pages;
+
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},

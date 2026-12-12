@@ -429,8 +429,9 @@ pub enum Up {
     Ephemeral {
         body: Payload,
     },
-    /// Traffic for a negotiated client service connection. Mutations
-    /// carry a durable delivery number. Reads are retried on demand.
+    /// Traffic for a negotiated client service connection. Service commands
+    /// carry a durable delivery number. Reads and legacy page interactions
+    /// are scoped to their live connection.
     Client {
         id: Option<u64>,
         body: Payload,

@@ -4108,8 +4108,8 @@ fn remote_plugin_page(
             Some(Built::Title { title }) => title.as_str(),
             _ => page,
         };
-        let (tree, framed) = match workspace.views.get(&body) {
-            Some(Built::Page { tree, framed }) => (tree, *framed),
+        let (base, tree, framed) = match workspace.views.get(&body) {
+            Some(base @ Built::Page { tree, framed }) => (base, tree, *framed),
             answer => {
                 let message = match answer {
                     Some(_) => "This page is unavailable on the phone.",
@@ -4123,13 +4123,41 @@ fn remote_plugin_page(
                 );
             }
         };
-        let rendered = heiko_ui_tree_rune::Draw::<RuneShellState>::new(
+        use heiko_ui_plugin::{tree::Act, wire::legacy_page::HANDLE_ACTION};
+        let draw = heiko_ui_tree_rune::Draw::<RuneShellState>::new(
             &heiko_ui_data::theme::Palette::HEIKO,
             format!("remote-page-{plugin}-{page}"),
         )
         .width(plugin_page_width(s, layout, framed))
-        .compact(layout.is_phone())
-        .draw(&tree.clone().into_read_only());
+        .compact(layout.is_phone());
+        let rendered = if let Some((capture, private)) =
+            s.legacy_bound_tree(&body, base)
+        {
+            let tree = private.clone().with_bound_phone_controls(
+                &mut |action, args| {
+                    if action == HANDLE_ACTION {
+                        args.as_str().map(str::to_owned)
+                    } else {
+                        None
+                    }
+                },
+            );
+            draw.on_act(std::rc::Rc::new(move |state, act| {
+                if let Act::Plugin { action, args } = act
+                    && action == HANDLE_ACTION
+                    && let Some(handle) = args.as_str()
+                {
+                    state.activate_legacy_page(
+                        &body,
+                        capture,
+                        handle.to_owned(),
+                    );
+                }
+            }))
+            .draw(&tree)
+        } else {
+            draw.draw(&tree.clone().into_read_only())
+        };
         plugin_page_frame(layout, title, rendered, framed, t)
     })
 }

@@ -11,6 +11,19 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{plugins::registry, workspace::Synced};
 
 pub(crate) fn build(synced: &Synced, key: &ViewKey) -> Built {
+    build_with(synced, key, heiko_ui_plugin::tree::Node::into_read_only)
+}
+
+/// Captures an approved page before its host-only controls are projected.
+pub(crate) fn build_unprojected(synced: &Synced, key: &ViewKey) -> Built {
+    build_with(synced, key, |node| node)
+}
+
+fn build_with(
+    synced: &Synced,
+    key: &ViewKey,
+    project: impl FnOnce(heiko_ui_plugin::tree::Node) -> heiko_ui_plugin::tree::Node,
+) -> Built {
     let (name, page, params) = match &key.view {
         View::Page {
             plugin,
@@ -71,7 +84,7 @@ pub(crate) fn build(synced: &Synced, key: &ViewKey) -> Built {
             plugin
                 .draw_page(page, env)
                 .map(|(tree, framed)| Built::Page {
-                    tree: tree.into_read_only(),
+                    tree: project(tree),
                     framed,
                 })
         }

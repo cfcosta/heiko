@@ -16,6 +16,7 @@ pub mod accounts;
 pub mod host;
 pub mod hosted;
 mod legacy_page;
+mod legacy_page_actions;
 pub mod mirror;
 pub mod notify;
 pub mod serve;

@@ -387,6 +387,13 @@ impl PhoneRuneState {
                 self.shell.client_operations.clear();
                 self.client_read = None;
                 self.shell.clear_client_reads();
+                self.shell.clear_legacy_page_bindings();
+            }
+            RemoteOut::LegacyPageDisconnected => {
+                self.shell.set_legacy_page_connection(false);
+            }
+            RemoteOut::LegacyPageReply { correlation, reply } => {
+                return self.shell.apply_legacy_page_reply(correlation, *reply);
             }
             RemoteOut::ClientRead { scope, notice } => {
                 return self.shell.client_scope.as_ref() == Some(&scope)
@@ -458,6 +465,12 @@ impl PhoneRuneState {
         }
         for ev in ws_events {
             remote.events_tx.send(ev);
+            forwarded = true;
+        }
+        if let Some(scope) = self.shell.client_scope.clone()
+            && let Some(request) = self.shell.take_legacy_page_request()
+        {
+            remote.events_tx.legacy_page(scope, request);
             forwarded = true;
         }
         if commands.is_empty() {

@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+pub mod legacy_page;
+
 use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
