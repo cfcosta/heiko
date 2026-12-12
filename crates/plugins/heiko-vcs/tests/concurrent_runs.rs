@@ -25,7 +25,8 @@
 //!   commit, and once the main chat has caught up, trunk holds the main
 //!   chat's commits and every landed chat's;
 //! - an open chat's head names its newest commit, and Git has it as
-//!   `refs/heiko/runs/<chat>`.
+//!   `refs/heiko/runs/<chat>`. A recorded fork base stays at its original
+//!   commit under `refs/heiko/bases/<chat>` until that chat closes.
 //!
 //! At the end the main chat catches up and commits once more, and
 //! trunk's files are the model's: the main chat's, upstream's, and the
@@ -248,6 +249,8 @@ struct Chat {
     wc: Val,
     /// Its file in its newest commit.
     committed: Val,
+    /// The base recorded at fork, before any turn claims the workspace.
+    base: Option<String>,
     /// A commit has pointed its head.
     headed: bool,
     /// The changes it committed, as `(change id, commit id)`.
@@ -611,6 +614,7 @@ impl Model {
                 let c = self.chats.len();
                 self.chats.push(Chat {
                     name: format!("c{c}"),
+                    base: read(vcs.root(), ".jj/heiko-base"),
                     vcs,
                     wc: None,
                     committed: None,
@@ -730,10 +734,16 @@ impl Model {
             }
             if let Some(head) = head {
                 refs.insert(run_head(&chat.name).to_string(), head);
+                if let Some(base) = &chat.base {
+                    refs.insert(
+                        format!("refs/heiko/bases/{}", chat.name),
+                        base.clone(),
+                    );
+                }
             }
         }
-        // Git has each open chat's head, and no other run's: a closed
-        // chat's ref went with it.
+        // Keep checking the whole namespace so a closed chat cannot
+        // leave either its head or its base behind.
         let listed: BTreeMap<String, String> = git(
             checkout.main_dir(),
             &[
@@ -932,6 +942,26 @@ fn events(
 /// name (`.config/nextest.toml`).
 mod side_by_side_model {
     use super::*;
+
+    /// Even an empty snapshot claims a run. Its original trunk base
+    /// survives the next commit and disappears when the run closes.
+    #[hegel::test(test_cases = 1)]
+    fn snapshot_claims_the_fork_base_until_the_run_closes(tc: TestCase) {
+        let mut m = Model::new();
+        m.round(&tc, MainAct::Idle, HostAct::Fork, &[]);
+        let base = m.repo.checkout.trunk().unwrap();
+        for action in [ChatAct::Snapshot(None), ChatAct::Commit(Some("x\n"))] {
+            m.round(&tc, MainAct::Idle, HostAct::Idle, &[(0, action)]);
+            assert_eq!(
+                git(
+                    m.repo.checkout.main_dir(),
+                    &["rev-parse", "refs/heiko/bases/c0"]
+                ),
+                base
+            );
+        }
+        m.round(&tc, MainAct::Drop(0), HostAct::Idle, &[]);
+    }
 
     /// Runs side by side keep every run's work, trunk and the links: see
     /// the module docs. Each case starts a main chat turn and up to three
