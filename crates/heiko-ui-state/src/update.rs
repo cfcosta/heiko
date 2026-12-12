@@ -213,6 +213,12 @@ pub enum HostUpdate {
         #[serde(default)]
         asker: Option<u64>,
     },
+    /// The result of a plugin action for an interface waiting for completion.
+    PluginActionFinished {
+        plugin: String,
+        request: String,
+        error: Option<String>,
+    },
     /// What a phone's call to a plugin asks of its own window, after the
     /// computer carried it out (ADR 0046).
     Called {
@@ -358,6 +364,7 @@ impl HostUpdate {
             Self::PluginFold { .. } => "plugin fold",
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
+            Self::PluginActionFinished { .. } => "plugin action finished",
             Self::Called { .. } => "called",
             Self::Views { .. } => "views",
             Self::PluginFetched { .. } => "plugin fetched",
@@ -387,6 +394,16 @@ impl HostUpdate {
             title: title.into(),
             message: message.into(),
         }
+    }
+
+    /// An application-level failure encoded in a plugin's successful RPC reply.
+    pub fn plugin_action_error(reply: &serde_json::Value) -> Option<String> {
+        let error = reply.get("error")?;
+        // Luau's ActionDone names the hook and then gives its error message.
+        error
+            .as_str()
+            .or_else(|| error.get(1)?.as_str())
+            .map(str::to_owned)
     }
 
     pub fn catalog(catalog: Catalog) -> Self {
@@ -431,6 +448,7 @@ impl HostUpdate {
             | Self::PluginFold { plugin, .. }
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
+            | Self::PluginActionFinished { plugin, .. }
             | Self::Called { plugin, .. }
             | Self::PluginFetched { plugin, .. }
             | Self::Ui(heiko_ui_plugin::UiEvent { plugin, .. })

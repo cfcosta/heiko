@@ -744,6 +744,10 @@ pub struct RuneShellState {
     /// The source run and request ID of the fork to open on completion.
     pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
     pub(crate) forks: HashMap<RunId, ForkIntent>,
+    pub(crate) issue_edits: HashMap<
+        (&'static str, String, String),
+        crate::issues_screen::PendingIssueEdit,
+    >,
     pub(crate) transcript_pictures: HashMap<String, PicturePreview>,
     /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
     pub desktop_actions: Vec<DesktopAction>,
@@ -850,6 +854,7 @@ impl RuneShellState {
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_fork: None,
             forks: HashMap::new(),
+            issue_edits: HashMap::new(),
             transcript_pictures: HashMap::new(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
@@ -1063,6 +1068,19 @@ impl RuneShellState {
         }
         if let HostUpdate::PluginReply { plugin, reply, .. } = update {
             crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
+        }
+        if let HostUpdate::PluginActionFinished {
+            plugin,
+            request,
+            error,
+        } = update
+        {
+            crate::issues_screen::finish_issue_edit(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
         }
         if let HostUpdate::PluginFetched { plugin, key, reply } = update {
             let decoded = if let Some(err) =
@@ -2712,6 +2730,7 @@ impl RuneShellState {
                                     "enabled": enabled,
                                 }),
                                 asker: None,
+                                request: None,
                             },
                         );
                     }

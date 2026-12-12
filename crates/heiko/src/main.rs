@@ -427,41 +427,47 @@ impl RichDemoBridge {
                     plugin,
                     action,
                     asker,
+                    request,
                 } => {
-                    match self.host.act(&plugin, action) {
-                        Ok(Some(reply)) => {
-                            state.apply_host_update(
-                                &HostUpdate::PluginReply {
-                                    plugin,
-                                    reply,
-                                    asker,
-                                },
-                                now_nanos,
-                            );
+                    let error = match self.host.act(&plugin, action) {
+                        Ok(reply) => {
+                            let error = reply
+                                .as_ref()
+                                .and_then(HostUpdate::plugin_action_error);
+                            if let Some(reply) = reply {
+                                state.apply_host_update(
+                                    &HostUpdate::PluginReply {
+                                        plugin: plugin.clone(),
+                                        reply,
+                                        asker,
+                                    },
+                                    now_nanos,
+                                );
+                            }
                             let catalog =
                                 self.host.catalog(heiko_demo::catalog());
                             state.apply_host_update(
                                 &HostUpdate::Catalog(Box::new(catalog)),
                                 now_nanos,
                             );
+                            error
                         }
-                        Ok(None) => {
-                            let catalog =
-                                self.host.catalog(heiko_demo::catalog());
-                            state.apply_host_update(
-                                &HostUpdate::Catalog(Box::new(catalog)),
-                                now_nanos,
-                            );
-                        }
-                        Err(error) => {
-                            state.apply_host_update(
-                                &HostUpdate::alert(
-                                    plugin,
-                                    format!("{error:#}"),
-                                ),
-                                now_nanos,
-                            );
-                        }
+                        Err(error) => Some(format!("{error:#}")),
+                    };
+                    if let Some(request) = request {
+                        state.apply_host_update(
+                            &HostUpdate::PluginActionFinished {
+                                plugin,
+                                request,
+                                error,
+                            },
+                            now_nanos,
+                        );
+                    } else if let Some(error) = error {
+                        state.apply_host_update(
+                            &HostUpdate::alert(plugin, error),
+                            now_nanos,
+                        );
                     }
                     changed = true;
                 }

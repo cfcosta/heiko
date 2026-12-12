@@ -150,6 +150,9 @@ pub enum WorkspaceEvent {
         action: serde_json::Value,
         /// The phone's call that asked, if one did (ADR 0046).
         asker: Option<u64>,
+        /// An interface waiting for the action to finish, even without a reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// A phone's click, command or key for a plugin, which the computer
     /// carries out where the phone drew it (ADR 0046).

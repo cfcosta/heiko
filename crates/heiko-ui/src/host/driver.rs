@@ -1475,27 +1475,60 @@ fn handle_workspace_event(
             plugin,
             action,
             asker,
+            request,
         } => {
             let (job_plugin, plugin, action, asker) =
                 (plugin.clone(), plugin.clone(), action.clone(), *asker);
-            let failed = alert_handler(format!("{plugin} could not do that"));
+            let request = request.clone();
+            let failed_plugin = plugin.clone();
+            let failed_request = request.clone();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| host.plugin_act(&job_plugin, action).await,
                 move |reply, out| {
+                    let error = reply
+                        .as_ref()
+                        .and_then(HostUpdate::plugin_action_error);
                     if let Some(reply) = reply {
                         send_update(
                             out,
                             HostUpdate::PluginReply {
-                                plugin,
+                                plugin: plugin.clone(),
                                 reply,
                                 asker,
                             },
                         );
                     }
+                    if let Some(request) = request {
+                        send_update(
+                            out,
+                            HostUpdate::PluginActionFinished {
+                                plugin,
+                                request,
+                                error,
+                            },
+                        );
+                    }
                 },
-                failed,
+                move |error, out| {
+                    if let Some(request) = failed_request {
+                        send_update(
+                            out,
+                            HostUpdate::PluginActionFinished {
+                                plugin: failed_plugin,
+                                request,
+                                error: Some(error),
+                            },
+                        );
+                    } else {
+                        send_alert(
+                            out,
+                            format!("{failed_plugin} could not do that"),
+                            error,
+                        );
+                    }
+                },
             );
         }
         WorkspaceEvent::PluginSettings {
@@ -2952,6 +2985,44 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn issue_edit_plugin_rejection_echoes_the_request() {
+        let (_dir, host) = test_host();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::PluginAct {
+                plugin: "missing-issues-plugin".into(),
+                action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
+                asker: None,
+                request: Some("edit-request".into()),
+            },
+            &out,
+            None,
+        );
+        let received = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("plugin rejection")
+        });
+        assert!(matches!(
+            received,
+            Some((HostOut::Update(HostUpdate::PluginActionFinished {
+                plugin, request, error: Some(error),
+            }), _)) if plugin == "missing-issues-plugin" && request == "edit-request" && error.contains("No plugin")
+        ));
+        let luau_reply = json!({"error": ["actions.edit", "cannot save"]});
+        assert_eq!(
+            HostUpdate::plugin_action_error(&luau_reply).as_deref(),
+            Some("cannot save")
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

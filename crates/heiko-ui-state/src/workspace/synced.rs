@@ -927,6 +927,7 @@ impl Replica<'_> {
             | HostUpdate::Views { .. }
             | HostUpdate::Called { .. }
             | HostUpdate::PluginFetched { .. }
+            | HostUpdate::PluginActionFinished { .. }
             | HostUpdate::PluginReply { .. }
             | HostUpdate::Setup(_)
             | HostUpdate::MerkleReply { .. }

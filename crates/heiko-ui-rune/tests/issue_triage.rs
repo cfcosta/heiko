@@ -183,18 +183,41 @@ fn the_edit_form_saves_the_title_and_description_and_closes() {
                 mods: Mods::default(),
             });
         }
+        runner.state_mut().take_workspace_events();
         runner.click("issue-edit-save").expect("Save");
+        let events = runner.state_mut().take_workspace_events();
+        let [
+            WorkspaceEvent::PluginAct {
+                plugin,
+                action,
+                request: Some(request),
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("expected one issue edit, got {events:?}");
+        };
+        assert_eq!(plugin, PLUGIN);
+        assert_eq!(action["action"], "edit");
         assert_eq!(
-            acted(&mut runner),
-            vec![(
-                "edit".to_owned(),
-                json!({
-                    "issue": "is-1",
-                    "title": "Honor Retry-After now",
-                    "description": "The hint wins over our backoff.",
-                })
-            )]
+            action["args"],
+            json!({
+                "issue": "is-1",
+                "title": "Honor Retry-After now",
+                "description": "The hint wins over our backoff.",
+            })
         );
+        assert!(has(&runner, "issue-edit-form"));
+        runner.state_mut().apply_host_update(
+            &HostUpdate::PluginActionFinished {
+                plugin: plugin.clone(),
+                request: request.clone(),
+                error: None,
+            },
+            3,
+        );
+        runner.invalidate();
+        runner.settle();
         assert!(!has(&runner, "issue-edit-form"));
         assert!(has(&runner, "issue-triage-bar"));
         assert!(runner.state().with_workspace(|ws| {

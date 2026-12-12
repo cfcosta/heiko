@@ -1299,6 +1299,107 @@ fn edit_field(
         .child(field_input)
 }
 
+#[derive(Clone)]
+pub(crate) struct PendingIssueEdit {
+    request: Option<String>,
+    title: String,
+    description: String,
+    error: Option<String>,
+}
+
+fn save_issue_edit(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    project: &str,
+    action: &str,
+    issue: &IssueHead,
+) {
+    let key = (plugin, project.to_owned(), issue.id.clone());
+    if state
+        .issue_edits
+        .get(&key)
+        .is_some_and(|edit| edit.request.is_some())
+    {
+        return;
+    }
+    let title = draft_text(state, plugin, &issue.id, "title", &issue.title);
+    if title.trim().is_empty() {
+        return;
+    }
+    let description =
+        draft_text(state, plugin, &issue.id, "description", &issue.description);
+    let start = state.pending_workspace_events.len();
+    issue_action(
+        state,
+        plugin,
+        project,
+        action,
+        &json!({
+            "issue": issue.id,
+            "title": title.trim(),
+            "description": description.trim(),
+        }),
+    );
+    let request =
+        state.pending_workspace_events[start..]
+            .iter_mut()
+            .find_map(|event| match event {
+                heiko_ui_state::workspace::WorkspaceEvent::PluginAct {
+                    plugin: by,
+                    request,
+                    ..
+                } if by == plugin => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    *request = Some(id.clone());
+                    Some(id)
+                }
+                _ => None,
+            });
+    let error = request
+        .is_none()
+        .then(|| "The issue save request was not sent.".to_owned());
+    state.issue_edits.insert(
+        key,
+        PendingIssueEdit {
+            request,
+            title,
+            description,
+            error,
+        },
+    );
+}
+
+pub(crate) fn finish_issue_edit(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    error: Option<&str>,
+) {
+    let Some(key) = state.issue_edits.iter().find_map(|(key, edit)| {
+        (key.0 == plugin && edit.request.as_deref() == Some(request))
+            .then(|| key.clone())
+    }) else {
+        return;
+    };
+    if let Some(error) = error {
+        let edit = state
+            .issue_edits
+            .get_mut(&key)
+            .expect("matching issue edit");
+        edit.request = None;
+        edit.error = Some(error.to_owned());
+        return;
+    }
+    let edit = state.issue_edits.remove(&key).expect("matching issue edit");
+    let (plugin, _, issue) = key;
+    if draft_text(state, plugin, &issue, "title", "") == edit.title
+        && draft_text(state, plugin, &issue, "description", "")
+            == edit.description
+    {
+        close_issue_edit(state, plugin, &issue);
+    }
+}
+
 /// The form that edits an issue's title and description with no run.
 fn issue_edit_form(
     s: &RuneShellState,
@@ -1309,48 +1410,50 @@ fn issue_edit_form(
     t: &Theme,
 ) -> El {
     let title = draft_text(s, plugin, &issue.id, "title", &issue.title);
-    let blank = title.trim().is_empty();
-    let save = if blank {
-        pieces::btn_disabled("Save", BtnKind::Primary, BtnSize::Small, t)
+    let key = (plugin, project.to_owned(), issue.id.clone());
+    let pending = s.issue_edits.get(&key);
+    let saving = pending.is_some_and(|edit| edit.request.is_some());
+    let error = pending.and_then(|edit| edit.error.as_deref());
+    let save_label = if saving {
+        "Saving…"
+    } else if error.is_some() {
+        "Retry save"
+    } else {
+        "Save"
+    };
+    let save = if saving || title.trim().is_empty() {
+        pieces::btn_disabled(save_label, BtnKind::Primary, BtnSize::Small, t)
             .key("issue-edit-save")
     } else {
         let action = edit_action.to_owned();
         let project = project.to_owned();
         let head = issue.clone();
-        pieces::btn("Save", BtnKind::Primary, BtnSize::Small, t)
+        pieces::btn(save_label, BtnKind::Primary, BtnSize::Small, t)
             .key("issue-edit-save")
             .focusable(true)
             .on_press(move |state: &mut RuneShellState| {
-                let title =
-                    draft_text(state, plugin, &head.id, "title", &head.title);
-                let description = draft_text(
-                    state,
-                    plugin,
-                    &head.id,
-                    "description",
-                    &head.description,
-                );
-                issue_action(
-                    state,
-                    plugin,
-                    &project,
-                    &action,
-                    &json!({
-                        "issue": head.id,
-                        "title": title.trim(),
-                        "description": description.trim(),
-                    }),
-                );
-                close_issue_edit(state, plugin, &head.id);
+                save_issue_edit(state, plugin, &project, &action, &head);
             })
     };
-    let id = issue.id.clone();
-    let cancel = pieces::btn("Cancel", BtnKind::Ghost, BtnSize::Small, t)
-        .key("issue-edit-cancel")
-        .focusable(true)
-        .on_press(move |state: &mut RuneShellState| {
-            close_issue_edit(state, plugin, &id);
-        });
+    let cancel = if saving {
+        pieces::btn_disabled("Cancel", BtnKind::Ghost, BtnSize::Small, t)
+            .key("issue-edit-cancel")
+    } else {
+        pieces::btn("Cancel", BtnKind::Ghost, BtnSize::Small, t)
+            .key("issue-edit-cancel")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                close_issue_edit(state, plugin, &key.2);
+                state.issue_edits.remove(&key);
+            })
+    };
+    let error = error.map(|error| {
+        text(error)
+            .key("issue-save-error")
+            .font(text_style(Type::CAPTION))
+            .color(t.red)
+            .wrap()
+    });
     col()
         .key("issue-edit-form")
         .w_full()
@@ -1358,6 +1461,7 @@ fn issue_edit_form(
         .gap(sp(2.5))
         .child(edit_field(s, plugin, issue, "title", false, t))
         .child(edit_field(s, plugin, issue, "description", true, t))
+        .children(error)
         .child(
             row()
                 .w_full()

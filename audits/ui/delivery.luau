@@ -31,14 +31,34 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		click(app, "issue-edit-save")
 		local actions = {}
 		for _, event in ipairs(app:take_events()) do
-			if event.PluginAct then table.insert(actions, event.PluginAct.action) end
+			if event.PluginAct then table.insert(actions, event.PluginAct) end
 		end
 		t.equal(#actions, 1)
-		t.equal(actions[1].args.title, title)
-		t.equal(actions[1].args.issue, "is-3f2a")
-		app:host_update({ Alert = { title = "heiko-luau-plugins could not do that", message = "offline" } })
-		if pcall(function() app:assert_hittable("issue-edit") end) then click(app, "issue-edit") end
+		local save = actions[1]
+		t.equal(save.action.args.title, title)
+		t.equal(save.action.args.issue, "is-3f2a")
+		t.equal(type(save.request), "string")
+		t.equal(pcall(function() app:assert_hittable("issue-edit-save") end), false)
+		app:open("issues-board")
+		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request, error = "offline" } })
+		app:open("issue")
 		t.equal(read(app, "issue-edit-title"), title)
+		app:assert_text("offline")
+		app:take_events()
+		click(app, "issue-edit-save")
+		local retry = app:take_events()[1].PluginAct
+		t.equal(retry.action, save.action)
+		t.equal(retry.request == save.request, false)
+		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request } })
+		t.equal(read(app, "issue-edit-title"), title)
+		click(app, "issue-edit-title")
+		app:type("MORE")
+		local newer = read(app, "issue-edit-title")
+		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = retry.request } })
+		t.equal(read(app, "issue-edit-title"), newer)
+		click(app, "issue-edit-cancel")
+		click(app, "issue-edit")
+		t.equal(read(app, "issue-edit-title") == newer, false)
 	end)
 
 	for _, path in ipairs({ "active", "alert", "switch", "control" }) do

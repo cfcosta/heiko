@@ -518,6 +518,7 @@ pub fn apply_plugin_request(
                     plugin: plugin.to_owned(),
                     action,
                     asker: None,
+                    request: None,
                 });
         }
         Request::Navigate(link) => {
