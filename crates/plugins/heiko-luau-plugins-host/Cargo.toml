@@ -39,6 +39,7 @@ base64.workspace = true
 saphyr.workspace = true
 heiko-luau-plugins.workspace = true
 heiko-ui-client.workspace = true
+heiko-ui-client-luau.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 # A forge's repository from a Git URL in any form Git takes. gix is
@@ -65,7 +66,6 @@ tempfile.workspace = true
 notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 
 [dev-dependencies]
-heiko-ui-client-luau.workspace = true
 image = { workspace = true, features = ["png"] }
 hegeltest.workspace = true
 heiko-plugins.workspace = true

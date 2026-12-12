@@ -42,6 +42,7 @@ use crate::{
 };
 
 pub mod client_authority;
+mod client_patch;
 pub mod client_records;
 
 /// How often trunk is read for a change.

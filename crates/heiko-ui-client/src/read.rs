@@ -126,6 +126,63 @@ impl ReadState {
     }
 }
 
+impl Record {
+    pub fn validate(
+        raw: RawRecord,
+        schema: &BTreeMap<String, FieldType>,
+        path: &str,
+    ) -> Result<Self, Failure> {
+        if raw.id.as_str().is_empty() {
+            return Err(invalid(format!("{path}.id"), "missing record ID"));
+        }
+        if raw.revision.as_str().is_empty() {
+            return Err(invalid(
+                format!("{path}.revision"),
+                "missing record revision",
+            ));
+        }
+        let mut fields = BTreeMap::new();
+        for (name, value) in raw.fields {
+            let value = match (schema.get(&name), value) {
+                (Some(FieldType::String), Value::String(value)) => {
+                    FieldValue::String(value)
+                }
+                (Some(FieldType::Boolean), Value::Bool(value)) => {
+                    FieldValue::Boolean(value)
+                }
+                (Some(_), _) => {
+                    return Err(invalid(
+                        format!("{path}.{name}"),
+                        "wrong record field type",
+                    ));
+                }
+                (None, _) => {
+                    return Err(invalid(
+                        format!("{path}.{name}"),
+                        "unknown record field",
+                    ));
+                }
+            };
+            fields.insert(name, value);
+        }
+        if let Some(missing) =
+            schema.keys().find(|name| !fields.contains_key(*name))
+        {
+            return Err(invalid(
+                format!("{path}.{missing}"),
+                "missing record field",
+            ));
+        }
+        Ok(Self {
+            reference: RecordRef {
+                id: raw.id,
+                revision: raw.revision,
+            },
+            fields,
+        })
+    }
+}
+
 impl Page {
     pub fn validate(
         key: QueryKey,
@@ -170,51 +227,7 @@ impl Page {
                     "missing or repeated record ID",
                 ));
             }
-            if raw.revision.as_str().is_empty() {
-                return Err(invalid(
-                    format!("{path}.revision"),
-                    "missing record revision",
-                ));
-            }
-            let mut fields = BTreeMap::new();
-            for (name, value) in raw.fields {
-                let value = match (schema.get(&name), value) {
-                    (Some(FieldType::String), Value::String(value)) => {
-                        FieldValue::String(value)
-                    }
-                    (Some(FieldType::Boolean), Value::Bool(value)) => {
-                        FieldValue::Boolean(value)
-                    }
-                    (Some(_), _) => {
-                        return Err(invalid(
-                            format!("{path}.{name}"),
-                            "wrong record field type",
-                        ));
-                    }
-                    (None, _) => {
-                        return Err(invalid(
-                            format!("{path}.{name}"),
-                            "unknown record field",
-                        ));
-                    }
-                };
-                fields.insert(name, value);
-            }
-            if let Some(missing) =
-                schema.keys().find(|name| !fields.contains_key(*name))
-            {
-                return Err(invalid(
-                    format!("{path}.{missing}"),
-                    "missing record field",
-                ));
-            }
-            rows.push(Record {
-                reference: RecordRef {
-                    id: raw.id,
-                    revision: raw.revision,
-                },
-                fields,
-            });
+            rows.push(Record::validate(raw, schema, &path)?);
         }
         Ok(Self {
             key,
