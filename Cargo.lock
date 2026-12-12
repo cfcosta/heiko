@@ -3968,6 +3968,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-ui-client"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+]
+
+[[package]]
 name = "heiko-ui-data"
 version = "0.1.0"
 dependencies = [
