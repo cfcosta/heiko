@@ -595,6 +595,7 @@
                   # heiko-direnv's test of the real direnv runs it.
                   direnv
                   jq
+                  luau
                   sqlx-cli
                 ]
                 # An agent's commands run in `bwrap` (ADR 0037); its tests

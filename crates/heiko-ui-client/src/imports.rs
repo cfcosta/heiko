@@ -50,36 +50,6 @@ fn unique_operations<'de, D: Deserializer<'de>>(
 }
 
 pub fn valid_alias(name: &str) -> bool {
-    is_identifier(name)
-        && !name.contains('-')
-        && !matches!(
-            name,
-            "heiko"
-                | "ui"
-                | "services"
-                | "self"
-                | "_G"
-                | "and"
-                | "break"
-                | "continue"
-                | "do"
-                | "else"
-                | "elseif"
-                | "end"
-                | "false"
-                | "for"
-                | "function"
-                | "if"
-                | "in"
-                | "local"
-                | "nil"
-                | "not"
-                | "or"
-                | "repeat"
-                | "return"
-                | "then"
-                | "true"
-                | "until"
-                | "while"
-        )
+    crate::type_names::bare_identifier(name)
+        && !matches!(name, "heiko" | "ui" | "services" | "self" | "_G")
 }

@@ -9,6 +9,7 @@ pub mod points;
 pub mod read;
 pub mod resolve;
 pub mod route;
+pub mod type_names;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
