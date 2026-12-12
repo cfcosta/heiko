@@ -1,7 +1,8 @@
-//! Plugin-free integration tests and sans-I/O models of `heiko-ui`, in one
+//! Integration tests and models of `heiko-ui`, in one
 //! binary: linking one rather than one per file is most of what building the
 //! tests costs (docs/reference/testing.md, "One binary per crate").
 
+mod client_sync_effect_model;
 mod headless_workspace;
 mod phone_views;
 mod queue_model;

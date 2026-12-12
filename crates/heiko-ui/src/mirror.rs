@@ -529,6 +529,16 @@ impl MirrorReactor {
         &mut self.phones
     }
 
+    /// Waits for and applies one request from the attached app carrier.
+    pub async fn dispatch_next(
+        &mut self,
+        mirror: &mut Mirrored,
+        target: &mut impl MirrorTarget,
+    ) -> Option<(Option<Option<Sink>>, MirrorStep)> {
+        let ask = mirror.asked.recv().await?;
+        Some(self.handle_ask(ask, target))
+    }
+
     /// Encodes a phone-safe snapshot of `synced`.
     pub fn snapshot(&self, synced: &Synced) -> Vec<Vec<u8>> {
         snapshot(synced)

@@ -33,8 +33,7 @@ use heiko_ui_state::{
     workspace,
 };
 
-/// Minimal fake plugin registry for `heiko-ui` unit tests so `heiko-ui` never
-/// dev-depends on `heiko` or concrete plugin crates.
+/// Minimal fake plugin registry for unit tests that exercise only the host.
 #[cfg(test)]
 pub(crate) mod test_plugins {
     use heiko_ui_plugin::{

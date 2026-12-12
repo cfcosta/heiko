@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+heiko-luau-plugins-host.workspace = true
+heiko-phones.workspace = true
 # Stores for unit tests; the host opens its own through heiko-sqlite.
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
