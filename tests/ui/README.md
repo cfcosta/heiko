@@ -135,3 +135,13 @@ For a failure, keep the filter and replace the seed and case options with
 an action path. Neither test mode enumerates unmodeled controls, arbitrary
 host states or all possible histories. For disk persistence, use the real
 host tests described above.
+
+### Replaying open findings
+
+The [open issue probes](../../audits/ui/open_issues.luau) assert the desired
+behavior for #135 through #143. Run them explicitly with
+`target/release/heiko-plugin test audits/ui`, or add `--filter '#143'`
+for one finding. They exercise a fake host, including Remove. They fail
+while the issues remain open. When fixing an issue, move its passing
+regression into the corresponding feature suite here and cover variations
+in the model. The local-folder probe uses a proposed accessible name.
