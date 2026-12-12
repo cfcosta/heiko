@@ -11,6 +11,63 @@ can also admit a route that will fail at runtime. The release test is an
 independently written package working on unchanged desktop and phone
 binaries, including after an offline edit and restart.
 
+## What would prove the interface is replaceable?
+
+A second root can place a new toolbar above the original Inbox and still
+pass a navigation test. Try two changes on the same binaries.
+
+1. [Regroup the real Inbox](https://github.com/cfcosta/heiko/issues/420)
+   in an external package. Disable the bundled list and preview for the
+   test. Select a run, type a reply, reorder rows with identical labels
+   and send. Check the actual screen owner, recipient, draft and write count.
+2. [Install a fork](https://github.com/cfcosta/heiko/issues/421) of the
+   bundled presentation sources with a new package ID, fresh approvals
+   and only the public SDK. A private import or a check for the built-in
+   ID should break this test. Keep the trusted recovery path independent.
+
+Two smaller checks caught omissions in the plan.
+
+- **Choosing a role.** The [plugin reference](../reference/plugins.md)
+  describes a chooser when multiple plugins can fill one role. In the
+  headless Plugins screen, adding a second candidate for `heiko.provider`
+  changed no element's kind, ID or text at 1440×900 or 390×844. Changing
+  one description updated both. [Restore that choice](https://github.com/cfcosta/heiko/issues/418)
+  and verify the saved preference on a second replica.
+- **Editing the original file.** A fresh starter passed `heiko-plugin check`.
+  After `heiko-plugin types .`, `luau-analyze --mode=strict src/client.luau`
+  still reported an unknown import at line 2. Pointing the import at the
+  generated client module in a scratch copy passed and caught a misspelled
+  command. This isolates the need for an [editor that consumes the role map](https://github.com/cfcosta/heiko/issues/419).
+  The standalone analyzer result says nothing about an editor already
+  configured with an adapter.
+
+## What can change about the agent?
+
+The [host slot list](../../crates/heiko-ui-plugin/src/slots.rs) and
+[Luau parity table](../../crates/plugins/heiko-luau-plugins-host/src/parity.rs)
+give a separate boundary. At the audit revision Luau can supply seven of
+eleven roles. Storage, version control, the streaming model provider and
+the run loop have native implementations. A UI package can request only
+operations its grants allow.
+
+For a concrete policy test, change `draft = false` to `true` in a temporary
+copy of the [pull request plugin](../../plugins/heiko-pr-draft/src/draft.luau).
+Run `heiko-plugin test DIR --filter "pr_draft hook composes" --jobs 1`.
+On one unchanged CLI, the original test passed, failed on the modified
+default and passed after changing only that expectation. This proves a
+host hook changed its answer. Opening or merging a pull request still
+requires separate authorization and checks.
+
+Choosing a policy is a separate operation. At `85e416201780` I approved
+two temporary title plugins, `alpha` and `beta`, in both orders. The host
+reported one candidate, `heiko-luau-plugins`. A host slot pick of `beta`
+still returned `alpha: task`. Disabling `alpha` returned `beta: task`.
+The [host adapter](../../crates/plugins/heiko-luau-plugins-host/src/half.rs)
+and the [package registry](../../crates/plugins/heiko-luau-plugins-host/src/registry.rs)
+make different choices. Test [selecting a title policy](https://github.com/cfcosta/heiko/issues/422)
+and [retaining it after restart](https://github.com/cfcosta/heiko/issues/423)
+separately from the UI rollout.
+
 ## Try the documented examples first
 
 Use the [checklist provider](../../crates/heiko-demo/tests/fixtures/client-checklist/provider)
