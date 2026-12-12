@@ -200,6 +200,7 @@ heiko-crdt = { path = "crates/heiko-crdt", version = "0.1.0" }
 heiko-remote = { path = "crates/heiko-remote", version = "0.1.0" }
 heiko-ui = { path = "crates/heiko-ui", version = "0.1.0" }
 heiko-ui-client = { path = "crates/heiko-ui-client", version = "0.1.0" }
+heiko-ui-client-luau = { path = "crates/heiko-ui-client-luau", version = "0.1.0" }
 heiko-ui-data = { path = "crates/heiko-ui-data", version = "0.1.0" }
 heiko-ui-kit-rune = { path = "crates/heiko-ui-kit-rune", version = "0.1.0" }
 heiko-ui-rune = { path = "crates/heiko-ui-rune", version = "0.1.0" }

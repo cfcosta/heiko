@@ -11,9 +11,11 @@ use mlua::{
     FromLua,
     Lua,
     LuaOptions,
+    LuaSerdeExt,
     RegistryKey,
     Result,
     StdLib,
+    Table,
     Value,
 };
 
@@ -27,6 +29,18 @@ pub struct Program {
     pub api: ApiVersion,
     pub modules: BTreeMap<String, String>,
     pub sdk: String,
+}
+
+impl Program {
+    pub fn v1(package: PackageId, modules: BTreeMap<String, String>) -> Self {
+        let sdk = concat!(include_str!("pure.luau"), include_str!("sdk.luau"));
+        Self {
+            package,
+            api: ApiVersion::V1,
+            modules,
+            sdk: sdk.to_owned(),
+        }
+    }
 }
 
 /// A new VM owns its globals and module cache.
@@ -99,6 +113,13 @@ impl ClientVm {
         globals.raw_set(
             "require",
             lua.create_function(|lua, name: String| require(lua, &name))?,
+        )?;
+        globals.raw_set(
+            "array",
+            lua.create_function(|lua, table: Table| {
+                table.set_metatable(Some(lua.array_metatable()))?;
+                Ok(table)
+            })?,
         )?;
         budget::install(&lua, limits, clock)?;
         lua.sandbox(true)?;
@@ -209,6 +230,45 @@ mod tests {
             ]),
             sdk: "return table.freeze({ api = 1 })".into(),
         }
+    }
+
+    #[test]
+    fn client_pure_sdk_produces_a_plan_with_only_the_closed_sdk() {
+        use heiko_ui_client::plan::{Limits, Node, Plan};
+
+        let source = r#"
+local heiko = require("heiko")
+for _, name in ipairs({"actor", "store", "test", "http", "network", "command", "files"}) do
+    assert(heiko[name] == nil, name)
+end
+assert(os == nil and io == nil)
+return heiko.ui.stack({heiko.ui.row({"ready", heiko.ui.badge(2, true)}), heiko.ui.stack()})
+"#;
+        let mut vm = ClientVm::new(Program::v1(
+            PackageId::new("layout"),
+            BTreeMap::from([("client".to_owned(), source.to_owned())]),
+        ))
+        .unwrap();
+        let plan = vm
+            .evaluate(
+                "src/client.luau",
+                Phase::View,
+                Cancellation::default(),
+                |lua| {
+                    let root: Node = lua.from_value(require(lua, "client")?)?;
+                    Plan::new(root, Limits::default()).map_err(Error::external)
+                },
+            )
+            .unwrap();
+        let Node::Stack { children, .. } = plan.root() else {
+            panic!("stack")
+        };
+        assert!(
+            matches!(&children[0], Node::Row { children, .. } if matches!(&children[1], Node::Badge { text, hot: true, .. } if text == "2"))
+        );
+        assert!(
+            matches!(&children[1], Node::Stack { children, .. } if children.is_empty())
+        );
     }
 
     #[test]

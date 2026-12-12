@@ -5,6 +5,7 @@
 mod actors;
 mod agent;
 mod agents;
+mod client_sdk;
 mod desktop;
 mod dispatch;
 mod files;

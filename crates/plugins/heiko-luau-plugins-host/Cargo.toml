@@ -65,6 +65,7 @@ tempfile.workspace = true
 notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 
 [dev-dependencies]
+heiko-ui-client-luau.workspace = true
 image = { workspace = true, features = ["png"] }
 hegeltest.workspace = true
 heiko-plugins.workspace = true
