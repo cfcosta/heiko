@@ -129,6 +129,17 @@ impl Grant {
         self.fields.contains_key(name)
     }
 
+    pub fn permits_shared(&self, scope: &Scope, name: &str) -> bool {
+        &self.scope == scope
+            && self.fields.get(name) == Some(&Placement::Shared)
+    }
+
+    pub fn field_identity(&self, name: &str) -> Option<FieldId> {
+        self.fields
+            .get(name)
+            .map(|placement| self.identity(name, *placement))
+    }
+
     fn identity(&self, name: &str, placement: Placement) -> FieldId {
         FieldId {
             scope: self.scope.clone(),

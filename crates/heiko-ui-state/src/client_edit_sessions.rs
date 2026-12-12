@@ -76,6 +76,22 @@ impl Session {
         &self.entry.base
     }
 
+    pub fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = &str> {
+        self.entry.fields.iter().map(String::as_str)
+    }
+
+    pub(crate) fn index_key(&self) -> String {
+        format!(
+            "{}{}",
+            index_prefix(&self.scope).expect("native edit session scope"),
+            self.id
+        )
+    }
+
     /// Mount and edit identity include the existing native entity scope and
     /// this session. The window and layout don't travel in the index.
     pub fn field_scope(&self) -> Scope {
@@ -245,6 +261,35 @@ impl ClassAState {
             stamp,
         );
         (!delta.is_empty()).then_some(delta)
+    }
+
+    /// A deliberate cancellation closes this session on every replica.
+    /// Removing an editor from a layout never calls this.
+    pub fn cancel_shared_edit_session(
+        &mut self,
+        session: &Session,
+        replica: ReplicaId,
+        stamp: Hlc,
+    ) -> Option<Self> {
+        if self
+            .shared_edit_session(&session.scope, session.id)
+            .as_ref()
+            != Some(session)
+        {
+            return None;
+        }
+        let mut delta =
+            self.set_ui(NAMESPACE, session.index_key(), None, replica, stamp);
+        for field in session.fields() {
+            delta.join(self.set_ui(
+                NAMESPACE,
+                session.field_key(field)?,
+                None,
+                replica,
+                stamp,
+            ));
+        }
+        Some(delta)
     }
 }
 

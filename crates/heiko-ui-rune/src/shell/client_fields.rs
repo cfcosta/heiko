@@ -10,6 +10,8 @@ use heiko_ui_client::{
     plan::{Node, NodeKey},
 };
 use heiko_ui_state::{
+    class_a::ClassAState,
+    client_edit_sessions::Session,
     client_fields::{Bindings, FieldHandle, FieldId, Grant, Mount},
     route::Route,
 };
@@ -25,7 +27,12 @@ struct ContextData {
     route: Route,
     grant: Grant,
     initial: BTreeMap<String, String>,
-    changed: Arc<dyn Fn(Change) + Send + Sync>,
+    target: Target,
+}
+
+enum Target {
+    Local(Arc<dyn Fn(Change) + Send + Sync>),
+    Shared(Session),
 }
 
 impl PartialEq for Context {
@@ -41,6 +48,35 @@ impl Context {
 
     pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         self.0.initial.keys().map(String::as_str)
+    }
+
+    pub(super) fn accepts_peer(&self, state: &RuneShellState) -> bool {
+        match &self.0.target {
+            Target::Local(_) => true,
+            Target::Shared(session) => peer_matches(state, session),
+        }
+    }
+
+    pub(super) fn publish(
+        &self,
+        state: &mut RuneShellState,
+        field: &Control,
+        change: Change,
+    ) {
+        match &self.0.target {
+            Target::Local(changed) => changed(change),
+            Target::Shared(session) => {
+                state.update_workspace(|workspace| {
+                    let event = workspace.change_client_edit_text(
+                        session,
+                        &field.name,
+                        change.text,
+                        heiko_ui_state::class_a::now_nanos(),
+                    );
+                    ((), event.into_iter().collect())
+                });
+            }
+        }
     }
 }
 
@@ -83,9 +119,73 @@ impl RuneShellState {
             return Err(Error::Denied);
         }
         let route = self.with_workspace(|workspace| workspace.route().clone());
-        self.client_editors
-            .configure(route, grant, initial, changed);
+        self.client_editors.configure(
+            route,
+            grant,
+            initial,
+            Target::Local(Arc::new(changed)),
+        );
         Ok(())
+    }
+
+    /// Mounts existing Class A text with a grant for this exact session.
+    pub fn bind_shared_client_text_fields(
+        &mut self,
+        grant: Grant,
+        session: Session,
+    ) -> Result<(), heiko_ui_state::client_fields::Error> {
+        use heiko_ui_state::client_fields::Error;
+
+        let scope = session.field_scope();
+        if self.client_text_field_owner().as_ref() != Some(grant.owner())
+            || !peer_matches(self, &session)
+            || session
+                .fields()
+                .any(|name| !grant.permits_shared(&scope, name))
+        {
+            return Err(Error::Denied);
+        }
+        let (route, values) = self.with_workspace(|workspace| {
+            let draft = &workspace.synced.crdt;
+            let values = session
+                .fields()
+                .map(|name| {
+                    draft
+                        .shared_edit_text(&session, name)
+                        .map(|value| (name.to_owned(), value.to_owned()))
+                })
+                .collect::<Option<BTreeMap<_, _>>>();
+            (workspace.route().clone(), values)
+        });
+        let values = values.ok_or(Error::Denied)?;
+        self.client_editors.configure(
+            route,
+            grant,
+            values,
+            Target::Shared(session),
+        );
+        Ok(())
+    }
+
+    /// Explicit user cancellation is different from closing or replacing the view.
+    pub fn cancel_shared_client_text_fields(&mut self) -> bool {
+        let Some(context) = self.active_client_text_fields().cloned() else {
+            return false;
+        };
+        let Target::Shared(session) = &context.0.target else {
+            return false;
+        };
+        let cancelled = self.update_workspace(|workspace| {
+            let event = workspace.cancel_client_edit_session(
+                session,
+                heiko_ui_state::class_a::now_nanos(),
+            );
+            (event.is_some(), event.into_iter().collect())
+        });
+        if cancelled {
+            self.client_editors.clear();
+        }
+        cancelled
     }
 
     pub fn clear_client_text_fields(&mut self) {
@@ -97,9 +197,18 @@ impl RuneShellState {
         let owner = self.client_text_field_owner()?;
         self.with_workspace(|workspace| {
             context.applicable(workspace.route(), &owner)
+                && context.accepts_peer(self)
         })
         .then_some(context)
     }
+}
+
+fn peer_matches(state: &RuneShellState, session: &Session) -> bool {
+    state.remote_page_connection().is_none()
+        || state
+            .client_scope
+            .as_ref()
+            .is_some_and(|scope| scope.host.to_string() == session.scope().host)
 }
 
 pub(super) fn owner(
@@ -127,29 +236,68 @@ struct Editor {
 pub(crate) struct LocalEditors {
     pub(super) context: Option<Context>,
     editors: BTreeMap<FieldId, Editor>,
+    replicated: BTreeMap<String, String>,
     ignored: TextEdit,
 }
 
 impl LocalEditors {
-    pub(crate) fn configure(
+    fn configure(
         &mut self,
         route: Route,
         grant: Grant,
         initial: BTreeMap<String, String>,
-        changed: impl Fn(Change) + Send + Sync + 'static,
+        target: Target,
     ) {
         self.editors.clear();
+        self.replicated.clear();
         self.context = Some(Context(Arc::new(ContextData {
             route,
             grant,
             initial,
-            changed: Arc::new(changed),
+            target,
         })));
     }
 
     pub(crate) fn clear(&mut self) {
         self.context = None;
         self.editors.clear();
+        self.replicated.clear();
+    }
+
+    pub(crate) fn reconcile(&mut self, state: &ClassAState) {
+        let Some(context) = &self.context else { return };
+        let Target::Shared(session) = &context.0.target else {
+            return;
+        };
+        if state
+            .shared_edit_session(session.scope(), session.id())
+            .as_ref()
+            != Some(session)
+        {
+            self.clear();
+            return;
+        }
+        for name in session.fields() {
+            let Some(value) = state.shared_edit_text(session, name) else {
+                continue;
+            };
+            if self.replicated.get(name).map(String::as_str) == Some(value) {
+                continue;
+            }
+            self.replicated.insert(name.to_owned(), value.to_owned());
+            let Some(identity) = context.0.grant.field_identity(name) else {
+                continue;
+            };
+            if let Some(editor) = self.editors.get_mut(&identity) {
+                if editor.native.text != value {
+                    crate::state::merge_remote_text(
+                        &mut editor.native,
+                        value.to_owned(),
+                    );
+                }
+                editor.committed = value.to_owned();
+            }
+        }
     }
 
     fn current(&self, field: &Control) -> Option<&Editor> {
@@ -163,7 +311,12 @@ impl LocalEditors {
             }
             return TextEdit::new(current.committed.clone());
         }
-        TextEdit::new(field.initial.clone())
+        TextEdit::new(
+            self.replicated
+                .get(&field.name)
+                .unwrap_or(&field.initial)
+                .clone(),
+        )
     }
 
     #[cfg(test)]
@@ -179,8 +332,17 @@ impl LocalEditors {
                 .entry(field.identity.clone())
                 .or_insert_with(|| Editor {
                     handle: field.handle,
-                    native: TextEdit::new(field.initial.clone()),
-                    committed: field.initial.clone(),
+                    native: TextEdit::new(
+                        self.replicated
+                            .get(&field.name)
+                            .unwrap_or(&field.initial)
+                            .clone(),
+                    ),
+                    committed: self
+                        .replicated
+                        .get(&field.name)
+                        .unwrap_or(&field.initial)
+                        .clone(),
                 });
         if editor.handle != field.handle {
             editor.handle = field.handle;
@@ -194,20 +356,20 @@ impl LocalEditors {
         &mut self.ignored
     }
 
-    pub(super) fn commit(&mut self, context: &Context, field: &Control) {
+    pub(super) fn commit(&mut self, field: &Control) -> Option<Change> {
         let Some(editor) = self.editors.get_mut(&field.identity) else {
-            return;
+            return None;
         };
         if editor.handle != field.handle
             || editor.committed == editor.native.text
         {
-            return;
+            return None;
         }
         editor.committed.clone_from(&editor.native.text);
-        (context.0.changed)(Change {
+        Some(Change {
             field: field.identity.clone(),
             text: editor.committed.clone(),
-        });
+        })
     }
 }
 
@@ -216,6 +378,7 @@ pub(super) struct Control {
     pub handle: FieldHandle,
     identity: FieldId,
     initial: String,
+    name: String,
 }
 
 impl Control {
@@ -290,13 +453,15 @@ impl Mounted {
                     .resolve(grant.owner(), Some(grant), handle)
                     .expect("the painted field was authorized")
                     .clone();
-                let initial = context.0.initial[requested[&local.key]].clone();
+                let name = requested[&local.key].to_owned();
+                let initial = context.0.initial[&name].clone();
                 (
                     local.key,
                     Control {
                         handle,
                         identity,
                         initial,
+                        name,
                     },
                 )
             })

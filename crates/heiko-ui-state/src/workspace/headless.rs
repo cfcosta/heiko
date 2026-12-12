@@ -2675,6 +2675,85 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
+    /// Opens or joins a collaborative editor in the active project.
+    pub fn open_client_edit_session(
+        &mut self,
+        scope: crate::client_fields::Scope,
+        base: heiko_ui_client::Revision,
+        initial: &BTreeMap<String, String>,
+        now: u64,
+    ) -> Result<
+        (crate::client_edit_sessions::Open, Option<WorkspaceEvent>),
+        crate::client_edit_sessions::Error,
+    > {
+        use crate::client_edit_sessions::{Error, Open};
+
+        if !self.client_edit_project(&scope) {
+            return Err(Error::Invalid);
+        }
+        let stamp = self.hlc.tick(now);
+        let opened = self.synced.crdt.open_shared_edit_session(
+            scope,
+            base,
+            initial,
+            self.hlc.replica(),
+            stamp,
+        )?;
+        let event = match &opened {
+            Open::Created { session, delta } => Some(client_edit_event(
+                session.index_key(),
+                stamp,
+                (**delta).clone(),
+            )),
+            _ => None,
+        };
+        Ok((opened, event))
+    }
+
+    pub fn change_client_edit_text(
+        &mut self,
+        session: &crate::client_edit_sessions::Session,
+        name: &str,
+        text: String,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        if !self.client_edit_project(session.scope()) {
+            return None;
+        }
+        let key = session.field_key(name)?;
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.set_shared_edit_text(
+            session,
+            name,
+            text,
+            self.hlc.replica(),
+            stamp,
+        )?;
+        Some(client_edit_event(key, stamp, delta))
+    }
+
+    pub fn cancel_client_edit_session(
+        &mut self,
+        session: &crate::client_edit_sessions::Session,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        if !self.client_edit_project(session.scope()) {
+            return None;
+        }
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.cancel_shared_edit_session(
+            session,
+            self.hlc.replica(),
+            stamp,
+        )?;
+        Some(client_edit_event(session.index_key(), stamp, delta))
+    }
+
+    fn client_edit_project(&self, scope: &crate::client_fields::Scope) -> bool {
+        self.active_project_id().as_ref().map(ProjectId::as_str)
+            == Some(scope.project.as_str())
+    }
+
     // The collaborative composer draft.
 
     /// The key of the draft the composer writes on this screen
@@ -2934,6 +3013,21 @@ impl HeadlessWorkspace {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
         })
+    }
+}
+
+fn client_edit_event(
+    key: String,
+    stamp: heiko_crdt::dot::Hlc,
+    delta: ClassAState,
+) -> WorkspaceEvent {
+    WorkspaceEvent::Ui {
+        event: UiEvent {
+            plugin: crate::client_edit_sessions::NAMESPACE.to_owned(),
+            key,
+            value: None,
+        },
+        class_a: Some(ClassAStamp::new(stamp, Some(delta))),
     }
 }
 

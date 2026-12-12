@@ -1351,6 +1351,7 @@ impl RuneShellState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.client_consent.observe(ws.client_release());
+        self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(
             |(source, project, _)| {
                 ws.route() != source
@@ -3790,7 +3791,7 @@ fn plugin_fetch_event(
 /// was folded into, or that predates it, would restore text without that
 /// edit and delete another replica's typing. Undo covers only what was
 /// typed since the last remote edit arrived.
-fn merge_remote_text(edit: &mut TextEdit, text: String) {
+pub(crate) fn merge_remote_text(edit: &mut TextEdit, text: String) {
     edit.amend_text(text);
     edit.clear_history();
 }

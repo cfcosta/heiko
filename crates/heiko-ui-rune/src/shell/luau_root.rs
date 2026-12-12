@@ -130,6 +130,7 @@ impl Input {
                         .as_ref()
                         .filter(|context| {
                             context.applicable(workspace.route(), &owner)
+                                && context.accepts_peer(state)
                         })
                         .cloned()
                 });
@@ -405,8 +406,10 @@ fn commit_field(
     live: &std::sync::Weak<Mutex<Live>>,
     field: &Control,
 ) {
-    if let Some(context) = authorized_field(live, state, field) {
-        state.client_editors.commit(&context, field);
+    if let Some(context) = authorized_field(live, state, field)
+        && let Some(change) = state.client_editors.commit(field)
+    {
+        context.publish(state, field, change);
     }
 }
 
@@ -963,4 +966,6 @@ end}
         assert!(changes.lock().unwrap().is_empty());
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
+
+    mod shared_fields;
 }
