@@ -5,6 +5,7 @@ pub mod activation;
 pub mod binding;
 pub mod contract;
 pub mod imports;
+pub mod operation;
 pub mod plan;
 pub mod points;
 pub mod read;
