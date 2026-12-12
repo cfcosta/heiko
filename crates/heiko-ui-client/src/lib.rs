@@ -2,6 +2,7 @@
 
 use std::fmt;
 pub mod contract;
+pub mod imports;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 

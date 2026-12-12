@@ -5,7 +5,7 @@
 //! `heiko-agents-host`) talk to the Luau runtime through [`LuauPackages`]
 //! instead of depending directly on `heiko-luau-plugins-host`.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,6 +63,8 @@ pub struct ClientManifest {
     pub api: heiko_ui_client::ApiVersion,
     #[serde(default = "default_client_entry")]
     pub entry: String,
+    #[serde(default)]
+    pub imports: BTreeMap<String, heiko_ui_client::imports::ServiceImport>,
 }
 
 fn default_client_entry() -> String {
@@ -172,6 +174,20 @@ impl Manifest {
                 "`client.entry` uses the `contract` source".to_owned()
             ));
         }
+        if let Some(client) = &written.client {
+            for (alias, import) in &client.imports {
+                if !heiko_ui_client::imports::valid_alias(alias) {
+                    return Err(bad(format!(
+                        "client.imports: invalid or reserved alias {alias:?}"
+                    )));
+                }
+                if !import.valid_service_name() {
+                    return Err(bad(format!(
+                        "client.imports.{alias}.service must be a qualified service name"
+                    )));
+                }
+            }
+        }
         let accent = match written.accent {
             None => None,
             Some(ref raw) => {
@@ -242,6 +258,14 @@ impl Manifest {
                 u32::from(client.api),
                 toml::Value::from(client.entry.as_str())
             ));
+            if !client.imports.is_empty() {
+                out.push_str("\n[client.imports]\n");
+                for (alias, import) in &client.imports {
+                    let import = toml::Value::try_from(import)
+                        .expect("service import is TOML data");
+                    out.push_str(&format!("{alias} = {import}\n"));
+                }
+            }
         }
         out
     }
@@ -425,6 +449,85 @@ mod client_manifest_tests {
             );
             let error = Manifest::parse(&manifest).unwrap_err();
             assert!(error.contains(field), "{error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod client_import_manifest_tests {
+    use super::*;
+
+    fn parse(imports: &str) -> Result<Manifest, String> {
+        Manifest::parse(&format!(
+            "{}[client]\napi = 1\n[client.imports]\n{imports}",
+            Manifest::text("layout", "Fixture")
+        ))
+    }
+
+    #[test]
+    fn client_import_manifest_preserves_two_aliases_and_defaults_to_read_only()
+    {
+        let manifest = parse(r#"
+Tasks = { service = "checklist.tasks", version = 1, queries = ["list"], commands = ["finish"] }
+read = { service = "checklist.tasks", version = 1, queries = ["list"], optional = true }
+"#).unwrap();
+        let imports = &manifest.client.as_ref().unwrap().imports;
+        assert_eq!(
+            imports["Tasks"].commands.iter().collect::<Vec<_>>(),
+            ["finish"]
+        );
+        assert!(!imports["Tasks"].optional);
+        assert!(
+            imports["read"].optional && imports["read"].commands.is_empty()
+        );
+        let serialized = manifest.to_toml();
+        assert_eq!(Manifest::parse(&serialized).unwrap(), manifest);
+        let legacy = Manifest::parse(
+            &(Manifest::text("legacy", "Fixture")
+                + "entry = \"src/custom.luau\"\n"),
+        )
+        .unwrap();
+        assert_eq!(Manifest::parse(&legacy.to_toml()).unwrap(), legacy);
+    }
+
+    #[test]
+    fn client_import_manifest_rejects_invalid_requests() {
+        for import in [
+            r#"heiko = { service = "checklist.tasks", version = 1 }"#,
+            r#"bad-alias = { service = "checklist.tasks", version = 1 }"#,
+            r#"tasks = { service = "unqualified", version = 1 }"#,
+            r#"tasks = { service = "checklist.tasks", version = 1, extra = true }"#,
+            r#"tasks = { service = "checklist.tasks", version = 1, queries = ["list", "list"] }"#,
+            r#"tasks = { service = "checklist.tasks" }"#,
+            r#"tasks = { service = "checklist.tasks", version = 0 }"#,
+            r#"tasks = { service = "checklist.tasks", version = 1, commands = ["*"] }"#,
+        ] {
+            assert!(parse(import).is_err(), "{import}");
+        }
+    }
+
+    #[hegel::test(test_cases = 48)]
+    fn client_import_manifest_canonicalizes_operation_permutations(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let extra = tc.draw(gs::from_regex("op_[a-z]{1,10}"));
+        let quote = |ops: &[&str]| {
+            ops.iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let parse_ops = |ops: &[&str]| {
+            parse(&format!(r#"tasks = {{ service = "checklist.tasks", version = 1, queries = [{}] }}"#, quote(ops))).unwrap()
+        };
+        let inputs = ["list", "find", extra.as_str()];
+        let actual = parse_ops(&inputs[..]);
+        for offset in 1..inputs.len() {
+            let mut rotated = inputs;
+            rotated.rotate_left(offset);
+            let other = parse_ops(&rotated[..]);
+            assert_eq!(actual.to_toml(), other.to_toml());
         }
     }
 }
