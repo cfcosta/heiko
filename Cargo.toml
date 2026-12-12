@@ -39,8 +39,10 @@ url = "2.5.9"
 which = "8.0.6"
 # heiko-vcs's own git work: cloning a source and reading its blobs. Kept
 # at the gix jj-lib builds on, so the two share one copy; move it only
-# when jj-lib does.
-gix = { version = "0.90.0", default-features = false }
+# when jj-lib does. gix-hash refuses to build with no hash at all, and
+# without jj-lib in the build nothing else turns one on: `sha1` (git's
+# object ids) is named here so every crate that uses gix builds alone.
+gix = { version = "0.90.0", default-features = false, features = ["sha1"] }
 globset = "0.4.20"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"

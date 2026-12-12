@@ -218,6 +218,27 @@ fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The workspace's `gix` names a hash. gix-hash refuses to build with
+/// none, and only jj-lib turns one on otherwise, so a crate that uses gix
+/// without jj-lib in the build (`cargo build -p heiko-demo`) broke.
+#[test]
+fn workspace_gix_names_a_hash_so_every_crate_builds_alone() {
+    let root = crates().parent().expect("repo root").join("Cargo.toml");
+    let manifest: toml::Table =
+        toml::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
+    let features = manifest["workspace"]["dependencies"]["gix"]
+        .get("features")
+        .and_then(toml::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        features
+            .iter()
+            .any(|f| matches!(f.as_str(), Some("sha1" | "sha256"))),
+        "workspace gix features: {features:?}"
+    );
+}
+
 /// Every relative Markdown link in `README.md` and `docs/**/*.md` resolves
 /// on disk from the linking file's directory (issue #8).
 #[test]
