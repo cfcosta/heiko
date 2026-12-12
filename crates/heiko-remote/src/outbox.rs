@@ -50,6 +50,8 @@ pub struct Outbox {
     pending: VecDeque<(u64, Payload)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_pairing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_services_version: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     client_operations: BTreeMap<u64, PendingClientOperation>,
 }
@@ -73,6 +75,7 @@ impl Outbox {
             last: 0,
             pending: VecDeque::new(),
             target_pairing: None,
+            client_services_version: None,
             client_operations: BTreeMap::new(),
         }
     }
@@ -140,8 +143,7 @@ impl Outbox {
         let switched = self.target_host.is_some_and(|prev| prev != host_id);
         if switched {
             self.pending.clear();
-            self.client_operations.clear();
-            self.target_pairing = None;
+            self.clear_client_scope();
         }
         self.target_host = Some(host_id);
         switched

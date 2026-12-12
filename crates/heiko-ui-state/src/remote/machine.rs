@@ -42,8 +42,10 @@ use heiko_remote::{
     Refusal,
     ReplicaId,
     Up,
-    outbox::Outbox,
+    outbox::{ClientScope, Outbox},
+    wire::ClientServices,
 };
+use heiko_ui_client::{PackageId, contract::OfflinePolicy, operation::Frozen};
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 
 pub use self::{
@@ -298,7 +300,7 @@ pub struct PairedSession {
 /// The number of the newest request `outbox` holds (`0` when it holds
 /// none): once a snapshot is stored, every request it holds is durable.
 pub fn newest_pending(outbox: &Outbox) -> u64 {
-    outbox.pending().filter_map(|up| up.id()).max().unwrap_or(0)
+    outbox.entries().last().map_or(0, |(id, _)| id)
 }
 
 /// Correlates one [`DriverCommand::SaveOutbox`] with its
@@ -314,6 +316,11 @@ pub enum MachineEvent {
     /// An explicit outbound [`PhoneUp`] (such as Class A / Class B Merkle
     /// anti-entropy queries).
     SendUp(PhoneUp),
+    /// A command captured by the native client activation gate.
+    ClientSubmit {
+        package: PackageId,
+        operation: Frozen,
+    },
     /// Explicit unpair: aborts active tasks, deletes credentials, wipes
     /// pending outbox items (preserving monotonic IDs), and returns to Welcome.
     Forget,
@@ -337,6 +344,11 @@ pub enum MachineEvent {
         from: From,
         conn_id: u64,
         executed: DotContext,
+    },
+    /// The capabilities negotiated for this exact connection at handshake.
+    SessionCapabilities {
+        conn_id: u64,
+        services: Option<ClientServices>,
     },
     /// Active session `from` failed a `resume` connection attempt.
     SessionConnectFailed { from: From, failure: SessionFailure },
@@ -807,7 +819,7 @@ mod session_flow {
         DotContext,
         Down,
         FeedCursor,
-        outbox::Outbox,
+        outbox::{ClientScope, Outbox},
     };
     use statig::{
         Outcome::{self, Handled, Super, Transition},
@@ -891,6 +903,8 @@ mod session_flow {
             let computer = computer_of(&paired.credentials);
             let waiting = self.outbox.len();
             let switched = self.outbox.bind_host(paired.credentials.host_id);
+            self.outbox
+                .bind_client_scope(&ClientScope::from(&paired.credentials));
             if switched && waiting > 0 {
                 self.outs.push(dropped_alert(waiting));
             }
@@ -936,6 +950,7 @@ mod session_flow {
         }
 
         fn on_revoked(&mut self, host: &str) {
+            self.save |= self.outbox.clear_client_scope();
             self.commands.push(DriverCommand::AbortSession);
             self.commands.push(DriverCommand::DeleteCredentials);
             self.outs.push(unsent_changed());
@@ -1454,6 +1469,7 @@ pub struct RemoteMachine {
     durability: OutboxDurability,
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
+    client_services: Option<(u64, ClientServices)>,
 }
 
 impl std::fmt::Debug for RemoteMachine {
@@ -1481,6 +1497,7 @@ impl RemoteMachine {
             sends: std::collections::BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
             session: SessionFlow::default().state_machine(),
+            client_services: None,
         }
     }
 
@@ -1502,6 +1519,12 @@ impl RemoteMachine {
         let switched = credentials
             .as_ref()
             .is_some_and(|creds| outbox.bind_host(creds.host_id));
+        let rebound = match &credentials {
+            Some(credentials) => {
+                outbox.bind_client_scope(&ClientScope::from(credentials))
+            }
+            None => outbox.clear_client_scope(),
+        };
         if switched && waiting > 0 {
             step.outs.push(dropped_alert(waiting));
         }
@@ -1519,7 +1542,11 @@ impl RemoteMachine {
         let mut machine = Self::new(phone_name.clone(), outbox);
         if switched {
             step.commands.push(DriverCommand::DeleteReplica);
+        }
+        if switched || rebound {
             machine.request_save(&mut step);
+        }
+        if switched {
             step.outs.push(RemoteOut::PersistReplica);
         }
         step.outs.push(RemoteOut::PhoneName(phone_name));
@@ -1600,6 +1627,11 @@ impl RemoteMachine {
         }
     }
 
+    pub fn active_client_services(&self) -> Option<ClientServices> {
+        let (conn_id, services) = self.client_services?;
+        (self.active_connection() == Some(conn_id)).then_some(services)
+    }
+
     /// Consecutive failed `resume` attempts in the current session (`0` when
     /// unpaired or connected).
     pub fn consecutive_failures(&self) -> u32 {
@@ -1627,14 +1659,17 @@ impl RemoteMachine {
         self.outbox
             .entries()
             .map(|(id, body)| {
-                let (what, run) =
+                let (what, run) = if self.outbox.is_client_delivery(id) {
+                    ("Update project record".to_owned(), None)
+                } else {
                     heiko_remote::wire::decode::<PhoneUp>(body.as_slice())
                         .map_or_else(
                             |_| {
                                 ("A request heiko cannot read".to_owned(), None)
                             },
                             |up| up.what(),
-                        );
+                        )
+                };
                 Waiting {
                     id,
                     what,
@@ -1742,12 +1777,24 @@ impl RemoteMachine {
                 let emit_unsent = !up.is_ephemeral();
                 self.queue_up(up, emit_unsent, &mut step);
             }
+            MachineEvent::ClientSubmit { package, operation } => {
+                if let Err(reason) =
+                    self.queue_client(package, operation, &mut step)
+                {
+                    step.outs.push(RemoteOut::Alert {
+                        title: "Could not queue this change".to_owned(),
+                        message: reason,
+                    });
+                }
+            }
             MachineEvent::Forget => {
                 self.run_pairing(&PairingInput::Forget, &mut step);
                 self.run_session(&SessionInput::Forget, &mut step);
                 step.commands.push(DriverCommand::DeleteCredentials);
                 step.commands.push(DriverCommand::DeleteReplica);
                 self.outbox.taken(u64::MAX);
+                self.outbox.clear_client_scope();
+                self.client_services = None;
                 self.request_save(&mut step);
                 step.outs.push(RemoteOut::ResetCrdt);
                 step.outs.push(RemoteOut::PersistReplica);
@@ -1790,6 +1837,20 @@ impl RemoteMachine {
                     },
                     &mut step,
                 );
+            }
+            MachineEvent::SessionCapabilities { conn_id, services } => {
+                if self.active_connection() != Some(conn_id) {
+                    return step;
+                }
+                let Some(scope) = self.credentials().map(ClientScope::from)
+                else {
+                    return step;
+                };
+                self.client_services =
+                    services.map(|service| (conn_id, service));
+                if self.outbox.note_client_services(&scope, services) {
+                    self.request_save(&mut step);
+                }
             }
             MachineEvent::SessionConnectFailed { from, failure } => {
                 self.run_session(
@@ -1892,10 +1953,15 @@ impl RemoteMachine {
             _ => 0,
         };
         let durable = self.durability.durable_last;
+        let can_send_clients =
+            self.active_client_services() == Some(ClientServices::V1);
         let ups: Vec<Up> = self
             .outbox
             .pending()
             .filter(|up| up.id().is_some_and(|id| id > floor && id <= durable))
+            .take_while(|up| {
+                can_send_clients || !matches!(up, Up::Client { .. })
+            })
             .collect();
         let through = ups.iter().filter_map(Up::id).max().unwrap_or(floor);
         self.durability.sent = Some((conn_id, through));
@@ -1971,5 +2037,42 @@ impl RemoteMachine {
         if emit_unsent {
             step.outs.push(unsent_changed());
         }
+    }
+
+    fn queue_client(
+        &mut self,
+        package: PackageId,
+        operation: Frozen,
+        step: &mut MachineStep,
+    ) -> Result<(), String> {
+        let scope = self.credentials().map(ClientScope::from).ok_or(
+            "Pair this phone with the computer before submitting the change.",
+        )?;
+        let request = operation.request();
+        let method = request.pin.commands.get(&request.method).ok_or(
+            "This command is missing from the layout's service import.",
+        )?;
+        if self.active_connection().is_some() {
+            if self.active_client_services() != Some(ClientServices::V1) {
+                return Err("Reconnect to a computer that supports client service commands.".to_owned());
+            }
+        } else {
+            if method.offline != OfflinePolicy::Queue {
+                return Err(
+                    "Connect to the computer to submit this change.".to_owned()
+                );
+            }
+            if self.outbox.known_client_services(&scope)
+                != Some(ClientServices::V1)
+            {
+                return Err("Connect once to confirm this computer can accept queued commands.".to_owned());
+            }
+        }
+        self.outbox
+            .push_client(&scope, package, &operation)
+            .map_err(|error| error.to_string())?;
+        self.request_save(step);
+        step.outs.push(unsent_changed());
+        Ok(())
     }
 }

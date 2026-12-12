@@ -340,6 +340,262 @@ mod tests {
             .collect()
     }
 
+    mod client_send_tests {
+        use std::collections::BTreeMap;
+
+        use heiko_remote::{Up, outbox::ClientScope, wire::ClientServices};
+        use heiko_ui_client::{
+            PackageId,
+            RecordId,
+            RecordRef,
+            Revision,
+            activation::Proposal,
+            contract::ServiceContract,
+            imports::ServiceImport,
+            operation::{Frozen, OperationId, SubmittedFields},
+            read::QueryScope,
+            remote::ClientRequest,
+            resolve::{PublishedService, Resolution, resolve},
+        };
+
+        use super::*;
+
+        fn frozen(target: &str, queue: bool) -> Frozen {
+            let offline = if queue { "queue" } else { "online_only" };
+            let literal = r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"queries":{"list":{"returns":"rows","limit":20}},"commands":{"finish":{"target":"row","returns":"row","offline":"@policy"}}}}"#;
+            let contract = ServiceContract::parse_json(
+                &literal.replace("@policy", offline),
+            )
+            .unwrap();
+            let schema = contract.0["tasks"].clone();
+            let service = PublishedService {
+                provider: PackageId::new("fixture"),
+                name: "fixture.tasks".into(),
+                schema,
+            };
+            let needs = ServiceImport {
+                service: service.name.clone(),
+                version: service.schema.version,
+                queries: ["list".into()].into(),
+                commands: ["finish".into()].into(),
+                optional: false,
+            };
+            let imports = resolve(
+                &PackageId::new("layout"),
+                &[],
+                &[service],
+                &BTreeMap::new(),
+                [("tasks".into(), needs)],
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            let Resolution::Available(service) = &imports["tasks"] else {
+                panic!("expected the task service");
+            };
+            let proposal = Proposal {
+                scope: QueryScope {
+                    host: "desk".into(),
+                    principal: "phone".into(),
+                    project: "garden".into(),
+                    provider: service.provider.clone(),
+                    service: service.name.clone(),
+                    version: service.version,
+                    query: "list".into(),
+                    arguments: BTreeMap::new(),
+                },
+                pin: service.public.clone(),
+                command: "finish".into(),
+                record: RecordRef {
+                    id: RecordId::new(target),
+                    revision: Revision::new("9007199254740993"),
+                },
+                arguments: BTreeMap::new(),
+            };
+            Frozen::submit(
+                OperationId::new(),
+                &proposal,
+                &SubmittedFields::new(),
+            )
+            .unwrap()
+        }
+
+        fn submit(
+            machine: &mut RemoteMachine,
+            operation: &Frozen,
+        ) -> MachineStep {
+            machine.handle(MachineEvent::ClientSubmit {
+                package: PackageId::new("layout"),
+                operation: operation.clone(),
+            })
+        }
+
+        fn session(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
+            machine.handle(MachineEvent::SessionConnected {
+                from: From::Session(machine.session_gen()),
+                conn_id,
+                executed: DotContext::new(),
+            })
+        }
+
+        fn capability(
+            machine: &mut RemoteMachine,
+            conn_id: u64,
+            services: Option<ClientServices>,
+        ) -> MachineStep {
+            machine
+                .handle(MachineEvent::SessionCapabilities { conn_id, services })
+        }
+
+        fn disconnect(machine: &mut RemoteMachine) {
+            let from = From::Session(machine.session_gen());
+            machine.handle(MachineEvent::SessionDisconnected { from });
+            machine.handle(MachineEvent::SessionRetryReady { from });
+        }
+
+        fn wire(step: &MachineStep) -> Vec<&Up> {
+            step.commands
+                .iter()
+                .filter_map(|command| match command {
+                    DriverCommand::SendUps { ups, .. } => Some(ups),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        }
+
+        fn client_bytes(frame: &Up) -> (u64, Vec<u8>) {
+            let Up::Client {
+                id: Some(delivery),
+                body,
+            } = frame
+            else {
+                panic!("expected negotiated delivery");
+            };
+            let ClientRequest::Command { package, frozen } =
+                body.decode::<ClientRequest>().unwrap()
+            else {
+                panic!("expected a client service command");
+            };
+            assert_eq!(package, PackageId::new("layout"));
+            assert_eq!(
+                Frozen::decode(&frozen)
+                    .unwrap()
+                    .request()
+                    .target
+                    .revision
+                    .as_str(),
+                "9007199254740993"
+            );
+            (*delivery, frozen)
+        }
+
+        #[test]
+        fn client_phone_send_waits_for_the_latest_atomic_save_and_fresh_capability()
+         {
+            let credentials = paired_credentials();
+            let (mut machine, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(credentials.clone()),
+                Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+                None,
+            );
+            let first = frozen("first-row", true);
+            let second = frozen("selected-later", true);
+            let online = frozen("online-only", false);
+            let unknown = submit(&mut machine, &first);
+            assert!(saves(&unknown).is_empty() && wire(&unknown).is_empty());
+            assert!(unknown.outs.iter().any(|out| matches!(out, RemoteOut::Alert { message, .. } if message.contains("Connect once"))));
+            session(&mut machine, 7);
+            assert!(saves(&submit(&mut machine, &first)).is_empty());
+            capability(&mut machine, 7, Some(ClientServices::V1));
+            disconnect(&mut machine);
+            let refused = submit(&mut machine, &online);
+            assert!(saves(&refused).is_empty());
+            assert!(refused.outs.iter().any(|out| matches!(out, RemoteOut::Alert { message, .. } if message.contains("Connect to"))));
+
+            let one = submit(&mut machine, &first);
+            let two = submit(&mut machine, &second);
+            assert!(wire(&one).is_empty() && wire(&two).is_empty());
+            let [(one_id, _)] = saves(&one)[..] else {
+                panic!("one save for the first operation");
+            };
+            let [(two_id, ref snapshot)] = saves(&two)[..] else {
+                panic!("one coalescable save");
+            };
+            let failed = machine.handle(MachineEvent::OutboxSaved {
+                save: two_id,
+                result: Err("write failed".into()),
+            });
+            assert!(wire(&failed).is_empty());
+            let stale = machine.handle(MachineEvent::OutboxSaved {
+                save: one_id,
+                result: Ok(()),
+            });
+            assert!(wire(&stale).is_empty());
+            assert_eq!(machine.durability().durable_last(), 0);
+            let retry = machine.handle(MachineEvent::OutboxRetryReady);
+            let [(retry_id, ref retry_snapshot)] = saves(&retry)[..] else {
+                panic!("retry saves both commands");
+            };
+            assert_eq!(snapshot, retry_snapshot);
+            let active = session(&mut machine, 8);
+            assert!(wire(&active).is_empty());
+            let legacy = capability(&mut machine, 8, None);
+            assert!(wire(&legacy).is_empty());
+
+            let root = tempfile::tempdir().unwrap();
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            let (report, observed) = report_channel();
+            let mut writer =
+                OutboxWriter::start(&runtime, root.path().to_owned(), report);
+            writer.save(retry_id, retry_snapshot.clone());
+            let (save, result) =
+                observed.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(result.is_ok());
+            assert!(
+                wire(
+                    &machine.handle(MachineEvent::OutboxSaved { save, result })
+                )
+                .is_empty()
+            );
+            writer.flush();
+
+            let stored = Outbox::load_existing(root.path()).unwrap();
+            let scope = ClientScope::from(&credentials);
+            assert_eq!(stored.client_operations(&scope).count(), 2);
+            let (mut restarted, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(credentials),
+                stored,
+                None,
+            );
+            assert!(wire(&session(&mut restarted, 9)).is_empty());
+            assert!(
+                wire(&capability(&mut restarted, 8, Some(ClientServices::V1)))
+                    .is_empty()
+            );
+            let sent = capability(&mut restarted, 9, Some(ClientServices::V1));
+            let captured: Vec<_> =
+                wire(&sent).into_iter().map(client_bytes).collect();
+            assert_eq!(
+                captured,
+                [(1, first.bytes().to_vec()), (2, second.bytes().to_vec())]
+            );
+            assert_eq!(
+                wire(&capability(&mut restarted, 9, Some(ClientServices::V1)))
+                    .len(),
+                0
+            );
+            let retries = submit(&mut restarted, &first);
+            assert!(wire(&retries).is_empty());
+            assert_eq!(restarted.outbox().client_operations(&scope).count(), 2);
+        }
+    }
+
     /// Regression for #67 at the #84 seam: the first outbox write fails, the
     /// second succeeds, and both edits leave on the live connection in
     /// order, without a reconnect; nothing leaves before its save.
@@ -1671,10 +1927,7 @@ mod outbox_view_tests {
             .iter()
             .filter_map(|c| match c {
                 DriverCommand::SendUps { ups: frames, .. } => {
-                    Some(frames.iter().map(|f| match f {
-                        heiko_remote::Up::Up { id, .. } => *id,
-                        heiko_remote::Up::Ephemeral { .. } => 0,
-                    }))
+                    Some(frames.iter().map(|frame| frame.id().unwrap_or(0)))
                 }
                 _ => None,
             })

@@ -12,11 +12,21 @@ use heiko_ui_client::{
 use serde::{Deserialize, Serialize};
 
 use super::{FORMAT_VERSION, Outbox, Payload};
+use crate::{Credentials, wire::ClientServices};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientScope {
     pub host: ReplicaId,
     pub pairing: String,
+}
+
+impl From<&Credentials> for ClientScope {
+    fn from(credentials: &Credentials) -> Self {
+        Self {
+            host: credentials.host_id,
+            pairing: credentials.device.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -81,7 +91,7 @@ impl Outbox {
             .as_ref()
             .is_some_and(|old| old != &scope.pairing);
         if replaced_pairing {
-            self.client_operations.clear();
+            self.clear_client_scope();
         }
         self.target_pairing = Some(scope.pairing.clone());
         changed_host || replaced_pairing
@@ -92,6 +102,43 @@ impl Outbox {
             host: self.target_host?,
             pairing: self.target_pairing.clone()?,
         })
+    }
+
+    pub fn clear_client_scope(&mut self) -> bool {
+        self.target_pairing = None;
+        let changed = self.client_services_version.take().is_some()
+            || !self.client_operations.is_empty();
+        self.client_operations.clear();
+        changed
+    }
+
+    /// Records the last capability negotiated for this pairing for offline use.
+    pub fn note_client_services(
+        &mut self,
+        scope: &ClientScope,
+        services: Option<ClientServices>,
+    ) -> bool {
+        let version = services.map(|ClientServices::V1| 1);
+        if !self.matches_client_scope(scope)
+            || self.client_services_version == version
+        {
+            return false;
+        }
+        self.client_services_version = version;
+        true
+    }
+
+    pub fn known_client_services(
+        &self,
+        scope: &ClientScope,
+    ) -> Option<ClientServices> {
+        (self.matches_client_scope(scope)
+            && self.client_services_version == Some(1))
+        .then_some(ClientServices::V1)
+    }
+
+    pub fn is_client_delivery(&self, id: u64) -> bool {
+        self.client_operations.contains_key(&id)
     }
 
     pub fn client_operations<'a>(
