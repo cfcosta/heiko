@@ -6,6 +6,8 @@ The [plugin authoring study](luau-plugin-authoring.md) and
 [sync study](luau-ui-sync.md) give the revisions for their own probes.
 The [implementation audit](luau-ui-audit.md) records the gaps found in the
 first client builds and the evidence needed to change the default.
+The [Rust simplification audit](luau-ui-simplification.md) identifies which
+callers to retire, when to remove them and what must survive.
 
 ## What should be configurable?
 
@@ -165,7 +167,9 @@ Changing a label, moving the row or binding a key changes only Luau.
    same inputs twice must enqueue zero work. Reuse the existing tree pieces.
    Add keyed layout, focus scopes, overlays and virtual rows where needed.
    Native surfaces take scoped handles, for example an editor binding or
-   terminal session. Luau chooses where they appear and supplies the chrome.
+   a diff for a specific file revision. Luau chooses where they appear.
+   Workspace's [Open terminal](https://github.com/cfcosta/heiko/issues/304)
+   asks the desktop host to launch an external application.
    Keep host plugin subtrees under their original action owner.
 3. **Act.** A button, shortcut, accessibility action or host result becomes
    an event for the mounted instance. Only `update` returns intents. Validate

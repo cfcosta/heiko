@@ -3,6 +3,8 @@
 Audit of the [Luau UI proposal](luau-ui.md), 2026-12-12.
 The [implementation tracker](https://github.com/cfcosta/heiko/issues/167)
 contains the work breakdown, dependencies, reproductions and test commands.
+The [Rust simplification audit](luau-ui-simplification.md) follows the
+composition paths through the default switch and retirement.
 
 **Keep the new root opt-in.** The first client builds can render a real
 checklist and switch navigation layouts. An author following the guide can
