@@ -544,9 +544,7 @@ impl Title for LuauTitle {
         run_model: &'a str,
     ) -> heiko_ui_plugin::title::Written<'a> {
         Box::pin(async move {
-            let Some(active) =
-                self.0.filler(heiko_ui_plugin::title::TITLE.name()).await
-            else {
+            let Some(active) = self.0.title_filler()? else {
                 return Ok(None);
             };
             let mut cx = context(&self.0, &active);

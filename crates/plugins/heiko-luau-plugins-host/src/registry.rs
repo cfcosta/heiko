@@ -45,6 +45,9 @@ pub mod client_authority;
 pub mod client_operations;
 mod client_patch;
 pub mod client_records;
+mod title_policy;
+
+pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 
 /// How often trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);
@@ -88,6 +91,7 @@ struct Shared {
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
     client_service_policy: RwLock<client_authority::Policy>,
+    title_policy: RwLock<Option<String>>,
     /// Versions read from runs' workspaces, by their files' digest: how
     /// loading and testing them went, which their files alone decide.
     /// Each is loaded and tested once; what it may reach is weighed
@@ -387,6 +391,7 @@ impl Registry {
             idle: Default::default(),
             state: RwLock::default(),
             client_service_policy: RwLock::default(),
+            title_policy: RwLock::default(),
             tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
             default_disabled: BTreeSet::new(),

@@ -484,6 +484,226 @@ fn a_plugin_fills_the_title_and_compaction_slots() {
     );
 }
 
+const TITLE_CHOICES: [&str; 2] = ["alpha", "beta"];
+
+fn title_package(name: &str, revision: &str) -> String {
+    format!(
+        r#"
+local h = require("heiko")
+return h.plugin {{
+    fills = {{ "heiko.title", "heiko.compaction" }},
+    title = function(run) return "{name}{revision}: " .. run.task end,
+    compaction = {{ rewriters = {{ "heiko-tree-compaction" }} }},
+}}
+"#
+    )
+}
+
+fn title_checkout(
+    root: &std::path::Path,
+    alpha: String,
+    beta: String,
+) -> (JjRepository, String) {
+    let files = TITLE_CHOICES
+        .into_iter()
+        .zip([alpha, beta])
+        .flat_map(|(name, source)| {
+            [
+                (
+                    format!("{name}/heiko.toml"),
+                    Manifest::text(name, "Title policy."),
+                ),
+                (format!("{name}/src/plugin.luau"), source),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let repo = CheckoutRepo::init(root, Identity::default(), &files).unwrap();
+    let trunk = repo.trunk().unwrap();
+    (
+        JjRepository::new(Checkout::from(repo), Identity::default()),
+        trunk,
+    )
+}
+
+fn approve_title(registry: &Registry, name: &str) {
+    let overview = block_on_io(registry.overview());
+    let entry = overview
+        .plugins
+        .iter()
+        .find(|entry| entry.name == name)
+        .unwrap();
+    let Standing::Waiting { grown } = &entry.standing else {
+        panic!("{entry:?}")
+    };
+    block_on_io(registry.allow(name, grown)).unwrap();
+}
+
+fn check_title_policy(
+    registry: &Registry,
+    expected_active: &[(&str, &str)],
+    preferred: Option<&str>,
+) {
+    use heiko_luau_plugins_host::{
+        registry::UnavailableTitlePolicy,
+        slots::LuauTitle,
+    };
+    use heiko_ui_plugin::title::Title;
+
+    let policy = registry.title_policy();
+    let candidates = expected_active
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    assert_eq!(policy.candidates, candidates);
+    assert_eq!(policy.preferred.as_deref(), preferred);
+    let selected = if let Some(name) = preferred {
+        expected_active
+            .iter()
+            .find(|(candidate, _)| *candidate == name)
+    } else {
+        expected_active.first()
+    };
+    assert_eq!(policy.effective.as_deref(), selected.map(|(name, _)| *name));
+    let result = block_on_io(LuauTitle(registry.clone()).write("task", "m"));
+    match (selected, preferred) {
+        (Some((_, identifier)), _) => assert_eq!(
+            result.unwrap().as_deref(),
+            Some(format!("{identifier}: task").as_str())
+        ),
+        (None, Some(package)) => {
+            let error = result.unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<UnavailableTitlePolicy>()
+                    .unwrap()
+                    .package,
+                package
+            );
+        }
+        (None, None) => assert_eq!(result.unwrap(), None),
+    }
+}
+
+#[test]
+fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
+    use heiko_luau_plugins_host::slots::LuauCompaction;
+    use heiko_ui_plugin::compaction::Compaction;
+
+    for order in [TITLE_CHOICES, ["beta", "alpha"]] {
+        let home = tempfile::tempdir().unwrap();
+        let (repo, trunk) = title_checkout(
+            &home.path().join("versions"),
+            title_package("alpha", ""),
+            title_package("beta", ""),
+        );
+        let registry = Registry::at(
+            home.path().join("plugins"),
+            home.path().join("allow.json"),
+            || {},
+        );
+        block_on_io(registry.reload(&repo, &trunk));
+        for name in order {
+            approve_title(&registry, name);
+        }
+        let all = [("alpha", "alpha"), ("beta", "beta")];
+        check_title_policy(&registry, &all, None);
+        let compaction = LuauCompaction(registry.clone());
+        let rewriters = compaction.rewriters();
+        for preferred in [Some("beta"), Some("alpha"), None] {
+            registry.set_title_policy(preferred.map(str::to_owned));
+            check_title_policy(&registry, &all, preferred);
+            assert_eq!(compaction.rewriters(), rewriters);
+            assert_eq!(
+                registry
+                    .filler_now(heiko_ui_plugin::compaction::COMPACTION.name())
+                    .unwrap()
+                    .loaded
+                    .declaration
+                    .name,
+                "alpha",
+            );
+        }
+        registry.set_title_policy(Some("beta".into()));
+        block_on_io(registry.reload(&repo, &trunk));
+        check_title_policy(&registry, &all, Some("beta"));
+    }
+}
+
+#[hegel::test(test_cases = 24)]
+fn title_policy_choice_models_approval_failure_and_reload(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let home = tempfile::tempdir().unwrap();
+    let versions = |tag: &str| {
+        title_checkout(
+            &home.path().join(tag),
+            title_package("alpha", ""),
+            title_package("beta", ""),
+        )
+    };
+    let (repo, trunk) = versions("original");
+    let registry = Registry::at(
+        home.path().join("plugins"),
+        home.path().join("allow.json"),
+        || {},
+    );
+    block_on_io(registry.reload(&repo, &trunk));
+
+    let preference = tc.draw(gs::sampled_from(
+        &[None, Some("alpha"), Some("beta"), Some("missing")][..],
+    ));
+    registry.set_title_policy(preference.map(str::to_owned));
+    check_title_policy(&registry, &[], preference);
+    let order = if tc.draw(gs::booleans()) {
+        ["alpha", "beta"]
+    } else {
+        ["beta", "alpha"]
+    };
+    approve_title(&registry, order[0]);
+    check_title_policy(&registry, &[(order[0], order[0])], preference);
+    approve_title(&registry, order[1]);
+    let all = [("alpha", "alpha"), ("beta", "beta")];
+    check_title_policy(&registry, &all, preference);
+
+    let disabled = tc.draw(gs::sampled_from(&TITLE_CHOICES[..]));
+    block_on_io(registry.set_enabled(disabled, false)).unwrap();
+    let remaining: Vec<_> = all
+        .into_iter()
+        .filter(|(name, _)| *name != disabled)
+        .collect();
+    check_title_policy(&registry, &remaining, preference);
+    block_on_io(registry.set_enabled(disabled, true)).unwrap();
+    block_on_io(registry.reload(&repo, &trunk));
+    check_title_policy(&registry, &all, preference);
+
+    let (broken, bad) = title_checkout(
+        &home.path().join("broken"),
+        if disabled == "alpha" {
+            BROKEN.to_owned()
+        } else {
+            title_package("alpha", "")
+        },
+        if disabled == "beta" {
+            BROKEN.to_owned()
+        } else {
+            title_package("beta", "")
+        },
+    );
+    block_on_io(registry.reload(&broken, &bad));
+    check_title_policy(&registry, &all, preference);
+    let (fixed, fresh) = title_checkout(
+        &home.path().join("repaired"),
+        title_package("alpha", " v2"),
+        title_package("beta", " v2"),
+    );
+    block_on_io(registry.reload(&fixed, &fresh));
+    check_title_policy(
+        &registry,
+        &[("alpha", "alpha v2"), ("beta", "beta v2")],
+        preference,
+    );
+}
+
 /// A plugin fills only the slots a Luau plugin may, and only with what
 /// each needs.
 #[test]
