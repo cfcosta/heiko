@@ -151,6 +151,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         source.push_str(definition);
     }
     let mut aliases = String::new();
+    let mut rows = String::new();
     for (alias, service) in pins {
         let identity = format!(
             "{}:{}@{}",
@@ -169,6 +170,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
                 .any(|query| !matches!(query.returns, QueryResult::Graph(_)))
         {
             write_row(&mut source, &row, &identity, &service.row);
+            writeln!(rows, "    read {}: {row},", table_key(alias)).unwrap();
         }
         if service
             .queries
@@ -203,7 +205,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
             };
             writeln!(
                 methods,
-                "    read {}: ({arguments}) -> {result},",
+                "    read {}: ({arguments}) -> {result}, -- services.{alias}.queries.{name}",
                 table_key(name)
             )
             .unwrap();
@@ -212,7 +214,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         for (name, command) in &service.commands {
             writeln!(
                 source,
-                "    read {}: ({row} | EditBase{}) -> Action,",
+                "    read {}: ({row} | EditBase{}) -> Action, -- services.{alias}.commands.{name}",
                 table_key(name),
                 command_arguments(command),
             )
@@ -222,6 +224,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         writeln!(aliases, "    read {}: {api},", table_key(alias)).unwrap();
     }
     writeln!(source, "type Services = {{\n{aliases}}}").unwrap();
+    writeln!(source, "export type ServiceRows = {{\n{rows}}}").unwrap();
     source.push_str(
         "type SDK = { read ui: UI, read api: number, read services: Services }\n",
     );

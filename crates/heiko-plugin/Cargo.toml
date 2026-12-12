@@ -22,6 +22,7 @@ heiko-ui-rune.workspace = true
 heiko-vcs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+url.workspace = true
 
 tempfile.workspace = true
 

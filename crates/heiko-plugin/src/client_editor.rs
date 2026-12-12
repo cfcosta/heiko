@@ -21,6 +21,8 @@ use serde::Serialize;
 
 use crate::client_types::{self, Modules};
 
+pub mod lsp;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -131,6 +133,7 @@ pub struct Map {
 pub struct Project {
     pub map: Map,
     modules: Modules,
+    provider_entry: Option<String>,
 }
 
 impl Project {
@@ -302,7 +305,15 @@ impl Project {
             sources,
             definitions,
         };
-        Ok(Self { map, modules })
+        Ok(Self {
+            map,
+            modules,
+            provider_entry: files
+                .client
+                .as_ref()
+                .filter(|client| client.has_host)
+                .map(|_| files.entry().to_owned()),
+        })
     }
 
     /// Replaces the generated modules and source map outside package sources.
@@ -350,6 +361,39 @@ impl Project {
             paths.push(file.clone());
         }
         Ok(paths)
+    }
+
+    fn edit_imports(&self, path: &str, text: &str) -> Vec<Import> {
+        let role = self.map.sources[path].role;
+        client_import_graph::editor_import_sites(text)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|site| {
+                let target = match site.name.as_str() {
+                    "heiko" => role.sdk()?.to_owned(),
+                    "plugin" if role == Role::Test => {
+                        self.provider_entry.clone()?
+                    }
+                    name => {
+                        let target = format!("src/{name}.luau");
+                        let dependency = self.map.sources.get(&target)?;
+                        if dependency.role == Role::Contract
+                            || (role != Role::Test
+                                && dependency.role != role
+                                && dependency.role != Role::Shared)
+                        {
+                            return None;
+                        }
+                        target
+                    }
+                };
+                Some(Import {
+                    name: site.name,
+                    target,
+                    literal: [site.source.start, site.source.end],
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn original_column(

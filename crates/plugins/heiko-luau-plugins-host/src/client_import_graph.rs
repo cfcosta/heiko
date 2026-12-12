@@ -2,7 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use heiko_ui_client_luau::imports::{ImportSite, import_sites};
+pub use heiko_ui_client_luau::imports::{
+    ImportSite,
+    editor_import_sites,
+    import_sites,
+};
 
 use crate::runtime::Files;
 

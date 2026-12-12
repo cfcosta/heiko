@@ -311,3 +311,367 @@ t.case("layout test discovered", function() t.equal(true, true) end)
         }
     }
 }
+
+mod editor {
+    use std::{
+        io::BufReader,
+        path::PathBuf,
+        process::{Child, ChildStdin, Stdio},
+        sync::mpsc::{self, Receiver},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use heiko_plugin::client_editor::lsp::{read_message, write_message};
+    use serde_json::{Value, json};
+    use url::Url;
+
+    use super::*;
+
+    struct Editor {
+        child: Child,
+        input: ChildStdin,
+        messages: Receiver<Value>,
+        diagnostics: Vec<Value>,
+        next: u64,
+    }
+
+    impl Editor {
+        fn start(root: &Path) -> Self {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_heiko-plugin"))
+                .args(["editor", root.to_str().unwrap()])
+                .current_dir(root)
+                .env("HTTPS_PROXY", "http://127.0.0.1:1")
+                .env("HTTP_PROXY", "http://127.0.0.1:1")
+                .env("ALL_PROXY", "http://127.0.0.1:1")
+                .env_remove("NO_PROXY")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let input = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (send, messages) = mpsc::channel();
+            thread::spawn(move || {
+                let mut pipe = BufReader::new(stdout);
+                while let Some(message) = read_message(&mut pipe).unwrap() {
+                    if send.send(message).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut editor = Self {
+                child,
+                input,
+                messages,
+                diagnostics: Vec::new(),
+                next: 1,
+            };
+            let root = Url::from_directory_path(root).unwrap();
+            let initialized = editor.ask("initialize", json!({
+                "processId": null, "rootUri": root.as_str(), "capabilities": {},
+                "workspaceFolders": [{ "uri": root.as_str(), "name": "package" }]
+            }));
+            assert!(
+                initialized["capabilities"]["completionProvider"].is_object(),
+                "{initialized}"
+            );
+            assert_eq!(
+                initialized["capabilities"]["positionEncoding"],
+                "utf-16"
+            );
+            editor.notify("initialized", json!({}));
+            editor
+        }
+
+        fn send(&mut self, value: Value) {
+            write_message(&mut self.input, &value).unwrap();
+        }
+
+        fn notify(&mut self, method: &str, params: Value) {
+            self.send(
+                json!({ "jsonrpc": "2.0", "method": method, "params": params }),
+            );
+        }
+
+        fn ask(&mut self, method: &str, params: Value) -> Value {
+            let id = self.next;
+            self.next += 1;
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let message = self.poll(until);
+                if message["id"] == id && message.get("method").is_none() {
+                    assert!(
+                        message.get("error").is_none(),
+                        "{method}: {message}"
+                    );
+                    return message["result"].clone();
+                }
+            }
+        }
+
+        fn poll(&mut self, until: Instant) -> Value {
+            let message = self
+                .messages
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "LSP response missing: {error}; diagnostics {:?}",
+                        self.diagnostics
+                    )
+                });
+            if message["method"] == "textDocument/publishDiagnostics" {
+                self.diagnostics.push(message["params"].clone());
+            }
+            if message.get("id").is_some() && message.get("method").is_some() {
+                let result = if message["method"] == "workspace/configuration" {
+                    Value::Array(
+                        message["params"]["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|_| json!({}))
+                            .collect(),
+                    )
+                } else {
+                    Value::Null
+                };
+                self.send(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
+            }
+            message
+        }
+
+        fn wait_diagnostics(
+            &mut self,
+            uri: &str,
+            wanted: impl Fn(&Value) -> bool,
+        ) -> Value {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(index) =
+                    self.diagnostics.iter().position(|message| {
+                        message["uri"] == uri && wanted(&message["diagnostics"])
+                    })
+                {
+                    return self.diagnostics.remove(index)["diagnostics"]
+                        .clone();
+                }
+                self.poll(until);
+            }
+        }
+
+        fn open(&mut self, uri: &str, source: &str) {
+            self.notify("textDocument/didOpen", json!({
+                "textDocument": {"uri": uri, "languageId": "luau", "version": 1, "text": source}
+            }));
+        }
+
+        fn change(&mut self, uri: &str, version: u32, source: &str) {
+            self.diagnostics.clear();
+            self.notify("textDocument/didChange", json!({
+                "textDocument": {"uri": uri, "version": version}, "contentChanges": [{ "text": source }]
+            }));
+        }
+
+        fn at(&mut self, method: &str, uri: &str, at: Value) -> Value {
+            self.ask(method, json!({"textDocument":{"uri":uri},"position":at}))
+        }
+
+        fn close(mut self) {
+            self.ask("shutdown", Value::Null);
+            self.notify("exit", Value::Null);
+            assert!(self.child.wait().unwrap().success());
+        }
+    }
+
+    impl Drop for Editor {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn uri(path: impl Into<PathBuf>) -> String {
+        Url::from_file_path(path.into()).unwrap().to_string()
+    }
+
+    fn position(source: &str, byte: usize) -> Value {
+        let before = &source[..byte];
+        json!({
+            "line": before.bytes().filter(|byte| *byte == b'\n').count(),
+            "character": before.rsplit('\n').next().unwrap().encode_utf16().count()
+        })
+    }
+
+    fn labels(result: &Value) -> Vec<&str> {
+        result
+            .as_array()
+            .or_else(|| result["items"].as_array())
+            .unwrap_or_else(|| panic!("no completions: {result}"))
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn client_editor_imports_opens_the_unmodified_starter_and_maps_unicode_unsaved_edits()
+     {
+        let dir = tempfile::Builder::new()
+            .prefix("heiko editor ü ")
+            .tempdir()
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let built_in =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let generated = run(&root, &built_in, &["new", "garden", "--ui"]);
+        assert!(generated.status.success(), "{}", report(&generated));
+        let package = root.join("garden");
+        let file = package.join("src/client.luau");
+        let source = fs::read_to_string(&file).unwrap();
+        assert!(source.contains(r#"require("heiko")"#));
+        let client = uri(&file);
+        let mut editor = Editor::start(&package);
+        editor.open(&client, &source);
+
+        let complete_at =
+            source.find("tasks.finish(task)").unwrap() + "tasks.".len();
+        let completions = editor.at(
+            "textDocument/completion",
+            &client,
+            position(&source, complete_at),
+        );
+        assert!(labels(&completions).contains(&"finish"), "{completions}");
+        let hover_at = source.find("task.title").unwrap() + "task.ty".len();
+        let hover = editor.at(
+            "textDocument/hover",
+            &client,
+            position(&source, hover_at),
+        );
+        assert!(hover["contents"].to_string().contains("string"), "{hover}");
+        let sdk_at = source.find("heiko.ui").unwrap() + "heiko.".len();
+        let result = editor.at(
+            "textDocument/completion",
+            &client,
+            position(&source, sdk_at),
+        );
+        let sdk = labels(&result);
+        assert!(sdk.contains(&"ui") && sdk.contains(&"services"), "{result}");
+        for provider_only in ["plugin", "store", "actor", "http"] {
+            assert!(!sdk.contains(&provider_only), "{result}");
+        }
+        editor.wait_diagnostics(&client, |diagnostics| {
+            diagnostics.as_array().is_some_and(Vec::is_empty)
+        });
+
+        let edited = source.replace(
+            "tasks.finish(task)",
+            "--[=[ café 😀 ]=] tasks.finsh(task)",
+        );
+        let expected = edited.find("tasks.finsh").unwrap();
+        editor.change(&client, 2, &edited);
+        let errors = editor.wait_diagnostics(&client, |diagnostics| {
+            diagnostics.as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("finsh"))
+                })
+            })
+        });
+        assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
+        let range = &errors[0]["range"];
+        assert_eq!(range["start"], position(&edited, expected), "{errors}");
+        assert_eq!(
+            range["end"],
+            position(&edited, expected + "tasks.finsh".len()),
+            "{errors}"
+        );
+        editor.change(&client, 3, &source);
+        editor.wait_diagnostics(&client, |diagnostics| {
+            diagnostics.as_array().is_some_and(Vec::is_empty)
+        });
+        assert_eq!(fs::read_to_string(&file).unwrap(), source);
+        editor.close();
+    }
+
+    #[test]
+    fn client_editor_imports_goes_to_the_authored_contract_in_a_mixed_package()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        fs::create_dir(path.join("src")).unwrap();
+        fs::write(
+            path.join("heiko.toml"),
+            r#"
+name = "garden"
+version = "0.1.0"
+description = "Both SDK roles"
+contract = "src/contract.luau"
+[client]
+api = 1
+"#,
+        )
+        .unwrap();
+        fs::write(
+            path.join("src/plugin.luau"),
+            r#"local h = require("heiko")
+return h.plugin {}
+"#,
+        )
+        .unwrap();
+        let contract = r#"return {
+    tasks = {
+        version = 1, scope = "project",
+        row = { title = "string" },
+        queries = { list = { returns = "rows", limit = 20 } },
+        commands = { finish = { target = "row", returns = "row" } },
+    },
+}
+"#;
+        let client = r#"--!strict
+local h = require("heiko")
+local tasks = h.services.tasks
+return h.ui.project_page {
+    id = "tasks", title = "Tasks",
+    body = tasks.list():each(function(task)
+        return h.ui.button(task.title, tasks.finish(task))
+    end),
+}
+"#;
+        fs::write(path.join("src/contract.luau"), contract).unwrap();
+        fs::write(path.join("src/client.luau"), client).unwrap();
+        let client_uri = uri(path.join("src/client.luau"));
+        let mut editor = Editor::start(&path);
+        editor.open(&client_uri, client);
+        let at = client.find("tasks.finish").unwrap() + "tasks.fi".len();
+        let result = editor.at(
+            "textDocument/definition",
+            &client_uri,
+            position(client, at),
+        );
+        let item = result
+            .as_array()
+            .and_then(|items| items.first())
+            .unwrap_or(&result);
+        let destination = item
+            .get("uri")
+            .or_else(|| item.get("targetUri"))
+            .unwrap_or(&Value::Null);
+        assert_eq!(
+            *destination,
+            uri(path.join("src/contract.luau")),
+            "{result}"
+        );
+        let range = item
+            .get("targetSelectionRange")
+            .or_else(|| item.get("range"))
+            .unwrap();
+        assert_eq!(
+            range["start"],
+            position(contract, contract.find("{ target =").unwrap()),
+            "{result}"
+        );
+        editor.close();
+    }
+}

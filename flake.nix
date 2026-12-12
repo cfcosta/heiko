@@ -653,6 +653,7 @@
                   direnv
                   jq
                   luau
+                  luau-lsp
                   sqlx-cli
                 ]
                 # An agent's commands run in `bwrap` (ADR 0037); its tests

@@ -37,7 +37,7 @@ local tasks = heiko.services.tasks
 return ui.project_page {
     id = "tasks",
     title = "Checklist",
-    body = tasks.list():each(function(task)
+    body = tasks.list():each(function(task: index<heiko.ServiceRows, "tasks">)
         if task.done then
             return ui.text("Completed " .. task.title)
         end

@@ -44,13 +44,22 @@ pub struct ImportSite {
 /// pass or alias the import function. Work from the syntax tree so interpolated
 /// expressions are checked and comments or ordinary string bodies are ignored.
 pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    imports(source, true)
+}
+
+/// Finds valid literal imports while an editor buffer is still incomplete.
+pub fn editor_import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    imports(source, false)
+}
+
+fn imports(source: &str, strict: bool) -> Result<Vec<ImportSite>, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_luau::LANGUAGE.into())
         .map_err(|error| error.to_string())?;
     let tree = parser.parse(source, None).ok_or("cannot parse source")?;
     let root = tree.root_node();
-    if root.has_error() {
+    if strict && root.has_error() {
         return Err("invalid Luau syntax".to_owned());
     }
     let mut nodes = vec![root];
@@ -72,21 +81,27 @@ pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
                 .map(children)
                 .unwrap_or_default();
             let [argument] = args.as_slice() else {
+                if !strict {
+                    continue;
+                }
                 return Err(format!(
                     "line {line}: require takes one literal module name"
                 ));
             };
-            let name = literal_module(text(*argument))
-                .filter(|name| {
-                    !name.is_empty()
-                        && name.bytes().all(|ch| {
-                            ch.is_ascii_alphanumeric()
-                                || matches!(ch, b'_' | b'-')
-                        })
-                })
-                .ok_or_else(|| {
-                    format!("line {line}: require needs a literal module name")
-                })?;
+            let name = literal_module(text(*argument)).filter(|name| {
+                !name.is_empty()
+                    && name.bytes().all(|ch| {
+                        ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-')
+                    })
+            });
+            let Some(name) = name else {
+                if !strict {
+                    continue;
+                }
+                return Err(format!(
+                    "line {line}: require needs a literal module name"
+                ));
+            };
             modules.push(ImportSite {
                 name,
                 source: argument.byte_range(),
@@ -95,7 +110,7 @@ pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
         }
         nodes.extend(children(node));
     }
-    if let Some(offset) = references.difference(&calls).next() {
+    if strict && let Some(offset) = references.difference(&calls).next() {
         let line = source.as_bytes()[..*offset]
             .iter()
             .filter(|&&byte| byte == b'\n')

@@ -379,10 +379,50 @@ and a compatible runtime.
 Map `require("heiko")` to a generated module per role. A client sees UI,
 allowed services and presentation helpers. A provider sees its hooks,
 granted libraries and typed handler signatures. Tests also see the harness.
-A helper shared by two roles sees only their common pure subset. Generate
-the mappings automatically on project open or check. Keep generated files
-outside `src/`. Refresh them on contract changes. Completion, hover text
-and go-to-definition should lead to the declaration the author can edit.
+A helper shared by two roles sees only their common pure subset. The editor
+command and strict check use the same role map. Generated files stay outside
+`src/`. Completion and hover use the projected types, and definitions of
+locally provided services link to the authored contract.
+
+### Edit a Heiko package in Neovim
+
+From the Heiko checkout, build the command and start Neovim from the
+development shell. The shell supplies `luau-lsp`.
+
+```sh
+nix develop
+cargo build --locked -p heiko-plugin --target-dir "$PWD/target"
+export PATH="$PWD/target/debug:$PATH"
+heiko-plugin new garden --ui --in /tmp
+nvim /tmp/garden/src/client.luau
+```
+
+With a package source open, start the language server for that package.
+[Neovim documents this configuration in its LSP reference.](https://neovim.io/doc/user/lsp/#vim.lsp.start())
+
+```lua
+local root = assert(vim.fs.root(0, "heiko.toml"))
+vim.lsp.start({
+  name = "heiko-luau",
+  cmd = { "heiko-plugin", "editor", root },
+  root_dir = root,
+})
+```
+
+Use completion on `tasks.` and hover on `task.title`. The starter annotates
+the row with `index<heiko.ServiceRows, "tasks">`, using the selected pin's
+row type. Go to definition on a local service method to open the authored
+contract. The adapter stages
+the SDK and current buffer in a temporary directory. Diagnostics and
+locations refer to the original files. Changes to the manifest, contract
+or service lock take effect when the server restarts.
+
+Run the offline editor smoke test from the Heiko checkout.
+
+```sh
+nix develop -c cargo nextest run --locked --cargo-profile release-tests \
+  -p heiko-plugin -E 'test(client_editor_imports)'
+```
 
 Report the original file, span, role, error code, expected type and a
 repair in text and JSON. Include both ends of a contract mismatch.

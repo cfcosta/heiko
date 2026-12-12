@@ -65,6 +65,7 @@ commands:
   check    load each package and say what it declares and reaches
   test     run each package's tests
   types    write Luau type declarations or a package role map
+  editor   run a Luau language server for one package over stdio
   preview  open a layout with disposable fixture records
   pin-client   resolve a package's public schema lock
   pack-client  pack a self-contained client layout with --out <file.bundle>
@@ -394,12 +395,25 @@ fn main() -> ExitCode {
             | "check"
             | "test"
             | "types"
+            | "editor"
             | "preview"
             | "pin-client"
             | "pack-client"
             | "check-root"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if asked.command == "editor" {
+        let [folder] = asked.folders.as_slice() else {
+            return asked_wrongly("editor takes one package folder");
+        };
+        return match heiko_plugin::client_editor::lsp::run(folder) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if asked.command == "pin-client" {
         let [folder] = asked.folders.as_slice() else {
