@@ -1,0 +1,803 @@
+//! Device-local release staging. Only the catalog notice enters the replica.
+
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+use heiko_ai::files::{AccountLock, write_private};
+use heiko_ui_client::{
+    PackageId,
+    bundle::{MAX_BUNDLE_BYTES, Pin, Verified, bundle_digest},
+    release::{
+        MAX_NOTICE_BYTES,
+        Notice,
+        Release,
+        chunks::{ChunkAnswer, ChunkReply, ChunkRequest, MAX_CHUNK_BYTES},
+    },
+};
+use serde::{Deserialize, Serialize};
+
+const MAX_PROTECTED_BYTES: usize = 64 * 1024;
+const MAX_STAGING: usize = 4;
+const MAX_RESERVED_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    host: String,
+    publisher: String,
+    package: PackageId,
+    digest: String,
+}
+
+impl Key {
+    pub fn for_notice(notice: &Notice) -> Option<Self> {
+        let Release::Published { digest, .. } = &notice.release else {
+            return None;
+        };
+        Some(Self {
+            host: notice.host.clone(),
+            publisher: notice.publisher.clone(),
+            package: notice.package.clone(),
+            digest: digest.clone(),
+        })
+    }
+
+    fn file_name(&self) -> String {
+        bundle_digest(
+            &serde_json::to_vec(self).expect("a release key serializes"),
+        )
+    }
+}
+
+#[derive(Clone)]
+pub struct Cache {
+    dir: PathBuf,
+    chunk_bytes: u32,
+    max_staging: usize,
+    max_reserved_bytes: u64,
+}
+
+impl Cache {
+    pub fn at(device_dir: &Path) -> Self {
+        Self {
+            dir: device_dir.join("client-releases"),
+            chunk_bytes: MAX_CHUNK_BYTES,
+            max_staging: MAX_STAGING,
+            max_reserved_bytes: MAX_RESERVED_BYTES,
+        }
+    }
+
+    /// Stages a notice from the authenticated host. Re-admitting an identical
+    /// archive keeps its chunks, including when the host reuses its digest.
+    pub async fn begin(&self, host: String, notice: Notice) -> io::Result<Key> {
+        self.locked(move |cache| cache.admit(&host, notice)).await
+    }
+
+    pub async fn pending(&self, key: Key) -> io::Result<Vec<ChunkRequest>> {
+        self.locked(move |cache| {
+            let entry = cache.entry(&key)?;
+            if entry.verified()?.is_some() {
+                return Ok(Vec::new());
+            }
+            let missing = entry.missing(cache.chunk_bytes)?;
+            if missing.is_empty() {
+                entry.promote(cache.chunk_bytes, write_private)?;
+            }
+            Ok(missing)
+        })
+        .await
+    }
+
+    /// Accept one correlated reply. Returns the verified archive after the
+    /// last range is durably promoted, including an identical final retry.
+    pub async fn accept(
+        &self,
+        key: Key,
+        host: String,
+        reply: ChunkReply,
+    ) -> io::Result<Option<Verified>> {
+        self.locked(move |cache| {
+            cache.store_chunk(&key, &host, reply, write_private)
+        })
+        .await
+    }
+
+    pub async fn ready(&self, key: Key) -> io::Result<Option<Verified>> {
+        self.locked(move |cache| match cache.entry(&key) {
+            Ok(entry) => entry.verified(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        })
+        .await
+    }
+
+    /// Installed and explicitly approved rollback keys survive every eviction.
+    pub async fn protect(&self, keys: BTreeSet<Key>) -> io::Result<()> {
+        self.locked(move |cache| {
+            let data = serde_json::to_vec(&keys).map_err(invalid)?;
+            if data.len() > MAX_PROTECTED_BYTES {
+                return Err(invalid("too many protected releases"));
+            }
+            write_private(&cache.dir.join("protected.json"), &data)
+        })
+        .await
+    }
+
+    async fn locked<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&Self) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let cache = self.clone();
+        let lock = AccountLock::acquire(&cache.dir.join("cache.lock")).await?;
+        tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            task(&cache)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    fn admit(&self, host: &str, notice: Notice) -> io::Result<Key> {
+        notice.validate(host).map_err(invalid)?;
+        let key = Key::for_notice(&notice)
+            .ok_or_else(|| invalid("release was withdrawn"))?;
+        let dir = self.dir.join(key.file_name());
+        let next = Entry {
+            key: key.clone(),
+            notice,
+            dir,
+        };
+        match self.entry(&key) {
+            Ok(old) => {
+                if next.bytes() != old.bytes()
+                    || next.notice.generation < old.notice.generation
+                    || (next.notice.generation == old.notice.generation
+                        && next.notice != old.notice)
+                {
+                    return Err(invalid(
+                        "release changed within a staged digest",
+                    ));
+                }
+                if next.notice == old.notice {
+                    return Ok(key);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.make_room(next.reserved_bytes())?;
+            }
+            Err(error) => return Err(error),
+        }
+        write_private(
+            &next.dir.join("notice.json"),
+            &serde_json::to_vec(&next.notice).map_err(invalid)?,
+        )?;
+        Ok(key)
+    }
+
+    fn make_room(&self, requested: u64) -> io::Result<()> {
+        let mut staged = 0;
+        let mut reserved = 0;
+        let mut evictable = Vec::new();
+        let protected: BTreeSet<Key> = match bounded_read(
+            &self.dir.join("protected.json"),
+            MAX_PROTECTED_BYTES,
+        ) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(invalid)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                BTreeSet::new()
+            }
+            Err(error) => return Err(error),
+        };
+        for item in fs::read_dir(&self.dir)? {
+            let item = item?;
+            if !item.file_type()?.is_dir() {
+                continue;
+            }
+            let entry = match Entry::load(item.path()) {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let size = entry.reserved_bytes();
+            reserved += size;
+            if entry.dir.join("release.bundle").try_exists()? {
+                if !protected.contains(&entry.key) {
+                    evictable.push((entry.dir, size));
+                }
+            } else {
+                staged += 1;
+            }
+        }
+        if staged >= self.max_staging {
+            return Err(io::Error::other("too many staged client releases"));
+        }
+        evictable.sort();
+        if reserved
+            .saturating_add(requested)
+            .saturating_sub(evictable.iter().map(|(_, size)| size).sum::<u64>())
+            > self.max_reserved_bytes
+        {
+            return Err(io::Error::other("client release cache is full"));
+        }
+        for (dir, size) in evictable {
+            if reserved + requested <= self.max_reserved_bytes {
+                break;
+            }
+            fs::remove_dir_all(dir)?;
+            reserved -= size;
+        }
+        Ok(())
+    }
+
+    fn entry(&self, key: &Key) -> io::Result<Entry> {
+        let entry = Entry::load(self.dir.join(key.file_name()))?;
+        if &entry.key != key {
+            return Err(invalid("cache entry identity changed"));
+        }
+        Ok(entry)
+    }
+
+    fn store_chunk(
+        &self,
+        key: &Key,
+        host: &str,
+        reply: ChunkReply,
+        persist: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Option<Verified>> {
+        if key.host != host {
+            return Err(invalid("release chunk belongs to another host"));
+        }
+        let entry = self.entry(key)?;
+        let request = reply.request;
+        let total = request
+            .advertised_size(&entry.notice)
+            .map_err(|_| invalid("unexpected release range"))?;
+        let aligned =
+            request.offset.is_multiple_of(u64::from(self.chunk_bytes));
+        let expected = entry.request(request.offset, self.chunk_bytes);
+        let ChunkAnswer::Ready { chunk } = reply.answer else {
+            return Err(invalid("release range was refused"));
+        };
+        if !aligned
+            || request != expected
+            || chunk.total != total
+            || !request.matches_chunk(&chunk)
+        {
+            return Err(invalid(
+                "release range does not match the staged request",
+            ));
+        }
+        if let Some(verified) = entry.verified()? {
+            let range = request
+                .checked_range(total)
+                .map_err(|_| invalid("invalid release range"))?;
+            if verified.as_bytes()[range] != chunk.bytes {
+                return Err(invalid("conflicting ready release chunk"));
+            }
+            return Ok(Some(verified));
+        }
+        let path = entry.chunk_path(request.offset);
+        match entry.staged(&request)? {
+            Some(old) if old != chunk.bytes => {
+                return Err(invalid("conflicting staged release chunk"));
+            }
+            Some(_) => {}
+            None => persist(&path, &chunk.bytes)?,
+        }
+        entry.promote(self.chunk_bytes, persist)
+    }
+}
+
+struct Entry {
+    key: Key,
+    notice: Notice,
+    dir: PathBuf,
+}
+
+impl Entry {
+    fn load(dir: PathBuf) -> io::Result<Self> {
+        let data = bounded_read(&dir.join("notice.json"), MAX_NOTICE_BYTES)?;
+        let notice: Notice = serde_json::from_slice(&data).map_err(invalid)?;
+        notice.validate(&notice.host).map_err(invalid)?;
+        let key = Key::for_notice(&notice)
+            .ok_or_else(|| invalid("cached withdrawal has no bytes"))?;
+        if dir.file_name().and_then(std::ffi::OsStr::to_str)
+            != Some(key.file_name().as_str())
+        {
+            return Err(invalid("release cache path and identity differ"));
+        }
+        Ok(Self { key, notice, dir })
+    }
+
+    fn bytes(&self) -> u64 {
+        let Release::Published { bytes, .. } = &self.notice.release else {
+            unreachable!("cache entries always describe published archives")
+        };
+        *bytes
+    }
+
+    fn reserved_bytes(&self) -> u64 {
+        // Promotion briefly stores both the staged ranges and the final file.
+        self.bytes() * 2 + MAX_NOTICE_BYTES as u64
+    }
+
+    fn request(&self, offset: u64, chunk_bytes: u32) -> ChunkRequest {
+        ChunkRequest {
+            generation: self.notice.generation,
+            package: self.key.package.clone(),
+            digest: self.key.digest.clone(),
+            offset,
+            length: (self.bytes() - offset).min(u64::from(chunk_bytes)) as u32,
+        }
+    }
+
+    fn requests(&self, chunk_bytes: u32) -> impl Iterator<Item = ChunkRequest> {
+        (0..self.bytes())
+            .step_by(chunk_bytes as usize)
+            .map(move |offset| self.request(offset, chunk_bytes))
+    }
+
+    fn chunk_path(&self, offset: u64) -> PathBuf {
+        self.dir.join(format!("range-{offset}"))
+    }
+
+    fn missing(&self, chunk_bytes: u32) -> io::Result<Vec<ChunkRequest>> {
+        self.requests(chunk_bytes)
+            .filter_map(|request| {
+                match fs::metadata(self.chunk_path(request.offset)) {
+                    Ok(meta)
+                        if meta.is_file()
+                            && meta.len() == u64::from(request.length) =>
+                    {
+                        None
+                    }
+                    Ok(_) => Some(Err(invalid("incorrect staged range size"))),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        Some(Ok(request))
+                    }
+                    Err(error) => Some(Err(error)),
+                }
+            })
+            .collect()
+    }
+
+    fn promote(
+        &self,
+        chunk_bytes: u32,
+        persist: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Option<Verified>> {
+        if !self.missing(chunk_bytes)?.is_empty() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(self.bytes() as usize);
+        for request in self.requests(chunk_bytes) {
+            let Some(range) = self.staged(&request)? else {
+                return Ok(None);
+            };
+            bytes.extend(range);
+        }
+        let verified = match self.verify(&bytes) {
+            Ok(verified) => verified,
+            Err(error) => {
+                self.clear_chunks(chunk_bytes)?;
+                return Err(error);
+            }
+        };
+        persist(&self.dir.join("release.bundle"), &bytes)?;
+        let _ = self.clear_chunks(chunk_bytes);
+        Ok(Some(verified))
+    }
+
+    fn staged(&self, request: &ChunkRequest) -> io::Result<Option<Vec<u8>>> {
+        match bounded_read(
+            &self.chunk_path(request.offset),
+            request.length as usize,
+        ) {
+            Ok(bytes) if bytes.len() == request.length as usize => {
+                Ok(Some(bytes))
+            }
+            Ok(_) => Err(invalid("truncated staged range")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn clear_chunks(&self, chunk_bytes: u32) -> io::Result<()> {
+        for request in self.requests(chunk_bytes) {
+            match fs::remove_file(self.chunk_path(request.offset)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    fn verified(&self) -> io::Result<Option<Verified>> {
+        match bounded_read(&self.dir.join("release.bundle"), MAX_BUNDLE_BYTES) {
+            Ok(bytes) => self.verify(&bytes).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn verify(&self, bytes: &[u8]) -> io::Result<Verified> {
+        if bytes.len() as u64 != self.bytes() {
+            return Err(invalid("client archive size does not match"));
+        }
+        let verified =
+            Verified::verify(bytes, &self.key.digest).map_err(invalid)?;
+        let Release::Published { api, services, .. } = &self.notice.release
+        else {
+            unreachable!("cache entries always describe published archives")
+        };
+        let pins =
+            verified.pins().iter().filter_map(|(alias, pin)| match pin {
+                Pin::Available(pin) => Some((alias, pin.as_ref())),
+                Pin::OptionalUnavailable(_) => None,
+            });
+        if verified.metadata().package != self.key.package
+            || verified.metadata().api != *api
+            || !pins.eq(services.iter())
+        {
+            return Err(invalid(
+                "client archive identity does not match its notice",
+            ));
+        }
+        Ok(verified)
+    }
+}
+
+fn bounded_read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(invalid(
+            "client release cache file exceeds its size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn invalid(error: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use heiko_crdt::dot::{HlcClock, ReplicaId};
+    use heiko_ui_client::{
+        ApiVersion,
+        release::{FORMAT, chunks::Chunk, required_grants},
+    };
+
+    use super::*;
+    use crate::{
+        class_b::{PersistedReplica, REPLICA_FILE},
+        workspace::Synced,
+    };
+
+    const ARCHIVE: &[u8] =
+        include_bytes!("../../heiko-ui-client/tests/fixtures/client-v1.bundle");
+    const DIGEST: &str =
+        "6e787ae5ca529d898fa28fcf268aa988ae0ad3669a7372fac2e9dff01dd9cf00";
+    const HOST: &str = "host-a";
+
+    fn notice(publisher: &str) -> Notice {
+        let verified = Verified::verify(ARCHIVE, DIGEST).unwrap();
+        let services = verified
+            .pins()
+            .iter()
+            .filter_map(|(alias, pin)| match pin {
+                Pin::Available(pin) => {
+                    Some((alias.clone(), pin.as_ref().clone()))
+                }
+                Pin::OptionalUnavailable(_) => None,
+            })
+            .collect();
+        Notice {
+            format: FORMAT,
+            host: HOST.into(),
+            generation: NonZeroU64::MIN,
+            package: verified.metadata().package.clone(),
+            publisher: publisher.into(),
+            release: Release::Published {
+                digest: DIGEST.into(),
+                bytes: ARCHIVE.len() as u64,
+                api: ApiVersion::V1,
+                grants: required_grants(&services),
+                services,
+            },
+        }
+    }
+
+    fn cache(root: &Path) -> Cache {
+        Cache {
+            chunk_bytes: 128,
+            ..Cache::at(root)
+        }
+    }
+
+    fn reply(request: &ChunkRequest) -> ChunkReply {
+        let range = request.checked_range(ARCHIVE.len() as u64).unwrap();
+        ChunkReply {
+            request: request.clone(),
+            answer: ChunkAnswer::Ready {
+                chunk: Chunk {
+                    total: ARCHIVE.len() as u64,
+                    offset: request.offset,
+                    bytes: ARCHIVE[range].to_vec(),
+                },
+            },
+        }
+    }
+
+    async fn finish(cache: &Cache, key: &Key) {
+        for request in cache.pending(key.clone()).await.unwrap() {
+            cache
+                .accept(key.clone(), HOST.into(), reply(&request))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            cache.ready(key.clone()).await.unwrap().unwrap().as_bytes(),
+            ARCHIVE
+        );
+    }
+
+    #[tokio::test]
+    async fn client_release_cache_resumes_out_of_order_and_failed_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let first = cache(root.path());
+        let release = notice("publisher");
+        let key = first.begin(HOST.into(), release.clone()).await.unwrap();
+        let mut pending = first.pending(key.clone()).await.unwrap();
+        let last = pending.pop().unwrap();
+        assert!(last.length < first.chunk_bytes && last.length > 0);
+        assert!(
+            first
+                .accept(key.clone(), HOST.into(), reply(&last))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            first
+                .accept(key.clone(), HOST.into(), reply(&last))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let chunk_to_fail = reply(&pending[0]);
+        let cache_key = key.clone();
+        let disk_full = first
+            .locked(move |cache| {
+                cache.store_chunk(&cache_key, HOST, chunk_to_fail, |_, _| {
+                    Err(io::Error::from_raw_os_error(28))
+                })
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(disk_full.raw_os_error(), Some(28));
+        drop(first);
+
+        let reopened = cache(root.path());
+        assert_eq!(reopened.pending(key.clone()).await.unwrap(), pending);
+        assert!(reopened.ready(key.clone()).await.unwrap().is_none());
+        let first_range = pending.remove(0);
+        for request in pending.into_iter().rev() {
+            assert!(
+                reopened
+                    .accept(key.clone(), HOST.into(), reply(&request))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let cache_key = key.clone();
+        let last_write = reply(&first_range);
+        let disk_full = reopened
+            .locked(move |cache| {
+                cache.store_chunk(
+                    &cache_key,
+                    HOST,
+                    last_write,
+                    |path, bytes| {
+                        if path.ends_with("release.bundle") {
+                            Err(io::Error::from_raw_os_error(28))
+                        } else {
+                            write_private(path, bytes)
+                        }
+                    },
+                )
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(disk_full.raw_os_error(), Some(28));
+        drop(reopened);
+
+        let recovered = cache(root.path());
+        assert!(recovered.ready(key.clone()).await.unwrap().is_none());
+        assert!(recovered.pending(key.clone()).await.unwrap().is_empty());
+        let completed = recovered
+            .accept(key.clone(), HOST.into(), reply(&last))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(completed.as_bytes(), ARCHIVE);
+
+        let mut synced = Synced::default();
+        synced.catalog.set_client_release(HOST, Some(release));
+        let state = PersistedReplica::new(
+            HlcClock::new(ReplicaId::from_bytes([3; 16])),
+            synced,
+            Default::default(),
+        );
+        state.store_async(root.path()).await.unwrap();
+        let replica = tokio::fs::read(root.path().join(REPLICA_FILE))
+            .await
+            .unwrap();
+        let source = completed.file("src/client.luau").unwrap();
+        assert!(!replica.windows(source.len()).any(|part| part == source));
+    }
+
+    #[hegel::test(test_cases = 32)]
+    fn client_release_cache_rejects_holes_overlaps_and_cross_host_replies(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let slot = tc.draw(gs::integers::<usize>().max_value(5));
+        let rotate = tc.draw(gs::integers::<usize>().max_value(5));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let root = tempfile::tempdir().unwrap();
+                let cache = cache(root.path());
+                let key = cache
+                    .begin(HOST.into(), notice("publisher"))
+                    .await
+                    .unwrap();
+                let mut requests = cache.pending(key.clone()).await.unwrap();
+                let selected = requests.remove(slot);
+                assert!(
+                    cache
+                        .accept(key.clone(), "host-b".into(), reply(&selected))
+                        .await
+                        .is_err()
+                );
+                let mut overlap = selected.clone();
+                overlap.offset += 1;
+                overlap.length -= 1;
+                assert!(
+                    cache
+                        .accept(key.clone(), HOST.into(), reply(&overlap))
+                        .await
+                        .is_err()
+                );
+                requests.rotate_left(rotate);
+                for request in &requests {
+                    assert!(
+                        cache
+                            .accept(key.clone(), HOST.into(), reply(request))
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+                let mut changed = reply(&requests[0]);
+                if let ChunkAnswer::Ready { chunk } = &mut changed.answer {
+                    chunk.bytes[0] ^= 1;
+                }
+                assert!(
+                    cache
+                        .accept(key.clone(), HOST.into(), changed)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(
+                    cache.pending(key.clone()).await.unwrap(),
+                    [selected.clone()]
+                );
+                assert!(cache.ready(key.clone()).await.unwrap().is_none());
+                assert_eq!(
+                    cache
+                        .accept(key.clone(), HOST.into(), reply(&selected))
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    ARCHIVE
+                );
+
+                let mut damaged = notice("other-publisher");
+                let Release::Published { digest, .. } = &mut damaged.release
+                else {
+                    unreachable!()
+                };
+                *digest = "12".repeat(32);
+                let bad = cache.begin(HOST.into(), damaged).await.unwrap();
+                let mut ranges = cache.pending(bad.clone()).await.unwrap();
+                let final_range = ranges.pop().unwrap();
+                for request in &ranges {
+                    cache
+                        .accept(bad.clone(), HOST.into(), reply(request))
+                        .await
+                        .unwrap();
+                }
+                assert!(
+                    cache
+                        .accept(bad.clone(), HOST.into(), reply(&final_range))
+                        .await
+                        .is_err()
+                );
+                assert!(cache.ready(bad.clone()).await.unwrap().is_none());
+                assert_eq!(
+                    cache.pending(bad).await.unwrap().len(),
+                    ranges.len() + 1
+                );
+                assert!(cache.ready(key).await.unwrap().is_some());
+            });
+    }
+
+    #[tokio::test]
+    async fn client_release_cache_keeps_protected_archives_during_eviction_and_failures()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Cache {
+            max_reserved_bytes: 3
+                * (ARCHIVE.len() as u64 * 2 + MAX_NOTICE_BYTES as u64),
+            max_staging: 1,
+            ..cache(root.path())
+        };
+        let installed =
+            cache.begin(HOST.into(), notice("installed")).await.unwrap();
+        assert!(
+            cache
+                .begin(HOST.into(), notice("concurrent"))
+                .await
+                .is_err()
+        );
+        finish(&cache, &installed).await;
+        let rollback =
+            cache.begin(HOST.into(), notice("rollback")).await.unwrap();
+        finish(&cache, &rollback).await;
+        let evictable =
+            cache.begin(HOST.into(), notice("evictable")).await.unwrap();
+        finish(&cache, &evictable).await;
+        cache
+            .protect([installed.clone(), rollback.clone()].into())
+            .await
+            .unwrap();
+
+        let reopened = cache.clone();
+        drop(cache);
+        let staged =
+            reopened.begin(HOST.into(), notice("staged")).await.unwrap();
+        assert!(reopened.ready(evictable).await.unwrap().is_none());
+        assert!(reopened.begin(HOST.into(), notice("extra")).await.is_err());
+        assert!(reopened.ready(staged).await.unwrap().is_none());
+        assert_eq!(
+            reopened.ready(installed).await.unwrap().unwrap().as_bytes(),
+            ARCHIVE
+        );
+        assert_eq!(
+            reopened.ready(rollback).await.unwrap().unwrap().as_bytes(),
+            ARCHIVE
+        );
+    }
+}
