@@ -20,6 +20,38 @@ mod port;
 mod status;
 
 impl Registry {
+    pub async fn recover_records_operations(&self) -> Result<(), Error> {
+        let host = self
+            .0
+            .client_service_policy
+            .read()
+            .expect("not poisoned")
+            .host
+            .clone();
+        if host.is_empty() {
+            return Ok(());
+        }
+        let index = self
+            .stores()
+            .client_operations()
+            .await
+            .map_err(Error::Storage)?;
+        loop {
+            let pending = index.unfinished_client_operations(&host).await?;
+            if pending.is_empty() {
+                return Ok(());
+            }
+            for (origin, id) in pending {
+                if self.execute_records_operation(&origin, id).await?.is_none()
+                {
+                    return Err(Error::Storage(
+                        "a durable client request disappeared".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+
     /// The host-wide index binds an ID to one immutable request across
     /// providers and projects. The project store owns the terminal receipt.
     pub async fn reserve_records_operation(
@@ -144,6 +176,7 @@ impl Registry {
                 })
             })
             .await?;
+        index.mark_client_operation_finished(origin, id).await?;
         Ok(Some(outcome))
     }
 }
@@ -443,6 +476,144 @@ pub(super) mod tests {
                 answer
             );
             assert_eq!(record(&reopened).await, applied);
+        }
+    }
+
+    #[tokio::test]
+    async fn client_remote_acceptance_replays_only_durable_work_after_reopen() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use heiko_ui_client::operation::Status;
+        use heiko_ui_plugin::client_services::{
+            Error as PortError,
+            Submission,
+        };
+
+        for cut in [0, 2, 3, 4, 5] {
+            let dir = tempfile::tempdir().unwrap();
+            let (initial, provider) = host(dir.path(), Fuse::never()).await;
+            seed(&initial).await;
+            drop(initial);
+            let origin = caller("owner");
+            let command = operation(&provider, "finish", BTreeMap::new());
+            let id = command.request().id;
+            let (crashed, _) = host(dir.path(), Fuse::after(cut)).await;
+            let port = crashed.client_service_port();
+            match port.submit(origin.clone(), command.clone()).await {
+                Ok(Submission::Accepted(continue_after_ack)) if cut >= 2 => {
+                    let result = continue_after_ack.await;
+                    assert_eq!(
+                        result.is_ok(),
+                        cut == 5,
+                        "crash boundary {cut}"
+                    );
+                }
+                Err(PortError::Storage) if cut == 0 => {}
+                _ => panic!("unexpected durable admission at boundary {cut}"),
+            }
+            drop(port);
+            drop(crashed);
+
+            let writes = Arc::new(AtomicUsize::new(0));
+            let count = writes.clone();
+            let (reopened, _) = host(dir.path(), Fuse::never()).await;
+            let reopened = reopened.with_stores(Arc::new(
+                Stores::at(dir.path().to_owned()).with_changed(Arc::new(
+                    move || {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    },
+                )),
+            ));
+            let port = reopened.client_service_port();
+            if cut == 5 {
+                // A crash after the domain transaction and before the recovery
+                // index hint must still recover the same terminal receipt.
+                let pool = sqlx::SqlitePool::connect_with(
+                    sqlx::sqlite::SqliteConnectOptions::new()
+                        .filename(dir.path().join(".client-operations.db")),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    sqlx::query("UPDATE client_receipts SET finished = 0")
+                        .execute(&pool)
+                        .await
+                        .unwrap()
+                        .rows_affected(),
+                    1,
+                );
+                pool.close().await;
+            }
+            let before = record(&reopened).await;
+            port.recover().await.unwrap();
+            let expected_recovery = (2..5).contains(&cut);
+            assert_eq!(
+                writes.load(Ordering::SeqCst),
+                usize::from(expected_recovery)
+            );
+            let stored = record(&reopened).await;
+            if cut == 0 {
+                assert_eq!(stored, original());
+                assert_eq!(
+                    port.status(origin.clone(), "work".into(), id).await,
+                    Ok(Status::NeedsReview)
+                );
+                let Submission::Accepted(execute) =
+                    port.submit(origin.clone(), command.clone()).await.unwrap()
+                else {
+                    panic!("the request must remain retryable");
+                };
+                assert!(matches!(execute.await, Ok(Outcome::Applied { .. })));
+                assert_eq!(writes.load(Ordering::SeqCst), 1);
+            } else {
+                assert_eq!(stored["done"], true);
+                assert_eq!(stored == before, cut == 5);
+            }
+            let after = record(&reopened).await;
+            assert!(matches!(
+                port.status(origin.clone(), "work".into(), id).await,
+                Ok(Status::Terminal { outcome: Outcome::Applied { resource }, .. })
+                    if resource.record.revision.as_str() == after["revision"]
+            ));
+            let replacement = std::str::from_utf8(command.bytes())
+                .unwrap()
+                .replace("\"base\"", "\"changed\"");
+            assert!(matches!(
+                port.submit(
+                    origin.clone(),
+                    Frozen::decode(replacement.as_bytes()).unwrap()
+                )
+                .await,
+                Err(PortError::ChangedPayload),
+            ));
+            let Submission::Accepted(retry) =
+                port.submit(origin.clone(), command).await.unwrap()
+            else {
+                panic!("repeated admission should recover the original result");
+            };
+            assert!(matches!(retry.await, Ok(Outcome::Applied { .. })));
+            port.recover().await.unwrap();
+            assert_eq!(record(&reopened).await, after);
+            assert_eq!(writes.load(Ordering::SeqCst), usize::from(cut != 5));
+
+            let refused = operation(
+                &provider,
+                "finish",
+                [("done".to_owned(), json!(false))].into(),
+            );
+            let refused_id = refused.request().id;
+            assert!(matches!(
+                port.submit(origin.clone(), refused).await,
+                Ok(Submission::Refused(Outcome::Invalid))
+            ));
+            assert!(matches!(
+                port.status(origin, "work".into(), refused_id).await,
+                Ok(Status::Terminal {
+                    outcome: Outcome::Invalid,
+                    ..
+                })
+            ));
+            assert_eq!(record(&reopened).await, after);
         }
     }
 

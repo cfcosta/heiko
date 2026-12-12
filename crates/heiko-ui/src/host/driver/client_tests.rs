@@ -611,3 +611,155 @@ fn client_authenticated_origin_mirror_checks_delivery_and_ignores_claimed_identi
         assert_eq!(operation, frozen.request().id);
     }
 }
+
+struct HeldAdmission {
+    origin: Origin,
+    operation: Frozen,
+    decision: oneshot::Sender<Result<Submission, Error>>,
+}
+
+struct AdmissionPort(mpsc::UnboundedSender<HeldAdmission>);
+
+impl ClientServices for AdmissionPort {
+    fn read<'a>(
+        &'a self,
+        _: Origin,
+        _: Read,
+    ) -> HostFuture<'a, Result<Page, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn submit<'a>(
+        &'a self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>> {
+        Box::pin(async move {
+            let (decision, pending) = oneshot::channel();
+            self.0
+                .send(HeldAdmission {
+                    origin,
+                    operation,
+                    decision,
+                })
+                .map_err(|_| Error::Storage)?;
+            pending.await.map_err(|_| Error::Storage)?
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        _: Origin,
+        _: String,
+        _: OperationId,
+    ) -> HostFuture<'a, Result<Status, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+}
+
+#[test]
+fn client_remote_acceptance_waits_for_persistence_and_rejects_failed_admission()
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use heiko_ui_plugin::app::{ClientDelivery, Commit};
+
+    use crate::mirror::{RemoteClientRequest, RemoteClientService};
+
+    let (origin, pin) = fixture();
+    let frozen = operation(&key(&origin, &pin), &pin, "mail");
+    let (wants, mut held) = mpsc::unbounded_channel();
+    let (_root, host) = with_port(Arc::new(AdmissionPort(wants)));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let driver = HostEventsTx {
+        tx,
+        host: Arc::downgrade(&host),
+    };
+    let submit = |number, operation| {
+        let (saved, observed) = oneshot::channel();
+        driver.client_request(RemoteClientRequest {
+            origin: origin.clone(),
+            connection: 22,
+            delivery: Some(ClientDelivery {
+                replica: "phone".into(),
+                counter: number,
+            }),
+            request: RemoteClientService::Command(operation),
+            commit: Commit::new(move |accepted| {
+                let _ = saved.send(accepted);
+            }),
+            reply: Arc::new(|_, _| {
+                Box::pin(async { panic!("admission is not a result feed") })
+            }),
+        });
+        observed
+    };
+    host.runtime.block_on(async {
+        let mut failed = submit(1, frozen.clone());
+        let before = held.recv().await.unwrap();
+        assert_eq!((&before.origin, &before.operation), (&origin, &frozen));
+        assert!(matches!(
+            failed.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(before.decision.send(Err(Error::Storage)).is_ok());
+        assert!(!failed.await.unwrap());
+
+        let mut accepted = submit(1, frozen.clone());
+        let before = held.recv().await.unwrap();
+        assert_eq!(before.operation.bytes(), frozen.bytes());
+        assert!(matches!(
+            accepted.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let writes = Arc::new(AtomicUsize::new(0));
+        let count = writes.clone();
+        let result = applied(&frozen);
+        let (complete, effect) = oneshot::channel::<()>();
+        let (applied, observe) = oneshot::channel::<()>();
+        let completion = Submission::Accepted(Box::pin(async move {
+            effect.await.map_err(|_| Error::Storage)?;
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = applied.send(());
+            Ok(result)
+        }));
+        assert!(before.decision.send(Ok(completion)).is_ok());
+        assert!(accepted.await.unwrap());
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            0,
+            "delivery acceptance is not a write"
+        );
+        complete.send(()).unwrap();
+        observe.await.unwrap();
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+        let substitution = std::str::from_utf8(frozen.bytes())
+            .unwrap()
+            .replace("\"r-before\"", "\"other-base\"");
+        let altered = Frozen::decode(substitution.as_bytes()).unwrap();
+        assert_ne!(altered.hash(), frozen.hash());
+        let conflict = submit(2, altered);
+        assert!(
+            held.recv()
+                .await
+                .unwrap()
+                .decision
+                .send(Err(Error::ChangedPayload))
+                .is_ok()
+        );
+        assert!(!conflict.await.unwrap());
+
+        let denial = submit(2, operation(&key(&origin, &pin), &pin, "invoice"));
+        assert!(
+            held.recv()
+                .await
+                .unwrap()
+                .decision
+                .send(Ok(Submission::Refused(Outcome::Denied)))
+                .is_ok()
+        );
+        assert!(denial.await.unwrap(), "a durable refusal drains delivery");
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+    });
+}

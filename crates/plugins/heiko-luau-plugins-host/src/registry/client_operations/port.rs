@@ -26,6 +26,15 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
+        Box::pin(async {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            host.recover_records_operations()
+                .await
+                .map_err(ledger_error)
+        })
+    }
+
     fn read<'a>(
         &'a self,
         origin: Origin,

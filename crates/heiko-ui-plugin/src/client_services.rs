@@ -46,6 +46,11 @@ pub enum Submission {
 }
 
 pub trait ClientServices: Send + Sync {
+    /// Resumes work durable at the previous shutdown.
+    fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn read<'a>(
         &'a self,
         origin: Origin,

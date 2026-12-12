@@ -2564,6 +2564,7 @@ impl Host {
         };
 
         show_catalogs(&host, &out_tx, closed.clone());
+        client::recover(&host, closed.clone());
         // Non-blocking startup model sync across all signed-in providers:
         // replaces cached catalogs on success and silently keeps the disk
         // cache / compiled baseline when offline.

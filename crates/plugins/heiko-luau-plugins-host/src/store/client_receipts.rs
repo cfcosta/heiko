@@ -1,6 +1,9 @@
 //! Protected command receipts in the same database as plugin records.
 
-use heiko_ui_client::operation::{Frozen, OperationId, Outcome, Resource};
+use heiko_ui_client::{
+    PackageId,
+    operation::{Frozen, OperationId, Outcome, Resource},
+};
 use serde_json::Value;
 use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -56,6 +59,7 @@ pub(super) async fn create(pool: &sqlx::SqlitePool) -> Result<(), String> {
           host TEXT NOT NULL, principal TEXT NOT NULL, package TEXT NOT NULL, \
           operation TEXT NOT NULL, digest BLOB NOT NULL CHECK (length(digest) = 32), \
           payload BLOB NOT NULL, outcome TEXT NOT NULL, provider_digest TEXT, \
+          finished INTEGER NOT NULL DEFAULT 0, \
           PRIMARY KEY(host, principal, package, operation)) WITHOUT ROWID",
     )
     .execute(&mut *tx)
@@ -72,10 +76,75 @@ pub(super) async fn create(pool: &sqlx::SqlitePool) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
     }
+    let has_finished: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('client_receipts') WHERE name = 'finished')",
+    ).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
+    if !has_finished {
+        sqlx::query(
+            "ALTER TABLE client_receipts ADD COLUMN finished INTEGER NOT NULL DEFAULT 0",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    }
     tx.commit().await.map_err(|error| error.to_string())
 }
 
 impl Kv {
+    /// Retrieves a bounded block of accepted commands without exposing their data.
+    pub(crate) async fn unfinished_client_operations(
+        &self,
+        host: &str,
+    ) -> Result<Vec<(Caller, OperationId)>, Error> {
+        let pending = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT principal, package, operation FROM client_receipts \
+             WHERE host = ? AND finished = 0 AND outcome = ? \
+             ORDER BY principal, package, operation LIMIT 64",
+        )
+        .bind(host)
+        .bind(
+            serde_json::to_string(&Outcome::Accepted)
+                .expect("serializable outcome"),
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        pending
+            .into_iter()
+            .map(|(principal, package, operation)| {
+                let id = operation.parse().map_err(|_| {
+                    Error::Storage("invalid stored operation ID".to_owned())
+                })?;
+                Ok((
+                    Caller {
+                        host: host.to_owned(),
+                        principal,
+                        package: PackageId::new(package),
+                    },
+                    id,
+                ))
+            })
+            .collect()
+    }
+
+    /// A recovery hint. The authoritative terminal receipt lives with the row.
+    pub(crate) async fn mark_client_operation_finished(
+        &self,
+        origin: &Caller,
+        id: OperationId,
+    ) -> Result<(), Error> {
+        sqlx::query(
+            "UPDATE client_receipts SET finished = 1 \
+             WHERE host = ? AND principal = ? AND package = ? AND operation = ? AND finished = 0",
+        )
+        .bind(&origin.host)
+        .bind(&origin.principal)
+        .bind(origin.package.as_str())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Returns acceptance only after the receipt's transaction has committed.
     /// An authenticated origin may supply its same immutable operation again.
     pub async fn reserve_client_operation(

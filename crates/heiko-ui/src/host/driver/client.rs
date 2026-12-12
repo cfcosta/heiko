@@ -16,6 +16,7 @@ use heiko_ui_state::client_reads::{Notice, Reply, Subscriptions, Ticket};
 use tokio::sync::oneshot;
 
 use super::{Host, HostEventsTx};
+use crate::mirror::{RemoteClientRequest, RemoteClientService};
 
 #[derive(Clone)]
 pub struct LocalClient {
@@ -31,6 +32,54 @@ impl HostEventsTx {
             origin,
         }
     }
+
+    pub(crate) fn client_request(&self, remote: RemoteClientRequest) {
+        let RemoteClientService::Command(operation) = remote.request else {
+            return;
+        };
+        if remote.delivery.is_none() {
+            return;
+        }
+        let Some(host) = self.host.upgrade() else {
+            return;
+        };
+        let guard = host.job();
+        host.runtime_handle().spawn(async move {
+            let _guard = guard;
+            let Ok(service) = port(&host) else {
+                return;
+            };
+            match service.submit(remote.origin, operation).await {
+                Ok(Submission::Accepted(completion)) => {
+                    remote.commit.confirm();
+                    let _ = completion.await;
+                }
+                Ok(Submission::Refused(_)) => remote.commit.confirm(),
+                Err(_) => remote.commit.reject(),
+            }
+        });
+    }
+}
+
+pub(super) fn recover(
+    host: &Arc<Host>,
+    closed: tokio_util::sync::CancellationToken,
+) {
+    let runtime = host.runtime_handle();
+    let host = Arc::downgrade(host);
+    runtime.spawn(async move {
+        let Some(host) = host.upgrade() else { return };
+        let Ok(service) = port(&host) else { return };
+        tokio::select! {
+            biased;
+            () = closed.cancelled() => {}
+            result = service.recover() => {
+                if let Err(error) = result {
+                    eprintln!("heiko: client operation recovery failed: {error:?}");
+                }
+            }
+        }
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
