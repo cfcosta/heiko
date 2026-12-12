@@ -9,6 +9,9 @@ use heiko_demo::screen_harness::screen_runner;
 use heiko_luau_plugins_host::runtime::ScreenSession;
 use serde_json::{Value, json};
 
+#[path = "ui_transitions/actions.rs"]
+mod actions;
+
 type App = dyn ScreenSession;
 
 fn open(app: &mut App, screen: &str, mode: &str) -> Result<(), String> {
@@ -63,6 +66,7 @@ fn contract(
         "nav-run-",
         "active-run-",
         "history-run-",
+        "recent-run-",
         "runs-row-",
         "ws-open-run-",
         "issue-run-",
@@ -208,6 +212,20 @@ impl Transition<'_> {
             }
         };
         if let Some(project) = id.strip_prefix("project-") {
+            // Leaving a live pairing flow must also stop the pending attempt.
+            let commands = if matches!(from, "Pair(Scan)" | "Pair(Address)") {
+                let (last, rest) = commands
+                    .split_last()
+                    .ok_or("missing pairing cancellation")?;
+                if *last != "Pair"
+                    || self.events[rest.len()]["Pair"] != "Cancel"
+                {
+                    return Err("missing pairing cancellation".into());
+                }
+                rest
+            } else {
+                commands
+            };
             let opened = commands == ["OpenProjects"]
                 && self.events[0]["OpenProjects"]
                     .as_array()
@@ -332,7 +350,10 @@ impl Transition<'_> {
                     "wrong workspace run",
                 )
             }
-            _ => contract(id, from, to, commands, self.after),
+            _ => match self.action(id, commands)? {
+                None => contract(id, from, to, commands, self.after),
+                checked => Ok(checked),
+            },
         }
     }
 }
@@ -433,7 +454,15 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
                     if dialog
                         && invalid
                         && from == to
-                        && commands.is_empty() =>
+                        && commands == ["Ui"]
+                        && events[0]["Ui"]["event"]["plugin"]
+                            == "heiko-mcp"
+                        && events[0]["Ui"]["event"]["key"] == "editor"
+                        && events[0]["Ui"]["event"]["value"]["problem"]
+                            .as_str()
+                            .is_some_and(|s| {
+                                s.contains("The entry is not JSON")
+                            }) =>
                 {
                     Ok(Some("overlay"))
                 }
