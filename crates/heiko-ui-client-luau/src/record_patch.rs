@@ -38,6 +38,7 @@ impl Patch<'_> {
     pub fn evaluate(
         self,
         record: &Value,
+        arguments: &BTreeMap<String, Value>,
         cancel: Cancellation,
     ) -> Result<Value, Failure> {
         let program = Program {
@@ -57,7 +58,14 @@ impl Patch<'_> {
             let service: Table = services.raw_get(self.service)?;
             let commands: Table = service.raw_get("commands")?;
             let command: Function = commands.raw_get(self.command)?;
-            let result = command.call(snapshot(lua, record)?)?;
+            let row = snapshot(lua, record)?;
+            let result = if arguments.is_empty() {
+                command.call(row)?
+            } else {
+                let arguments =
+                    Value::Object(arguments.clone().into_iter().collect());
+                command.call((row, snapshot(lua, &arguments)?))?
+            };
             output(lua, result)
         })
     }

@@ -199,7 +199,7 @@ impl Mounted {
                     pin: row.pin.clone(),
                     command: row.command.clone(),
                     record: row.record.clone(),
-                    arguments: Default::default(),
+                    arguments: row.arguments.clone(),
                 }))),
             )
         });

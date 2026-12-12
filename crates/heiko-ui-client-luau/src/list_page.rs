@@ -7,6 +7,7 @@ use heiko_ui_client::{
     ContributionId,
     RecordId,
     binding::{LocalControl, MountId},
+    contract::{Command, MAX_COMMAND_ARGUMENT_BYTES},
     diagnostic::SourceSpan,
     plan::{BindingRef, Limits, Node, NodeKey, Plan},
     points::{Availability, Contribution, Point, Registry},
@@ -21,6 +22,7 @@ use mlua::{
     Function,
     Lua,
     LuaSerdeExt,
+    MultiValue,
     Table,
     UserData,
     UserDataMethods,
@@ -324,12 +326,19 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
             let command = method.clone();
             service.raw_set(
                 method.as_str(),
-                lua.create_function(move |lua, row: Table| {
+                lua.create_function(move |lua, mut values: MultiValue| {
+                    let Some(Value::Table(row)) = values.pop_front() else {
+                        return Err(Error::runtime(
+                            "a command needs an issued row",
+                        ));
+                    };
+                    let arguments =
+                        command_arguments(&pin.commands[&command], values)?;
                     let rendering =
                         lua.app_data_ref::<Rendering>().ok_or_else(|| {
                             Error::runtime("a command needs a current page row")
                         })?;
-                    let binding = rendering
+                    let mut binding = rendering
                         .rows
                         .bind(
                             rendering.mount,
@@ -343,6 +352,7 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
                                 "invalid command row: {error:?}"
                             ))
                         })?;
+                    binding.arguments = arguments;
                     lua.create_userdata(binding)
                 })?,
             )?;
@@ -352,6 +362,60 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
     }
     services.set_readonly(true);
     Ok(services)
+}
+
+fn command_arguments(
+    command: &Command,
+    mut values: MultiValue,
+) -> mlua::Result<BTreeMap<String, serde_json::Value>> {
+    use serde_json::Value as Json;
+
+    let mut arguments = BTreeMap::new();
+    if !command.arguments.is_empty() {
+        let Some(Value::Table(table)) = values.pop_front() else {
+            return Err(Error::runtime(
+                "the command needs a named argument table",
+            ));
+        };
+        for pair in table.pairs::<Value, Value>() {
+            let (name, value) = pair?;
+            let Value::String(name) = name else {
+                return Err(Error::runtime(
+                    "command argument names must be strings",
+                ));
+            };
+            let name = name.to_str()?;
+            if !command.arguments.contains_key(name.as_ref()) {
+                return Err(Error::runtime("unexpected command argument"));
+            }
+            let value = match value {
+                Value::Boolean(value) => Json::Bool(value),
+                Value::String(value)
+                    if value.as_bytes().len() <= MAX_COMMAND_ARGUMENT_BYTES =>
+                {
+                    Json::String(value.to_str()?.to_owned())
+                }
+                Value::String(_) => {
+                    return Err(Error::runtime(
+                        "command argument exceeds the byte limit",
+                    ));
+                }
+                _ => {
+                    return Err(Error::runtime(
+                        "command arguments must be strings or booleans",
+                    ));
+                }
+            };
+            arguments.insert(name.to_owned(), value);
+        }
+    }
+    if !values.is_empty() {
+        return Err(Error::runtime("unexpected trailing command arguments"));
+    }
+    command
+        .validate_arguments(&arguments)
+        .map_err(Error::external)?;
+    Ok(arguments)
 }
 
 fn declaration(
@@ -473,10 +537,18 @@ return ui.project_page {
 "#;
 
     fn fixture(source: &str) -> ListPage {
+        fixture_with_contract(source, FIXTURE_CONTRACT)
+    }
+
+    const FIXTURE_CONTRACT: &str = r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string","done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#;
+
+    fn fixture_with_contract(source: &str, contract: &str) -> ListPage {
         let package = PackageId::new("my-layout");
-        let service = ServiceContract::parse_json(
-            r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string","done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
-        ).unwrap().0.remove("tasks").unwrap();
+        let service = ServiceContract::parse_json(contract)
+            .unwrap()
+            .0
+            .remove("tasks")
+            .unwrap();
         let inventory = [PublishedService {
             provider: PackageId::new("tracker"),
             name: "tracker.tasks".to_owned(),
@@ -507,6 +579,55 @@ return ui.project_page {
             &resolutions,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn client_command_arguments_snapshot_luau_tables_and_keep_native_target() {
+        let contract = FIXTURE_CONTRACT.replace(
+            r#""returns":"row""#,
+            r#""returns":"row","arguments":{"title":"string","description":"string"}"#,
+        );
+        let source = CHECKLIST.replace(
+            r#"return ui.button("Finish " .. task.title, tasks.finish(task))"#,
+            r#"
+        local input = { title = "Before", description = "First\nline" }
+        local action = tasks.finish(task, input)
+        input.title = "After"
+        input.description = "Different"
+        return ui.button("Finish " .. task.title, action)
+"#,
+        );
+        let frame = |source: &str| {
+            let list = fixture_with_contract(source, &contract);
+            let read =
+                ReadState::Ready(page(&list, [("original", "Task", false)]));
+            render(&list, mount(&list), &read, Layout::Stack)
+        };
+        let drawn = frame(&source).unwrap();
+        let binding = drawn.targets.values().next().unwrap();
+        assert_eq!(binding.record.id.as_str(), "original");
+        assert_eq!(binding.record.revision.as_str(), "r-1");
+        assert_eq!(
+            binding.arguments,
+            [
+                ("title".into(), json!("Before")),
+                ("description".into(), json!("First\nline"))
+            ]
+            .into()
+        );
+        for input in [
+            "task",
+            "task, { title = 'A' }",
+            "task, { title = 1, description = 'B' }",
+            "task, { title = 'A', description = 'B', id = 'other' }",
+            "task, { title = 'A', description = 'B', expected_revision = 'r-2' }",
+            "task, { title = string.rep('x', 16385), description = 'B' }",
+            "task, { title = 'A', description = 'B' }, 'other'",
+            "{ id = 'other', revision = 'r-3' }, input",
+        ] {
+            let hostile = source.replace("task, input", input);
+            assert!(frame(&hostile).is_err(), "{input}");
+        }
     }
 
     fn key(list: &ListPage) -> QueryKey {

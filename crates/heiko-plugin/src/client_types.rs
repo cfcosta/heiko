@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use heiko_ui_client::{
-    contract::{FieldType, GraphShape, QueryResult, ServiceContract},
+    contract::{Command, FieldType, GraphShape, QueryResult, ServiceContract},
     resolve::{PublicPin, Resolution, Resolutions},
     type_names::{string_literal, table_key, type_symbol},
 };
@@ -143,11 +143,12 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
                 .unwrap();
         }
         write!(source, "type {api} = {{\n{methods}").unwrap();
-        for name in service.commands.keys() {
+        for (name, command) in &service.commands {
             writeln!(
                 source,
-                "    read {}: ({row}) -> Action,",
-                table_key(name)
+                "    read {}: ({row}{}) -> Action,",
+                table_key(name),
+                command_arguments(command),
             )
             .unwrap();
         }
@@ -225,6 +226,19 @@ fn field_type(field: FieldType) -> &'static str {
     }
 }
 
+fn command_arguments(command: &Command) -> String {
+    if command.arguments.is_empty() {
+        return String::new();
+    }
+    let mut source = String::from(", {");
+    for (name, field) in &command.arguments {
+        write!(source, " read {}: {},", table_key(name), field_type(*field))
+            .unwrap();
+    }
+    source.push_str(" }");
+    source
+}
+
 // The legacy declaration file remains unchanged. Analyzer modules reuse the
 // type aliases that precede its global declarations.
 fn legacy_aliases() -> &'static str {
@@ -270,11 +284,12 @@ fn provider(contract: &ServiceContract) -> String {
         }
         if !service.commands.is_empty() {
             source.push_str("    commands: {\n");
-            for command in service.commands.keys() {
+            for (name, command) in &service.commands {
                 writeln!(
                     source,
-                    "        {}: ({row}) -> {patch},",
-                    table_key(command)
+                    "        {}: ({row}{}) -> {patch},",
+                    table_key(name),
+                    command_arguments(command),
                 )
                 .unwrap();
             }
@@ -508,6 +523,54 @@ return h.plugin {
             "{source}\n{}\n{}",
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
+        );
+    }
+
+    #[test]
+    fn client_command_arguments_emit_required_client_and_provider_fields() {
+        let contract = ServiceContract::parse_json(&CONTRACT.replace(
+            r#""returns": "row""#,
+            r#""returns": "row", "arguments": {"title":"string","description":"string"}"#,
+        )).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        write_modules(
+            path,
+            emit(&contract, &inputs(&contract, "layout", true)),
+        );
+        let client = LAYOUT.replace(
+            "tasks.finish(task)",
+            "tasks.finish(task, {title = task.title, description = 'Updated description'})",
+        );
+        check(path, &client, true);
+        check(path, LAYOUT, false);
+        check(
+            path,
+            &client.replace(", description = 'Updated description'", ""),
+            false,
+        );
+        check(
+            path,
+            &client.replace("task.title, description", "true, description"),
+            false,
+        );
+
+        let provider = PROVIDER
+            .replace("function(task)", "function(task, args)")
+            .replace(
+                "local title: string = task.title",
+                "local title: string = args.title .. args.description",
+            );
+        check(path, &provider, true);
+        check(
+            path,
+            &provider.replace("args.description", "args.expected_revision"),
+            false,
+        );
+        check(
+            path,
+            &provider.replace("args.description", "args.id"),
+            false,
         );
     }
 

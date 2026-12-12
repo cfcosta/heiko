@@ -1,5 +1,7 @@
 //! Keeps issued row identity in native state, outside visible Luau tables.
 
+use std::collections::BTreeMap;
+
 use heiko_ui_client::{
     RecordRef,
     binding::MountId,
@@ -17,6 +19,7 @@ pub struct Binding {
     pub pin: PublicPin,
     pub record: RecordRef,
     pub command: String,
+    pub arguments: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +179,7 @@ impl Rows {
             pin: pin.clone(),
             record: claim.record.clone(),
             command: command.to_owned(),
+            arguments: BTreeMap::new(),
         })
     }
 }

@@ -423,7 +423,7 @@ mod tests {
 
     fn operation(id: OperationId, project: &str, done: bool) -> Frozen {
         let contract = ServiceContract::parse_json(
-            r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
+            r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"commands":{"finish":{"target":"row","returns":"row","arguments":{"done":"boolean"}}}}}"#,
         ).unwrap();
         let provider = PackageId::new("tracker");
         let service = "tracker.tasks".to_owned();

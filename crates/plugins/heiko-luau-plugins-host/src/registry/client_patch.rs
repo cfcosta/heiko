@@ -1,5 +1,7 @@
 //! A row command can stage one checked write inside its caller's session.
 
+use std::collections::BTreeMap;
+
 use heiko_ui_client::{PackageId, RecordRef, Revision, read::Record};
 use heiko_ui_client_luau::{Cancellation, Failure, record_patch::Patch};
 use serde_json::Value;
@@ -40,6 +42,7 @@ pub(super) struct Command<'a> {
     pub service_name: &'a str,
     pub command: &'a str,
     pub target: &'a RecordRef,
+    pub arguments: &'a BTreeMap<String, Value>,
 }
 
 pub(super) fn apply(
@@ -48,18 +51,20 @@ pub(super) fn apply(
     fresh: impl FnOnce() -> Revision,
 ) -> Result<(Record, Value), Error> {
     let target = request.target;
-    if !valid_record_id(&target.id)
-        || target.revision.as_str().is_empty()
-        || !request
-            .service
-            .schema
-            .commands
-            .contains_key(request.command)
-    {
+    if !valid_record_id(&target.id) || target.revision.as_str().is_empty() {
         return Err(Error::Invalid(
             "invalid command or record target".to_owned(),
         ));
     }
+    let schema = request
+        .service
+        .schema
+        .commands
+        .get(request.command)
+        .ok_or_else(|| Error::Invalid("unknown row command".to_owned()))?;
+    schema
+        .validate_arguments(request.arguments)
+        .map_err(|error| Error::Invalid(error.to_string()))?;
     let prefix = &request.service.prefix;
     let key = format!("{prefix}{}", target.id.as_str());
     let current = current.ok_or(Error::Missing)?;
@@ -89,6 +94,7 @@ pub(super) fn apply(
     }
     .evaluate(
         &serde_json::to_value(&raw).expect("record data is serializable"),
+        request.arguments,
         Cancellation::default(),
     )
     .map_err(Error::Evaluation)?;
@@ -161,12 +167,14 @@ mod tests {
     }
 
     fn command<'a>(provider: &'a Loaded, target: &'a RecordRef) -> Command<'a> {
+        static NO_ARGUMENTS: BTreeMap<String, Value> = BTreeMap::new();
         Command {
             provider,
             service: &provider.services["tasks"],
             service_name: "tasks",
             command: "finish",
             target,
+            arguments: &NO_ARGUMENTS,
         }
     }
 

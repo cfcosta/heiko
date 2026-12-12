@@ -141,6 +141,7 @@ impl Registry {
                                     .1,
                                 command: &request.method,
                                 target: &request.target,
+                                arguments: &request.arguments,
                             },
                             record,
                             || Revision::new(Uuid::now_v7().to_string()),
@@ -178,8 +179,14 @@ impl Registry {
 }
 
 fn valid_request(request: &Request) -> bool {
-    // The v1 native records primitive accepts only its issued row target.
-    request.arguments.is_empty() && valid_record_id(&request.target.id)
+    valid_record_id(&request.target.id)
+        && request
+            .pin
+            .commands
+            .get(&request.method)
+            .is_some_and(|command| {
+                command.validate_arguments(&request.arguments).is_ok()
+            })
 }
 
 fn call(request: &Request) -> Call {
@@ -304,6 +311,13 @@ pub(super) mod tests {
 
     fn original() -> Value {
         json!({"id":"a","revision":"base","done":false})
+    }
+
+    fn invalid_target(provider: &Loaded) -> Frozen {
+        let valid = operation(provider, "finish", BTreeMap::new());
+        let mut value: Value = serde_json::from_slice(valid.bytes()).unwrap();
+        value["target"]["id"] = json!("../other");
+        Frozen::decode(&serde_json::to_vec(&value).unwrap()).unwrap()
     }
 
     pub(in crate::registry) async fn record(registry: &Registry) -> Value {
@@ -592,11 +606,7 @@ pub(super) mod tests {
             assert_eq!(record(&reopened).await, after);
             assert_eq!(writes.load(Ordering::SeqCst), usize::from(cut != 5));
 
-            let refused = operation(
-                &provider,
-                "finish",
-                [("done".to_owned(), json!(false))].into(),
-            );
+            let refused = invalid_target(&provider);
             let refused_id = refused.request().id;
             assert!(matches!(
                 port.submit(origin.clone(), refused).await,
@@ -620,11 +630,7 @@ pub(super) mod tests {
         let (registry, provider) = host(dir.path(), Fuse::never()).await;
         seed(&registry).await;
         let owner = caller("owner");
-        let bad = operation(
-            &provider,
-            "finish",
-            [("done".to_owned(), json!(false))].into(),
-        );
+        let bad = invalid_target(&provider);
         assert_eq!(
             registry
                 .reserve_records_operation(&owner, &bad)
@@ -678,6 +684,133 @@ pub(super) mod tests {
             );
         }
         assert_eq!(record(&registry).await, original());
+    }
+
+    #[tokio::test]
+    async fn client_command_arguments_apply_owned_values_without_overriding_identity()
+     {
+        use crate::runtime::{Files, PLUGIN, load};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = host(dir.path(), Fuse::never()).await;
+        let files = Files::from_paths(
+            &[
+                ("heiko.toml".into(), b"name = \"first\"\nversion = \"1.0.0\"\ndescription = \"Edit fixture\"\ncontract = \"src/contract.luau\"\n".to_vec()),
+                ("src/contract.luau".into(), br#"
+return { tasks = {
+    version = 1, scope = "project", row = { title = "string", description = "string" },
+    queries = {list = {returns = "rows", limit = 50}},
+    commands = {edit = {target = "row", returns = "row", arguments = {
+        title = "string", description = "string",
+    }}},
+} }
+"#.to_vec()),
+                ("src/plugin.luau".into(), br#"
+local h = require("heiko")
+return h.plugin({uses = {store=true}, services = {tasks = {
+    records = {prefix = "task/"}, queries = {list = h.records.list},
+    commands = {edit = function(row, args)
+        assert(row.id == "a" and row.revision == "base")
+        assert(args.id == nil and args.expected_revision == nil)
+        assert(table.isfrozen(args))
+        return {title = args.title, description = args.description}
+    end},
+}}})
+"#.to_vec()),
+            ],
+            PLUGIN,
+        ).unwrap();
+        let provider = load("first", files).await.unwrap();
+        registry.0.state.write().unwrap().active[0].loaded = provider.clone();
+        let mut policy = policy();
+        policy.grants.insert(Grant {
+            principal: "owner".to_owned(),
+            caller: PackageId::new("layout"),
+            project: "work".to_owned(),
+            provider: PackageId::new("first"),
+            service: "checklist.tasks".to_owned(),
+            operation: Operation::Command("edit".to_owned()),
+        });
+        registry.set_client_service_policy(policy);
+        let store = registry.stores().of("first", "work").await.unwrap();
+        let mut insert = store.session().await;
+        let other = json!({"id":"b","revision":"other-r","title":"B","description":"Untouched"});
+        insert.put("task/a", json!({"id":"a","revision":"base","title":"A","description":"Original"}));
+        insert.put("task/b", other.clone());
+        insert.commit().await.unwrap();
+
+        let origin = caller("owner");
+        let arguments = [
+            ("title".into(), json!("Renamed")),
+            ("description".into(), json!("First\nSecond")),
+        ]
+        .into();
+        let command = operation(&provider, "edit", arguments);
+        let id = command.request().id;
+        let mut changed: Value =
+            serde_json::from_slice(command.bytes()).unwrap();
+        for (name, value) in
+            [("id", json!("b")), ("expected_revision", json!("other-r"))]
+        {
+            let mut smuggled = changed.clone();
+            smuggled["arguments"][name] = value;
+            let error = Frozen::decode(&serde_json::to_vec(&smuggled).unwrap())
+                .unwrap_err();
+            assert_eq!(error.path, format!("arguments.{name}"));
+        }
+        assert_eq!(
+            registry
+                .reserve_records_operation(&origin, &command)
+                .await
+                .unwrap(),
+            Outcome::Accepted
+        );
+        changed["arguments"]["title"] = json!("Another title");
+        let replacement =
+            Frozen::decode(&serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert_eq!(
+            registry
+                .reserve_records_operation(&origin, &replacement)
+                .await,
+            Err(Error::ChangedPayload)
+        );
+
+        let outcome = registry
+            .execute_records_operation(&origin, id)
+            .await
+            .unwrap();
+        let Some(Outcome::Applied { resource }) = outcome else {
+            panic!("typed edit was not applied: {outcome:?}");
+        };
+        assert_eq!(resource.record.id.as_str(), "a");
+        let after = record(&registry).await;
+        assert_eq!(after["title"], "Renamed");
+        assert_eq!(after["description"], "First\nSecond");
+        assert_eq!(
+            store.session().await.get("task/b").await.unwrap(),
+            Some(other)
+        );
+
+        changed["id"] = json!(OperationId::new());
+        let stale =
+            Frozen::decode(&serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert_eq!(
+            registry
+                .reserve_records_operation(&origin, &stale)
+                .await
+                .unwrap(),
+            Outcome::Accepted
+        );
+        assert_eq!(
+            registry
+                .execute_records_operation(&origin, stale.request().id)
+                .await
+                .unwrap(),
+            Some(Outcome::Conflict {
+                current: Some(resource)
+            }),
+        );
+        assert_eq!(record(&registry).await, after);
     }
 
     #[tokio::test]

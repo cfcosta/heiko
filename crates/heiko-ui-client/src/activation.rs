@@ -162,7 +162,11 @@ impl Dispatcher {
                 || proposal.scope.project.is_empty()
                 || proposal.record.id.as_str().is_empty()
                 || proposal.record.revision.as_str().is_empty()
-                || !proposal.pin.commands.contains_key(&proposal.command)
+                || !proposal.pin.commands.get(&proposal.command).is_some_and(
+                    |command| {
+                        command.validate_arguments(&proposal.arguments).is_ok()
+                    },
+                )
             {
                 return Err(Refusal::Invalid);
             }
@@ -261,6 +265,7 @@ mod tests {
                     target: Row::Row,
                     returns: Row::Row,
                     offline: OfflinePolicy::Queue,
+                    arguments: BTreeMap::new(),
                 },
             )]),
             fingerprint: String::new(),

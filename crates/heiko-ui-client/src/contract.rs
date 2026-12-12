@@ -7,10 +7,15 @@ use std::{
 };
 
 use serde::{Deserialize, Deserializer, Serialize, de};
+use serde_json::Value;
 
 use crate::{ContractError, decode_json};
 
 pub const MAX_QUERY_LIMIT: u32 = 1000;
+const MAX_COMMAND_ARGUMENTS: usize = 8;
+const MAX_ARGUMENT_NAME_BYTES: usize = 64;
+pub const MAX_COMMAND_ARGUMENT_BYTES: usize = 16 * 1024;
+const MAX_COMMAND_ARGUMENT_TOTAL_BYTES: usize = 32 * 1024;
 
 /// Published services indexed by their local name within the provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +132,128 @@ pub struct Command {
     pub returns: Row,
     #[serde(default)]
     pub offline: OfflinePolicy,
+    #[serde(
+        default,
+        deserialize_with = "unique_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub arguments: BTreeMap<String, FieldType>,
+}
+
+impl Command {
+    fn validate_schema(&self, path: &str) -> Result<(), ContractError> {
+        if self.arguments.len() > MAX_COMMAND_ARGUMENTS {
+            return Err(ContractError {
+                path: path.to_owned(),
+                message: format!(
+                    "at most {MAX_COMMAND_ARGUMENTS} command arguments are allowed"
+                ),
+            });
+        }
+        for name in self.arguments.keys() {
+            let field = format!("{path}.{name}");
+            check_identifier(name, &field)?;
+            if name.len() > MAX_ARGUMENT_NAME_BYTES || reserved_argument(name) {
+                return Err(ContractError {
+                    path: field,
+                    message: "argument name is reserved or too long".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate exact author-supplied values against this command's public pin.
+    pub fn validate_arguments(
+        &self,
+        values: &BTreeMap<String, Value>,
+    ) -> Result<(), ContractError> {
+        self.validate_schema("arguments")?;
+        for name in values.keys() {
+            if !self.arguments.contains_key(name) {
+                return Err(argument_error(name, "unexpected argument"));
+            }
+        }
+        let mut total = 0;
+        for (name, field) in &self.arguments {
+            let value = values
+                .get(name)
+                .ok_or_else(|| argument_error(name, "missing argument"))?;
+            match (field, value) {
+                (FieldType::Boolean, Value::Bool(_)) => {}
+                (FieldType::String, Value::String(value))
+                    if value.len() <= MAX_COMMAND_ARGUMENT_BYTES =>
+                {
+                    total += value.len();
+                }
+                (FieldType::String, Value::String(_)) => {
+                    return Err(argument_error(
+                        name,
+                        "string exceeds the argument byte limit",
+                    ));
+                }
+                (FieldType::Boolean, _) => {
+                    return Err(argument_error(name, "expected a boolean"));
+                }
+                (FieldType::String, _) => {
+                    return Err(argument_error(name, "expected a UTF-8 string"));
+                }
+            }
+        }
+        if total > MAX_COMMAND_ARGUMENT_TOTAL_BYTES {
+            return Err(ContractError {
+                path: "arguments".to_owned(),
+                message: "argument strings exceed the total byte limit"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn argument_error(name: &str, message: &str) -> ContractError {
+    ContractError {
+        path: format!("arguments.{name}"),
+        message: message.to_owned(),
+    }
+}
+
+fn reserved_argument(name: &str) -> bool {
+    let normalized = name.replace(['_', '-'], "").to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "id" | "target"
+            | "targetid"
+            | "record"
+            | "recordid"
+            | "revision"
+            | "expectedrevision"
+            | "provider"
+            | "providerid"
+            | "package"
+            | "packageid"
+            | "caller"
+            | "callerid"
+            | "principal"
+            | "host"
+            | "hostid"
+            | "project"
+            | "projectid"
+            | "service"
+            | "serviceversion"
+            | "version"
+            | "pin"
+            | "scope"
+            | "method"
+            | "operation"
+            | "operationid"
+            | "submitted"
+            | "grant"
+            | "authorization"
+            | "fingerprint"
+            | "client"
+            | "pairing"
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,9 +319,10 @@ impl ServiceContract {
                     });
                 }
             }
-            for command in service.commands.keys() {
+            for (command, descriptor) in &service.commands {
                 let path = format!("{name}.commands.{command}");
                 check_identifier(command, &path)?;
+                descriptor.validate_schema(&format!("{path}.arguments"))?;
                 if service.queries.contains_key(command) {
                     return Err(ContractError {
                         path,
@@ -272,6 +400,125 @@ mod tests {
     use super::*;
 
     const TASKS: &str = r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string","done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row","offline":"queue"}}}}"#;
+
+    #[test]
+    fn client_command_arguments_keep_old_pins_and_check_schema_and_value_bounds()
+     {
+        use serde_json::json;
+
+        use crate::{
+            PackageId,
+            imports::ServiceImport,
+            resolve::{PublishedService, Resolution, resolve},
+        };
+
+        for source in [
+            TASKS.to_owned(),
+            TASKS.replace(
+                r#""offline":"queue""#,
+                r#""offline":"queue","arguments":{}"#,
+            ),
+        ] {
+            let tasks = ServiceContract::parse_json(&source)
+                .unwrap()
+                .0
+                .remove("tasks")
+                .unwrap();
+            let package = PackageId::new("tracker");
+            let service = PublishedService {
+                provider: package.clone(),
+                name: "tracker.tasks".to_owned(),
+                schema: tasks,
+            };
+            let request = ServiceImport {
+                service: service.name.clone(),
+                version: service.schema.version,
+                queries: ["list".to_owned()].into(),
+                commands: ["finish".to_owned()].into(),
+                optional: false,
+            };
+            let resolved = resolve(
+                &package,
+                &[service],
+                &[],
+                &BTreeMap::new(),
+                [("tasks".to_owned(), request)],
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            let Resolution::Available(pin) = &resolved["tasks"] else {
+                panic!("expected a pin")
+            };
+            assert_eq!(
+                pin.fingerprint,
+                "c6c2402bd4a05cef3e3f5214217e1a51b17b09483e3d32a201ef96fe3624251d"
+            );
+            assert!(
+                !serde_json::to_string(&pin.public)
+                    .unwrap()
+                    .contains("arguments")
+            );
+            assert!(
+                pin.commands["finish"]
+                    .validate_arguments(&BTreeMap::new())
+                    .is_ok()
+            );
+            assert!(
+                pin.commands["finish"]
+                    .validate_arguments(&[("done".into(), json!(true))].into())
+                    .is_err()
+            );
+        }
+
+        let schema = |arguments| {
+            TASKS.replace(
+                r#""offline":"queue""#,
+                &format!(r#""offline":"queue","arguments":{arguments}"#),
+            )
+        };
+        for name in [
+            "target",
+            "record-id",
+            "Provider",
+            "caller",
+            "ExpectedRevision",
+            "operation_id",
+            "project",
+        ] {
+            let invalid =
+                ServiceContract::parse_json(&schema(json!({name: "string"})))
+                    .unwrap_err();
+            assert_eq!(
+                invalid.path,
+                format!("tasks.commands.finish.arguments.{name}")
+            );
+        }
+        let excessive = (0..9)
+            .map(|n| (format!("a{n}"), FieldType::String))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            ServiceContract::parse_json(&schema(json!(excessive)))
+                .unwrap_err()
+                .path,
+            "tasks.commands.finish.arguments"
+        );
+        let typed = ServiceContract::parse_json(&schema(
+            json!({"confirmed":"boolean","title":"string"}),
+        ))
+        .unwrap();
+        let edit = &typed.0["tasks"].commands["finish"];
+        let mut args = [
+            ("confirmed".into(), json!(true)),
+            ("title".into(), json!("α".repeat(8192))),
+        ]
+        .into();
+        assert!(edit.validate_arguments(&args).is_ok());
+        args.insert("confirmed".into(), json!("true"));
+        assert_eq!(
+            edit.validate_arguments(&args).unwrap_err().path,
+            "arguments.confirmed"
+        );
+    }
 
     #[test]
     fn client_contract_shape_round_trips_and_defaults_offline_to_online() {

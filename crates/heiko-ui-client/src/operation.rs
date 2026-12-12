@@ -22,7 +22,6 @@ use crate::{
 };
 
 const MAX_BYTES: usize = 64 * 1024;
-const MAX_DEPTH: usize = 32;
 
 /// Allocated once at submission and reused for all deliveries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -150,7 +149,7 @@ impl Frozen {
         self.hash
     }
 
-    fn encode(mut request: Request) -> Result<Self, ContractError> {
+    fn encode(request: Request) -> Result<Self, ContractError> {
         if request.id.0.is_nil() {
             return Err(error("id", "operation ID must be assigned"));
         }
@@ -170,23 +169,18 @@ impl Frozen {
         {
             return Err(error("pin", "invalid project service contract"));
         }
-        if !pin.commands.contains_key(&request.method)
-            || !is_identifier(&request.method)
-        {
-            return Err(error(
-                "method",
-                "command is absent from the resolved contract",
-            ));
-        }
+        let method = pin
+            .commands
+            .get(&request.method)
+            .filter(|_| is_identifier(&request.method))
+            .ok_or_else(|| {
+                error("method", "command is absent from the resolved contract")
+            })?;
         for (field, revision) in &request.submitted {
             check_identity("submitted field", field)?;
             check_identity("submitted revision", revision.as_str())?;
         }
-        for (name, value) in &mut request.arguments {
-            check_identity("argument name", name)?;
-            check_value(value, MAX_DEPTH)?;
-            value.sort_all_objects();
-        }
+        method.validate_arguments(&request.arguments)?;
         let bytes = serde_json::to_vec(&request)
             .map_err(|why| error(".", &why.to_string()))?;
         if bytes.len() > MAX_BYTES {
@@ -249,27 +243,6 @@ fn check_identity(path: &str, value: &str) -> Result<(), ContractError> {
     } else {
         Ok(())
     }
-}
-
-fn check_value(value: &Value, depth: usize) -> Result<(), ContractError> {
-    if depth == 0 {
-        return Err(error("arguments", "argument exceeds the nesting limit"));
-    }
-    match value {
-        Value::Array(items) => {
-            for value in items {
-                check_value(value, depth - 1)?;
-            }
-        }
-        Value::Object(items) => {
-            for (key, value) in items {
-                check_identity("argument field", key)?;
-                check_value(value, depth - 1)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 // Validate object key uniqueness before serde_json::Value can discard repeats.
@@ -364,7 +337,7 @@ mod tests {
 
     fn proposal(version: u32, record: String) -> Proposal {
         let contract = ServiceContract::parse_json(&format!(
-            r#"{{"tasks":{{"version":{version},"scope":"project","row":{{"done":"boolean"}},"commands":{{"finish":{{"target":"row","returns":"row","offline":"queue"}}}}}}}}"#
+            r#"{{"tasks":{{"version":{version},"scope":"project","row":{{"done":"boolean"}},"commands":{{"edit":{{"target":"row","returns":"row","offline":"queue","arguments":{{"title":"string","description":"string"}}}}}}}}}}"#
         )).unwrap();
         let provider = PackageId::new("tracker");
         let service = "tracker.tasks".to_owned();
@@ -384,7 +357,7 @@ mod tests {
                     service: service.clone(),
                     version,
                     queries: [].into(),
-                    commands: ["finish".to_owned()].into(),
+                    commands: ["edit".to_owned()].into(),
                     optional: false,
                 },
             )],
@@ -406,21 +379,22 @@ mod tests {
                 arguments: BTreeMap::new(),
             },
             pin: resolved.public.clone(),
-            command: "finish".to_owned(),
+            command: "edit".to_owned(),
             record: RecordRef {
                 id: RecordId::new(record),
                 revision: Revision::new("base:1"),
             },
-            arguments: [(
-                "form".to_owned(),
-                json!({"b": 2, "a": [{"x": "9007199254740993"}]}),
-            )]
+            arguments: [
+                ("title".to_owned(), json!("A → B")),
+                ("description".to_owned(), json!("Line one\nLine two")),
+            ]
             .into(),
         }
     }
 
     #[test]
-    fn client_operation_value_canonicalizes_keys_and_round_trips_exact_ids() {
+    fn client_command_arguments_canonicalize_named_keys_and_round_trip_exact_ids()
+     {
         let id = OperationId::new();
         for record in [
             "9007199254740993".to_owned(),
@@ -438,8 +412,8 @@ mod tests {
             .unwrap();
             let encoded = std::str::from_utf8(frozen.bytes()).unwrap();
             let reordered = encoded.replace(
-                r#""a":[{"x":"9007199254740993"}],"b":2"#,
-                r#""b":2, "a":[{"x":"9007199254740993"}]"#,
+                r#""description":"Line one\nLine two","title":"A → B""#,
+                r#""title":"A → B", "description":"Line one\nLine two""#,
             );
             assert_ne!(reordered, encoded);
             let read = Frozen::decode(reordered.as_bytes()).unwrap();
@@ -450,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn client_operation_value_freezes_scope_args_and_frontier_and_refuses_bad_input()
+    fn client_command_arguments_freeze_scope_args_and_frontier_and_refuse_bad_input()
      {
         let mut draft = proposal(1, "9007199254740993".to_owned());
         let id = OperationId::new();
@@ -467,7 +441,7 @@ mod tests {
         };
         draft
             .arguments
-            .insert("text".to_owned(), json!("after submission"));
+            .insert("title".to_owned(), json!("after submission"));
         different(&draft, &fields);
         draft = old.clone();
         fields.insert("title".to_owned(), Revision::new("v2"));
@@ -485,9 +459,12 @@ mod tests {
         let encoded = std::str::from_utf8(&exact).unwrap();
         let invalid = [
             encoded.replace(r#""scope":"project","#, ""),
-            encoded.replace(r#""b":2"#, r#""b":2,"b":3"#),
+            encoded.replace(
+                r#""title":"A → B""#,
+                r#""title":"A → B","title":"B → C""#,
+            ),
             encoded.replace(r#""id":"9007199254740993""#, r#""id":"\n""#),
-            encoded.replace(r#""method":"finish""#, r#""method":"drop""#),
+            encoded.replace(r#""method":"edit""#, r#""method":"drop""#),
             encoded.replace(
                 r#""project":"garden""#,
                 r#""project":"garden","principal":"someone""#,
@@ -497,6 +474,25 @@ mod tests {
             assert_ne!(invalid, encoded);
             assert!(Frozen::decode(invalid.as_bytes()).is_err(), "{invalid}");
         }
+        for (name, value) in [
+            ("id", json!("other")),
+            ("expected_revision", json!("new")),
+            ("title", json!(false)),
+            ("title", Value::Null),
+            ("title", json!(["nested"])),
+            ("description", json!("α".repeat(8193))),
+        ] {
+            let mut invalid = old.clone();
+            invalid.arguments.insert(name.to_owned(), value);
+            let error = Frozen::submit(id, &invalid, &fields).unwrap_err();
+            assert_eq!(error.path, format!("arguments.{name}"));
+        }
+        let mut missing = old.clone();
+        missing.arguments.remove("description");
+        assert_eq!(
+            Frozen::submit(id, &missing, &fields).unwrap_err().path,
+            "arguments.description"
+        );
         let answer = Outcome::Applied {
             resource: Resource {
                 provider: old.pin.provider,
