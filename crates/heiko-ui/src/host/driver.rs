@@ -159,6 +159,31 @@ fn spawn_host_job<T, F>(
     });
 }
 
+/// What a launch that could not start tells interfaces (issue #101):
+/// the alert, and the launch's own failure, which frees its request to
+/// be sent again.
+fn launch_failed(
+    host: &Arc<Host>,
+    request: Option<String>,
+) -> impl FnOnce(String, &OutTx) + Send + 'static {
+    let host = Arc::downgrade(host);
+    move |error, out| {
+        if let Some(request) = request {
+            if let Some(host) = host.upgrade() {
+                host.release_launch(&request);
+            }
+            send_update(
+                out,
+                HostUpdate::LaunchFailed {
+                    request,
+                    error: error.clone(),
+                },
+            );
+        }
+        send_alert(out, "Could not start the run", error);
+    }
+}
+
 fn alert_handler(
     title: impl Into<String>,
 ) -> impl FnOnce(String, &OutTx) + Send + 'static {
@@ -1007,7 +1032,7 @@ fn start_on_host<F>(
     prompt: &str,
     fork_request: Option<String>,
     start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
-    failed: &'static str,
+    failed: impl FnOnce(String, &OutTx) + Send + 'static,
     out: &OutTx,
     commit: Option<Commit>,
 ) where
@@ -1028,7 +1053,7 @@ fn start_on_host<F>(
             flush_unshown(&titler, &run, out);
             title_in_background(&titler, &run, &prompt, out);
         },
-        alert_handler(failed),
+        failed,
     );
 }
 
@@ -1135,7 +1160,7 @@ fn handle_workspace_event(
                     host.start_in_project(job_prompt, &model, &project, issue)
                         .await
                 },
-                "Could not start the run",
+                launch_failed(handler, request.clone()),
                 out,
                 commit.take(),
             );
@@ -1547,7 +1572,7 @@ fn handle_workspace_event(
                 async move |host| {
                     host.fork(&run, turn, job_prompt, &model).await
                 },
-                "Could not fork the run",
+                alert_handler("Could not fork the run"),
                 out,
                 commit.take(),
             );

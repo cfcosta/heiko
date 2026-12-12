@@ -918,6 +918,7 @@ impl Replica<'_> {
             HostUpdate::ProjectWorkspaceFileDiff { .. }
             | HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
+            | HostUpdate::LaunchFailed { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }
             | HostUpdate::Dropped { result: Err(_), .. }

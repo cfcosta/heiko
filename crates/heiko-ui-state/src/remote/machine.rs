@@ -236,6 +236,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         // updates that do not mutate `PersistedReplica`:
         HostUpdate::Alert { .. }
         | HostUpdate::ShipFailed { .. }
+        | HostUpdate::LaunchFailed { .. }
         | HostUpdate::Stopped(_)
         | HostUpdate::LandingPreview { .. }
         | HostUpdate::Dropped { result: Err(_), .. }

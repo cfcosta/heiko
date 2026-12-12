@@ -493,6 +493,24 @@ impl ComposerImage {
         }
     }
 
+    /// An attachment from the wire image `image`, labelled `label`.
+    pub fn from_image_content(
+        label: impl Into<String>,
+        image: heiko_ai::message::ImageContent,
+    ) -> Self {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let byte_len = STANDARD
+            .decode(&image.data)
+            .map_or(image.data.len() * 3 / 4, |bytes| bytes.len());
+        Self {
+            label: label.into(),
+            mime_type: image.mime_type,
+            data: image.data,
+            byte_len,
+            dimensions: None,
+        }
+    }
+
     /// Converts this attachment into the wire [`heiko_ai::message::ImageContent`].
     pub fn into_image_content(self) -> heiko_ai::message::ImageContent {
         heiko_ai::message::ImageContent {
@@ -2825,6 +2843,32 @@ impl RuneShellState {
         };
         if let Some(ev) = event {
             self.pending_workspace_events.push(ev);
+        }
+    }
+
+    /// Takes the failed launch `request` back into the composer (issue
+    /// #101): its prompt after the composer's newer text, its images
+    /// after the attached ones, and its issue when none is picked.
+    pub fn edit_launch(&mut self, request: &str) {
+        let now = heiko_ui_state::class_a::now_nanos();
+        let Some(launch) =
+            self.update_workspace(|ws| match ws.edit_launch(request, now) {
+                Some((launch, event)) => {
+                    (Some(launch), event.into_iter().collect())
+                }
+                None => (None, Vec::new()),
+            })
+        else {
+            return;
+        };
+        for (n, image) in launch.images.into_iter().enumerate() {
+            self.composer_images.push(ComposerImage::from_image_content(
+                format!("Image {}", self.composer_images.len() + n + 1),
+                image,
+            ));
+        }
+        if self.selected_issue.is_none() {
+            self.selected_issue = launch.issue;
         }
     }
 

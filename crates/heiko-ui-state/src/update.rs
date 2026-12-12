@@ -174,6 +174,13 @@ pub enum HostUpdate {
     },
     /// A run asked to go on could not.
     ResumeFailed(RunId),
+    /// The host could not start the run of the launch `request`
+    /// ([`crate::workspace::WorkspaceEvent::NewRun::request`]), for
+    /// `error`.
+    LaunchFailed {
+        request: String,
+        error: String,
+    },
     /// A body a plugin's host half stored with a run: the run's view
     /// folds it, as if the run had published it.
     PluginRecord {
@@ -341,6 +348,7 @@ impl HostUpdate {
             Self::Pictures { .. } => "pictures",
             Self::Picture { .. } => "picture",
             Self::ResumeFailed(..) => "resume failed",
+            Self::LaunchFailed { .. } => "launch failed",
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFold { .. } => "plugin fold",
             Self::PluginFolded { .. } => "plugin folded",

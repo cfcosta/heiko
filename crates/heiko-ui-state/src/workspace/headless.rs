@@ -41,9 +41,9 @@ use super::{
 };
 use crate::{
     attention::{Attention, Facts, Status as AttentionStatus},
-    launch::{Launch, LaunchAsk, Launches},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
     class_b::{ClassBMerkle, PersistedReplica},
+    launch::{Launch, LaunchAsk, Launches},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     project_workspace::{
@@ -1205,6 +1205,9 @@ impl HeadlessWorkspace {
                     }
                 }
             }
+            HostUpdate::LaunchFailed { request, error } => {
+                self.launches.failed(request, error.clone());
+            }
             HostUpdate::Alert { title, message } => {
                 if title == "Could not move changes to the run" {
                     for view_state in self.project_workspace_views.values_mut()
@@ -1273,6 +1276,47 @@ impl HeadlessWorkspace {
         };
         events.push(self.launches.submit(self.hlc.replica(), now, ask));
         events
+    }
+
+    /// Sends the failed launch `request` again, as it was (issue #101).
+    pub fn retry_launch(&mut self, request: &str) -> Vec<WorkspaceEvent> {
+        self.launches.retry(request).into_iter().collect()
+    }
+
+    /// Takes the failed launch `request` back into the composer, at
+    /// `now`, to edit (issue #101): its prompt goes after whatever the
+    /// composer holds now, so a newer draft is never written over. The
+    /// launch is answered: what else it asked with (its images, its
+    /// issue) is the caller's to put back.
+    pub fn edit_launch(
+        &mut self,
+        request: &str,
+        now: u64,
+    ) -> Option<(Launch, Option<WorkspaceEvent>)> {
+        // Only into the composer of the launch's own New run screen.
+        let project = &self.launches.get(request)?.project;
+        if !matches!(self.route, Route::NewRun)
+            || &self.active_project_id().unwrap_or_default() != project
+        {
+            return None;
+        }
+        let launch = self.launches.take_failed(request)?;
+        let current = self.fields.composer.text().trim_end().to_owned();
+        let text = if current.is_empty() {
+            launch.prompt.clone()
+        } else if launch.prompt.is_empty() {
+            current
+        } else {
+            format!("{current}\n\n{}", launch.prompt)
+        };
+        self.fields.composer.set_text(text);
+        let event = self.composer_changed(now);
+        Some((launch, event))
+    }
+
+    /// Drops the failed launch `request`.
+    pub fn dismiss_launch(&mut self, request: &str) -> Option<Launch> {
+        self.launches.take_failed(request)
     }
 
     /// Whether the run started for `launch` opens: only while the

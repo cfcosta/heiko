@@ -17,7 +17,9 @@ use heiko_ui_state::{WorkspaceEvent, models::ModelChoice, update::HostUpdate};
 use crate::common::host::host;
 
 /// A driven host on a script of `turns` replies, with an empty project.
-pub(crate) fn driven(turns: usize) -> (std::sync::Arc<Host>, HostChannels, ProjectId) {
+pub(crate) fn driven(
+    turns: usize,
+) -> (std::sync::Arc<Host>, HostChannels, ProjectId) {
     let llm = (0..turns).fold(ScriptedModel::new(), |llm, n| {
         llm.turn(move |t| t.text(format!("done {n}")))
     });
@@ -87,3 +89,25 @@ fn the_same_launch_sent_twice_starts_one_run() {
     host.detach();
 }
 
+#[test]
+fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
+    let (host, mut channels, project) = driven(2);
+    let nowhere = ProjectId::from("no-such-project");
+    channels.events_tx.send(new_run(&nowhere, "req-bad", None));
+    let seen = updates(&host, &mut channels, Duration::from_secs(3));
+    assert!(
+        seen.iter().any(|u| matches!(
+            u,
+            HostUpdate::LaunchFailed { request, .. } if request == "req-bad"
+        )),
+        "{seen:#?}"
+    );
+    assert!(started(&seen).is_empty());
+    // The failure freed the request: sent again, it starts (here, in a
+    // project there is).
+    channels.events_tx.send(new_run(&project, "req-bad", None));
+    let seen = updates(&host, &mut channels, Duration::from_secs(5));
+    assert_eq!(started(&seen), ["req-bad"], "{seen:#?}");
+    host.cancel_all();
+    host.detach();
+}

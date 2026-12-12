@@ -738,6 +738,15 @@ impl Host {
             .insert(request.to_owned())
     }
 
+    /// Frees the launch `request`, which could not start, to be sent
+    /// again (issue #101).
+    pub(crate) fn release_launch(&self, request: &str) {
+        self.launch_requests
+            .lock()
+            .expect("not poisoned")
+            .remove(request);
+    }
+
     /// Where sign-ins and keys are kept.
     pub fn credentials(&self) -> &Credentials {
         &self.config.credentials

@@ -1161,14 +1161,17 @@ fn new_run_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         )
 }
 
-/// The active project's launches the host has not started yet (issue
-/// #102): one row each, under the composer, so a sent prompt is never
-/// just gone.
+/// The active project's launches the host has not started yet (issues
+/// #101, #102): one row each, under the composer, so a sent prompt is
+/// never just gone. One the host could not start says why, and can be
+/// sent again as it was or taken back into the composer.
 fn launch_rows(s: &RuneShellState, t: &Theme) -> Option<El> {
-    let launches: Vec<heiko_ui_state::launch::Launch> = s.with_workspace(|ws| {
-        let project = ws.active_project_id().unwrap_or_default();
-        ws.launches.of_project(&project).cloned().collect()
-    });
+    use heiko_ui_state::launch::LaunchState;
+    let launches: Vec<heiko_ui_state::launch::Launch> =
+        s.with_workspace(|ws| {
+            let project = ws.active_project_id().unwrap_or_default();
+            ws.launches.of_project(&project).cloned().collect()
+        });
     if launches.is_empty() {
         return None;
     }
@@ -1181,16 +1184,17 @@ fn launch_rows(s: &RuneShellState, t: &Theme) -> Option<El> {
         .border(size::LINE, t.border);
     let count = launches.len();
     for (idx, launch) in launches.into_iter().enumerate() {
-        let mut r = row()
-            .key(format!("launch-{}", launch.request))
+        let request = launch.request.clone();
+        let (state, word) = match &launch.state {
+            LaunchState::Pending => (State::Working, "Starting…"),
+            LaunchState::Failed(_) => (State::Failing, "Not started"),
+        };
+        let head = row()
             .w_full()
             .min_w(0.0)
-            .min_h(size::TABLE_ROW)
-            .px(sp(3.5))
-            .py(sp(2.0))
             .center_y()
             .gap(sp(3.0))
-            .child(pieces::status_icon(State::Working, t))
+            .child(pieces::status_icon(state, t))
             .child(
                 text(launch.headline())
                     .font(text_style(Type::CONTROL))
@@ -1200,11 +1204,90 @@ fn launch_rows(s: &RuneShellState, t: &Theme) -> Option<El> {
                     .min_w(0.0),
             )
             .child(
-                text("Starting…")
-                    .key(format!("launch-state-{}", launch.request))
+                text(word)
+                    .key(format!("launch-state-{request}"))
                     .font(text_style(Type::CAPTION))
-                    .color(t.dim),
+                    .color(if matches!(state, State::Failing) {
+                        t.red
+                    } else {
+                        t.dim
+                    }),
             );
+        let mut r = col()
+            .key(format!("launch-{request}"))
+            .w_full()
+            .min_w(0.0)
+            .min_h(size::TABLE_ROW)
+            .px(sp(3.5))
+            .py(sp(2.0))
+            .gap(sp(2.0))
+            .child(head);
+        if let LaunchState::Failed(reason) = &launch.state {
+            let (retry, edit, drop) =
+                (request.clone(), request.clone(), request.clone());
+            r = r
+                .child(
+                    text(reason)
+                        .key(format!("launch-reason-{request}"))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(sp(2.0))
+                        .child(
+                            pieces::btn(
+                                "Retry",
+                                BtnKind::Secondary,
+                                BtnSize::Small,
+                                t,
+                            )
+                            .key(format!("launch-retry-{request}"))
+                            .focusable(true)
+                            .on_press(
+                                move |state: &mut RuneShellState| {
+                                    state.update_workspace(|ws| {
+                                        ((), ws.retry_launch(&retry))
+                                    });
+                                },
+                            ),
+                        )
+                        .child(
+                            pieces::btn(
+                                "Edit",
+                                BtnKind::Secondary,
+                                BtnSize::Small,
+                                t,
+                            )
+                            .key(format!("launch-edit-{request}"))
+                            .focusable(true)
+                            .on_press(
+                                move |state: &mut RuneShellState| {
+                                    state.edit_launch(&edit);
+                                },
+                            ),
+                        )
+                        .child(
+                            pieces::btn(
+                                "Dismiss",
+                                BtnKind::Ghost,
+                                BtnSize::Small,
+                                t,
+                            )
+                            .key(format!("launch-dismiss-{request}"))
+                            .focusable(true)
+                            .on_press(
+                                move |state: &mut RuneShellState| {
+                                    state.update_workspace(|ws| {
+                                        ws.dismiss_launch(&drop);
+                                        ((), Vec::new())
+                                    });
+                                },
+                            ),
+                        ),
+                );
+        }
         if idx + 1 != count {
             r = r.border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline);
         }

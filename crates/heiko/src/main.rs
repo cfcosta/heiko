@@ -1299,6 +1299,45 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
             state.set_composer_text("/");
             true
         }
+        // New run with one launch starting and one the host could not
+        // start (issues #101, #102).
+        "new_run_launches" => {
+            state.navigate_workspace(heiko_ui_state::route::Route::NewRun);
+            let now = now_nanos();
+            let model = state.active_model_choice();
+            let mut requests = Vec::new();
+            for prompt in [
+                "Honor Retry-After on 429s and add tests",
+                "Split the sync seam into its own crate",
+            ] {
+                let events = state.update_workspace(|ws| {
+                    let events = ws.launch_new_run(
+                        prompt.to_owned(),
+                        Vec::new(),
+                        model.clone(),
+                        None,
+                        now,
+                    );
+                    (events.clone(), events)
+                });
+                requests.extend(events.into_iter().filter_map(|e| match e {
+                    WorkspaceEvent::NewRun { request, .. } => request,
+                    _ => None,
+                }));
+            }
+            if let Some(request) = requests.pop() {
+                state.apply_host_update(
+                    &HostUpdate::LaunchFailed {
+                        request,
+                        error: "No project heiko-sync: it was removed \
+                                while the run was starting."
+                            .into(),
+                    },
+                    now,
+                );
+            }
+            true
+        }
         _ => {
             if let Some(route) = parse_plugin_page_route(screen) {
                 state.navigate_workspace(route);

@@ -18,7 +18,8 @@ fn catalog() -> Catalog {
         repos: ["heiko", "docbert"]
             .iter()
             .map(|p| {
-                Repo::new(format!("org/{p}"), format!("/tmp/{p}")).in_project(*p)
+                Repo::new(format!("org/{p}"), format!("/tmp/{p}"))
+                    .in_project(*p)
             })
             .collect(),
         projects: ["heiko", "docbert"]
@@ -68,7 +69,11 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
     requests[0].clone()
 }
 
-pub(crate) fn started(id: &str, project: &str, request: Option<&str>) -> HostUpdate {
+pub(crate) fn started(
+    id: &str,
+    project: &str,
+    request: Option<&str>,
+) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.project = ProjectId::from(project);
     run.repos = vec![RepoId(format!("org/{project}"))];
@@ -87,7 +92,10 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
 
     let ra = submit(&mut a, "prompt A");
     a.settle();
-    assert!(has_key(&a, &format!("launch-{ra}")), "A shows its pending launch");
+    assert!(
+        has_key(&a, &format!("launch-{ra}")),
+        "A shows its pending launch"
+    );
     assert_eq!(a.state().composer_text(), "");
     let rb = submit(&mut b, "prompt B");
     assert_ne!(ra, rb);
@@ -119,8 +127,9 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
 fn a_reply_after_switching_projects_does_not_steal_focus() {
     let mut a = client(1);
     let ra = submit(&mut a, "prompt A");
-    a.state_mut()
-        .update_workspace(|ws| ((), ws.select_project(&ProjectId::from("docbert"))));
+    a.state_mut().update_workspace(|ws| {
+        ((), ws.select_project(&ProjectId::from("docbert")))
+    });
     a.state_mut().navigate_workspace(Route::NewRun);
     a.settle();
     assert!(
@@ -130,4 +139,67 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
     a.state_mut()
         .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
     assert_eq!(route(&a), Route::NewRun);
+}
+
+fn failed(request: &str) -> HostUpdate {
+    HostUpdate::LaunchFailed {
+        request: request.to_owned(),
+        error: "Could not start the run".into(),
+    }
+}
+
+#[test]
+fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
+{
+    let mut a = client(1);
+    a.state_mut().composer_images.push(
+        heiko_ui_rune::ComposerImage::from_bytes(
+            "shot.png",
+            "image/png",
+            &[1, 2, 3],
+            None,
+        ),
+    );
+    let ra = submit(&mut a, "prompt A");
+    assert!(a.state().composer_images.is_empty());
+    a.state_mut().apply_host_update(&failed(&ra), 10);
+    a.settle();
+    assert!(has_key(&a, &format!("launch-reason-{ra}")), "shows why");
+
+    // Retry sends the same launch, text and image, once.
+    a.click(&format!("launch-retry-{ra}")).expect("Retry");
+    let events = a.state_mut().take_workspace_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [WorkspaceEvent::NewRun { request: Some(r), prompt, images, .. }]
+                if *r == ra && prompt == "prompt A" && images.len() == 1
+        ),
+        "{events:?}"
+    );
+    a.settle();
+    assert!(!has_key(&a, &format!("launch-retry-{ra}")), "pending again");
+
+    // Rejected again; the person typed something newer meanwhile.
+    a.state_mut().apply_host_update(&failed(&ra), 11);
+    a.set_composer("newer idea");
+    a.settle();
+    a.click(&format!("launch-edit-{ra}")).expect("Edit");
+    a.settle();
+    assert_eq!(a.state().composer_text(), "newer idea\n\nprompt A");
+    assert_eq!(a.state().composer_images.len(), 1, "the image is back");
+    assert!(!has_key(&a, &format!("launch-{ra}")));
+}
+
+#[test]
+fn a_successful_launch_consumes_the_draft_once() {
+    let mut a = client(1);
+    let ra = submit(&mut a, "prompt A");
+    a.state_mut()
+        .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
+    assert_eq!(route(&a), Route::Run(RunId("run-a".into())));
+    a.state_mut().navigate_workspace(Route::NewRun);
+    a.settle();
+    assert_eq!(a.state().composer_text(), "", "the draft stays consumed");
+    assert!(!has_key(&a, &format!("launch-{ra}")));
 }

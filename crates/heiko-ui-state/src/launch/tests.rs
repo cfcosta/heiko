@@ -8,6 +8,7 @@ use heiko_agent::tool::RunId;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{ProjectId, RepoId};
 
+use super::{Launch, LaunchState};
 use crate::{
     catalog::{Catalog, Project, Repo},
     models::ModelChoice,
@@ -23,7 +24,10 @@ fn catalog() -> Catalog {
     Catalog {
         repos: PROJECTS
             .iter()
-            .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")).in_project(*p))
+            .map(|p| {
+                Repo::new(format!("org/{p}"), format!("/tmp/{p}"))
+                    .in_project(*p)
+            })
             .collect(),
         projects: PROJECTS
             .iter()
@@ -120,11 +124,64 @@ fn two_launches_have_two_requests() {
     assert_ne!(b, c);
 }
 
+#[test]
+fn a_rejected_launch_keeps_its_prompt_and_retries_as_itself() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    let request = launch(&mut ws, "prompt A", 10);
+    assert_eq!(ws.fields.composer.text(), "", "the launch holds the prompt");
+    ws.apply(
+        &HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "Could not start the run".into(),
+        },
+        11,
+    );
+    let failed = ws.launches.get(&request).expect("kept");
+    assert_eq!(failed.prompt, "prompt A");
+    assert!(matches!(failed.state, LaunchState::Failed(_)));
+    let events = ws.retry_launch(&request);
+    assert!(matches!(
+        events.as_slice(),
+        [WorkspaceEvent::NewRun { request: Some(r), prompt, .. }]
+            if *r == request && prompt == "prompt A"
+    ));
+    // Success consumes it once.
+    let a = started_run("run-a", "alpha", Some(&request));
+    ws.apply(&HostUpdate::Run(Box::new(a.clone())), 12);
+    assert!(ws.launches.is_empty());
+    ws.navigate(Route::NewRun);
+    ws.apply(&HostUpdate::Run(Box::new(a)), 13);
+    assert_eq!(ws.route(), &Route::NewRun, "answered once");
+}
+
+#[test]
+fn editing_a_rejected_launch_keeps_a_newer_draft() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    let request = launch(&mut ws, "prompt A", 10);
+    ws.apply(
+        &HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "no".into(),
+        },
+        11,
+    );
+    drop(ws.edit_composer(12, |field| field.set_text("prompt B")));
+    let (launch, event) = ws.edit_launch(&request, 13).expect("edits");
+    assert_eq!(launch.prompt, "prompt A");
+    assert!(event.is_some(), "the merged draft syncs");
+    assert_eq!(ws.fields.composer.text(), "prompt B\n\nprompt A");
+    assert!(ws.edit_launch(&request, 14).is_none());
+}
+
 /// What one interface asked for and was answered, as the model sees it.
 #[derive(Default)]
 struct Asked {
-    /// Request → project.
+    /// Request → project, until answered.
     pending: BTreeMap<String, String>,
+    /// The requests the host could not start, not sent again since.
+    failed: HashSet<String>,
 }
 
 struct LaunchModel {
@@ -211,7 +268,12 @@ impl LaunchModel {
     fn resend_pending(&mut self, tc: TestCase) {
         // The same launch sent again (a reconnect) starts nothing new.
         let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
-        let Some(launch) = self.interfaces[n].launches.all().first().cloned()
+        let Some(launch) = self.interfaces[n]
+            .launches
+            .all()
+            .iter()
+            .find(|l| l.state == LaunchState::Pending)
+            .cloned()
         else {
             return;
         };
@@ -247,6 +309,106 @@ impl LaunchModel {
     }
 
     #[rule]
+    fn host_fails_one(&mut self, tc: TestCase) {
+        if self.inflight.is_empty() {
+            return;
+        }
+        let at = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(self.inflight.len() - 1),
+        );
+        let (owner, request, _) = self.inflight.remove(at);
+        self.claimed.remove(&request);
+        let now = self.tick();
+        let update = HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "Could not start the run".into(),
+        };
+        for (n, ws) in self.interfaces.iter_mut().enumerate() {
+            let before = ws.route().clone();
+            let others: Vec<Launch> = ws
+                .launches
+                .all()
+                .iter()
+                .filter(|l| l.request != request)
+                .cloned()
+                .collect();
+            ws.apply(&update, now);
+            assert_eq!(ws.route(), &before, "a failure moves no one");
+            let after: Vec<Launch> = ws
+                .launches
+                .all()
+                .iter()
+                .filter(|l| l.request != request)
+                .cloned()
+                .collect();
+            assert_eq!(others, after, "other launches stay as they were");
+            if n == owner {
+                let failed = ws.launches.get(&request).expect("kept to retry");
+                assert_eq!(
+                    failed.state,
+                    LaunchState::Failed("Could not start the run".into())
+                );
+                assert_eq!(failed.prompt, "do the work", "the prompt is kept");
+                self.asked[n].failed.insert(request.clone());
+            }
+        }
+    }
+
+    #[rule]
+    fn retry_failed(&mut self, tc: TestCase) {
+        let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
+        let Some(request) = self.asked[n].failed.iter().next().cloned() else {
+            return;
+        };
+        let events = self.interfaces[n].retry_launch(&request);
+        let [
+            WorkspaceEvent::NewRun {
+                request: Some(sent),
+                prompt,
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("a retry sends its NewRun once: {events:?}");
+        };
+        assert_eq!(sent, &request, "a retry is the same launch");
+        assert_eq!(prompt, "do the work");
+        assert!(self.interfaces[n].retry_launch(&request).is_empty());
+        self.asked[n].failed.remove(&request);
+        let project = self.asked[n].pending[&request].clone();
+        assert!(self.claimed.insert(request.clone()));
+        self.inflight.push((n, request, project));
+    }
+
+    #[rule]
+    fn edit_failed_over_a_newer_draft(&mut self, tc: TestCase) {
+        let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
+        let Some(request) = self.asked[n].failed.iter().next().cloned() else {
+            return;
+        };
+        let newer = tc.draw(gs::sampled_from(vec!["", "newer idea"]));
+        let project = self.asked[n].pending[&request].clone();
+        let now = self.tick();
+        let ws = &mut self.interfaces[n];
+        drop(ws.select_project(&ProjectId::from(project.as_str())));
+        drop(ws.navigate(Route::NewRun));
+        drop(ws.edit_composer(now, |field| field.set_text(newer)));
+        let (launch, _) = ws.edit_launch(&request, now + 1).expect("edits");
+        assert_eq!(launch.request, request);
+        let want = if newer.is_empty() {
+            "do the work".to_owned()
+        } else {
+            format!("{newer}\n\ndo the work")
+        };
+        assert_eq!(ws.fields.composer.text(), want, "newer text is kept");
+        assert!(ws.launches.get(&request).is_none(), "taken back once");
+        self.asked[n].failed.remove(&request);
+        self.asked[n].pending.remove(&request);
+    }
+
+    #[rule]
     fn another_client_starts_one(&mut self, tc: TestCase) {
         let project = tc.draw(gs::sampled_from(PROJECTS.to_vec()));
         self.runs += 1;
@@ -273,18 +435,30 @@ impl LaunchModel {
     #[invariant]
     fn launches_match_what_is_unanswered(&self, _tc: TestCase) {
         for (ws, asked) in self.interfaces.iter().zip(&self.asked) {
-            let kept: Vec<&str> =
-                ws.launches.all().iter().map(|l| l.request.as_str()).collect();
+            let kept: Vec<&str> = ws
+                .launches
+                .all()
+                .iter()
+                .map(|l| l.request.as_str())
+                .collect();
             let pending: Vec<&str> =
                 asked.pending.keys().map(String::as_str).collect();
             let mut kept_sorted = kept.clone();
             kept_sorted.sort_unstable();
             assert_eq!(kept_sorted, pending);
+            for launch in ws.launches.all() {
+                assert_eq!(
+                    asked.failed.contains(&launch.request),
+                    matches!(launch.state, LaunchState::Failed(_)),
+                );
+            }
         }
     }
 }
 
 #[hegel::test(test_cases = 100)]
 fn launches_open_only_their_own_run(tc: TestCase) {
-    hegel::stateful::machine(LaunchModel::new()).steps(40).run(tc);
+    hegel::stateful::machine(LaunchModel::new())
+        .steps(40)
+        .run(tc);
 }

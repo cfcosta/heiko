@@ -1,5 +1,5 @@
 //! New runs the person asked for that the host has not started yet
-//! (issue #102).
+//! (issues #101, #102).
 //!
 //! Each launch carries a request id, unique to this interface and this
 //! launch, that the host echoes on the run it starts
@@ -9,6 +9,10 @@
 //! takes the person somewhere they did not ask to go. A second launch is
 //! a new request with a new id; only the same launch sent again keeps
 //! its id, so the host can tell a repeat from a second run.
+//!
+//! A launch keeps everything it asked with until the host starts it: one
+//! the host could not start ([`LaunchState::Failed`]) can be sent again
+//! as it was, or taken back into the composer to edit.
 
 use heiko_ai::message::ImageContent;
 use heiko_crdt::dot::ReplicaId;
@@ -23,6 +27,8 @@ use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 pub enum LaunchState {
     /// Sent; the host has not answered.
     Pending,
+    /// The host could not start it, for this reason.
+    Failed(String),
 }
 
 /// One new run the person asked for, and everything they asked with.
@@ -113,6 +119,40 @@ impl Launches {
     /// answered once. `None` when it is no launch of this interface.
     pub fn started(&mut self, request: &str) -> Option<Launch> {
         let at = self.list.iter().position(|l| l.request == request)?;
+        Some(self.list.remove(at))
+    }
+
+    /// The host could not start the run of `request`, for `error`: the
+    /// launch waits to be sent again or edited. `false` when it is no
+    /// pending launch of this interface.
+    pub fn failed(&mut self, request: &str, error: String) -> bool {
+        match self.list.iter_mut().find(|l| l.request == request) {
+            Some(launch) if launch.state == LaunchState::Pending => {
+                launch.state = LaunchState::Failed(error);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sends the failed launch `request` again, as it was and with its
+    /// id, so it is the same launch to the host. `None` when it did not
+    /// fail.
+    pub fn retry(&mut self, request: &str) -> Option<WorkspaceEvent> {
+        let launch = self.list.iter_mut().find(|l| l.request == request)?;
+        if !matches!(launch.state, LaunchState::Failed(_)) {
+            return None;
+        }
+        launch.state = LaunchState::Pending;
+        Some(launch.event())
+    }
+
+    /// Takes back the failed launch `request`, to edit or drop: it is no
+    /// launch any more. A pending one stays, as the host may start it.
+    pub fn take_failed(&mut self, request: &str) -> Option<Launch> {
+        let at = self.list.iter().position(|l| {
+            l.request == request && matches!(l.state, LaunchState::Failed(_))
+        })?;
         Some(self.list.remove(at))
     }
 
