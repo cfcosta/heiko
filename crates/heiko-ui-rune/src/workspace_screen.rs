@@ -1908,20 +1908,16 @@ fn render_routing_controls(
     } else {
         BtnSize::Small
     };
-    let move_pending = matches!(
-        vm.move_feedback,
-        Some(WorkspaceMoveFeedback::Pending { .. })
-    );
-    let move_label = match &vm.target_run {
-        Some(target) if move_pending => format!(
+    let move_label = match (&vm.move_feedback, &vm.target_run) {
+        (Some(WorkspaceMoveFeedback::Pending { target_run }), _) => format!(
             "Moving to {}\u{2026}",
-            truncate_label(run_title_for(&vm.runs, target), 18)
+            truncate_label(run_title_for(&vm.runs, target_run), 18)
         ),
-        Some(target) => format!(
+        (_, Some(target)) => format!(
             "Move to {}",
             truncate_label(run_title_for(&vm.runs, target), 18)
         ),
-        None => "Move to run".to_owned(),
+        (_, None) => "Move to run".to_owned(),
     };
 
     let move_btn = if vm.can_move_to_run {
