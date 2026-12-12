@@ -79,3 +79,66 @@ t.screen_property("schedule workflow targets the displayed run with the selected
 	t.equal(act.args.seconds, seconds[delay])
 	t.equal(act.args.drafts["heiko-schedule-note"], note)
 end, { cases = 12 })
+
+-- A plugin draft can survive visually while the Save action reads the
+-- original value. Compare the actual payload to the edited field as well.
+local function field(app, key)
+	for _, el in ipairs(app:elements()) do
+		if el.id == key then return el.text end
+	end
+	error("missing plugin field " .. key)
+end
+
+local function editAcrossNavigation(app, phone, plan, step)
+	local plugin = plan and "heiko-plan" or "heiko-schedule"
+	local input = plan and "heiko-plan-editor" or "heiko-schedule-note"
+	local key = "plugin-input-heiko-luau-plugins-" .. plugin .. "/" .. input .. ".draft"
+	local run = plan and "retry-after" or "scheduled-review"
+	if phone then app:phone() else app:desktop() end
+	app:open(plan and "plan-first-editing" or "scheduled-composing")
+	if phone and not plan then click(app, "btn-inspector") end
+	click(app, key)
+	app:type("EDIT-MARKER")
+	local draft = field(app, key)
+	t.equal(draft:find("EDIT-MARKER", 1, true) ~= nil, true)
+	if step == "resize" then
+		phone = not phone
+		if phone then app:phone() else app:desktop() end
+	else
+		if phone and not plan then app:key("escape") end
+		if step == "return" then
+			click(app, phone and "tab-inbox" or "nav-inbox")
+			click(app, "btn-search")
+			app:type(run)
+			click(app, "search-run-" .. run)
+		else
+			click(app, "btn-search")
+			app:type("docbert")
+			app:key("escape")
+		end
+	end
+	if phone and not plan then click(app, "btn-inspector") end
+	t.equal(field(app, key), draft)
+	click(app, key)
+	app:type("MORE")
+	draft = field(app, key)
+	t.equal(draft:find("MORE", 1, true) ~= nil, true)
+	app:take_events()
+	click(app, plan and "Save as a new version" or "In 1 hour")
+	local act = actions(app, "heiko-luau-plugins", 1)
+	t.equal(act.plugin, plugin)
+	t.equal(act.action, plan and "save" or "create")
+	t.equal(act.run, run)
+	t.equal(act.project, "heiko-agent")
+	t.equal(act.args.drafts[input], draft)
+end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	for _, form in ipairs({ "plan", "schedule" }) do
+		for _, step in ipairs({ "resize", "return", "search" }) do
+			t.screen(mode .. " " .. form .. " draft workflow across " .. step, function(app)
+				editAcrossNavigation(app, mode == "phone", form == "plan", step)
+			end)
+		end
+	end
+end
