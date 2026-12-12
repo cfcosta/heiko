@@ -41,105 +41,33 @@ use crate::{
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
+mod frame;
+
+use frame::ContentFrame;
+
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
-    let t = Theme::heiko();
-    let (width, height) = cx.window_size();
-    let effective_width = if s.phone_preview { 390.0 } else { width };
-    let layout = ShellLayout::from_width(effective_width);
-    cx.foreground(t.text);
+    frame::render(s, cx, legacy_contents)
+}
 
+fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
+    let ContentFrame {
+        layout,
+        titlebar_inset,
+        theme,
+        mount_modal,
+    } = frame;
     let ws_route = s
         .workspace_backed
         .then(|| s.with_workspace(|ws| ws.route().clone()));
 
-    let titlebar_inset = if s.phone_preview {
-        0.0
-    } else {
-        cx.titlebar_inset()
-    };
-
-    let modals = std::cell::RefCell::new(Vec::new());
-    let mount_modal = |modal| modals.borrow_mut().push(modal);
-    let base = if let Some(Route::Setup(step)) = ws_route {
-        render_setup_shell(s, step, layout.is_phone(), titlebar_inset, &t)
+    if let Some(Route::Setup(step)) = ws_route {
+        render_setup_shell(s, step, layout.is_phone(), titlebar_inset, theme)
     } else if layout.is_phone() {
-        phone_shell(s, layout, titlebar_inset, &t, &mount_modal)
+        phone_shell(s, layout, titlebar_inset, theme, mount_modal)
     } else {
-        desktop_shell(s, layout, titlebar_inset, &t, &mount_modal)
-    };
-
-    if s.phone_preview {
-        let mut phone_frame = el()
-            .key("phone-preview-frame")
-            .w(390.0)
-            .h(844.0)
-            .radius(radius::LARGE)
-            .border(size::LINE, t.border_strong)
-            .fill(t.bg)
-            .child(base)
-            .children(modals.into_inner());
-        if s.overlay.is_phone_drawer() {
-            phone_frame =
-                phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
-        }
-        if s.overlay.is_inspector() {
-            phone_frame = phone_frame
-                .child(inspector_drawer_overlay(s, 390.0, 844.0, layout, &t));
-        }
-        if s.overlay.is_search() {
-            phone_frame = phone_frame
-                .child(search_palette_overlay(s, 390.0, 844.0, layout, &t));
-        }
-        return col()
-            .key("shell-root")
-            .w_full()
-            .h_full()
-            .center()
-            .fill(t.panel)
-            .on_paste_content(|state: &mut RuneShellState, content, _tx| {
-                if state.has_active_composer() {
-                    state.attach_clipboard_content(content);
-                }
-            })
-            .child(phone_frame);
+        desktop_shell(s, layout, titlebar_inset, theme, mount_modal)
     }
-
-    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
-    let safe_top = safe_top.max(cx.full_screen_top_inset());
-    let safe_bottom = safe_bottom.max(cx.keyboard_inset());
-
-    let mut root = el()
-        .key("shell-root")
-        .w_full()
-        .h_full()
-        .pt(safe_top)
-        .pr(safe_right)
-        .pb(safe_bottom)
-        .pl(safe_left)
-        .fill(t.panel)
-        .on_paste_content(|state: &mut RuneShellState, content, _tx| {
-            if state.has_active_composer() {
-                state.attach_clipboard_content(content);
-            }
-        })
-        .child(base)
-        .children(modals.into_inner());
-
-    if layout.is_phone() && s.overlay.is_phone_drawer() {
-        root = root.child(phone_drawer_overlay(s, width, height, &t));
-    }
-
-    if !layout.allows_inspector() && s.overlay.is_inspector() {
-        root =
-            root.child(inspector_drawer_overlay(s, width, height, layout, &t));
-    }
-
-    if s.overlay.is_search() {
-        root = root.child(search_palette_overlay(s, width, height, layout, &t));
-    }
-
-    root
 }
 
 /// Global keyboard shortcuts (`Ctrl+K` search, `Ctrl+N` new run, `Escape` close overlays, `Alt+Left` back).
