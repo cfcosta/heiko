@@ -439,7 +439,12 @@
               # The phone's packages: `nix build .#heiko-phone-apk`. Only on
               # x86_64-linux, the one host the NDK ships prebuilt for.
               phone = pkgs.callPackage ./nix/heiko-phone.nix {
-                inherit androidRust androidSdk ghosttyVendor;
+                inherit
+                  androidRust
+                  androidSdk
+                  ghosttyVendor
+                  clientBundle
+                  ;
                 inherit cargoLock;
               };
 

@@ -3,11 +3,10 @@
 #
 # - `lib`: heiko-phone cross-compiled for arm64 Android (API 31) with the
 #   NDK's clang, as `lib/arm64-v8a/libheiko_phone.so`, next to the NDK's
-#   `libc++_shared.so`. Luau needed it, and the phone links Luau no
-#   longer (heiko-ui-remote leaves heiko-codemode's host half out); it stays
-#   until an APK without it is shown to load.
+#   `libc++_shared.so` used by the Luau client runtime.
 # - `apk`: the Gradle project, offline, with those libraries as its
-#   jniLibs, signed with the debug key committed beside it.
+#   jniLibs and the optional desktop client archive as an asset, signed with
+#   the debug key committed beside it.
 #
 # Gradle's dependencies come from `crates/heiko-phone/android/deps.json`,
 # recorded by `scripts/update-android-deps.sh`; run it after changing a
@@ -17,6 +16,8 @@
   stdenvNoCC,
   writeShellApplication,
   gradle_9,
+  unzip,
+  clientBundle,
   jdk21,
   androidRust,
   androidSdk,
@@ -140,6 +141,7 @@ let
       nativeBuildInputs = [
         gradle_9
         jdk21
+        unzip
       ];
 
       mitmCache = gradle_9.fetchDeps {
@@ -175,11 +177,29 @@ let
         mkdir -p app/src/main/jniLibs
         cp -r ${jniLibs}/lib/. app/src/main/jniLibs/
         chmod -R u+w app/src/main/jniLibs
+        install -Dm444 ${clientBundle}/default.bundle app/src/main/assets/client/default.bundle
+        install -Dm444 ${clientBundle}/default.sha256 app/src/main/assets/client/default.sha256
       '';
 
       installPhase = ''
         runHook preInstall
-        install -Dm444 app/build/outputs/apk/debug/app-debug.apk $out/heiko-phone-debug.apk
+        apk=app/build/outputs/apk/debug/app-debug.apk
+        test -s "$apk"
+      ''
+      + lib.optionalString (jniLibs != null) ''
+        for file in default.bundle default.sha256; do
+          unzip -p "$apk" "assets/client/$file" > "$TMPDIR/$file"
+          cmp "$TMPDIR/$file" "${clientBundle}/$file"
+        done
+        for file in libheiko_phone.so libc++_shared.so; do
+          unzip -p "$apk" "lib/${abi}/$file" > "$TMPDIR/$file"
+          test -s "$TMPDIR/$file"
+          cmp "$TMPDIR/$file" "${jniLibs}/lib/${abi}/$file"
+        done
+        wc -c "$apk" "$TMPDIR/libheiko_phone.so"
+      ''
+      + ''
+        install -Dm444 "$apk" $out/heiko-phone-debug.apk
         install -Dm444 ${../LICENSE} $out/share/licenses/heiko-phone/LICENSE
         install -Dm444 ${../THIRD_PARTY_NOTICES.md} $out/share/licenses/heiko-phone/THIRD_PARTY_NOTICES.md
         install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt} $out/share/licenses/heiko-phone/OFL-InstrumentSans.txt

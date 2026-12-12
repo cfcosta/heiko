@@ -31,6 +31,11 @@ android {
         }
     }
 
+    // The Nix build supplies the already stripped arm64 library.
+    packaging {
+        jniLibs.keepDebugSymbols += setOf("**/libheiko_phone.so", "**/libc++_shared.so")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

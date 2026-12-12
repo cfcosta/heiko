@@ -39,10 +39,8 @@
 //! ```
 //!
 //! The phone depends on heiko-ui-remote, with each plugin's views and none
-//! of their host halves: none of the plugins' tools, nor Luau, jj-lib or
-//! the MCP client,
-//! come along. The APK still carries the NDK's `libc++_shared.so`,
-//! which Luau needed, until one without it is shown to load
+//! of their host halves. The local presentation VM uses the client SDK and
+//! the optional bundled archive, and the APK carries the NDK's `libc++_shared.so`
 //! (`CARGO_NDK_LINK_LIBCXX_SHARED` in the shell).
 //! The shell's APK is
 //! `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.
@@ -52,6 +50,9 @@ pub mod rune_phone;
 
 #[cfg(target_os = "android")]
 mod android;
+
+#[cfg(any(test, target_os = "android"))]
+mod android_client;
 
 /// Unpacks `(top_px << 32) | bottom_px` physical inset pixels into logical dp.
 /// into logical `(top, bottom)` dp using `scale_factor`.

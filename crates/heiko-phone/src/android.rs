@@ -5,7 +5,12 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc,
+        Mutex,
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use heiko_ui_state::remote::Platform;
@@ -14,8 +19,16 @@ use jni::{
     EnvUnowned,
     JavaVM,
     errors::{Error, ThrowRuntimeExAndDefault},
-    objects::{Global, JByteBuffer, JClass, JObject, JString, JValue},
-    sys::jint,
+    objects::{
+        Global,
+        JByteArray,
+        JByteBuffer,
+        JClass,
+        JObject,
+        JString,
+        JValue,
+    },
+    sys::{JNI_TRUE, jboolean, jint},
 };
 
 use crate::qr::{self, Frame};
@@ -24,6 +37,7 @@ static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
 static SCANNER_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 static NOTICES_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+static CLIENT_ROOT: AtomicBool = AtomicBool::new(false);
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 
 rune::android_main!(start);
@@ -50,7 +64,28 @@ fn start() {
         scan: Arc::new(scan),
         name: device_name(),
     };
-    match crate::rune_phone::phone_app(platform) {
+    let app = if CLIENT_ROOT.load(Ordering::Acquire) {
+        match crate::android_client::load(read_client_asset) {
+            Ok((archive, digest)) => {
+                crate::rune_phone::phone_app_with_client_bundle(
+                    platform, &archive, &digest,
+                )
+            }
+            Err(error) => {
+                log::error!(
+                    "heiko: cannot read the optional client root: {error}"
+                );
+                crate::rune_phone::phone_app_with_client_bundle(
+                    platform,
+                    &[],
+                    "",
+                )
+            }
+        }
+    } else {
+        crate::rune_phone::phone_app(platform)
+    };
+    match app {
         Ok(app) => app.run(),
         Err(error) => log::error!("heiko: could not start phone app: {error}"),
     }
@@ -67,7 +102,9 @@ pub extern "system" fn Java_dev_cfcosta_heiko_HeikoActivity_nativeAttach<
     _class: JClass<'caller>,
     activity: JObject<'caller>,
     files_dir: JString<'caller>,
+    client_root: jboolean,
 ) {
+    CLIENT_ROOT.store(client_root == JNI_TRUE, Ordering::Release);
     let _ = env
         .with_env(|env| -> jni::errors::Result<()> {
             if let Ok(vm) = env.get_java_vm() {
@@ -138,6 +175,30 @@ fn current_activity<'local>(
         .ok_or_else(|| "Android activity not available".to_owned())?;
     env.new_local_ref(global.as_obj())
         .map_err(|e| e.to_string())
+}
+
+fn read_client_asset(path: &str, limit: usize) -> Result<Vec<u8>, String> {
+    with_env(|env| {
+        let activity = current_activity(env)?;
+        let name =
+            JString::from_str(env, path).map_err(|error| error.to_string())?;
+        let bytes = env
+            .call_method(
+                &activity,
+                jni::jni_str!("readHeikoClientAsset"),
+                jni::jni_sig!("(Ljava/lang/String;I)[B"),
+                &[JValue::Object(&name), JValue::Int(limit as jint)],
+            )
+            .and_then(|value| value.l())
+            .map_err(|error| match env.exception_catch() {
+                Err(Error::CaughtJavaException { msg, .. }) => msg,
+                _ => error.to_string(),
+            })?;
+        let bytes = JByteArray::cast_local(env, bytes)
+            .map_err(|error| error.to_string())?;
+        env.convert_byte_array(&bytes)
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// Opens heiko's viewfinder and waits for the computer's pairing code in it.
