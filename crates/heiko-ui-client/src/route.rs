@@ -88,3 +88,12 @@ pub enum IssuesView {
     List,
     Page { index: usize },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tab {
+    Inbox,
+    Issues,
+    Runs,
+    More,
+}

@@ -1,0 +1,409 @@
+//! Runs a window root's navigation through the native workspace reducer.
+
+use std::{collections::BTreeSet, num::NonZeroUsize};
+
+use heiko_ui_client::{
+    ContributionId,
+    PackageId,
+    activation::{self, Dispatcher, Effect, Event, LocalEvent, Target},
+    binding::{Owner, Registry},
+    route::Tab as ClientTab,
+};
+use heiko_ui_state::{
+    client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
+    route::{Route, Tab},
+    setup::SetupStep,
+    workspace::headless::HeadlessWorkspace,
+};
+
+use super::root::Choice;
+use crate::{RuneShellState, ShellAction, plugins::plugin_setup_meta};
+
+pub type KnownPages = BTreeSet<(PackageId, ContributionId)>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    InactiveRoot,
+    Activation(activation::Refusal),
+    ChangedScope,
+}
+
+impl RuneShellState {
+    /// Pointer, keyboard and accessibility capture the same native handle.
+    /// The resulting route and history stay available when the host is offline.
+    pub fn activate_navigation(
+        &mut self,
+        dispatcher: &mut Dispatcher,
+        registry: &Registry<Target>,
+        owner: &Owner,
+        input: Event,
+        pages: &KnownPages,
+        update: impl FnOnce(
+            &LocalEvent,
+        ) -> Result<Option<Effect>, activation::Refusal>,
+    ) -> Result<NavigationSnapshot, Error> {
+        if !self.workspace_backed
+            || !matches!(self.root(), Choice::Installed(ref id)
+                if id.package == owner.package && id.contribution == owner.contribution)
+        {
+            return Err(Error::InactiveRoot);
+        }
+        let setup: Vec<_> = plugin_setup_meta(self)
+            .into_iter()
+            .filter(|entry| !entry.disabled)
+            .map(|entry| entry.step)
+            .collect();
+        let accepted = dispatcher
+            .activate(
+                registry,
+                owner,
+                input,
+                |effect| {
+                    self.with_workspace(|workspace| {
+                        destination(workspace, owner, pages, &setup, effect)
+                            .is_some()
+                    })
+                },
+                update,
+            )
+            .map_err(Error::Activation)?;
+        let navigation = self
+            .with_workspace(|workspace| {
+                destination(workspace, owner, pages, &setup, &accepted.effect)
+            })
+            .ok_or(Error::ChangedScope)?;
+        match navigation {
+            Navigation::Route(route) => self.navigate_workspace(route),
+            Navigation::Back => self.apply(ShellAction::GoBack),
+            Navigation::Project(project) => {
+                self.apply(ShellAction::SelectProject(project))
+            }
+            Navigation::Tab(tab) => self.switch_workspace_tab(tab),
+        }
+        Ok(self.with_workspace(|workspace| {
+            workspace
+                .client_navigation(
+                    NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                    None,
+                )
+                .expect("initial navigation snapshot")
+        }))
+    }
+}
+
+enum Navigation {
+    Route(Route),
+    Back,
+    Project(String),
+    Tab(Tab),
+}
+
+fn destination(
+    workspace: &HeadlessWorkspace,
+    owner: &Owner,
+    pages: &KnownPages,
+    setup: &[SetupStep],
+    effect: &Effect,
+) -> Option<Navigation> {
+    let active = workspace.active_project_id();
+    let project = active.as_ref().map(|id| id.as_str());
+    if owner.project.as_deref() != project {
+        return None;
+    }
+    let accessible_run =
+        |id: &heiko_agent::tool::RunId| {
+            workspace.synced.runs.iter().any(|run| {
+                &run.id == id && workspace.run_in_active_project(run)
+            })
+        };
+    let route = match effect {
+        Effect::Navigate(route) => {
+            if let heiko_ui_client::route::Route::Plugin { address } = route
+                && !pages
+                    .contains(&(address.package.clone(), address.page.clone()))
+            {
+                return None;
+            }
+            let route = Route::from_client(route.clone(), setup).ok()?;
+            match &route {
+                Route::Run(id) | Route::Plan(id) | Route::PullRequest(id)
+                    if !accessible_run(id) =>
+                {
+                    return None;
+                }
+                Route::Compare { main, fork }
+                    if !accessible_run(main) || !accessible_run(fork) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+            if route
+                .project()
+                .is_some_and(|target| Some(target) != project)
+            {
+                return None;
+            }
+            Navigation::Route(route)
+        }
+        Effect::Back => Navigation::Back,
+        Effect::SelectProject(project) => {
+            if !workspace
+                .synced
+                .catalog
+                .listed_projects()
+                .any(|item| item.id.as_str() == project)
+            {
+                return None;
+            }
+            Navigation::Project(project.clone())
+        }
+        Effect::SwitchTab(tab) => Navigation::Tab(match tab {
+            ClientTab::Inbox => Tab::Inbox,
+            ClientTab::Issues => Tab::Issues,
+            ClientTab::Runs => Tab::Runs,
+            ClientTab::More => Tab::More,
+        }),
+        Effect::Service(_) => return None,
+    };
+    Some(route)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, sync::Arc};
+
+    use heiko_agent::tool::RunId;
+    use heiko_crdt::dot::ReplicaId;
+    use heiko_ui_client::{
+        ApiVersion,
+        ClientContribution,
+        activation::Source,
+        binding::{LocalControl, MountId},
+        plan::NodeKey,
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::IssuesView,
+        update::HostUpdate,
+        view::RunView,
+    };
+
+    use super::*;
+    use crate::shell::{legacy_contents, root};
+
+    fn setup() -> (RuneShellState, Owner, Registry<Target>, MountId) {
+        let mut workspace =
+            HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        workspace.apply(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                projects: ["work", "home"]
+                    .map(|id| Project::new(id, id, []))
+                    .to_vec(),
+                ..Default::default()
+            })),
+            0,
+        );
+        for (id, project) in [("run-a", "work"), ("foreign", "home")] {
+            workspace.apply(
+                &HostUpdate::Run(Box::new(
+                    RunView::new(
+                        RunId(id.into()),
+                        "Same label",
+                        "coder",
+                        "model",
+                    )
+                    .in_project(project, project),
+                )),
+                0,
+            );
+        }
+        workspace.select_project(&"work".into());
+        workspace.navigate(filtered());
+        let mut state = RuneShellState::from_workspace(workspace, 1440.0);
+        let id = ClientContribution {
+            api: ApiVersion::V1,
+            package: PackageId::new("layout"),
+            contribution: ContributionId::new("root"),
+        };
+        let mut roots = root::Catalog::default();
+        roots
+            .register(id.clone(), Ok(Arc::new(legacy_contents)))
+            .unwrap();
+        state
+            .choose_root(&roots, &Choice::Installed(id.clone()))
+            .unwrap();
+        let owner = Owner {
+            window: 1,
+            surface: "window".to_owned(),
+            package: id.package,
+            contribution: id.contribution,
+            project: Some("work".to_owned()),
+        };
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner.clone()).unwrap();
+        (state, owner, registry, mount)
+    }
+
+    fn filtered() -> Route {
+        Route::Issues {
+            view: IssuesView::Page(2),
+            column: Some("ready".to_owned()),
+            filters: BTreeSet::from(["mine".to_owned(), "open".to_owned()]),
+        }
+    }
+
+    fn capture(
+        registry: &mut Registry<Target>,
+        mount: MountId,
+        effect: Effect,
+    ) -> Event {
+        let control = LocalControl {
+            key: NodeKey("link".to_owned()),
+            entity: None,
+        };
+        let handle = registry
+            .paint(mount, [(control.clone(), Target::Direct(effect))])
+            .unwrap()[&control];
+        Event::capture(handle, Source::Keyboard).unwrap()
+    }
+
+    #[test]
+    fn client_local_navigation_preserves_full_routes_and_history() {
+        let (mut state, owner, mut bindings, mount) = setup();
+        let (mut legacy, _, _, _) = setup();
+        let mut dispatcher = Dispatcher::default();
+        let pages = BTreeSet::from([(
+            PackageId::new("checklist"),
+            ContributionId::new("tasks"),
+        )]);
+        let page = Route::Plugin {
+            plugin: "checklist".to_owned(),
+            page: "tasks".to_owned(),
+            params: BTreeMap::from([
+                ("project".to_owned(), "work".to_owned()),
+                ("filter".to_owned(), "open".to_owned()),
+            ]),
+        };
+        let run = Route::Run(RunId("run-a".into()));
+        for (effect, expected) in [
+            (Effect::Navigate((&page).into()), page.clone()),
+            (Effect::Navigate((&run).into()), run.clone()),
+            (Effect::Back, page.clone()),
+            (Effect::Back, filtered()),
+            (Effect::SwitchTab(ClientTab::Runs), Route::Runs),
+            (Effect::SelectProject("home".to_owned()), Route::inbox()),
+        ] {
+            let event = capture(&mut bindings, mount, effect.clone());
+            let snapshot = state
+                .activate_navigation(
+                    &mut dispatcher,
+                    &bindings,
+                    &owner,
+                    event,
+                    &pages,
+                    |_| unreachable!(),
+                )
+                .unwrap();
+            match effect {
+                Effect::Back => legacy.apply(ShellAction::GoBack),
+                Effect::SwitchTab(_) => legacy.switch_workspace_tab(Tab::Runs),
+                Effect::SelectProject(project) => {
+                    legacy.apply(ShellAction::SelectProject(project))
+                }
+                _ => legacy.navigate_workspace(expected.clone()),
+            }
+            assert_eq!(snapshot.route, (&expected).into());
+            assert_eq!(state.with_workspace(|ws| ws.route().clone()), expected);
+            assert_eq!(
+                legacy.with_workspace(|ws| ws.route().clone()),
+                expected
+            );
+            assert_eq!(
+                state.with_workspace(HeadlessWorkspace::active_project_id),
+                legacy.with_workspace(HeadlessWorkspace::active_project_id)
+            );
+            assert_eq!(
+                state.take_workspace_events(),
+                legacy.take_workspace_events()
+            );
+        }
+    }
+
+    #[test]
+    fn client_local_navigation_refuses_stale_rows_scopes_labels_and_pages() {
+        let (mut state, owner, mut registry, mount) = setup();
+        let mut dispatcher = Dispatcher::default();
+        let pages = KnownPages::new();
+        for route in [
+            Route::Run(RunId("Same label".into())),
+            Route::Run(RunId("foreign".into())),
+            Route::Plugin {
+                plugin: "unknown".to_owned(),
+                page: "tasks".to_owned(),
+                params: BTreeMap::new(),
+            },
+        ] {
+            let event = capture(
+                &mut registry,
+                mount,
+                Effect::Navigate((&route).into()),
+            );
+            assert_eq!(
+                state.activate_navigation(
+                    &mut dispatcher,
+                    &registry,
+                    &owner,
+                    event,
+                    &pages,
+                    |_| unreachable!()
+                ),
+                Err(Error::Activation(activation::Refusal::Revoked))
+            );
+            assert_eq!(
+                state.with_workspace(|ws| ws.route().clone()),
+                filtered()
+            );
+        }
+        let open =
+            Effect::Navigate((&Route::Run(RunId("run-a".into()))).into());
+        let stale = capture(&mut registry, mount, open.clone());
+        state.update_workspace(|workspace| {
+            workspace
+                .synced
+                .runs
+                .retain(|run| run.id.0.as_ref() != "run-a");
+            ((), Vec::new())
+        });
+        assert!(
+            state
+                .activate_navigation(
+                    &mut dispatcher,
+                    &registry,
+                    &owner,
+                    stale,
+                    &pages,
+                    |_| unreachable!()
+                )
+                .is_err()
+        );
+        let stale_scope = capture(&mut registry, mount, Effect::Back);
+        state.apply(ShellAction::SelectProject("home".to_owned()));
+        let route = state.with_workspace(|ws| ws.route().clone());
+        state.take_workspace_events();
+        assert!(
+            state
+                .activate_navigation(
+                    &mut dispatcher,
+                    &registry,
+                    &owner,
+                    stale_scope,
+                    &pages,
+                    |_| unreachable!()
+                )
+                .is_err()
+        );
+        assert_eq!(state.with_workspace(|ws| ws.route().clone()), route);
+        assert!(state.take_workspace_events().is_empty());
+    }
+}

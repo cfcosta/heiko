@@ -42,6 +42,7 @@ use crate::{
 };
 
 mod frame;
+pub mod navigation;
 pub mod root;
 mod shortcuts;
 

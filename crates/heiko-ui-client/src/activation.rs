@@ -60,6 +60,7 @@ pub enum Effect {
     Navigate(Route),
     Back,
     SelectProject(String),
+    SwitchTab(crate::route::Tab),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
