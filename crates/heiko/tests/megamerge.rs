@@ -350,7 +350,17 @@ impl LlmSession for MarkerSession {
             }));
         }
 
-        let action = if self.side {
+        let action = if self
+            .settings()
+            .instructions
+            .as_deref()
+            .is_some_and(|prompt| prompt.starts_with("The run below has ended"))
+        {
+            Action::WaitThen {
+                gate: "memory_finish".into(),
+                next: Box::new(Action::Text("Nothing worth keeping.")),
+            }
+        } else if self.side {
             Action::Text("Workspace update")
         } else {
             decide_action(transcript)
@@ -433,6 +443,14 @@ impl DrivenHarness {
     }
 
     fn with_repos(names: &[&str], seed_files: &[(&str, &str)]) -> Self {
+        Self::with_memory(names, seed_files, false)
+    }
+
+    fn with_memory(
+        names: &[&str],
+        seed_files: &[(&str, &str)],
+        save: bool,
+    ) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let data_root = root.join("data");
@@ -474,7 +492,7 @@ impl DrivenHarness {
         );
         let mut host = host.with_luau_settings(
             heiko_luau_plugins::names::MEMORY,
-            serde_json::json!({ "after_each_run": false }),
+            serde_json::json!({ "after_each_run": save }),
         );
 
         let mut repos = HashMap::new();
@@ -680,6 +698,32 @@ fn is_ancestor(repo: &CheckoutRepo, ancestor: &str, descendant: &str) -> bool {
 // ============================================================================
 // Layer 2 — Concurrency, Watcher & Mid-Turn `QueuedRoute` Stress Suite
 // ============================================================================
+
+/// RunEnd goes out before the memory pass finishes. Even with no route
+/// queued, its final refresh must see the run idle.
+#[test]
+fn layer2_run_end_refresh_waits_for_plugin_teardown() {
+    let mut h =
+        DrivenHarness::with_memory(&[REPO_A], &[("base.txt", "base\n")], true);
+    let finish = h.gates.gate("memory_finish");
+    let run = h.start_root_run("«noop» Remember this convention", REPO_A);
+    finish.wait_entered_blocking();
+    // The event forwarder may still be processing RunEnd. Once it has,
+    // the drain must stay pending until the memory pass is released.
+    h.wait_until(|h| {
+        h.snapshot().runs.iter().any(|r| r.run == run && r.running)
+            && h.host.block_on(async {
+                h.host
+                    .drain_queued_workspace_routes_for_run(&run)
+                    .now_or_never()
+                    .is_none()
+            })
+    });
+    finish.release();
+    h.wait_until(|h| {
+        h.snapshot().runs.iter().any(|r| r.run == run && !r.running)
+    });
+}
 
 #[test]
 fn layer2_concurrent_commits_excludes_and_refreshes_coalesce_without_stale_wc()

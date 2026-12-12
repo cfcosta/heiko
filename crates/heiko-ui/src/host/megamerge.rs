@@ -3011,11 +3011,11 @@ impl Host {
                 .map(|(id, _)| id.clone())
                 .collect()
         };
-        if waiting_projects.is_empty() {
-            return Ok(Vec::new());
-        }
 
-        // Wait for `commit_pending` and run teardown to finish completely.
+        // RunEnd arrives before commit_pending and plugin teardown finish.
+        // The driver refreshes the workspace after we return, even with no
+        // queued route. An earlier refresh could leave the run showing as
+        // active until some other workspace change.
         self.settle(finished_run).await;
         if self.is_running(finished_run) {
             // A sequential follow-up immediately started another turn; stay queued.
