@@ -7,11 +7,11 @@
 
 use std::sync::Arc;
 
-use heiko_ui_client::{
-    PackageId,
-    operation::{OperationId, Status},
+pub use heiko_ui_client::remote::{
+    ClientRequest,
+    ClientStatus,
+    ClientStatusReply,
 };
-use serde::{Deserialize, Serialize};
 
 /// One pre-encoded binary CBOR body for phones: what the window applied, or
 /// an answer to a phone's request.
@@ -137,37 +137,6 @@ pub type ClientReply = Arc<
 pub enum ClientReplyError {
     Unavailable,
     TooLarge { size: usize, limit: usize },
-}
-
-/// The service body carries no host or pairing identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub enum ClientRequest {
-    Command {
-        package: PackageId,
-        frozen: Vec<u8>,
-    },
-    Lookup {
-        correlation: u64,
-        package: PackageId,
-        project: String,
-        operation: OperationId,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClientStatusReply {
-    pub operation: OperationId,
-    pub project: String,
-    pub answer: ClientStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ClientStatus {
-    Report { status: Status },
-    Unavailable,
 }
 
 pub struct ClientUp {

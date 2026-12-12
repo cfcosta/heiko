@@ -3760,6 +3760,7 @@ dependencies = [
  "hegeltest",
  "heiko-ai",
  "heiko-crdt",
+ "heiko-ui-client",
  "hex",
  "rcgen",
  "serde",

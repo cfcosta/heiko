@@ -9,6 +9,7 @@ pub mod operation;
 pub mod plan;
 pub mod points;
 pub mod read;
+pub mod remote;
 pub mod resolve;
 pub mod route;
 pub mod type_names;
