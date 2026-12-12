@@ -322,9 +322,18 @@
                           )
                         }"
                       ];
+                    wrap =
+                      if pkgs.stdenv.hostPlatform.isDarwin then
+                        ''makeWrapper "$out/libexec/heiko" "$out/bin/heiko"''
+                      else
+                        "wrapProgram $out/bin/heiko";
                   in
+                  pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                    mkdir -p "$out/libexec"
+                    mv "$out/bin/heiko" "$out/libexec/heiko"
                   ''
-                    wrapProgram $out/bin/heiko \
+                  + ''
+                    ${wrap} \
                       ${pkgs.lib.concatStringsSep " \\\n  " wrapperArgs}
                   '';
 
@@ -335,6 +344,11 @@
                   mainProgram = "heiko";
                   platforms = pkgs.lib.platforms.linux ++ [ "aarch64-darwin" ];
                 };
+              };
+
+              heikoApp = pkgs.callPackage ./nix/heiko-app.nix {
+                inherit heikoBin pluginBundle;
+                icon = ./crates/heiko/assets/heiko-ui.svg;
               };
 
               heiko = pkgs.symlinkJoin {
@@ -366,6 +380,10 @@
                   test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES.md"
                   test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
                   test -f "$out/share/licenses/heiko/OFL-InstrumentSans.txt"
+                ''
+                + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                  mkdir -p "$out/Applications"
+                  ln -s "${heikoApp}/Heiko.app" "$out/Applications/Heiko.app"
                 '';
               };
 

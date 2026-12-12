@@ -331,6 +331,18 @@ cargo run --release -p heiko -- --demo --open skill    # one screen
 screenshots here come from the demo: `scripts/readme-screenshots.sh`
 takes them again.
 
+### On macOS (Apple silicon)
+
+Build the Nix package and open its application in Finder:
+
+```sh
+nix build .#heiko
+open result/Applications/Heiko.app
+```
+
+You can also open `Heiko.app` directly in Finder. The app uses the Nix
+package's runtime dependencies and bundled plugins.
+
 ### On a phone (Android debug preview)
 
 The Android companion is available as a sideloaded debug preview APK on
