@@ -1738,7 +1738,6 @@ fn search_palette_overlay(
             "repositories",
             SearchTarget::Shell(ShellRoute::Repositories),
         ),
-        ("Setup", "setup", SearchTarget::Shell(ShellRoute::Setup)),
         ("Phones", "pairing", phones_target),
     ];
     if s.workspace_backed && s.selected_project.is_some() {

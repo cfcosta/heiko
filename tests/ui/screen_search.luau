@@ -137,3 +137,23 @@ t.screen_property("editing search resets the active result and scroll position",
 	app:key("enter")
 	app:assert_route(query == "a" and "Models" or "History")
 end, { cases = 12 })
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " search cannot open first-run setup from the workspace", function(app)
+		app[mode](app)
+		app:open("history")
+		local origin = app:route()
+		app:click("btn-search")
+		app:type("setup")
+		app:assert_visible("search-empty")
+		app:take_events()
+		app:key("enter")
+		app:assert_route(origin)
+		app:key("escape")
+		app:assert_route(origin)
+		t.equal(#app:take_events(), 0)
+
+		app:open("welcome")
+		app:assert_hittable("get-started")
+	end)
+end
