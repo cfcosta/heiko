@@ -32,6 +32,8 @@ use sqlx::{
     },
 };
 
+pub mod client_receipts;
+
 /// Maximum bytes in a single KV key.
 pub const MAX_KEY_BYTES: usize = 4 * 1024;
 
@@ -173,6 +175,7 @@ impl Kv {
         .execute(&pool)
         .await
         .map_err(|error| error.to_string())?;
+        client_receipts::create(&pool).await?;
         let version: i64 = sqlx::query("PRAGMA user_version")
             .fetch_one(&pool)
             .await
