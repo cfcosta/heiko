@@ -1,0 +1,341 @@
+//! The bounded, keyed tree that a client renderer receives.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ContractError;
+
+/// A key belongs to one sibling scope.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct NodeKey(pub String);
+
+/// A reference within a frame. The native action registry owns the live handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BindingRef(pub u64);
+
+/// An opaque child issued by the parent for this frame.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct MountToken(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "piece", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Node {
+    Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        text: String,
+    },
+    Badge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        text: String,
+        #[serde(default)]
+        hot: bool,
+    },
+    Row {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        children: Vec<Node>,
+    },
+    Stack {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        children: Vec<Node>,
+    },
+    Button {
+        key: NodeKey,
+        label: String,
+        binding: BindingRef,
+    },
+    Mount {
+        key: NodeKey,
+        token: MountToken,
+    },
+}
+
+impl Node {
+    pub fn key(&self) -> Option<&NodeKey> {
+        match self {
+            Self::Text { key, .. }
+            | Self::Badge { key, .. }
+            | Self::Row { key, .. }
+            | Self::Stack { key, .. } => key.as_ref(),
+            Self::Button { key, .. } | Self::Mount { key, .. } => Some(key),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub depth: usize,
+    pub nodes: usize,
+    /// Total UTF-8 bytes in keys and display strings.
+    pub bytes: usize,
+    pub children: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            depth: 32,
+            nodes: 2048,
+            bytes: 128 * 1024,
+            children: 200,
+        }
+    }
+}
+
+/// Only a complete validated tree can be published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan(Node);
+
+impl Plan {
+    pub fn new(root: Node, limits: Limits) -> Result<Self, ContractError> {
+        let mut budget = Budget {
+            limits,
+            nodes: 0,
+            bytes: 0,
+            mounts: BTreeSet::new(),
+        };
+        budget.check(&root, 1, "plan")?;
+        Ok(Self(root))
+    }
+
+    pub fn root(&self) -> &Node {
+        &self.0
+    }
+}
+
+struct Budget {
+    limits: Limits,
+    nodes: usize,
+    bytes: usize,
+    mounts: BTreeSet<MountToken>,
+}
+
+impl Budget {
+    fn check(
+        &mut self,
+        node: &Node,
+        depth: usize,
+        path: &str,
+    ) -> Result<(), ContractError> {
+        if depth > self.limits.depth {
+            return Err(error(path, "plan exceeds its depth limit"));
+        }
+        if self.nodes == self.limits.nodes {
+            return Err(error(path, "plan exceeds its node limit"));
+        }
+        self.nodes += 1;
+        if let Some(key) = node.key() {
+            let key_path = format!("{path}.key");
+            if key.0.trim().is_empty() || key.0.contains('\0') {
+                return Err(error(&key_path, "invalid local key"));
+            }
+            self.charge(&key.0, &key_path)?;
+        }
+        match node {
+            Node::Text { text, .. } | Node::Badge { text, .. } => {
+                self.charge(text, &format!("{path}.text"))?;
+            }
+            Node::Button { label, .. } => {
+                self.charge(label, &format!("{path}.label"))?
+            }
+            Node::Row { children, .. } | Node::Stack { children, .. } => {
+                if children.len() > self.limits.children {
+                    return Err(error(
+                        &format!("{path}.children[{}]", self.limits.children),
+                        "layout exceeds its child limit",
+                    ));
+                }
+                let mut keys = BTreeSet::new();
+                for (index, child) in children.iter().enumerate() {
+                    let child_path = format!("{path}.children[{index}]");
+                    if let Some(key) = child.key()
+                        && !keys.insert(key)
+                    {
+                        return Err(error(
+                            &format!("{child_path}.key"),
+                            "duplicate sibling key",
+                        ));
+                    }
+                    self.check(child, depth + 1, &child_path)?;
+                }
+            }
+            Node::Mount { token, .. } => {
+                if !self.mounts.insert(*token) {
+                    return Err(error(
+                        &format!("{path}.token"),
+                        "child mount token is already used",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn charge(&mut self, text: &str, path: &str) -> Result<(), ContractError> {
+        if text.len() > self.limits.bytes - self.bytes {
+            return Err(error(path, "plan exceeds its UTF-8 byte limit"));
+        }
+        self.bytes += text.len();
+        Ok(())
+    }
+}
+
+fn error(path: &str, message: &str) -> ContractError {
+    ContractError {
+        path: path.to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    fn text(text: &str) -> Node {
+        Node::Text {
+            key: None,
+            text: text.to_owned(),
+        }
+    }
+
+    fn stack(children: Vec<Node>) -> Node {
+        Node::Stack {
+            key: None,
+            children,
+        }
+    }
+
+    fn button(key: &str, binding: u64) -> Node {
+        Node::Button {
+            key: NodeKey(key.to_owned()),
+            label: "Open".to_owned(),
+            binding: BindingRef(binding),
+        }
+    }
+
+    #[test]
+    fn client_plan_values_all_boundaries_are_atomic() {
+        let limits = Limits {
+            depth: 2,
+            nodes: 201,
+            bytes: 400,
+            children: 200,
+        };
+        assert!(Plan::new(stack(vec![text("é"); 200]), limits).is_ok());
+        let extra = Plan::new(stack(vec![text("é"); 201]), limits).unwrap_err();
+        assert_eq!(extra.path, "plan.children[200]");
+        assert!(extra.message.contains("child"));
+        let nested =
+            Plan::new(stack(vec![stack(vec![text("é")])]), limits).unwrap_err();
+        assert_eq!(nested.path, "plan.children[0].children[0]");
+        assert!(nested.message.contains("depth"));
+        let too_many = Plan::new(
+            stack(vec![text("é"); 200]),
+            Limits {
+                nodes: 200,
+                ..limits
+            },
+        )
+        .unwrap_err();
+        assert_eq!(too_many.path, "plan.children[199]");
+        assert!(too_many.message.contains("node"));
+        let too_large = Plan::new(
+            stack(vec![text("é"); 200]),
+            Limits {
+                bytes: 399,
+                ..limits
+            },
+        )
+        .unwrap_err();
+        assert_eq!(too_large.path, "plan.children[199].text");
+        assert!(too_large.message.contains("byte"));
+    }
+
+    #[test]
+    fn client_plan_values_require_unique_keys_and_single_use_mounts() {
+        let a = button("a", 3);
+        let b = button("b", 4);
+        for children in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]]
+        {
+            let nodes = children
+                .iter()
+                .map(|node| (node.key().unwrap().clone(), node.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let plan = Plan::new(stack(children), Limits::default()).unwrap();
+            let Node::Stack { children, .. } = plan.root() else {
+                panic!("stack")
+            };
+            assert_eq!(nodes[&NodeKey("a".to_owned())], a);
+            assert_eq!(nodes[&NodeKey("b".to_owned())], b);
+            assert_eq!(children.len(), 2);
+        }
+        let duplicate =
+            Plan::new(stack(vec![a, button("a", 4)]), Limits::default())
+                .unwrap_err();
+        assert_eq!(duplicate.path, "plan.children[1].key");
+        let mount = |key: &str| Node::Mount {
+            key: NodeKey(key.to_owned()),
+            token: MountToken(1),
+        };
+        let reused = Plan::new(
+            stack(vec![mount("first"), stack(vec![mount("second")])]),
+            Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(reused.path, "plan.children[1].children[0].token");
+    }
+
+    #[hegel::test(test_cases = 64)]
+    fn client_plan_values_match_an_independent_recursive_count(tc: TestCase) {
+        fn model(node: &Node) -> (usize, usize, usize) {
+            match node {
+                Node::Text { text, .. } => (1, 1, text.len()),
+                Node::Stack { children, .. } => children
+                    .iter()
+                    .map(model)
+                    .fold((1, 1, 0), |(depth, nodes, bytes), (d, n, b)| {
+                        (depth.max(1 + d), nodes + n, bytes + b)
+                    }),
+                _ => unreachable!(),
+            }
+        }
+        let mask = tc.draw(gs::integers::<u16>());
+        let mut forest = Vec::new();
+        for index in 0..4 {
+            let mut branches = Vec::new();
+            for leaves in 0..4 {
+                if mask & (1 << (4 * index + leaves)) != 0 {
+                    branches.push(stack(vec![text("μ"); leaves]));
+                }
+            }
+            forest.push(stack(branches));
+        }
+        let root = stack(forest);
+        let (depth, nodes, bytes) = model(&root);
+        let limits = Limits {
+            depth: tc.draw(gs::integers::<usize>().max_value(5)),
+            nodes: tc.draw(gs::integers::<usize>().max_value(50)),
+            bytes: tc.draw(gs::integers::<usize>().max_value(60)),
+            children: 4,
+        };
+        assert_eq!(
+            Plan::new(root, limits).is_ok(),
+            depth <= limits.depth
+                && nodes <= limits.nodes
+                && bytes <= limits.bytes,
+        );
+    }
+}
