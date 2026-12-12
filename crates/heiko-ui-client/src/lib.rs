@@ -1,6 +1,7 @@
 //! Values shared by UI clients, independent of their renderer and runtime.
 
 use std::fmt;
+pub mod contract;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
