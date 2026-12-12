@@ -29,7 +29,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         [
             self.host.as_str(),
             self.workflow.as_str(),
@@ -43,6 +43,18 @@ impl Scope {
                 .edit_session
                 .as_deref()
                 .is_none_or(|session| session.len() <= MAX_SEGMENT_BYTES)
+    }
+
+    pub(crate) fn allows_field_name(name: &str) -> bool {
+        required_name(name) && !name.chars().any(char::is_control)
+    }
+
+    pub(crate) fn shared_field(&self, name: &str) -> FieldId {
+        FieldId {
+            scope: self.clone(),
+            name: name.to_owned(),
+            namespace: Namespace::Shared,
+        }
     }
 }
 

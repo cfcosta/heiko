@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod catalog;
 pub mod class_a;
 pub mod class_b;
+pub mod client_edit_sessions;
 pub mod client_fields;
 pub mod client_graph_replica;
 pub mod client_navigation;
