@@ -3,6 +3,7 @@
 use std::fmt;
 pub mod contract;
 pub mod imports;
+pub mod resolve;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
