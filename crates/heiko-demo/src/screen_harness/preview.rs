@@ -10,6 +10,7 @@ use heiko_luau_plugins_host::client_fixture::{
 };
 use heiko_ui_client::{
     PackageId,
+    diagnostic::Control as InspectedControl,
     operation::{Frozen, Outcome},
     resolve::PublicPin,
 };
@@ -94,6 +95,9 @@ pub struct Preview {
     window_key: u64,
     watch: Option<Watch>,
     checked: Option<f64>,
+    inspector: bool,
+    inspected: Option<InspectedControl>,
+    click_refusal: Option<&'static str>,
     connection: Connection,
     reads: usize,
     commands: usize,
@@ -152,6 +156,9 @@ impl Preview {
             window_key: 1,
             watch: None,
             checked: None,
+            inspector: false,
+            inspected: None,
+            click_refusal: None,
             connection,
             reads: 1,
             commands: 0,
@@ -170,6 +177,11 @@ impl Preview {
 
     pub fn with_watch(mut self, watch: Watch) -> Self {
         self.watch = Some(watch);
+        self
+    }
+
+    pub fn with_inspector(mut self, enabled: bool) -> Self {
+        self.inspector = enabled;
         self
     }
 
@@ -350,12 +362,28 @@ impl Preview {
     ) -> Result<(RuneScreenRunner, Value), String> {
         let mut runner = RuneScreenRunner::new(state, viewport);
         if let Some((x, y)) = click {
+            if self.inspector {
+                let hit = runner.hit_path(x, y);
+                self.inspected =
+                    self.mounted.inspected_controls().into_iter().find_map(
+                        |(key, report)| {
+                            hit.as_ref()
+                                .is_some_and(|path| {
+                                    path.split('/').any(|part| part == key)
+                                })
+                                .then_some(report)
+                        },
+                    );
+            }
             runner.click_xy(x, y);
             if self.dispatch(runner.state_mut())?.is_empty() {
-                return Err(
-                    "there is no active fixture control at the click point"
-                        .to_owned(),
-                );
+                if !self.inspector {
+                    return Err(
+                        "there is no active fixture control at the click point"
+                            .to_owned(),
+                    );
+                }
+                self.click_refusal = Some("no_active_control");
             }
             runner.invalidate();
             runner.settle();
@@ -394,6 +422,22 @@ impl Preview {
         runner: &RuneScreenRunner,
         viewport: (f32, f32),
     ) -> Result<Value, String> {
+        if self.inspector {
+            let scope = &self.mounted.query().scope;
+            return Ok(json!({
+                "package": self.mounted.address().package,
+                "role": "client",
+                "provider": scope.provider,
+                "service": scope.service,
+                "project": scope.project,
+                "query_state": self.mounted.query_state(),
+                "viewport": [viewport.0, viewport.1],
+                "target": self.inspected,
+                "pending": null,
+                "refusal": self.click_refusal,
+                "controls": self.mounted.inspected_controls().into_iter().map(|(_, control)| control).collect::<Vec<_>>(),
+            }));
+        }
         let Choice::Installed(root) = runner.root() else {
             return Err("a preview must use its local root".to_owned());
         };

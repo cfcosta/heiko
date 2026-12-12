@@ -209,6 +209,10 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
             let environment = lua.create_table()?;
             environment
                 .raw_set("__heiko_services", list_page::services(lua)?)?;
+            environment.raw_set(
+                "__heiko_button_source",
+                list_page::button_source(lua)?,
+            )?;
             let meta = lua.create_table()?;
             meta.raw_set("__index", lua.globals())?;
             meta.set_readonly(true);

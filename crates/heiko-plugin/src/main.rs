@@ -66,7 +66,7 @@ options:
   --filter <text>     test: only the tests with <text> in their file or name
   --seed <u64>        test: override the Hegel seed for every property
   --cases <n>         test: override the Hegel case count (1..=1000)
-  --reproduce <blob>  test: replay a Hegel failure blob without editing .luau
+  --reproduce <blob>  test: replay a Hegel blob, preview: replay a preview-reproduce token
   --timeout <secs>    test: override the per-property timeout in seconds
   --allow-no-tests    test: exit 0 even when a filter or replay matches no tests
   --verbose           test: every test, also under packages that pass
@@ -81,6 +81,7 @@ options:
   --connection <mode> preview: online, stale, or disconnected
   --headless          preview: print the rendered elements as JSON
   --click <X,Y>       preview --headless: click at window coordinates
+  --inspect           preview --headless: report a control and any refusal
   --out <path>        types: write declarations to a file or package SDKs to a folder
 
 With no folder: every plugin package (and, for test, every Luau test suite)
@@ -115,6 +116,7 @@ struct PreviewOptions {
     connection: Option<Connection>,
     headless: bool,
     click: Option<(f32, f32)>,
+    inspect: bool,
 }
 
 enum Cli {
@@ -162,6 +164,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--built-in" => asked.built_in = true,
             "--ui" => asked.ui = true,
             "--headless" => asked.preview.headless = true,
+            "--inspect" => asked.preview.inspect = true,
             "--fixture" => {
                 let fixture = args.next().ok_or("--fixture takes a name")?;
                 heiko_luau_plugins_host::scaffold::check_name(fixture, false)?;
@@ -266,11 +269,17 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         if preview.click.is_some() && !preview.headless {
             return Err("--click requires --headless".to_owned());
         }
+        if preview.inspect && !preview.headless && asked.reproduce.is_none() {
+            return Err(
+                "--inspect requires --headless or --reproduce".to_owned()
+            );
+        }
     } else if preview.fixture.is_some()
         || preview.viewport.is_some()
         || preview.connection.is_some()
         || preview.headless
         || preview.click.is_some()
+        || preview.inspect
     {
         return Err("preview options require the preview command".to_owned());
     }
@@ -308,16 +317,11 @@ fn main() -> ExitCode {
         let [folder] = asked.folders.as_slice() else {
             return asked_wrongly("preview takes one package folder");
         };
-        let options = asked.preview;
-        return match preview::open(
-            folder,
-            options.fixture.as_deref().unwrap_or("default"),
-            options.viewport.unwrap_or((1440.0, 900.0)),
-            options.connection.unwrap_or_default(),
-            options.headless,
-            options.click,
-            asked.watch,
-        ) {
+        let result = match asked.reproduce.as_deref() {
+            Some(replay) => preview::replay(folder, replay, asked.json),
+            None => preview::open(folder, asked.preview, asked.watch),
+        };
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("heiko-plugin: {error}");
@@ -684,6 +688,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
     });
     let options = TestOptions {
         filter: asked.filter.clone(),
+        exact: None,
         seed: asked.seed,
         cases: asked.cases,
         reproduce: asked.reproduce.clone(),

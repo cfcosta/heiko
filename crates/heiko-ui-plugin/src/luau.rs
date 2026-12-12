@@ -304,6 +304,8 @@ pub struct TestResult {
     /// The cases hegel tried after the first failure, shrinking it.
     #[serde(default)]
     pub shrinks: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<heiko_ui_client::diagnostic::Failure>,
 }
 
 /// What a test is: `t.case`, `t.property`, `t.machine`, `t.loop`, a

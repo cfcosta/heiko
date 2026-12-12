@@ -190,3 +190,190 @@ fn client_preview_session_rejects_live_effects_and_invalid_fixture_paths() {
         assert_eq!(fs::read(path).unwrap(), before);
     }
 }
+
+#[test]
+fn client_preview_inspector_replays_a_shrunk_conflict_without_private_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = starter(root);
+    let path = package.to_str().unwrap();
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let canaries = [
+        "secret-draft-9bdc",
+        "private-provider-row-7481",
+        "auth-token-canary-73ee",
+    ];
+    let token_file = root.join("state/heiko/remote.cbor");
+    fs::create_dir_all(token_file.parent().unwrap()).unwrap();
+    fs::write(&token_file, canaries[2]).unwrap();
+    let spec = package.join("preview/default.json");
+    let mut data: Value =
+        serde_json::from_slice(&fs::read(&spec).unwrap()).unwrap();
+    data["records"]["tasks"][0]["title"] = json!(canaries[0]);
+    data["records"]["tasks"][1]["title"] = json!(canaries[1]);
+    fs::write(&spec, data.to_string()).unwrap();
+    let missed = preview(root, &package, &["--inspect", "--click", "0,0"]);
+    assert_eq!(missed["refusal"], "no_active_control");
+    assert_eq!(missed["query_state"], "ready");
+    assert_eq!(missed["provider"], "fixture-tasks");
+    assert!(missed["elements"].is_null());
+    let frame = preview(root, &package, &[]);
+    let point =
+        center(visible(&frame, &format!("Finish {}", canaries[0])).unwrap());
+    let hit = preview(root, &package, &["--inspect", "--click", &point]);
+    assert_eq!(
+        hit["target"]["record"],
+        json!({"id": "mail", "revision": "r1"})
+    );
+    assert!(hit["refusal"].is_null());
+    for canary in canaries {
+        assert!(!missed.to_string().contains(canary));
+        assert!(!hit.to_string().contains(canary));
+    }
+
+    fs::write(package.join("tests/stale.luau"), r#"
+local t = require("heiko").test
+local g = t.gen
+local tasks = t.service("tasks")
+t.screen_property("stale revision should mistakenly save", function(draw, app)
+    app:resize(draw(g.sampled_from({ 390, 720, 1440 })), 844)
+    local time = draw(g.integers({ min = 1, max = 70 }))
+    local mail = {id = "mail", title = "private-provider-row-7481", done = false, revision = "r-before"}
+    local draft = {id = "draft", title = "secret-draft-9bdc", done = false, revision = "r-draft"}
+    local page = t.mount(app, {
+        project = "garden",
+        records = {[tasks] = {mail, draft}},
+        commands = {[tasks] = {finish = {done = true}}},
+    })
+    local request = page:press(tasks.finish, "mail")
+    local updated = table.clone(mail)
+    updated.revision = "r-later"
+    page:replace_record(tasks, updated)
+    page:advance(time)
+    local answer = page:deliver(request)
+    t.equal(answer.status, "ok", "a stale revision failed to save")
+end)
+"#).unwrap();
+
+    let failed = run(
+        root,
+        &sdk,
+        &[
+            "test",
+            path,
+            "--json",
+            "--filter",
+            "stale revision should",
+            "--seed",
+            "39",
+            "--cases",
+            "40",
+        ],
+    );
+    assert_eq!(failed.status.code(), Some(1), "{}", report(&failed));
+    let result: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    let property = &result[0]["tests"][0];
+    assert!(
+        property["shrinks"]
+            .as_u64()
+            .is_some_and(|shrinks| shrinks > 0),
+        "{}",
+        report(&failed)
+    );
+    let trace = &property["preview"];
+    let captured = &trace["inspection"];
+    assert_eq!(captured["package"], "garden", "{property}");
+    assert_eq!(captured["role"], "client");
+    assert_eq!(captured["query_state"], "ready");
+    assert_eq!(captured["event"], "deliver");
+    assert_eq!(captured["refusal"], "stale_revision");
+    assert_eq!(captured["pending"], "conflict");
+    assert_eq!(captured["clock_ms"], 1);
+    assert_eq!(captured["viewport"], json!([390.0, 844.0]));
+    assert_eq!(captured["target"]["provider"], "fixture-tasks");
+    assert_eq!(
+        captured["target"]["record"],
+        json!({"id": "mail", "revision": "r-before"})
+    );
+    assert_eq!(captured["target"]["source"]["file"], "src/client.luau");
+    let expected_line = fs::read_to_string(package.join("src/client.luau"))
+        .unwrap()
+        .lines()
+        .position(|line| line.contains("return ui.button"))
+        .unwrap()
+        + 1;
+    assert_eq!(captured["target"]["source"]["line"], expected_line);
+    assert!(
+        captured["visible_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("mail:finish"))
+    );
+    assert!(
+        captured["visible_keys"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("draft:finish"))
+    );
+
+    let serialized = trace["replay"].to_string();
+    let replay = run(
+        root,
+        &sdk,
+        &[
+            "preview",
+            path,
+            "--headless",
+            "--reproduce",
+            &serialized,
+            "--json",
+        ],
+    );
+    assert!(replay.status.success(), "{}", report(&replay));
+    let inspection: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(&inspection, captured);
+    let rendered =
+        run(root, &sdk, &["preview", path, "--reproduce", &serialized]);
+    assert!(rendered.status.success(), "{}", report(&rendered));
+    let text = String::from_utf8(rendered.stdout).unwrap();
+    for label in [
+        "garden",
+        "fixture-tasks",
+        "r-before",
+        "stale_revision",
+        "deliver",
+        "mail:finish",
+        "src/client.luau",
+    ] {
+        assert!(text.contains(label), "{text}");
+    }
+    for canary in canaries {
+        assert!(!text.contains(canary));
+        assert!(!serialized.contains(canary));
+        assert!(!trace.to_string().contains(canary));
+    }
+
+    let mut wrong = trace["replay"].clone();
+    wrong["fixture_digest"] = json!("deliberately-wrong");
+    for (token, error) in [
+        (wrong.to_string(), "fixture digest differs"),
+        ("malformed".to_owned(), "invalid preview reproduction token"),
+    ] {
+        let invalid = run(
+            root,
+            &sdk,
+            &[
+                "preview",
+                path,
+                "--headless",
+                "--reproduce",
+                &token,
+                "--json",
+            ],
+        );
+        assert_eq!(invalid.status.code(), Some(1));
+        assert!(invalid.stdout.is_empty());
+        assert!(report(&invalid).contains(error), "{}", report(&invalid));
+    }
+    assert_eq!(fs::read_to_string(token_file).unwrap(), canaries[2]);
+}

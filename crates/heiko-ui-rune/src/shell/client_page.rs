@@ -12,6 +12,7 @@ use heiko_ui_client::{
     RecordRef,
     activation::{Dispatcher, Effect, Event, Proposal, Source, Target},
     binding::{Handle, LocalControl, MountId, Owner, Registry},
+    diagnostic::Control as InspectedControl,
     operation::{Frozen, OperationId, SubmittedFields},
     plan::NodeKey,
     read::{QueryKey, ReadState},
@@ -53,6 +54,7 @@ pub struct Mounted {
 struct Live {
     frame: Option<Frame>,
     active: bool,
+    read_state: &'static str,
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
 }
@@ -60,6 +62,7 @@ struct Live {
 pub struct SemanticControl {
     pub key: String,
     pub record: RecordRef,
+    pub diagnostic: InspectedControl,
 }
 
 #[derive(Debug)]
@@ -108,6 +111,7 @@ impl Mounted {
             live: Mutex::new(Live {
                 frame: None,
                 active: true,
+                read_state: "loading",
                 bindings,
                 dispatcher: Dispatcher::default(),
             }),
@@ -204,7 +208,35 @@ impl Mounted {
             .paint(self.mount, targets)
             .map_err(|error| format!("{error:?}"))?;
         live.frame = Some(candidate);
+        live.read_state = match read {
+            ReadState::Loading => "loading",
+            ReadState::Ready(_) if read.is_empty() => "empty",
+            ReadState::Ready(_) => "ready",
+            ReadState::Stale(_) => "stale",
+            ReadState::Unavailable => "unavailable",
+            ReadState::Denied => "denied",
+            ReadState::Error(_) => "error",
+        };
         Ok(())
+    }
+
+    pub fn query_state(&self) -> &'static str {
+        self.live.lock().expect("mounted project page").read_state
+    }
+
+    pub fn inspected_controls(&self) -> Vec<(String, InspectedControl)> {
+        let live = self.live.lock().expect("mounted project page");
+        let Some(frame) = &live.frame else {
+            return Vec::new();
+        };
+        frame
+            .targets
+            .iter()
+            .filter_map(|(local, target)| {
+                let identity = live.bindings.control_key(self.mount, local)?;
+                Some((control_id(&identity), describe(frame, local, target)))
+            })
+            .collect()
     }
 
     pub fn finish(&self, id: OperationId) -> bool {
@@ -268,6 +300,7 @@ impl Mounted {
         Ok(SemanticControl {
             key: control_id(&identity),
             record: row.record.clone(),
+            diagnostic: describe(frame, control, row),
         })
     }
 
@@ -350,6 +383,22 @@ impl Mounted {
                 dispatcher.finish(accepted.request);
             }
         }
+    }
+}
+
+fn describe(
+    frame: &Frame,
+    control: &LocalControl,
+    target: &heiko_ui_client_luau::rows::Binding,
+) -> InspectedControl {
+    InspectedControl {
+        key: format!("{}:{}", target.record.id.as_str(), control.key.0),
+        provider: target.pin.provider.clone(),
+        service: target.pin.name.clone(),
+        project: target.scope.project.clone(),
+        command: target.command.clone(),
+        record: target.record.clone(),
+        source: frame.sources.get(control).unwrap_or(&frame.source).clone(),
     }
 }
 

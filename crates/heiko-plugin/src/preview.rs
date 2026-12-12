@@ -7,46 +7,152 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use heiko_demo::screen_harness::preview::{
-    Approval,
-    Connection,
-    Preview,
-    Reload,
-    Watch,
-};
+use heiko_demo::screen_harness::preview::{Approval, Preview, Reload, Watch};
 use heiko_luau_plugins_host::{
     client_fixture::{PIN_FILE, Package, Spec},
     client_import_graph,
     packages,
     runtime::{Files, MANIFEST, Manifest},
 };
+use heiko_ui_client::diagnostic::{Inspection, Replay};
+
+use super::PreviewOptions;
 
 pub fn open(
     folder: &Path,
-    fixture: &str,
-    viewport: (f32, f32),
-    connection: Connection,
-    headless: bool,
-    click: Option<(f32, f32)>,
+    options: PreviewOptions,
     watch: bool,
 ) -> Result<(), String> {
+    let fixture = options.fixture.as_deref().unwrap_or("default");
+    let viewport = options.viewport.unwrap_or((1440.0, 900.0));
     let fixture = folder.join("preview").join(format!("{fixture}.json"));
     let (spec, files) = (read_fixture(&fixture)?, packages::read(folder)?);
     let package = prepare(folder, &files)?;
-    let (mut preview, state) =
-        Preview::open(&package, spec, connection, viewport)
-            .map_err(|error| format!("{}: {error}", fixture.display()))?;
+    let (mut preview, state) = Preview::open(
+        &package,
+        spec,
+        options.connection.unwrap_or_default(),
+        viewport,
+    )
+    .map_err(|error| format!("{}: {error}", fixture.display()))?;
     if watch {
         preview = preview.with_watch(
             FolderWatch::new(folder.to_owned(), fixture, &files).watch(),
         );
     }
-    if headless {
-        println!("{}", preview.headless(state, viewport, click)?);
+    if options.headless {
+        println!(
+            "{}",
+            preview.with_inspector(options.inspect).headless(
+                state,
+                viewport,
+                options.click
+            )?
+        );
         Ok(())
     } else {
         preview.window(state, viewport)
     }
+}
+
+pub fn replay(folder: &Path, token: &str, json: bool) -> Result<(), String> {
+    use heiko_luau_plugins_host::runtime::{Progress, TestOptions};
+
+    let invalid = || "invalid preview reproduction token".to_owned();
+    if token.len() > 128 * 1024 {
+        return Err(invalid());
+    }
+    let request: Replay = serde_json::from_str(token).map_err(|_| invalid())?;
+    if request.version != 1
+        || request.hegel.is_empty()
+        || request.file.is_empty()
+        || request.test.is_empty()
+    {
+        return Err(invalid());
+    }
+    let files = packages::read(folder)?;
+    if files.manifest.name != request.package.as_str()
+        || files.digest() != request.package_digest
+    {
+        return Err("preview reproduction package digest differs".to_owned());
+    }
+    let options = TestOptions {
+        exact: Some((request.file.clone(), request.test.clone())),
+        reproduce: Some(request.hegel.clone()),
+        screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
+        ..TestOptions::default()
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let cases = runtime
+        .block_on(packages::test_with(
+            files,
+            folder,
+            packages::Fixtures::Check,
+            tokio_util::sync::CancellationToken::new(),
+            &Progress::default(),
+            &options,
+        ))
+        .map_err(|_| {
+            "preview reproduction could not load the recorded test".to_owned()
+        })?;
+    let [case] = cases.as_slice() else {
+        return Err(invalid());
+    };
+    let Some(trace) = &case.preview else {
+        return Err(invalid());
+    };
+    if trace.inspection.fixture_digest != request.fixture_digest {
+        return Err("preview reproduction fixture digest differs".to_owned());
+    }
+    if trace.replay != request {
+        return Err("preview reproduction did not reach the recorded failure"
+            .to_owned());
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&trace.inspection)
+                .expect("preview inspection")
+        );
+    } else {
+        print_inspection(&trace.inspection);
+    }
+    Ok(())
+}
+
+fn print_inspection(inspection: &Inspection) {
+    println!(
+        "{} ({}) · {} at step {} · {} ms · {}×{}",
+        inspection.package.as_str(),
+        inspection.role,
+        inspection.event,
+        inspection.step,
+        inspection.clock_ms,
+        inspection.viewport[0],
+        inspection.viewport[1]
+    );
+    println!("Query {}", inspection.query_state);
+    if let Some(target) = &inspection.target {
+        println!(
+            "{} · {} · {} · revision {} · {}:{}",
+            target.provider.as_str(),
+            target.key,
+            target.project,
+            target.record.revision.as_str(),
+            target.source.file,
+            target.source.line
+        );
+    }
+    if let Some(refusal) = &inspection.refusal {
+        println!("Refusal {refusal}");
+    }
+    if let Some(pending) = &inspection.pending {
+        println!("Pending {pending}");
+    }
+    println!("Visible keys {}", inspection.visible_keys.join(", "));
 }
 
 fn read_fixture(fixture: &Path) -> Result<Spec, String> {
@@ -221,6 +327,7 @@ fn graph_paths(folder: &Path, files: &Files) -> Option<BTreeSet<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
+    use heiko_demo::screen_harness::preview::Connection;
     use heiko_ui_client::RecordId;
     use heiko_ui_rune::RuneShellState;
     use rune::{

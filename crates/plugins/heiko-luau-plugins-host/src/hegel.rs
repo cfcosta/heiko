@@ -917,6 +917,7 @@ fn report(error: &str, notes: &Value) -> String {
 /// engine's run, the case going on, and the report to keep.
 pub struct Driver {
     run: Option<Run>,
+    replay: Option<String>,
     /// The case going on, and whether the engine wants its report kept.
     case: Option<(Case, bool)>,
     /// The failing case's report: the one the engine marks to keep, the
@@ -1016,6 +1017,7 @@ impl Driver {
     pub fn new(run: Run, limit: Duration) -> Self {
         Self {
             run: Some(run),
+            replay: None,
             case: None,
             kept: None,
             deadline: Instant::now() + limit,
@@ -1040,6 +1042,10 @@ impl Driver {
     /// The cases begun, and the case the first failure was found in.
     pub fn counts(&self) -> (u64, Option<u64>) {
         (self.ran, self.failed_at)
+    }
+
+    pub fn replay(&self) -> Option<&str> {
+        self.replay.as_deref()
     }
 
     fn end(&mut self, args: &Value) -> Result<Value, String> {
@@ -1109,6 +1115,9 @@ impl Driver {
                         out.push_str(&format!("\n{caveat}"));
                     }
                     if let Some(blob) = failure.blob {
+                        if self.replay.is_none() {
+                            self.replay = Some(blob.clone());
+                        }
                         out.push_str(&format!(
                             "\nreproduce: {{ reproduce = \"{blob}\" }}"
                         ));

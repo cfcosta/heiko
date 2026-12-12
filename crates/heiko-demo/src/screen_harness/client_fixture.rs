@@ -10,6 +10,7 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     RecordId,
+    diagnostic::{Control, Inspection},
     operation::{Frozen, OperationId},
 };
 use heiko_ui_rune::{
@@ -122,10 +123,17 @@ struct View {
     mounted: Arc<Mounted>,
     requests: BTreeMap<OperationId, Frozen>,
     delivery: Delivery,
+    fixture_digest: String,
+    step: u64,
+    target: Option<Control>,
+    captures: BTreeMap<OperationId, Control>,
+    last_refusal: Option<Inspection>,
 }
 
 impl Session {
     fn mount(&mut self, spec: Value) -> Result<Value, String> {
+        let fixture_digest =
+            heiko_luau_plugins_host::runtime::preview_digest(&spec);
         let spec: Spec = serde_json::from_value(spec)
             .map_err(|error| format!("fixture fields: {error}"))?;
         let source = self.package.source()?;
@@ -151,6 +159,11 @@ impl Session {
             mounted,
             requests: BTreeMap::new(),
             delivery: Delivery::default(),
+            fixture_digest,
+            step: 0,
+            target: None,
+            captures: BTreeMap::new(),
+            last_refusal: None,
         });
         self.issued = next;
         Ok(json!({"mount": next}))
@@ -158,6 +171,15 @@ impl Session {
 
     fn handle(&mut self, mut request: Value) -> Result<Value, String> {
         let operation = request["op"].as_str().unwrap_or_default();
+        if operation == "__preview_checkpoint" {
+            return Ok(self
+                .view
+                .as_ref()
+                .and_then(|view| view.last_refusal.as_ref())
+                .map_or(Value::Null, |report| {
+                    serde_json::to_value(report).expect("diagnostic projection")
+                }));
+        }
         match operation {
             "client_mount" => {
                 return self.mount(std::mem::take(&mut request["fixture"]));
@@ -182,8 +204,16 @@ impl Session {
             .view
             .as_mut()
             .ok_or("mount a client page with t.mount first")?;
+        view.step = view.step.saturating_add(1);
         match operation {
-            "client_press" => view.press(&request),
+            "client_press" => {
+                view.target = None;
+                let result = view.press(&request);
+                if result.is_err() {
+                    view.checkpoint("press", "control_refused", None);
+                }
+                result
+            }
             "client_deliver"
             | "client_advance"
             | "client_release"
@@ -191,7 +221,35 @@ impl Session {
             | "client_state"
             | "client_replace_record"
             | "client_detach" => {
-                view.delivery_command(&self.runtime, operation, &request)
+                let result =
+                    view.delivery_command(&self.runtime, operation, &request);
+                if operation == "client_deliver" {
+                    let refusal = match &result {
+                        Ok(value) => match value["status"].as_str() {
+                            Some("conflict") => Some("stale_revision"),
+                            Some("denied") => Some("denied"),
+                            Some("invalid") => Some("invalid"),
+                            Some("unsupported") => Some("unsupported"),
+                            Some("needs_review") => Some("needs_review"),
+                            _ => None,
+                        },
+                        Err(_) => Some("delivery_refused"),
+                    };
+                    if let Some(reason) = refusal {
+                        let operation =
+                            delivery::request_id(&request, view).ok();
+                        view.target = operation
+                            .and_then(|id| view.captures.get(&id).cloned());
+                        let pending = operation
+                            .and_then(|id| view.delivery.operations.get(id))
+                            .map(|operation| {
+                                delivery::state_name(operation.state())
+                                    .to_owned()
+                            });
+                        view.checkpoint("deliver", reason, pending);
+                    }
+                }
+                result
             }
             "key" => {
                 match request["keystrokes"].as_str() {
@@ -261,6 +319,51 @@ impl Session {
 }
 
 impl View {
+    fn checkpoint(
+        &mut self,
+        event: &str,
+        refusal: &str,
+        pending: Option<String>,
+    ) {
+        let viewport = self.runner.viewport();
+        let dimension = |value: f32| {
+            serde_json::Number::from_f64(f64::from(value))
+                .expect("valid fixture dimension")
+        };
+        let by_key: BTreeMap<_, _> =
+            self.mounted.inspected_controls().into_iter().collect();
+        let visible_keys = self
+            .runner
+            .elements()
+            .iter()
+            .filter_map(|element| {
+                let control = by_key.get(element.key.as_ref()?)?;
+                (!element.exiting
+                    && element.rect[2] > 0.0
+                    && element.rect[3] > 0.0
+                    && element.rect[0] < viewport.0
+                    && element.rect[1] < viewport.1
+                    && element.rect[0] + element.rect[2] > 0.0
+                    && element.rect[1] + element.rect[3] > 0.0)
+                    .then(|| control.key.clone())
+            })
+            .collect();
+        self.last_refusal = Some(Inspection {
+            package: self.mounted.address().package,
+            role: "client".to_owned(),
+            query_state: self.mounted.query_state().to_owned(),
+            viewport: [dimension(viewport.0), dimension(viewport.1)],
+            fixture_digest: self.fixture_digest.clone(),
+            clock_ms: self.delivery.time,
+            step: self.step,
+            event: event.to_owned(),
+            target: self.target.clone(),
+            pending,
+            refusal: Some(refusal.to_owned()),
+            visible_keys,
+        });
+    }
+
     fn press(&mut self, request: &Value) -> Result<Value, String> {
         if request["mount"].as_u64() != Some(self.instance) {
             return Err("the client fixture mount expired".to_owned());
@@ -295,6 +398,7 @@ impl View {
                     "this control expired before the click"
                 }
             })?;
+        self.target = Some(control.diagnostic);
         let element = self
             .runner
             .elements()
@@ -352,6 +456,9 @@ impl View {
         }
         self.requests
             .insert(operation.id, submission.operation.clone());
+        if let Some(target) = &self.target {
+            self.captures.insert(operation.id, target.clone());
+        }
         Ok(json!({
             "id": operation.id,
             "package": submission.origin.package,

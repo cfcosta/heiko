@@ -15,7 +15,7 @@ pub(super) struct Delivery {
     pub(super) operations: Operations,
     queued: Vec<Event>,
     rejected: BTreeMap<OperationId, Outcome>,
-    time: u64,
+    pub(super) time: u64,
     writes: usize,
     notifications: usize,
     detached: bool,
@@ -262,7 +262,10 @@ impl View {
     }
 }
 
-fn request_id(request: &Value, view: &View) -> Result<OperationId, String> {
+pub(super) fn request_id(
+    request: &Value,
+    view: &View,
+) -> Result<OperationId, String> {
     let id = request["request"]
         .as_str()
         .and_then(|id| OperationId::from_str(id).ok())
@@ -271,7 +274,7 @@ fn request_id(request: &Value, view: &View) -> Result<OperationId, String> {
     Ok(id)
 }
 
-fn state_name(state: &State) -> &'static str {
+pub(super) fn state_name(state: &State) -> &'static str {
     match state {
         State::Queued => "queued",
         State::Waiting => "waiting",

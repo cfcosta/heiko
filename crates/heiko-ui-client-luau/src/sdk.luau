@@ -45,7 +45,11 @@ function heiko.ui.button(label, binding, key)
 	if type(binding) ~= "userdata" then
 		error("ui.button needs a native action binding", 2)
 	end
-	return { piece = "button", label = tostring(label), binding = binding, key = key }
+	local button = { piece = "button", label = tostring(label), binding = binding, key = key }
+	if __heiko_button_source ~= nil then
+		__heiko_button_source(button)
+	end
+	return button
 end
 
 table.freeze(heiko.ui)

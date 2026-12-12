@@ -7,6 +7,7 @@ use heiko_ui_client::{
     ContributionId,
     RecordId,
     binding::{LocalControl, MountId},
+    diagnostic::SourceSpan,
     plan::{BindingRef, Limits, Node, NodeKey, Plan},
     points::{Availability, Contribution, Point, Registry},
     read::{QueryKey, QueryScope, ReadState},
@@ -108,6 +109,40 @@ pub struct Frame {
     pub plan: Plan,
     pub bindings: BTreeMap<BindingRef, LocalControl>,
     pub targets: BTreeMap<LocalControl, Binding>,
+    pub source: SourceSpan,
+    pub sources: BTreeMap<LocalControl, SourceSpan>,
+}
+
+struct NativeSpan(SourceSpan);
+
+impl UserData for NativeSpan {}
+
+pub(crate) fn button_source(lua: &Lua) -> mlua::Result<Function> {
+    lua.create_function(|lua, button: Table| {
+        let span = (1..=8).find_map(|depth| {
+            lua.inspect_stack(depth, |frame| {
+                let file = frame.source().source?;
+                let file = file.trim_start_matches(['=', '@']);
+                let module =
+                    file.strip_prefix("src/")?.strip_suffix(".luau")?;
+                if module == "heiko" || !crate::module_name(module) {
+                    return None;
+                }
+                Some(SourceSpan {
+                    file: file.to_owned(),
+                    line: frame.current_line()?.max(1),
+                })
+            })
+            .flatten()
+        });
+        if let Some(span) = span {
+            button.raw_set(
+                "__heiko_captured_source",
+                lua.create_userdata(NativeSpan(span))?,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 impl ListPage {
@@ -214,6 +249,7 @@ impl ListPage {
 
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
+            let mut sources = BTreeMap::new();
             let mut children = vec![Node::Text { key: None, text: page.title }];
             match read {
                 ReadState::Ready(page) if !read.is_empty() => {
@@ -224,7 +260,7 @@ impl ListPage {
                     for (record, table) in page.rows().iter().zip(tables) {
                         let value = list.render.call(table)?;
                         let value = lower.with_buttons(lua, value, 1, &mut |table| {
-                            lower_button(lua, table, &record.reference.id, &mut bindings, &mut targets)
+                            lower_button(lua, table, &record.reference.id, &mut bindings, &mut targets, &mut sources)
                         })?;
                         let child = serde_json::from_value(output(lua, value)?)
                             .map_err(Error::external)?;
@@ -251,7 +287,14 @@ impl ListPage {
                 Layout::Row => Node::Row { key: None, children },
             };
             let plan = Plan::new(node, Limits::default()).map_err(Error::external)?;
-            Ok(Frame { plan, bindings, targets })
+            let info = list.render.info();
+            let file = info.source.and_then(|source| {
+                let relative = source.trim_start_matches(['=', '@']);
+                let module = relative.strip_prefix("src/")?.strip_suffix(".luau")?;
+                self.program.modules.contains_key(module).then(|| relative.to_owned())
+            }).unwrap_or_else(|| format!("src/{}.luau", self.module));
+            let source = SourceSpan { file, line: info.line_defined.unwrap_or(1).max(1) };
+            Ok(Frame { plan, bindings, targets, source, sources })
         })
     }
 }
@@ -360,6 +403,7 @@ fn lower_button(
     record: &RecordId,
     bindings: &mut BTreeMap<BindingRef, LocalControl>,
     targets: &mut BTreeMap<LocalControl, Binding>,
+    sources: &mut BTreeMap<LocalControl, SourceSpan>,
 ) -> mlua::Result<Option<Value>> {
     if !matches!(table.raw_get::<Value>("piece")?, Value::String(piece) if piece == "button")
     {
@@ -382,6 +426,12 @@ fn lower_button(
     };
     if targets.insert(local.clone(), target.clone()).is_some() {
         return Err(Error::runtime("row repeats a control key"));
+    }
+    if let Value::UserData(span) =
+        table.raw_get::<Value>("__heiko_captured_source")?
+        && let Ok(span) = span.borrow::<NativeSpan>()
+    {
+        sources.insert(local.clone(), span.0.clone());
     }
     let binding = BindingRef(bindings.len() as u64 + 1);
     bindings.insert(binding, local);

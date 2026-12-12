@@ -806,6 +806,7 @@ mod tests {
             millis: Some(620),
             cases: Some(37),
             shrinks: Some(212),
+            ..TestResult::default()
         };
         let line = done_line(&test, true, 10).paint(false, usize::MAX);
         assert_eq!(

@@ -201,6 +201,15 @@ impl ScreenSession for ChannelSession {
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
     }
+
+    fn preview_checkpoint(
+        &mut self,
+    ) -> Option<heiko_ui_client::diagnostic::Inspection> {
+        serde_json::from_value(
+            self.call(json!({"op": "__preview_checkpoint"})).ok()?,
+        )
+        .ok()
+    }
 }
 
 struct TreeSandboxState {

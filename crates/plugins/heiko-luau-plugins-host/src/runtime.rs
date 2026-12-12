@@ -1634,6 +1634,12 @@ pub trait ScreenSession: Send {
     /// Handles a single synchronous `tools.ui(args)` call from Luau.
     fn call(&mut self, args: Value) -> Result<Value, String>;
 
+    fn preview_checkpoint(
+        &mut self,
+    ) -> Option<heiko_ui_client::diagnostic::Inspection> {
+        None
+    }
+
     /// Builds an agent-friendly diagnostic block (screen snapshot, recent
     /// events/actions, and a saved PNG screenshot path) after a test fails.
     ///
@@ -1642,6 +1648,14 @@ pub trait ScreenSession: Send {
     fn failure_context(&mut self, _label: &str) -> Option<String> {
         None
     }
+}
+
+/// Identifies a diagnostic or fixture without putting its payload in a replay token.
+pub fn preview_digest(value: &impl Serialize) -> String {
+    Sha256::digest(serde_json::to_vec(value).expect("preview metadata is JSON"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Factory injected into [`TestOptions`] by callers that link Rune (such as
@@ -1666,6 +1680,8 @@ pub trait ScreenRunner: Send + Sync {
 pub struct TestOptions {
     /// Only run tests whose file or name contains this substring.
     pub filter: Option<String>,
+    /// Exact file and test name for a scoped preview replay.
+    pub exact: Option<(String, String)>,
     /// Override the deterministic per-property Hegel seed.
     pub seed: Option<u64>,
     /// Override the per-property case count (clamped to `1..=MOST_CASES`).
@@ -1682,6 +1698,7 @@ impl std::fmt::Debug for TestOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TestOptions")
             .field("filter", &self.filter)
+            .field("exact", &self.exact)
             .field("seed", &self.seed)
             .field("cases", &self.cases)
             .field("reproduce", &self.reproduce)
@@ -1695,9 +1712,14 @@ impl TestOptions {
     /// Whether `file` or `name` matches `self.filter` (always true when no
     /// filter is set).
     pub fn matches(&self, file: &str, name: &str) -> bool {
-        self.filter
-            .as_deref()
-            .is_none_or(|filter| file.contains(filter) || name.contains(filter))
+        self.exact
+            .as_ref()
+            .is_none_or(|(expected_file, expected_name)| {
+                expected_file == file && expected_name == name
+            })
+            && self.filter.as_deref().is_none_or(|filter| {
+                file.contains(filter) || name.contains(filter)
+            })
     }
 }
 
@@ -2336,27 +2358,103 @@ async fn run_property(
         cancel.clone(),
     )
     .await;
-    let (ran, failed_at, mut failure) = {
+    let (ran, failed_at, mut failure, blob) = {
         let mut driver = driver.lock().expect("not poisoned");
         let (ran, failed_at) = driver.counts();
         let failure = driver.failure(failed.map(|failed| failed.why));
-        (ran, failed_at, failure)
+        (ran, failed_at, failure, driver.replay().map(str::to_owned))
     };
-    if let Some(session) = screen_session
+    let mut preview = None;
+    if let Some(session) = screen_session.as_ref()
         && let Some(why) = failure.take()
     {
+        let checkpoint = session.lock().await.preview_checkpoint();
+        if let Some(checkpoint) = checkpoint {
+            let selected = if let Some(token) = reproduce {
+                Some((token.to_owned(), checkpoint))
+            } else if let Some(token) = blob {
+                replay_preview_checkpoint(
+                    source,
+                    &property.name,
+                    options,
+                    &settings,
+                    &token,
+                    limit,
+                    cancel,
+                )
+                .await
+                .map(|checkpoint| (token, checkpoint))
+            } else {
+                None
+            };
+            preview = selected.map(|(hegel, inspection)| {
+                use heiko_ui_client::diagnostic::{Failure, Replay};
+                let replay = Replay {
+                    version: 1,
+                    package: inspection.package.clone(),
+                    package_digest: source.digest.clone(),
+                    fixture_digest: inspection.fixture_digest.clone(),
+                    inspection_digest: preview_digest(&inspection),
+                    file: source.file.clone(),
+                    test: property.name.clone(),
+                    hegel,
+                };
+                Failure { replay, inspection }
+            });
+        }
         let label = format!("{}--{}", source.name, property.name);
-        let enriched = match session.lock().await.failure_context(&label) {
+        let mut enriched = match session.lock().await.failure_context(&label) {
             Some(context) => append_failure_context(why, &context),
             None => why,
         };
+        if let Some(trace) = &preview {
+            let token = serde_json::to_string(&trace.replay)
+                .expect("preview replay token");
+            enriched = append_failure_context(
+                enriched,
+                &format!("preview-reproduce: {token}"),
+            );
+        }
         failure = Some(enriched);
     }
     TestResult {
         cases: Some(failed_at.unwrap_or(ran)),
         shrinks: failed_at.map(|at| ran - at),
+        preview,
         ..result(failure)
     }
+}
+
+async fn replay_preview_checkpoint(
+    source: &PropertySource,
+    property: &str,
+    options: &TestOptions,
+    settings: &crate::hegel::Settings,
+    token: &str,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Option<heiko_ui_client::diagnostic::Inspection> {
+    use crate::hegel::{Driver, Run};
+    let session = options.screen_runner.as_ref()?.start().ok()?;
+    let session = Arc::new(tokio::sync::Mutex::new(session));
+    let run = Run::start(settings, Some(token)).ok()?;
+    let driver = Arc::new(std::sync::Mutex::new(Driver::new(run, limit)));
+    let (_, failed) = run_with_screen(
+        &source.name,
+        source.modules.clone(),
+        Some(driver.clone()),
+        Some(session.clone()),
+        source.script.clone(),
+        vec![("__property".to_owned(), Value::String(property.to_owned()))],
+        limit + TEST_LIMIT,
+        cancel.clone(),
+    )
+    .await;
+    driver
+        .lock()
+        .expect("hegel replay")
+        .failure(failed.map(|failed| failed.why))?;
+    session.lock().await.preview_checkpoint()
 }
 
 /// Inserts a screen `failure_context` block into `error` right before any
