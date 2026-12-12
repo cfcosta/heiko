@@ -40,8 +40,13 @@ end
 
 local function append(m, text)
 	click(m.app, "composer-input")
+	-- A center click can land inside a long draft, particularly on a
+	-- phone. Move to the end before modeling an append. Byte length is
+	-- an upper bound on the number of right presses even for Unicode.
+	local before = m.drafts[m.project] or ""
+	for _ = 1, #before do m.app:key("right") end
 	m.app:type(text)
-	m.drafts[m.project] = (m.drafts[m.project] or "") .. text
+	m.drafts[m.project] = before .. text
 end
 
 local function send(m)
