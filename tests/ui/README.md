@@ -157,3 +157,43 @@ seed in `target/release/heiko-plugin test tests/ui --filter workflow --cases 100
 project, independently of the rendered text. It checks the desktop sidebar
 and phone search paths, verifies each submitted project and prompt, then
 returns to the first project to check the sent draft was cleared.
+
+[fixture_workflow.luau](fixture_workflow.luau) assigns each registered demo
+fixture to a route family. Both viewports exercise search, cancellation and
+submission or the corresponding onboarding action. Add new fixtures to the
+family table. [fault_workflow.luau](fault_workflow.luau) injects unrelated
+and matching shipping failures and repeated repository fetch failures.
+The [pairing probe](../../audits/ui/pairing.luau) isolates the cancelled
+answer shortcut in the demo driver (#144).
+
+### Measuring transitions
+
+From the repository root, run the same sweep as Nightly.
+
+```sh
+export HEIKO_PLUGINS_DIR="$PWD/plugins"
+nix develop -c cargo run --profile release-tests -p heiko-plugin \
+  --example ui_transitions > ui-transitions.json
+jq '.counts' ui-transitions.json
+jq -r '.starts[] | . as $s | .edges | to_entries[] |
+  select(.value.contract == null) | [$s.screen, $s.mode, .key] | @tsv' ui-transitions.json
+```
+
+Each start is a registered fixture at 1440×900 or 390×844. The denominator
+is distinct control IDs per start for buttons, tabs, links, segments,
+checkboxes, switches and radios exposed by the driver. Duplicate IDs,
+offscreen centers and intercepted clicks are listed under `excluded`.
+Each eligible control gets one isolated click after reset. The driver
+checks horizontal layout, records element changes and workspace event
+kinds, and compares supported selectors against an expected route,
+overlay, local selection or single command kind. Failures include the viewport, fixture
+and selector. Check the payload in a workflow test when identity matters.
+
+Divide `route + overlay + command + selection` by `clicked` for the fraction of clicks
+with a passing outcome check. `unmodeled` clicks still get a layout check.
+`navigated` counts changes to the full route, including parameters.
+`navigation_pairs` groups these by source and destination route family.
+Repeated sidebar controls count once per start, so the ratio is sensitive
+to shell changes. This bounds the scan to one click from a fixture.
+Scrolling, typing, keyboard shortcuts, later states and host responses
+require separate histories. A changed element alone cannot prove success.
