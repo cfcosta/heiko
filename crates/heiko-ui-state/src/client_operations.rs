@@ -76,6 +76,7 @@ impl State {
 /// An observation from the native read path. Revisions are opaque equality
 /// tokens. A read started after confirming a commit can supply that exact
 /// operation as causal evidence even if a later write has replaced its revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observation {
     pub origin: Origin,
     pub target: Target,
@@ -90,6 +91,7 @@ pub struct Notification {
     pub state: State,
 }
 
+#[derive(Clone)]
 pub struct Pending {
     pub submission: Submission,
     state: State,
@@ -142,12 +144,16 @@ impl Pending {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Operations {
     pending: BTreeMap<OperationId, Pending>,
 }
 
 impl Operations {
+    pub fn states(&self) -> impl Iterator<Item = (OperationId, &Pending)> {
+        self.pending.iter().map(|(id, state)| (*id, state))
+    }
+
     /// Remembers the original form frontier and scope. Re-delivery must not
     /// overwrite an existing ID's submission or attach a new initiator.
     pub fn submit(

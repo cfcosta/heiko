@@ -150,6 +150,7 @@ impl HeadlessWorkspace {
             out @ (RemoteOut::PhoneName(_)
             | RemoteOut::StartPairing(_)
             | RemoteOut::NavigateBack
+            | RemoteOut::ClientOperation { .. }
             | RemoteOut::Alert { .. }) => {
                 RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
             }

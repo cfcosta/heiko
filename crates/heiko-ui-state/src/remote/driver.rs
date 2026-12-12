@@ -40,6 +40,7 @@ use super::machine::{
 use crate::{
     blobs::{BLOBS_DIR, BlobCache},
     class_b::{PersistedReplica, REPLICA_FILE},
+    client_operations::Observation,
     pairing::PairRequest,
     phones::PhoneUp,
     workspace::WorkspaceEvent,
@@ -320,6 +321,7 @@ enum RemoteIn {
         package: PackageId,
         operation: Frozen,
     },
+    ClientObserved(Observation),
     SaveReplica(Box<PersistedReplica>),
     Forget,
 }
@@ -350,6 +352,10 @@ impl RemoteEventsTx {
 
     pub fn submit_client(&self, package: PackageId, operation: Frozen) {
         let _ = self.tx.send(RemoteIn::ClientSubmit { package, operation });
+    }
+
+    pub fn observe_client(&self, observation: Observation) {
+        let _ = self.tx.send(RemoteIn::ClientObserved(observation));
     }
 
     /// Enqueues a [`PersistedReplica`] snapshot for coalesced background
@@ -464,6 +470,7 @@ struct DriverActor {
     pairing_task: Option<AbortHandle>,
     session_task: Option<AbortHandle>,
     save_retry_task: Option<AbortHandle>,
+    lookup_retry_task: Option<AbortHandle>,
     active_sender: Option<(u64, Sender)>,
     pending_paired: Option<(u64, client::Connection)>,
 }
@@ -487,6 +494,12 @@ impl DriverActor {
                 let step = self
                     .machine
                     .handle(MachineEvent::ClientSubmit { package, operation });
+                self.apply_step(step).await;
+            }
+            RemoteIn::ClientObserved(observation) => {
+                let step = self
+                    .machine
+                    .handle(MachineEvent::ClientObserved(observation));
                 self.apply_step(step).await;
             }
             RemoteIn::SaveReplica(replica) => {
@@ -568,7 +581,12 @@ impl DriverActor {
         let internal_tx = self.internal_tx.clone();
         self.session_task = Some(
             self.handle
-                .spawn(run_connection_reader(from, connection, internal_tx))
+                .spawn(run_connection_reader(
+                    from,
+                    conn_id,
+                    connection,
+                    internal_tx,
+                ))
                 .abort_handle(),
         );
     }
@@ -696,6 +714,9 @@ impl DriverActor {
                 );
             }
             DriverCommand::AbortSession => {
+                if let Some(earlier) = self.lookup_retry_task.take() {
+                    earlier.abort();
+                }
                 if let Some(earlier) = self.session_task.take() {
                     earlier.abort();
                 }
@@ -812,6 +833,29 @@ impl DriverActor {
                         .abort_handle(),
                 );
             }
+            DriverCommand::WaitClientLookup {
+                conn_id,
+                token,
+                delay,
+            } => {
+                if let Some(earlier) = self.lookup_retry_task.take() {
+                    earlier.abort();
+                }
+                let internal = self.internal_tx.clone();
+                self.lookup_retry_task = Some(
+                    self.handle
+                        .spawn(async move {
+                            tokio::time::sleep(delay).await;
+                            let _ = internal.send(InternalEvent::Machine(
+                                MachineEvent::ClientLookupReady {
+                                    conn_id,
+                                    token,
+                                },
+                            ));
+                        })
+                        .abort_handle(),
+                );
+            }
             DriverCommand::SendEphemeral { conn_id, up } => {
                 if let Some((active_id, sender)) = &self.active_sender
                     && *active_id == conn_id
@@ -827,6 +871,7 @@ impl DriverActor {
             self.session_task.take(),
             self.pairing_task.take(),
             self.save_retry_task.take(),
+            self.lookup_retry_task.take(),
         ]
         .into_iter()
         .flatten()
@@ -841,21 +886,28 @@ impl DriverActor {
 
 async fn run_connection_reader(
     from: From,
+    conn_id: u64,
     mut connection: client::Connection,
     internal_tx: mpsc::UnboundedSender<InternalEvent>,
 ) {
     loop {
         match connection.recv().await {
             Ok(Some(down)) => {
-                let cursor = down.seq().map(|seq| connection.cursor(seq));
-                if internal_tx
-                    .send(InternalEvent::Machine(MachineEvent::SessionDown {
-                        from,
-                        cursor,
-                        down,
-                    }))
-                    .is_err()
-                {
+                let event = match down {
+                    heiko_remote::Down::ClientReply { correlation, body } => {
+                        MachineEvent::ClientStatusReply {
+                            conn_id,
+                            correlation,
+                            body,
+                        }
+                    }
+                    down => {
+                        let cursor =
+                            down.seq().map(|seq| connection.cursor(seq));
+                        MachineEvent::SessionDown { from, cursor, down }
+                    }
+                };
+                if internal_tx.send(InternalEvent::Machine(event)).is_err() {
                     return;
                 }
             }
@@ -932,6 +984,7 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
         pairing_task: None,
         session_task: None,
         save_retry_task: None,
+        lookup_retry_task: None,
         active_sender: None,
         pending_paired: None,
     };

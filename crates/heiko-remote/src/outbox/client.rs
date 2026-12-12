@@ -79,6 +79,14 @@ impl PendingClientOperation {
     pub fn payload(&self) -> &Payload {
         &self.body
     }
+
+    pub fn frozen(&self) -> Option<Frozen> {
+        let ClientRequest::Command { frozen, .. } = self.body.decode().ok()?
+        else {
+            return None;
+        };
+        Frozen::decode(&frozen).ok()
+    }
 }
 
 impl Outbox {

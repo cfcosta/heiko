@@ -45,16 +45,24 @@ use heiko_remote::{
     outbox::{ClientScope, Outbox},
     wire::ClientServices,
 };
-use heiko_ui_client::{PackageId, contract::OfflinePolicy, operation::Frozen};
+use heiko_ui_client::{
+    PackageId,
+    contract::OfflinePolicy,
+    operation::{Frozen, OperationId, Outcome, Status},
+    remote::{ClientStatus, ClientStatusReply},
+};
+use heiko_ui_plugin::client_services::Origin;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 
 pub use self::{
     pairing_flow::{PairingFlow, PairingState},
     session_flow::{SessionFlow, SessionState},
 };
+use super::client_lookup::Lookups;
 use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
+    client_operations::{Observation, Operations, State as OperationState},
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Waiting},
     phones::PhoneUp,
     update::HostUpdate,
@@ -321,6 +329,17 @@ pub enum MachineEvent {
         package: PackageId,
         operation: Frozen,
     },
+    /// A scoped native read observed a record after or before its answer.
+    ClientObserved(Observation),
+    ClientStatusReply {
+        conn_id: u64,
+        correlation: u64,
+        body: Payload,
+    },
+    ClientLookupReady {
+        conn_id: u64,
+        token: u64,
+    },
     /// Explicit unpair: aborts active tasks, deletes credentials, wipes
     /// pending outbox items (preserving monotonic IDs), and returns to Welcome.
     Forget,
@@ -351,7 +370,10 @@ pub enum MachineEvent {
         services: Option<ClientServices>,
     },
     /// Active session `from` failed a `resume` connection attempt.
-    SessionConnectFailed { from: From, failure: SessionFailure },
+    SessionConnectFailed {
+        from: From,
+        failure: SessionFailure,
+    },
     /// Active session `from` received a [`Down`] frame (with optional sequence
     /// [`FeedCursor`]).
     SessionDown {
@@ -360,9 +382,13 @@ pub enum MachineEvent {
         down: Down,
     },
     /// Active session `from`'s live connection closed.
-    SessionDisconnected { from: From },
+    SessionDisconnected {
+        from: From,
+    },
     /// Backoff timer expired for session `from`.
-    SessionRetryReady { from: From },
+    SessionRetryReady {
+        from: From,
+    },
     /// The driver finished writing the snapshot of `save` to `outbox.cbor`.
     /// A driver that coalesced queued saves reports only the newest one it
     /// wrote; that completion covers every earlier [`SaveId`].
@@ -428,6 +454,12 @@ pub enum RemoteOut {
     PersistReplica,
     /// User-facing alert dialog (`title`, `message`).
     Alert { title: String, message: String },
+    ClientOperation {
+        origin: Origin,
+        project: String,
+        operation: OperationId,
+        state: OperationState,
+    },
 }
 
 /// Low-level I/O side effects requested of the async Tokio channel driver by
@@ -481,6 +513,11 @@ pub enum DriverCommand {
     /// Schedule [`MachineEvent::OutboxRetryReady`] after `delay`, to write
     /// the outbox again after a failed save.
     WaitSaveRetry { delay: Duration },
+    WaitClientLookup {
+        conn_id: u64,
+        token: u64,
+        delay: Duration,
+    },
     /// Send an ephemeral read-only frame directly over live connection
     /// `conn_id` without touching `Outbox`.
     SendEphemeral { conn_id: u64, up: Up },
@@ -1470,6 +1507,9 @@ pub struct RemoteMachine {
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
     client_services: Option<(u64, ClientServices)>,
+    lookup: Lookups,
+    operations: Operations,
+    operations_scope: Option<ClientScope>,
 }
 
 impl std::fmt::Debug for RemoteMachine {
@@ -1486,6 +1526,17 @@ impl std::fmt::Debug for RemoteMachine {
     }
 }
 
+fn status_outcome(status: Status) -> Option<Outcome> {
+    match status {
+        Status::NeedsReview => Some(Outcome::NeedsReview),
+        Status::Terminal {
+            version: 1,
+            outcome,
+        } if outcome != Outcome::Accepted => Some(outcome),
+        _ => None,
+    }
+}
+
 impl RemoteMachine {
     /// Creates an unpaired [`RemoteMachine`] with no active session, taking
     /// `outbox` as already stored (as loaded from `outbox.cbor`).
@@ -1498,6 +1549,9 @@ impl RemoteMachine {
             pairing: PairingFlow::default().state_machine(),
             session: SessionFlow::default().state_machine(),
             client_services: None,
+            lookup: Lookups::default(),
+            operations: Operations::default(),
+            operations_scope: None,
         }
     }
 
@@ -1568,6 +1622,7 @@ impl RemoteMachine {
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             }
         }
+        machine.restore_client_operations(&mut step);
         machine.flush(&mut step);
         machine.settle(&mut step);
 
@@ -1630,6 +1685,13 @@ impl RemoteMachine {
     pub fn active_client_services(&self) -> Option<ClientServices> {
         let (conn_id, services) = self.client_services?;
         (self.active_connection() == Some(conn_id)).then_some(services)
+    }
+
+    pub fn client_operation_state(
+        &self,
+        id: OperationId,
+    ) -> Option<&OperationState> {
+        self.operations.get(id).map(|entry| entry.state())
     }
 
     /// Consecutive failed `resume` attempts in the current session (`0` when
@@ -1729,6 +1791,18 @@ impl RemoteMachine {
 
     fn step(&mut self, event: MachineEvent) -> MachineStep {
         let mut step = MachineStep::default();
+        let restore = matches!(
+            &event,
+            MachineEvent::ClientSubmit { .. }
+                | MachineEvent::PairFinished { .. }
+                | MachineEvent::Forget
+                | MachineEvent::SessionConnected { .. }
+                | MachineEvent::SessionConnectFailed { .. }
+                | MachineEvent::SessionDown {
+                    down: Down::Ack { .. },
+                    ..
+                }
+        );
         match event {
             MachineEvent::Workspace(WorkspaceEvent::Pair(request)) => {
                 match request {
@@ -1785,6 +1859,28 @@ impl RemoteMachine {
                         title: "Could not queue this change".to_owned(),
                         message: reason,
                     });
+                }
+            }
+            MachineEvent::ClientObserved(observation) => {
+                self.client_observed(&observation, &mut step);
+            }
+            MachineEvent::ClientStatusReply {
+                conn_id,
+                correlation,
+                body,
+            } => {
+                if self.active_connection() != Some(conn_id)
+                    || self.active_client_services().is_none()
+                {
+                    return step;
+                }
+                self.client_status(conn_id, correlation, body, &mut step);
+            }
+            MachineEvent::ClientLookupReady { conn_id, token } => {
+                if self.active_connection() != Some(conn_id)
+                    || !self.lookup.expire(conn_id, token)
+                {
+                    return step;
                 }
             }
             MachineEvent::Forget => {
@@ -1885,8 +1981,165 @@ impl RemoteMachine {
                 }
             }
         }
+        if restore {
+            self.restore_client_operations(&mut step);
+        }
         self.flush(&mut step);
+        self.advance_client_lookups(&mut step);
         step
+    }
+
+    fn restore_client_operations(&mut self, step: &mut MachineStep) {
+        let scope = self.credentials().map(ClientScope::from);
+        if self.operations_scope != scope {
+            self.operations = Operations::default();
+            self.operations_scope = scope;
+        }
+        let Some(scope) = &self.operations_scope else {
+            return;
+        };
+        for record in self.outbox.client_operations(scope) {
+            let origin = Origin {
+                host: scope.host.to_string(),
+                principal: scope.pairing.clone(),
+                package: record.package.clone(),
+            };
+            let before = self
+                .operations
+                .get(record.id)
+                .map(|entry| entry.state().clone());
+            if before.is_none()
+                && let Some(frozen) = record.frozen()
+            {
+                self.operations.submit(origin.clone(), &frozen, None);
+            }
+            if record.delivery_confirmed() {
+                self.operations.acknowledge(&origin, record.id);
+            }
+            if let Some(outcome) =
+                record.outcome.clone().and_then(status_outcome)
+            {
+                self.operations.answer(&origin, record.id, outcome);
+            }
+            if let Some(entry) = self.operations.get(record.id)
+                && Some(entry.state()) != before.as_ref()
+            {
+                step.outs.push(RemoteOut::ClientOperation {
+                    origin,
+                    project: record.project.clone(),
+                    operation: record.id,
+                    state: entry.state().clone(),
+                });
+            }
+        }
+    }
+
+    fn advance_client_lookups(&mut self, step: &mut MachineStep) {
+        let connection = self
+            .active_connection()
+            .filter(|_| self.active_client_services().is_some());
+        self.lookup.connect(connection);
+        let Some(conn_id) = connection else { return };
+        let Some(scope) = &self.operations_scope else {
+            return;
+        };
+        let (requests, retry) =
+            self.lookup.ask(self.outbox.client_operations(scope));
+        for request in requests {
+            if let Ok(body) = Payload::encode_wire(&request) {
+                step.commands.push(DriverCommand::SendEphemeral {
+                    conn_id,
+                    up: Up::Client { id: None, body },
+                });
+            }
+        }
+        if let Some(retry) = retry {
+            step.commands.push(DriverCommand::WaitClientLookup {
+                conn_id,
+                token: retry.token,
+                delay: retry.delay,
+            });
+        }
+    }
+
+    fn client_status(
+        &mut self,
+        conn_id: u64,
+        correlation: u64,
+        body: Payload,
+        step: &mut MachineStep,
+    ) {
+        let Ok(reply) = body.decode::<ClientStatusReply>() else {
+            return;
+        };
+        if !self.lookup.answer(conn_id, correlation, &reply) {
+            return;
+        }
+        let ClientStatus::Report { status } = reply.answer else {
+            return;
+        };
+        let Some(outcome) = status_outcome(status.clone()) else {
+            return;
+        };
+        let Some(scope) = &self.operations_scope else {
+            return;
+        };
+        let Some(entry) = self.operations.get(reply.operation) else {
+            return;
+        };
+        let origin = entry.submission.origin.clone();
+        let before = entry.state().clone();
+        self.operations.answer(&origin, reply.operation, outcome);
+        let after = self
+            .operations
+            .get(reply.operation)
+            .expect("an answered operation remains tracked")
+            .state();
+        if *after == before {
+            return;
+        }
+        step.outs.push(RemoteOut::ClientOperation {
+            origin,
+            project: reply.project,
+            operation: reply.operation,
+            state: after.clone(),
+        });
+        self.lookup.terminal(reply.operation);
+        if self
+            .outbox
+            .record_client_outcome(scope, reply.operation, status)
+        {
+            self.request_save(step);
+        }
+    }
+
+    fn client_observed(
+        &mut self,
+        observation: &Observation,
+        step: &mut MachineStep,
+    ) {
+        let before = self
+            .operations
+            .states()
+            .filter_map(|(id, entry)| {
+                (entry.submission.origin == observation.origin
+                    && entry.submission.target == observation.target)
+                    .then(|| (id, entry.state().clone()))
+            })
+            .collect::<Vec<_>>();
+        self.operations.observe(observation);
+        for (operation, before) in before {
+            if let Some(entry) = self.operations.get(operation)
+                && *entry.state() != before
+            {
+                step.outs.push(RemoteOut::ClientOperation {
+                    origin: observation.origin.clone(),
+                    project: observation.target.project.clone(),
+                    operation,
+                    state: entry.state().clone(),
+                });
+            }
+        }
     }
 
     /// Hands the current outbox to the driver to store.

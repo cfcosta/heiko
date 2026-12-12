@@ -1,6 +1,7 @@
 //! Toolkit-free phone remote state machine ([`machine`]) and Tokio channel
 //! driver ([`driver`]).
 
+mod client_lookup;
 pub mod driver;
 pub mod machine;
 
@@ -593,6 +594,329 @@ mod tests {
             let retries = submit(&mut restarted, &first);
             assert!(wire(&retries).is_empty());
             assert_eq!(restarted.outbox().client_operations(&scope).count(), 2);
+        }
+
+        fn read_requests(step: &MachineStep) -> Vec<(u64, u64, OperationId)> {
+            step.commands
+                .iter()
+                .filter_map(|command| {
+                    let DriverCommand::SendEphemeral {
+                        conn_id,
+                        up: Up::Client { id: None, body },
+                    } = command
+                    else {
+                        return None;
+                    };
+                    let ClientRequest::Lookup {
+                        correlation,
+                        operation,
+                        ..
+                    } = body.decode().unwrap()
+                    else {
+                        panic!("only a private status lookup may poll here");
+                    };
+                    Some((*conn_id, correlation, operation))
+                })
+                .collect()
+        }
+
+        fn lookup_timer(step: &MachineStep) -> Option<(u64, u64, Duration)> {
+            step.commands.iter().find_map(|command| match command {
+                DriverCommand::WaitClientLookup {
+                    conn_id,
+                    token,
+                    delay,
+                } => Some((*conn_id, *token, *delay)),
+                _ => None,
+            })
+        }
+
+        fn reply(
+            machine: &mut RemoteMachine,
+            conn_id: u64,
+            correlation: u64,
+            operation: OperationId,
+            status: heiko_ui_client::operation::Status,
+        ) -> MachineStep {
+            use heiko_ui_client::remote::{ClientStatus, ClientStatusReply};
+            machine.handle(MachineEvent::ClientStatusReply {
+                conn_id,
+                correlation,
+                body: heiko_remote::Payload::encode_wire(&ClientStatusReply {
+                    operation,
+                    project: "garden".into(),
+                    answer: ClientStatus::Report { status },
+                })
+                .unwrap(),
+            })
+        }
+
+        fn result(
+            operation: &Frozen,
+            scope: &ClientScope,
+        ) -> (
+            crate::client_operations::Observation,
+            heiko_ui_client::operation::Status,
+        ) {
+            use heiko_ui_client::operation::{Outcome, Resource, Status};
+
+            use crate::client_operations::{Observation, Target};
+            let request = operation.request();
+            let revision = Revision::new("after");
+            let observation = Observation {
+                origin: heiko_ui_plugin::client_services::Origin {
+                    host: scope.host.to_string(),
+                    principal: scope.pairing.clone(),
+                    package: PackageId::new("layout"),
+                },
+                target: Target {
+                    provider: request.pin.provider.clone(),
+                    service: request.pin.name.clone(),
+                    project: request.project.clone(),
+                    record: request.target.id.clone(),
+                },
+                revision: Some(revision.clone()),
+                verified_after: None,
+            };
+            let status = Status::Terminal {
+                version: 1,
+                outcome: Outcome::Applied {
+                    resource: Resource {
+                        provider: observation.target.provider.clone(),
+                        service: observation.target.service.clone(),
+                        project: observation.target.project.clone(),
+                        record: RecordRef {
+                            id: observation.target.record.clone(),
+                            revision,
+                        },
+                    },
+                },
+            };
+            (observation, status)
+        }
+
+        fn persisted_accepted(
+            live: &mut RemoteMachine,
+            operations: &[Frozen],
+        ) -> Outbox {
+            let mut last = None;
+            for operation in operations {
+                let step = submit(live, operation);
+                assert!(wire(&step).is_empty());
+                last = saves(&step).into_iter().last();
+            }
+            let (save, _) = last.expect("client command queued");
+            let sent = live.handle(MachineEvent::OutboxSaved {
+                save,
+                result: Ok(()),
+            });
+            assert_eq!(wire(&sent).len(), operations.len());
+            let step = live.handle(MachineEvent::SessionDown {
+                from: From::Session(live.session_gen()),
+                cursor: None,
+                down: heiko_remote::Down::Ack {
+                    up: operations.len() as u64,
+                },
+            });
+            assert_eq!(read_requests(&step).len(), operations.len());
+            let (_, ack) = saves(&step).pop().unwrap();
+            assert!(ack.is_empty(), "ACK drains the delivery frames");
+            ack
+        }
+
+        #[test]
+        fn client_phone_recovery_reconciles_both_result_orders_after_losing_the_reply()
+         {
+            use heiko_ui_client::operation::Status;
+
+            use crate::client_operations::State;
+
+            let first = frozen("one", true);
+            let second = frozen("two", true);
+            let id_a = first.request().id;
+            let id_b = second.request().id;
+            let credentials = paired_credentials();
+            let scope = ClientScope::from(&credentials);
+            let mut live = connected_machine(7);
+            capability(&mut live, 7, Some(ClientServices::V1));
+            let accepted =
+                persisted_accepted(&mut live, &[first.clone(), second.clone()]);
+            let directory = tempfile::tempdir().unwrap();
+            accepted.store(directory.path()).unwrap();
+            let (mut machine, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(credentials.clone()),
+                Outbox::load_existing(directory.path()).unwrap(),
+                None,
+            );
+            assert_eq!(
+                machine.client_operation_state(id_a),
+                Some(&State::Waiting)
+            );
+            assert!(read_requests(&session(&mut machine, 8)).is_empty());
+            let opened = capability(&mut machine, 8, Some(ClientServices::V1));
+            let mut by_id = read_requests(&opened)
+                .into_iter()
+                .map(|(_, correlation, id)| (id, correlation))
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(by_id.len(), 2);
+            let corr_a = by_id.remove(&id_a).unwrap();
+            let corr_b = by_id.remove(&id_b).unwrap();
+            let (obs_a, final_a) = result(&first, &scope);
+            let (obs_b, final_b) = result(&second, &scope);
+            assert!(
+                reply(&mut machine, 7, corr_a, id_a, final_a.clone())
+                    .is_empty()
+            );
+            assert!(
+                reply(&mut machine, 8, corr_a, id_b, final_b.clone())
+                    .is_empty()
+            );
+            assert!(
+                machine
+                    .handle(MachineEvent::ClientObserved(obs_a))
+                    .outs
+                    .is_empty()
+            );
+            let a = reply(&mut machine, 8, corr_a, id_a, final_a.clone());
+            assert!(matches!(
+                machine.client_operation_state(id_a),
+                Some(State::Complete(_))
+            ));
+            assert_eq!(a.outs.len(), 1);
+            assert!(reply(&mut machine, 8, corr_a, id_a, final_a).is_empty());
+            assert!(
+                reply(&mut machine, 8, corr_b, id_b, Status::Pending)
+                    .is_empty()
+            );
+            assert_eq!(
+                machine.client_operation_state(id_b),
+                Some(&State::Waiting)
+            );
+            let (conn_id, token, initial_delay) =
+                lookup_timer(&opened).unwrap();
+            let retry = machine
+                .handle(MachineEvent::ClientLookupReady { conn_id, token });
+            let [(8, corr_b, target)] = read_requests(&retry)[..] else {
+                panic!("only the unanswered operation is retried");
+            };
+            assert_eq!(target, id_b);
+            assert!(lookup_timer(&retry).unwrap().2 > initial_delay);
+            let b = reply(&mut machine, 8, corr_b, id_b, final_b);
+            assert_eq!(b.outs.len(), 1);
+            assert!(matches!(
+                machine.client_operation_state(id_b),
+                Some(State::AppliedAwaitingRefresh(_))
+            ));
+            let refreshed =
+                machine.handle(MachineEvent::ClientObserved(obs_b.clone()));
+            assert_eq!(refreshed.outs.len(), 1);
+            assert!(matches!(
+                machine.client_operation_state(id_b),
+                Some(State::Complete(_))
+            ));
+            assert!(
+                machine
+                    .handle(MachineEvent::ClientObserved(obs_b))
+                    .is_empty()
+            );
+            assert!(wire(&retry).is_empty() && wire(&b).is_empty());
+            let (_, terminal) = saves(&b).pop().unwrap();
+            assert_eq!(
+                terminal
+                    .client_operations(&scope)
+                    .filter(|op| op.outcome.is_some())
+                    .count(),
+                2
+            );
+            let another = Credentials {
+                host_id: ReplicaId::from_bytes([77; 16]),
+                ..credentials
+            };
+            let (mut replaced, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(another),
+                terminal,
+                None,
+            );
+            session(&mut replaced, 9);
+            assert!(
+                read_requests(&capability(
+                    &mut replaced,
+                    9,
+                    Some(ClientServices::V1)
+                ))
+                .is_empty()
+            );
+            assert_eq!(replaced.client_operation_state(id_a), None);
+        }
+
+        #[test]
+        fn client_phone_recovery_bounds_polling_and_leaves_unknown_operations_for_review()
+         {
+            use heiko_ui_client::operation::Status;
+
+            use crate::client_operations::State;
+
+            let command = frozen("one", true);
+            let id = command.request().id;
+            let mut live = connected_machine(7);
+            capability(&mut live, 7, Some(ClientServices::V1));
+            let accepted = persisted_accepted(&mut live, &[command]);
+            let (mut machine, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(paired_credentials()),
+                accepted,
+                None,
+            );
+            session(&mut machine, 8);
+            let mut step =
+                capability(&mut machine, 8, Some(ClientServices::V1));
+            let mut delay = Duration::ZERO;
+            for _ in 0..5 {
+                assert_eq!(read_requests(&step).len(), 1);
+                let (conn_id, token, next) = lookup_timer(&step).unwrap();
+                assert!(next > delay);
+                delay = next;
+                assert!(wire(&step).is_empty());
+                assert!(
+                    machine
+                        .handle(MachineEvent::ClientLookupReady {
+                            conn_id: 7,
+                            token
+                        })
+                        .is_empty()
+                );
+                step = machine
+                    .handle(MachineEvent::ClientLookupReady { conn_id, token });
+            }
+            assert!(
+                step.is_empty(),
+                "polling stops after the bounded retry round"
+            );
+            assert_eq!(
+                machine.client_operation_state(id),
+                Some(&State::Waiting)
+            );
+            disconnect(&mut machine);
+            session(&mut machine, 9);
+            let live = capability(&mut machine, 9, Some(ClientServices::V1));
+            let [(9, correlation, operation)] = read_requests(&live)[..] else {
+                panic!("fresh connection can retry");
+            };
+            assert_eq!(operation, id);
+            let unknown =
+                reply(&mut machine, 9, correlation, id, Status::NeedsReview);
+            assert_eq!(unknown.outs.len(), 1);
+            assert_eq!(
+                machine.client_operation_state(id),
+                Some(&State::NeedsReview)
+            );
+            let (conn_id, token, _) = lookup_timer(&live).unwrap();
+            let elapsed = machine
+                .handle(MachineEvent::ClientLookupReady { conn_id, token });
+            assert!(elapsed.is_empty());
+            assert!(wire(&unknown).is_empty());
         }
     }
 
