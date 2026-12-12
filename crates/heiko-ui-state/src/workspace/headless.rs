@@ -16,7 +16,9 @@ use std::{
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{
     Hash,
+    JoinSemilattice,
     dot::{DotContext, HlcClock, ReplicaId},
+    egwalker::DraftSlot,
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
@@ -2607,6 +2609,47 @@ impl HeadlessWorkspace {
         self.set_composer_draft(key, text, now)
     }
 
+    /// The causal version of a composer draft, including edits on other devices.
+    pub fn composer_draft_at(&self, key: &str) -> Option<&DraftSlot> {
+        self.synced
+            .crdt
+            .drafts
+            .get(&(COMPOSER_DRAFT_PLUGIN.to_owned(), key.to_owned()))
+    }
+
+    /// Clears a saved draft only if the submitted version still wins.
+    pub fn clear_saved_composer_draft(
+        &mut self,
+        key: String,
+        submitted: &DraftSlot,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        if self.composer_draft_at(&key) != Some(submitted) {
+            return None;
+        }
+        // A peer may already have a newer edit that has yet to arrive.
+        // Bind the clear to the saved revision so that edit can still win.
+        let at = submitted.active.as_ref()?.last_edit;
+        let delta = ClassAState {
+            drafts: BTreeMap::from([(
+                (COMPOSER_DRAFT_PLUGIN.to_owned(), key.clone()),
+                DraftSlot::cleared(at),
+            )]),
+            ..ClassAState::default()
+        };
+        self.synced.crdt.join(delta.clone());
+        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        self.sync_composer_draft();
+        Some(WorkspaceEvent::Ui {
+            event: UiEvent {
+                plugin: COMPOSER_DRAFT_PLUGIN.to_owned(),
+                key,
+                value: None,
+            },
+            class_a: Some(ClassAStamp::new(self.hlc.tick(now), Some(delta))),
+        })
+    }
+
     /// Clears the screen's draft and composer field, as before a
     /// submission, so every device clears the draft without echoing.
     pub fn clear_composer_draft(&mut self, now: u64) -> Option<WorkspaceEvent> {
@@ -2747,6 +2790,36 @@ mod inbox_scope_tests {
         catalog::{Catalog, Project, Repo},
         view::{Item, RunStatus},
     };
+
+    #[test]
+    fn saving_a_draft_preserves_a_delayed_peer_edit() {
+        let key = "draft.new.project".to_owned();
+        let mut desktop =
+            HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        desktop
+            .set_composer_draft(key.clone(), "Original".to_owned(), 10)
+            .unwrap();
+        let submitted = desktop.composer_draft_at(&key).unwrap().clone();
+        phone.synced.crdt.join(desktop.synced.crdt.clone());
+        phone
+            .set_composer_draft(key.clone(), "Original and edit".to_owned(), 20)
+            .unwrap();
+
+        desktop
+            .clear_saved_composer_draft(key.clone(), &submitted, 30)
+            .unwrap();
+        assert_eq!(desktop.composer_draft_at(&key).unwrap().as_str(), None);
+
+        desktop.synced.crdt.join(phone.synced.crdt.clone());
+        phone.synced.crdt.join(desktop.synced.crdt.clone());
+        for workspace in [&desktop, &phone] {
+            assert_eq!(
+                workspace.composer_draft_at(&key).unwrap().as_str(),
+                Some("Original and edit")
+            );
+        }
+    }
 
     fn catalog_two_projects() -> Catalog {
         let mut catalog = Catalog::default();

@@ -482,6 +482,35 @@ pub fn dispatch_plugin_action(
     }
 }
 
+/// Dispatches a plugin action and correlates its host completion.
+pub(crate) fn dispatch_tracked_plugin_action(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    action: &str,
+    args: &Value,
+    origin: &Origin,
+) -> Option<String> {
+    let start = state.pending_workspace_events.len();
+    dispatch_plugin_action(state, plugin, action, args, origin);
+    state.pending_workspace_events[start..]
+        .iter_mut()
+        .find_map(|event| {
+            if let WorkspaceEvent::PluginAct {
+                plugin: by,
+                request,
+                ..
+            } = event
+                && by == plugin
+                && request.is_none()
+            {
+                let id = uuid::Uuid::new_v4().to_string();
+                *request = Some(id.clone());
+                return Some(id);
+            }
+            None
+        })
+}
+
 /// Delivers an asynchronous [`HostUpdate::PluginReply`] to the plugin's
 /// `reply` handler and carries out every [`Request`] it emits (such as
 /// copying a GitHub device code, opening an OAuth URL, or advancing setup).

@@ -2315,14 +2315,25 @@ fn composer_bar(
 
     let mut actions = Vec::new();
     if is_new && !layout.is_phone() {
-        actions.push(
-            pieces::btn("Save for later", BtnKind::Secondary, BtnSize::Base, t)
-                .key("composer-save-later")
+        let save = s.composer_save();
+        let pending = save.is_some_and(crate::state::ComposerSave::pending);
+        let label = if pending {
+            "Saving…"
+        } else if save.is_some_and(|save| save.error.is_some()) {
+            "Retry save"
+        } else {
+            "Save for later"
+        };
+        let save_button = if pending {
+            pieces::btn_disabled(label, BtnKind::Secondary, BtnSize::Base, t)
+        } else {
+            pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
                 .focusable(true)
                 .on_press(|state: &mut RuneShellState| {
-                    state.apply(ShellAction::SaveForLater);
-                }),
-        );
+                    state.apply(ShellAction::SaveForLater)
+                })
+        };
+        actions.push(save_button.key("composer-save-later"));
     }
     actions.push(submit_btn);
 
@@ -2331,6 +2342,39 @@ fn composer_bar(
             .mt(0.0)
             .mb(0.0);
 
+    if is_new
+        && let Some(save) = s.composer_save()
+        && let Some(error) = &save.error
+    {
+        let mut recovery = row()
+            .center_y()
+            .flex_wrap()
+            .gap(sp(1.0))
+            .child(text(error).color(t.red).wrap());
+        if s.composer_text() != save.submitted_text() {
+            recovery = recovery.child(
+                pieces::btn(
+                    "Restore submitted draft",
+                    BtnKind::Ghost,
+                    BtnSize::Small,
+                    t,
+                )
+                .key("composer-save-restore")
+                .on_press(|state: &mut RuneShellState| {
+                    state.dismiss_composer_save(true)
+                }),
+            );
+        }
+        container = container.child(
+            recovery.child(
+                pieces::btn("Dismiss", BtnKind::Ghost, BtnSize::Small, t)
+                    .key("composer-save-dismiss")
+                    .on_press(|state: &mut RuneShellState| {
+                        state.dismiss_composer_save(false)
+                    }),
+            ),
+        );
+    }
     container.child(shell)
 }
 

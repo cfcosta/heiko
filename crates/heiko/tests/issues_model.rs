@@ -1136,3 +1136,113 @@ fn a_sub_agent_of_the_main_chat_works_on_no_issue() {
     let (host, _events) = disk.start(agent());
     assert_eq!(issues(&host), [None, None, None, None]);
 }
+
+#[test]
+fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_plugin::points::{AtProject, ISSUES};
+    use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
+    use serde_json::json;
+
+    use crate::common::{
+        host::{REPO, host_on},
+        screen::{HostScreen, click_button, type_into},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = host_on(ScriptedModel::new(), root.path());
+    let project = host.project_of(REPO).expect("test project");
+    let mut ui = HostScreen::new(host, events, Route::NewRun);
+    ui.screen.state_mut().take_workspace_events();
+
+    const DRAFT: &str = "Collect invoice figures";
+    let issues = |screen: &heiko_ui_rune::RuneScreenRunner| {
+        heiko_ui_rune::plugins::contributions_by(
+            screen.state(),
+            ISSUES,
+            &AtProject {
+                project: project.clone(),
+            },
+        )
+        .into_iter()
+        .flat_map(|(_, book)| book.issues)
+        .filter(|issue| issue.title == DRAFT)
+        .collect::<Vec<_>>()
+    };
+
+    type_into(&mut ui.screen, "composer-input", DRAFT);
+    ui.screen.state_mut().take_workspace_events();
+    let catalog = ui.host.catalog_now();
+    let mut missing_issues = catalog.clone();
+    missing_issues
+        .project_mut(&project)
+        .unwrap()
+        .plugins
+        .remove(heiko_luau_plugins::NAME);
+    ui.screen
+        .state_mut()
+        .apply_host_update(&HostUpdate::catalog(missing_issues), 1);
+    ui.screen.invalidate();
+    click_button(&mut ui.screen, "Save for later");
+    assert!(ui.screen.state_mut().take_workspace_events().is_empty());
+    assert_eq!(ui.screen.state().composer_text(), DRAFT);
+
+    ui.screen
+        .state_mut()
+        .apply_host_update(&HostUpdate::catalog(catalog), 1);
+    ui.screen.invalidate();
+    click_button(&mut ui.screen, "Save for later");
+    let mut outgoing = ui.screen.state_mut().take_workspace_events();
+    let [
+        WorkspaceEvent::PluginAct {
+            plugin,
+            action,
+            request: Some(request),
+            ..
+        },
+    ] = outgoing.as_mut_slice()
+    else {
+        panic!("expected one tracked issue save");
+    };
+    assert_eq!(plugin, heiko_luau_plugins::NAME);
+    assert_eq!(action["plugin"], heiko_luau_plugins::names::ISSUES);
+    assert_eq!(action["project"], project.0);
+    assert_eq!(action["args"]["text"], DRAFT);
+    let request = request.clone();
+    // Simulate the contributed plugin going inactive between the click and
+    // host dispatch, using the same project-action handler and request ID.
+    action["plugin"] = json!("inactive-issue-plugin");
+    ui.send(outgoing);
+    ui.wait_for(|screen, out| match out {
+        HostOut::Update(HostUpdate::PluginActionFinished {
+            request: id,
+            error: Some(error),
+            ..
+        }) if id == &request => {
+            assert!(error.contains("inactive-issue-plugin is not active"));
+            assert_eq!(screen.state().composer_text(), DRAFT);
+            assert!(issues(screen).is_empty());
+            Some(())
+        }
+        _ => None,
+    });
+
+    click_button(&mut ui.screen, "Retry save");
+    ui.wait_for(|screen, out| match out {
+        HostOut::Update(HostUpdate::PluginActionFinished {
+            request: id,
+            error: None,
+            ..
+        }) => {
+            assert_ne!(id, &request);
+            assert!(screen.state().composer_text().is_empty());
+            Some(())
+        }
+        _ => None,
+    });
+    let catalog = HostUpdate::catalog(ui.host.catalog_now());
+    ui.screen.state_mut().apply_host_update(&catalog, 1);
+    let created = issues(&ui.screen);
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].column, "ready");
+}

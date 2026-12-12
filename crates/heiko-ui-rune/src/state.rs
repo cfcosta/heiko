@@ -643,6 +643,24 @@ pub(crate) struct ForkIntent {
     pub(crate) error: Option<String>,
 }
 
+#[derive(Clone)]
+pub(crate) struct ComposerSave {
+    plugin: &'static str,
+    request: Option<String>,
+    draft: heiko_crdt::egwalker::DraftSlot,
+    pub(crate) error: Option<String>,
+}
+
+impl ComposerSave {
+    pub(crate) fn pending(&self) -> bool {
+        self.request.is_some()
+    }
+
+    pub(crate) fn submitted_text(&self) -> &str {
+        self.draft.as_str().unwrap_or_default()
+    }
+}
+
 /// One steering message waiting to be read (or retained after an unread stop).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSteer {
@@ -817,6 +835,7 @@ pub struct RuneShellState {
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
     composer_draft_key: Option<String>,
+    composer_saves: HashMap<String, ComposerSave>,
     pub(crate) focus_plugin_composer: bool,
     pub route: ShellRoute,
     pub layout: ShellLayout,
@@ -901,6 +920,7 @@ impl RuneShellState {
             synced_plugin_inputs: HashMap::new(),
             pr_inputs: HashMap::new(),
             composer_draft_key: None,
+            composer_saves: HashMap::new(),
             focus_plugin_composer: false,
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
@@ -1092,6 +1112,7 @@ impl RuneShellState {
             error,
         } = update
         {
+            self.finish_composer_save(plugin, request, error.as_deref());
             crate::plugins::finish_plugin_save(
                 self,
                 plugin,
@@ -2588,42 +2609,7 @@ impl RuneShellState {
                     self.apply(ShellAction::Navigate(ShellRoute::Run(new_id)));
                 }
             }
-            ShellAction::SaveForLater => {
-                let text = self.composer.text.trim().to_owned();
-                if text.is_empty() {
-                    return;
-                }
-                self.clear_composer_draft_in_workspace();
-                self.composer_popover.close();
-                if self.workspace_backed
-                    && let Some(proj_id) = self.selected_project.clone()
-                {
-                    let at = heiko_ui_plugin::points::AtProject {
-                        project: proj_id.clone().into(),
-                    };
-                    let books = crate::plugins::contributions_by(
-                        self,
-                        heiko_ui_plugin::points::ISSUES,
-                        &at,
-                    );
-                    if let Some((plugin, save_action)) = books
-                        .into_iter()
-                        .find_map(|(p, b)| b.save.map(|s| (p, s)))
-                    {
-                        let args = serde_json::json!({ "text": text });
-                        let mut origin =
-                            heiko_ui_state::plugins::Origin::default();
-                        origin.params.insert("project".to_owned(), proj_id);
-                        crate::plugins::dispatch_plugin_action(
-                            self,
-                            plugin,
-                            &save_action,
-                            &args,
-                            &origin,
-                        );
-                    }
-                }
-            }
+            ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
                 self.keep_composing_on_fork_source();
                 self.composer_images.push(image);
@@ -3363,6 +3349,126 @@ impl RuneShellState {
                     workspace_text.to_owned(),
                 );
             }
+        }
+    }
+
+    fn save_composer_for_later(&mut self) {
+        let Some(key) = self.composer_draft_key.clone() else {
+            return;
+        };
+        let retry = self.composer_saves.get(&key);
+        if retry.is_some_and(ComposerSave::pending) {
+            return;
+        }
+        let draft = retry.map(|save| save.draft.clone()).or_else(|| {
+            self.with_workspace(|ws| ws.composer_draft_at(&key).cloned())
+        });
+        let Some(draft) = draft else {
+            return;
+        };
+        let Some(text) = draft
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        else {
+            return;
+        };
+        let Some(project) = self.with_workspace(|ws| {
+            matches!(ws.route(), Route::NewRun)
+                .then(|| ws.active_project_id())
+                .flatten()
+        }) else {
+            return;
+        };
+        let at = heiko_ui_plugin::points::AtProject {
+            project: project.clone(),
+        };
+        let Some((plugin, action)) = crate::plugins::contributions_by(
+            self,
+            heiko_ui_plugin::points::ISSUES,
+            &at,
+        )
+        .into_iter()
+        .find_map(|(plugin, book)| book.save.map(|action| (plugin, action))) else {
+            return;
+        };
+        let mut origin = heiko_ui_state::plugins::Origin::default();
+        origin.params.insert("project".to_owned(), project.0);
+        let request = crate::plugins::dispatch_tracked_plugin_action(
+            self,
+            plugin,
+            &action,
+            &serde_json::json!({"text": text}),
+            &origin,
+        );
+        let error = request
+            .is_none()
+            .then(|| "The issue save request was not sent.".to_owned());
+        self.composer_popover.close();
+        self.composer_saves.insert(
+            key,
+            ComposerSave {
+                plugin,
+                request,
+                draft,
+                error,
+            },
+        );
+    }
+
+    fn finish_composer_save(
+        &mut self,
+        plugin: &str,
+        request: &str,
+        error: Option<&str>,
+    ) {
+        let Some(key) = self.composer_saves.iter().find_map(|(key, save)| {
+            (save.plugin == plugin && save.request.as_deref() == Some(request))
+                .then(|| key.clone())
+        }) else {
+            return;
+        };
+        if let Some(error) = error {
+            let save =
+                self.composer_saves.get_mut(&key).expect("matching save");
+            save.request = None;
+            save.error = Some(error.to_owned());
+        } else {
+            let save = self.composer_saves.remove(&key).expect("matching save");
+            self.update_workspace(|ws| {
+                let event = ws.clear_saved_composer_draft(
+                    key,
+                    &save.draft,
+                    heiko_ui_state::class_a::now_nanos(),
+                );
+                ((), event.into_iter().collect())
+            });
+        }
+    }
+
+    pub(crate) fn composer_save(&self) -> Option<&ComposerSave> {
+        self.composer_saves.get(self.composer_draft_key.as_ref()?)
+    }
+
+    pub(crate) fn dismiss_composer_save(&mut self, restore: bool) {
+        let Some(key) = self.composer_draft_key.as_ref() else {
+            return;
+        };
+        if self
+            .composer_saves
+            .get(key)
+            .is_none_or(ComposerSave::pending)
+        {
+            return;
+        }
+        let save = self.composer_saves.remove(key).expect("failed save");
+        if restore && self.composer.text != save.submitted_text() {
+            let text = if self.composer.text.is_empty() {
+                save.submitted_text().to_owned()
+            } else {
+                format!("{}\n\n{}", self.composer.text, save.submitted_text())
+            };
+            self.set_composer_text(text);
         }
     }
 
