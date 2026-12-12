@@ -266,6 +266,7 @@ mod tests {
                     returns: Row::Row,
                     offline: OfflinePolicy::Queue,
                     arguments: BTreeMap::new(),
+                    handler: Default::default(),
                 },
             )]),
             fingerprint: String::new(),

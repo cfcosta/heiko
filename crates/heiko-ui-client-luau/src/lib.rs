@@ -26,6 +26,7 @@ pub mod composer;
 pub mod imports;
 pub mod list_page;
 pub mod record_patch;
+pub mod record_transaction;
 pub mod root;
 pub mod rows;
 pub mod status;

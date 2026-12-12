@@ -138,6 +138,24 @@ pub struct Command {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub arguments: BTreeMap<String, FieldType>,
+    #[serde(default, skip_serializing_if = "CommandHandler::is_patch")]
+    pub handler: CommandHandler,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandHandler {
+    #[default]
+    Patch,
+    Transaction,
+}
+
+impl CommandHandler {
+    fn is_patch(&self) -> bool {
+        *self == Self::Patch
+    }
 }
 
 impl Command {
@@ -196,7 +214,10 @@ impl Command {
                     return Err(argument_error(name, "expected a boolean"));
                 }
                 (FieldType::String, _) => {
-                    return Err(argument_error(name, "expected a UTF-8 string"));
+                    return Err(argument_error(
+                        name,
+                        "expected a UTF-8 string",
+                    ));
                 }
             }
         }

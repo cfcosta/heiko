@@ -835,7 +835,7 @@ impl Session {
         let mut tx = self.kv.pool.begin().await.map_err(fail)?;
         for (key, value) in &self.written {
             self.kv.fuse.take()?;
-            write(&mut tx, key, value.as_ref()).await?;
+            write(&mut tx, key, value.as_ref()).await.map_err(fail)?;
         }
         self.kv.fuse.take()?;
         tx.commit().await.map_err(fail)?;
@@ -873,8 +873,7 @@ async fn write(
     tx: &mut sqlx::SqliteConnection,
     key: &str,
     value: Option<&Value>,
-) -> Result<(), String> {
-    let fail = |error: sqlx::Error| error.to_string();
+) -> Result<(), sqlx::Error> {
     match value {
         Some(value) => {
             sqlx::query(
@@ -884,34 +883,29 @@ async fn write(
             .bind(key)
             .bind(value.to_string())
             .execute(&mut *tx)
-            .await
-            .map_err(fail)?;
+            .await?;
             sqlx::query("DELETE FROM kv_fts WHERE key = ?")
                 .bind(key)
                 .execute(&mut *tx)
-                .await
-                .map_err(fail)?;
+                .await?;
             let body = searchable_text(value);
             if !body.is_empty() {
                 sqlx::query("INSERT INTO kv_fts (key, body) VALUES (?, ?)")
                     .bind(key)
                     .bind(body)
                     .execute(&mut *tx)
-                    .await
-                    .map_err(fail)?;
+                    .await?;
             }
         }
         None => {
             sqlx::query("DELETE FROM kv WHERE key = ?")
                 .bind(key)
                 .execute(&mut *tx)
-                .await
-                .map_err(fail)?;
+                .await?;
             sqlx::query("DELETE FROM kv_fts WHERE key = ?")
                 .bind(key)
                 .execute(&mut *tx)
-                .await
-                .map_err(fail)?;
+                .await?;
         }
     }
     Ok(())

@@ -3,6 +3,7 @@
 use heiko_ui_client::{
     RecordRef,
     Revision,
+    contract::CommandHandler,
     operation::{Frozen, OperationId, Outcome, Request, Resource},
 };
 use serde_json::Value;
@@ -14,8 +15,17 @@ use super::{
     client_patch::{self, Command},
     client_records::valid_record_id,
 };
-use crate::store::client_receipts::{Admission, Completion, Error};
+use crate::store::client_receipts::{
+    Admission,
+    Completion,
+    Error,
+    ReadRecord,
+    Receipt,
+    retry_client_transaction,
+};
 
+#[cfg(test)]
+mod custom_transaction_tests;
 mod port;
 mod retention;
 mod status;
@@ -97,84 +107,114 @@ impl Registry {
             .of(request.pin.provider.as_str(), &request.project)
             .await
             .map_err(Error::Storage)?;
-        let outcome = store
-            .complete_client_operation(origin, &entry, async |transaction| {
-                let Some(digest) = &entry.provider_digest else {
-                    return Ok(Completion::Refused(Outcome::NeedsReview));
-                };
-                if !valid_request(request) {
-                    return Ok(Completion::Refused(Outcome::Invalid));
-                }
-                let call = call(request);
-                let key = match self.with_authorized(
-                    origin,
-                    &call,
-                    Some(digest),
-                    |authorized| {
-                        format!(
-                            "{}{}",
-                            authorized.service.prefix,
-                            request.target.id.as_str()
-                        )
-                    },
-                ) {
-                    Ok(key) => key,
-                    Err(reason) => {
-                        return Ok(Completion::Refused(refusal(reason).into()));
-                    }
-                };
-                let record = transaction.get(&key).await?;
-                let patch = self.with_authorized(
-                    origin,
-                    &call,
-                    Some(digest),
-                    |authorized| {
-                        client_patch::apply(
-                            Command {
-                                provider: authorized.provider,
-                                service: authorized.service,
-                                service_name: request
-                                    .pin
-                                    .name
-                                    .split_once('.')
-                                    .expect("validated service")
-                                    .1,
-                                command: &request.method,
-                                target: &request.target,
-                                arguments: &request.arguments,
-                            },
-                            record,
-                            || Revision::new(Uuid::now_v7().to_string()),
-                        )
-                    },
-                );
-                Ok(match patch {
-                    Ok(Ok((updated, row))) => Completion::Applied {
-                        resource: resource(request, updated.reference),
-                        key,
-                        row,
-                    },
-                    Ok(Err(client_patch::Error::Missing)) => {
-                        Completion::Refused(Outcome::Conflict { current: None })
-                    }
-                    Ok(Err(client_patch::Error::Conflict { actual })) => {
-                        Completion::Refused(Outcome::Conflict {
-                            current: Some(resource(
-                                request,
-                                RecordRef {
-                                    id: request.target.id.clone(),
-                                    revision: actual,
-                                },
-                            )),
-                        })
-                    }
-                    Ok(Err(_)) => Completion::Refused(Outcome::Invalid),
-                    Err(reason) => Completion::Refused(refusal(reason).into()),
-                })
+        let transactional = request.pin.commands[&request.method].handler
+            == CommandHandler::Transaction;
+        let execute = async |transaction: &mut ReadRecord<'_>| {
+            self.complete_records_attempt(origin, &entry, transaction)
+                .await
+        };
+        let outcome = if transactional {
+            retry_client_transaction(|| {
+                store.complete_client_transaction(origin, &entry, execute)
             })
-            .await?;
+            .await?
+        } else {
+            store
+                .complete_client_operation(origin, &entry, execute)
+                .await?
+        };
         index.mark_client_operation_finished(origin, id).await?;
         Ok(Some(outcome))
+    }
+
+    async fn complete_records_attempt(
+        &self,
+        origin: &Caller,
+        entry: &Receipt,
+        transaction: &mut ReadRecord<'_>,
+    ) -> Result<Completion, Error> {
+        let request = entry.operation.request();
+        let Some(digest) = &entry.provider_digest else {
+            return Ok(Completion::Refused(Outcome::NeedsReview));
+        };
+        if !valid_request(request) {
+            return Ok(Completion::Refused(Outcome::Invalid));
+        }
+        let transactional = request.pin.commands[&request.method].handler
+            == CommandHandler::Transaction;
+        let call = call(request);
+        let prefix = match self.with_authorized(
+            origin,
+            &call,
+            Some(digest),
+            |authorized| authorized.service.prefix.clone(),
+        ) {
+            Ok(prefix) => prefix,
+            Err(reason) => {
+                return Ok(Completion::Refused(refusal(reason).into()));
+            }
+        };
+        let key = format!("{prefix}{}", request.target.id.as_str());
+        let (record, scoped) = if transactional {
+            let Some(scoped) = transaction.records(prefix, key.clone()).await?
+            else {
+                return Ok(Completion::Refused(Outcome::Invalid));
+            };
+            (None, Some(scoped))
+        } else {
+            (transaction.get(&key).await?, None)
+        };
+        let patch =
+            self.with_authorized(origin, &call, Some(digest), |authorized| {
+                let command = Command {
+                    provider: authorized.provider,
+                    service: authorized.service,
+                    service_name: request
+                        .pin
+                        .name
+                        .split_once('.')
+                        .expect("validated service")
+                        .1,
+                    command: &request.method,
+                    target: &request.target,
+                    arguments: &request.arguments,
+                };
+                let fresh = || Revision::new(Uuid::now_v7().to_string());
+                match scoped {
+                    Some(scoped) => {
+                        client_patch::apply_transaction(command, scoped, fresh)
+                            .map(|(updated, row, revision)| {
+                                (updated, row, Some(revision))
+                            })
+                    }
+                    None => client_patch::apply(command, record, fresh)
+                        .map(|(updated, row)| (updated, row, None)),
+                }
+            });
+        Ok(match patch {
+            Ok(Ok((updated, row, revision))) => Completion::Applied {
+                resource: resource(request, updated.reference),
+                key,
+                row,
+                revision,
+            },
+            Ok(Err(client_patch::Error::Missing)) => {
+                Completion::Refused(Outcome::Conflict { current: None })
+            }
+            Ok(Err(client_patch::Error::Conflict { actual })) => {
+                Completion::Refused(Outcome::Conflict {
+                    current: Some(resource(
+                        request,
+                        RecordRef {
+                            id: request.target.id.clone(),
+                            revision: actual,
+                        },
+                    )),
+                })
+            }
+            Ok(Err(_)) => Completion::Refused(Outcome::Invalid),
+            Err(reason) => Completion::Refused(refusal(reason).into()),
+        })
     }
 }
 

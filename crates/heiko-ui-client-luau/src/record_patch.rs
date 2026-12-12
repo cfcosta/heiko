@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_client::{ApiVersion, PackageId};
-use mlua::{FromLua, Function, Table};
+use mlua::{FromLua, Function, Lua, Table};
 use serde_json::Value;
 
 use crate::{
@@ -41,6 +41,24 @@ impl Patch<'_> {
         arguments: &BTreeMap<String, Value>,
         cancel: Cancellation,
     ) -> Result<Value, Failure> {
+        self.evaluate_with(cancel, |lua, command| {
+            let row = snapshot(lua, record)?;
+            let result = if arguments.is_empty() {
+                command.call(row)?
+            } else {
+                let arguments =
+                    Value::Object(arguments.clone().into_iter().collect());
+                command.call((row, snapshot(lua, &arguments)?))?
+            };
+            output(lua, result)
+        })
+    }
+
+    pub(crate) fn evaluate_with<T>(
+        self,
+        cancel: Cancellation,
+        run: impl FnOnce(&Lua, Function) -> mlua::Result<T>,
+    ) -> Result<T, Failure> {
         let program = Program {
             package: self.package,
             api: ApiVersion::V1,
@@ -58,15 +76,7 @@ impl Patch<'_> {
             let service: Table = services.raw_get(self.service)?;
             let commands: Table = service.raw_get("commands")?;
             let command: Function = commands.raw_get(self.command)?;
-            let row = snapshot(lua, record)?;
-            let result = if arguments.is_empty() {
-                command.call(row)?
-            } else {
-                let arguments =
-                    Value::Object(arguments.clone().into_iter().collect());
-                command.call((row, snapshot(lua, &arguments)?))?
-            };
-            output(lua, result)
+            run(lua, command)
         })
     }
 }

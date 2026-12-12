@@ -227,7 +227,9 @@ fn ledger_error(error: client_receipts::Error) -> Error {
     match error {
         client_receipts::Error::ChangedPayload => Error::ChangedPayload,
         client_receipts::Error::InvalidOrigin => Error::Denied,
-        client_receipts::Error::Storage(_) => Error::Storage,
+        client_receipts::Error::Busy | client_receipts::Error::Storage(_) => {
+            Error::Storage
+        }
     }
 }
 

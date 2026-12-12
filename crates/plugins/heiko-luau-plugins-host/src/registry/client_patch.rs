@@ -2,8 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::{PackageId, RecordRef, Revision, read::Record};
-use heiko_ui_client_luau::{Cancellation, Failure, record_patch::Patch};
+use heiko_ui_client::{
+    PackageId,
+    RecordRef,
+    Revision,
+    contract::CommandHandler,
+    read::{RawRecord, Record},
+};
+use heiko_ui_client_luau::{
+    Cancellation,
+    Failure,
+    record_patch::Patch,
+    record_transaction::Store,
+};
 use serde_json::Value;
 
 use super::client_records::{record, valid_record_id};
@@ -50,54 +61,15 @@ pub(super) fn apply(
     current: Option<Value>,
     fresh: impl FnOnce() -> Revision,
 ) -> Result<(Record, Value), Error> {
-    let target = request.target;
-    if !valid_record_id(&target.id) || target.revision.as_str().is_empty() {
-        return Err(Error::Invalid(
-            "invalid command or record target".to_owned(),
-        ));
-    }
-    let schema = request
-        .service
-        .schema
-        .commands
-        .get(request.command)
-        .ok_or_else(|| Error::Invalid("unknown row command".to_owned()))?;
-    schema
-        .validate_arguments(request.arguments)
-        .map_err(|error| Error::Invalid(error.to_string()))?;
-    let prefix = &request.service.prefix;
-    let key = format!("{prefix}{}", target.id.as_str());
-    let current = current.ok_or(Error::Missing)?;
-    let mut raw = record(prefix, &key, current)
-        .map_err(|e| Error::Invalid(format!("{e:?}")))?;
-    if raw.revision != target.revision {
-        return Err(Error::Conflict {
-            actual: raw.revision,
-        });
-    }
+    let mut raw = checked_record(&request, current, CommandHandler::Patch)?;
     let schema = &request.service.schema.row;
-    Record::validate(raw.clone(), schema, "record")
-        .map_err(|e| Error::Invalid(format!("{e:?}")))?;
-
-    let mut modules = request.provider.files.libs.clone();
-    let mut entry = "provider-entry".to_owned();
-    while modules.contains_key(&entry) {
-        entry.push('_');
-    }
-    modules.insert(entry.clone(), request.provider.files.source.clone());
-    let patch = Patch {
-        package: PackageId::new(request.provider.declaration.name.clone()),
-        modules,
-        entry: &entry,
-        service: request.service_name,
-        command: request.command,
-    }
-    .evaluate(
-        &serde_json::to_value(&raw).expect("record data is serializable"),
-        request.arguments,
-        Cancellation::default(),
-    )
-    .map_err(Error::Evaluation)?;
+    let patch = evaluate(&request, |patch| {
+        patch.evaluate(
+            &serde_json::to_value(&raw).expect("record data is serializable"),
+            request.arguments,
+            Cancellation::default(),
+        )
+    })?;
     let Value::Object(patch) = patch else {
         return Err(Error::Invalid(
             "the handler must return a field patch".to_owned(),
@@ -111,8 +83,120 @@ pub(super) fn apply(
         }
         raw.fields.insert(field, value);
     }
-    let mut updated = Record::validate(raw.clone(), schema, "patch")
-        .map_err(|e| Error::Invalid(format!("{e:?}")))?;
+    finish(&request, raw, fresh)
+}
+
+pub(super) fn apply_transaction(
+    request: Command<'_>,
+    store: Store,
+    fresh: impl FnOnce() -> Revision,
+) -> Result<(Record, Value, u64), Error> {
+    let raw = checked_record(
+        &request,
+        store.rows.get(&store.target).cloned(),
+        CommandHandler::Transaction,
+    )?;
+    let staged = evaluate(&request, |patch| {
+        store.run(
+            patch,
+            &serde_json::to_value(&raw).expect("record data is serializable"),
+            request.arguments,
+            Cancellation::default(),
+        )
+    })?;
+    let row = staged.row.ok_or_else(|| {
+        Error::Invalid("the transaction did not stage its row".to_owned())
+    })?;
+    let revision = staged.revision.ok_or_else(|| {
+        Error::Invalid(
+            "the transaction did not bump its project revision".to_owned(),
+        )
+    })?;
+    if row != staged.returned {
+        return Err(Error::Invalid(
+            "the transaction must return the row it staged".to_owned(),
+        ));
+    }
+
+    let prefix = &request.service.prefix;
+    let key = format!("{prefix}{}", request.target.id.as_str());
+    let staged = record(prefix, &key, row)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    if staged.revision != raw.revision {
+        return Err(Error::Invalid(
+            "the native request owns the row revision".to_owned(),
+        ));
+    }
+    let (updated, stored) = finish(&request, staged, fresh)?;
+    Ok((updated, stored, revision))
+}
+
+fn checked_record(
+    request: &Command<'_>,
+    current: Option<Value>,
+    kind: CommandHandler,
+) -> Result<RawRecord, Error> {
+    let target = request.target;
+    if !valid_record_id(&target.id) || target.revision.as_str().is_empty() {
+        return Err(Error::Invalid(
+            "invalid command or record target".to_owned(),
+        ));
+    }
+    let schema = request
+        .service
+        .schema
+        .commands
+        .get(request.command)
+        .filter(|spec| spec.handler == kind)
+        .ok_or_else(|| {
+            Error::Invalid("unknown row command handler".to_owned())
+        })?;
+    schema
+        .validate_arguments(request.arguments)
+        .map_err(|error| Error::Invalid(error.to_string()))?;
+    let prefix = &request.service.prefix;
+    let key = format!("{prefix}{}", target.id.as_str());
+    let current = current.ok_or(Error::Missing)?;
+    let raw = record(prefix, &key, current)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    if raw.revision != target.revision {
+        return Err(Error::Conflict {
+            actual: raw.revision,
+        });
+    }
+    Record::validate(raw.clone(), &request.service.schema.row, "record")
+        .map_err(|error| Error::Invalid(format!("{error:?}")))?;
+    Ok(raw)
+}
+
+fn evaluate<T>(
+    request: &Command<'_>,
+    run: impl FnOnce(Patch<'_>) -> Result<T, Failure>,
+) -> Result<T, Error> {
+    let mut modules = request.provider.files.libs.clone();
+    let mut entry = "provider-entry".to_owned();
+    while modules.contains_key(&entry) {
+        entry.push('_');
+    }
+    modules.insert(entry.clone(), request.provider.files.source.clone());
+    run(Patch {
+        package: PackageId::new(request.provider.declaration.name.clone()),
+        modules,
+        entry: &entry,
+        service: request.service_name,
+        command: request.command,
+    })
+    .map_err(Error::Evaluation)
+}
+
+fn finish(
+    request: &Command<'_>,
+    mut raw: RawRecord,
+    fresh: impl FnOnce() -> Revision,
+) -> Result<(Record, Value), Error> {
+    let mut updated =
+        Record::validate(raw.clone(), &request.service.schema.row, "patch")
+            .map_err(|error| Error::Invalid(format!("{error:?}")))?;
     let revision = fresh();
     if revision == raw.revision || revision.as_str().is_empty() {
         return Err(Error::Invalid(

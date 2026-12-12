@@ -1,13 +1,17 @@
 //! Protected command receipts in the same database as plugin records.
 
+use std::{collections::BTreeMap, future::Future};
+
+use futures_util::TryStreamExt;
 use heiko_ui_client::{
     PackageId,
     operation::{Frozen, OperationId, Outcome, Resource},
 };
+use heiko_ui_client_luau::record_transaction::{REVISION_KEY, Store};
 use serde_json::Value;
 use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 
-use super::{Kv, decode, validate_put, write};
+use super::{Kv, decode, next_prefix, validate_put, write};
 use crate::registry::client_authority::Caller;
 
 mod retention;
@@ -42,12 +46,22 @@ impl From<Admission> for Outcome {
 pub enum Error {
     ChangedPayload,
     InvalidOrigin,
+    Busy,
     Storage(String),
 }
 
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
-        Self::Storage(error.to_string())
+        let sqlite_busy = error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .and_then(|code| code.parse::<u32>().ok())
+            .is_some_and(|code| matches!(code & 0xff, 5 | 6));
+        if sqlite_busy {
+            Self::Busy
+        } else {
+            Self::Storage(error.to_string())
+        }
     }
 }
 
@@ -208,9 +222,33 @@ impl Kv {
         index: &Receipt,
         execute: impl AsyncFnOnce(&mut ReadRecord<'_>) -> Result<Completion, Error>,
     ) -> Result<Outcome, Error> {
+        self.complete_attempt(origin, index, false, execute).await
+    }
+
+    /// Tries one complete provider transaction on a deferred SQLite snapshot.
+    pub(crate) async fn complete_client_transaction(
+        &self,
+        origin: &Caller,
+        index: &Receipt,
+        execute: impl AsyncFnOnce(&mut ReadRecord<'_>) -> Result<Completion, Error>,
+    ) -> Result<Outcome, Error> {
+        self.complete_attempt(origin, index, true, execute).await
+    }
+
+    async fn complete_attempt(
+        &self,
+        origin: &Caller,
+        index: &Receipt,
+        deferred: bool,
+        execute: impl AsyncFnOnce(&mut ReadRecord<'_>) -> Result<Completion, Error>,
+    ) -> Result<Outcome, Error> {
         check_origin(origin)?;
         let turn = self.turn.lock().await;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = if deferred {
+            self.pool.begin().await?
+        } else {
+            self.pool.begin_with("BEGIN IMMEDIATE").await?
+        };
         if retention::retired(
             &mut tx,
             origin,
@@ -233,12 +271,24 @@ impl Kv {
         }
         let (outcome, changed) = match execute(&mut ReadRecord(&mut tx)).await?
         {
-            Completion::Applied { resource, key, row } => {
-                if validate_put(&key, &row).is_ok() {
+            Completion::Applied {
+                resource,
+                key,
+                row,
+                revision,
+            } => {
+                let revision = revision.map(Value::from);
+                if validate_put(&key, &row).is_ok()
+                    && revision.as_ref().is_none_or(|value| {
+                        validate_put(REVISION_KEY, value).is_ok()
+                    })
+                {
                     self.fuse.take().map_err(Error::Storage)?;
-                    write(&mut tx, &key, Some(&row))
-                        .await
-                        .map_err(Error::Storage)?;
+                    write(&mut tx, &key, Some(&row)).await?;
+                    if let Some(revision) = &revision {
+                        self.fuse.take().map_err(Error::Storage)?;
+                        write(&mut tx, REVISION_KEY, Some(revision)).await?;
+                    }
                     (Outcome::Applied { resource }, true)
                 } else {
                     (Outcome::Invalid, false)
@@ -284,6 +334,22 @@ impl Kv {
     }
 }
 
+/// A competing writer may advance the snapshot before a deferred write.
+/// Each attempt starts a fresh transaction and rebuilds its provider VM.
+pub(crate) async fn retry_client_transaction<
+    F: Future<Output = Result<Outcome, Error>>,
+>(
+    mut execute: impl FnMut() -> F,
+) -> Result<Outcome, Error> {
+    for _ in 0..8 {
+        match execute().await {
+            Err(Error::Busy) => tokio::task::yield_now().await,
+            result => return result,
+        }
+    }
+    Err(Error::Busy)
+}
+
 pub(crate) struct ReadRecord<'a>(&'a mut SqliteConnection);
 
 impl ReadRecord<'_> {
@@ -299,6 +365,41 @@ impl ReadRecord<'_> {
         row.map(|row| decode(&row).map_err(Error::Storage))
             .transpose()
     }
+
+    pub(crate) async fn records(
+        &mut self,
+        prefix: String,
+        target: String,
+    ) -> Result<Option<Store>, Error> {
+        const MAX_ROWS: usize = 1_000;
+        const MAX_BYTES: usize = 1024 * 1024;
+        let upper = next_prefix(&prefix)
+            .expect("a valid records prefix ends in a slash");
+        let revision = self.get(REVISION_KEY).await?;
+        let mut rows = BTreeMap::new();
+        let mut bytes = 0;
+        let mut results = sqlx::query_as::<_, (String, String)>(
+            "SELECT key, value FROM kv WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
+        )
+        .bind(&prefix)
+        .bind(upper)
+        .bind((MAX_ROWS + 1) as i64)
+        .fetch(&mut *self.0);
+        while let Some((key, value)) = results.try_next().await? {
+            bytes += key.len() + value.len();
+            if rows.len() == MAX_ROWS || bytes > MAX_BYTES {
+                return Ok(None);
+            }
+            rows.insert(key, decode(&value).map_err(Error::Storage)?);
+        }
+        drop(results);
+        Ok(Some(Store {
+            prefix,
+            target,
+            rows,
+            revision,
+        }))
+    }
 }
 
 pub(crate) enum Completion {
@@ -306,6 +407,7 @@ pub(crate) enum Completion {
         resource: Resource,
         key: String,
         row: Value,
+        revision: Option<u64>,
     },
     Refused(Outcome),
 }

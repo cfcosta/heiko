@@ -131,6 +131,7 @@ impl Fixture {
                         key: key.to_owned(),
                         row: serde_json::to_value(raw)
                             .expect("validated fixture record"),
+                        revision: None,
                     })
                 },
             )

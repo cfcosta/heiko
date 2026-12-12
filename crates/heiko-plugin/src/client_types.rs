@@ -3,7 +3,14 @@
 use std::fmt::Write;
 
 use heiko_ui_client::{
-    contract::{Command, FieldType, GraphShape, QueryResult, ServiceContract},
+    contract::{
+        Command,
+        CommandHandler,
+        FieldType,
+        GraphShape,
+        QueryResult,
+        ServiceContract,
+    },
     resolve::{PublicPin, Resolution, Resolutions},
     type_names::{string_literal, table_key, type_symbol},
 };
@@ -263,7 +270,26 @@ fn provider(contract: &ServiceContract) -> String {
         let row = type_symbol("provider-row", name);
         let patch = type_symbol("provider-patch", name);
         let registration = type_symbol("provider-service", name);
+        let transaction_row = type_symbol("provider-transaction-row", name);
+        let transaction = type_symbol("provider-transaction", name);
         write_row(&mut source, &row, name, &service.row);
+        if service
+            .commands
+            .values()
+            .any(|command| command.handler == CommandHandler::Transaction)
+        {
+            writeln!(source, "type {transaction_row} = {{\n    id: string,\n    revision: string,").unwrap();
+            for (field, kind) in &service.row {
+                writeln!(
+                    source,
+                    "    {}: {},",
+                    table_key(field),
+                    field_type(*kind)
+                )
+                .unwrap();
+            }
+            writeln!(source, "}}\ntype {transaction} = {{\n    read get: (string) -> ({transaction_row} | number)?,\n    read list: (string) -> {{ read [number]: {{ read key: string, read value: {transaction_row} }} }},\n    read put: (string, {transaction_row}) -> (),\n    read bump: () -> number,\n}}").unwrap();
+        }
         writeln!(source, "export type {patch} = {{").unwrap();
         for (field, kind) in &service.row {
             writeln!(
@@ -287,11 +313,27 @@ fn provider(contract: &ServiceContract) -> String {
         if !service.commands.is_empty() {
             source.push_str("    commands: {\n");
             for (name, command) in &service.commands {
+                let arguments = command_arguments(command);
+                let (parameters, result) = match command.handler {
+                    CommandHandler::Patch => {
+                        (format!("{row}{arguments}"), &patch)
+                    }
+                    CommandHandler::Transaction => {
+                        let arguments = if arguments.is_empty() {
+                            ", {}"
+                        } else {
+                            &arguments
+                        };
+                        (
+                            format!("{row}{arguments}, {transaction}"),
+                            &transaction_row,
+                        )
+                    }
+                };
                 writeln!(
                     source,
-                    "        {}: ({row}{}) -> {patch},",
+                    "        {}: ({parameters}) -> {result},",
                     table_key(name),
-                    command_arguments(command),
                 )
                 .unwrap();
             }
@@ -572,6 +614,37 @@ return h.plugin {
         check(
             path,
             &provider.replace("args.description", "args.id"),
+            false,
+        );
+    }
+
+    #[test]
+    fn client_custom_transaction_emits_only_scoped_store_methods() {
+        let contract = ServiceContract::parse_json(&CONTRACT.replace(
+            r#""returns": "row""#,
+            r#""returns": "row", "handler": "transaction", "arguments": {"title":"string"}"#,
+        )).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        write_modules(
+            path,
+            emit(&contract, &inputs(&contract, "layout", true)),
+        );
+        let provider = PROVIDER.replace(
+            "function(task)\n            local title: string = task.title\n            assert(title ~= \"\")\n            return {done = true}\n        end",
+            r#"function(task, args, tx)
+            local record = {id = task.id, revision = task.revision, title = args.title, done = true}
+            tx.put("task/" .. task.id, record)
+            tx.bump()
+            return record
+        end"#,
+        );
+        assert_ne!(provider, PROVIDER);
+        check(path, &provider, true);
+        check(path, &provider.replace("tx.bump()", "tx.commit()"), false);
+        check(
+            path,
+            &provider.replace("return record", "return {done = false}"),
             false,
         );
     }
