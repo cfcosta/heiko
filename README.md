@@ -369,7 +369,7 @@ XDG_DATA_HOME="$(mktemp -d)" heiko
 ## Development
 
 The workspace pins a stable toolchain and uses Rust edition 2024.
-`nix develop` provides it, along with the native libraries GPUI and the
+`nix develop` provides it, along with the native libraries Rune and the
 terminal need. Its rustfmt comes from a pinned nightly, because
 `rustfmt.toml` uses nightly-only import options; outside Nix, format with
 `cargo +nightly-2026-08-04 fmt`.
