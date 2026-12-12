@@ -148,3 +148,100 @@ t.screen("Pairing and Phones render their expected states on desktop and phone",
 		app:assert_layout_clean()
 	end
 end)
+
+local function manual_pairing(app)
+	app:open("pair")
+	app:click("pair-address-btn")
+end
+
+local function connect(app, address, previous)
+	if previous == nil then
+		app:click("input-pair-code")
+		app:type("K7QM-2XPA")
+	end
+	app:click("input-pair-address")
+	if previous ~= nil then
+		for _ = 1, #previous do app:key("right") end
+		for _ = 1, #previous do app:key("backspace") end
+	end
+	app:type(address)
+	app:click("pair-connect-btn")
+	app:assert_route("Pair(Address)")
+	app:assert_text("Connecting to " .. address)
+end
+
+local function reject_answer(app)
+	local route = app:route()
+	local ok, err = pcall(function() app:answer_pairing() end)
+	t.equal(ok, false)
+	t.equal(string.find(tostring(err), "no typed pairing request to answer", 1, true) ~= nil, true)
+	app:assert_route(route)
+end
+
+local addresses = { "192.168.1.10:7443", "192.168.1.11:7443" }
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " pairing answers only the live request, even after events are drained", function(app)
+		app[mode](app)
+		manual_pairing(app)
+		connect(app, addresses[1])
+		app:click("pair-cancel-btn")
+		reject_answer(app)
+		connect(app, addresses[2], addresses[1])
+		app:take_events()
+
+		app:answer_pairing()
+		app:assert_route("Pair(Paired)")
+		app:assert_text(addresses[2])
+		reject_answer(app)
+
+		manual_pairing(app)
+		connect(app, addresses[1], addresses[2])
+		app:reset()
+		reject_answer(app)
+	end)
+end
+
+t.screen_machine("typed pairing answers follow connect, cancel and reset", {
+	init = function(draw, app)
+		local mode = draw(t.gen.sampled_from({ "desktop", "phone" }))
+		app[mode](app)
+		manual_pairing(app)
+		return { app = app, mode = mode, phase = "idle" }
+	end,
+	steps = 10,
+	rules = {
+		connect = function(model, draw)
+			t.assume(model.phase == "idle")
+			local address = draw(t.gen.sampled_from(addresses))
+			connect(model.app, address, model.address)
+			model.address = address
+			model.phase = "pending"
+		end,
+		cancel = function(model)
+			t.assume(model.phase == "pending")
+			model.app:click("pair-cancel-btn")
+			model.phase = "idle"
+		end,
+		answer = function(model)
+			if model.phase == "pending" then
+				model.app:answer_pairing()
+				model.app:assert_route("Pair(Paired)")
+				model.app:assert_text(model.address)
+				model.phase = "paired"
+			else
+				reject_answer(model.app)
+			end
+		end,
+		drain = function(model)
+			model.app:take_events()
+		end,
+		reset = function(model)
+			model.app:reset()
+			model.app[model.mode](model.app)
+			manual_pairing(model.app)
+			model.phase = "idle"
+			model.address = nil
+		end,
+	},
+}, { cases = 12 })

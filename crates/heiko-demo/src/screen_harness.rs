@@ -12,6 +12,7 @@ use std::{
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
+use heiko_remote::Address;
 use heiko_ui_data::{
     probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect},
     theme::Palette,
@@ -162,6 +163,8 @@ struct RuneSession {
     runner: RuneScreenRunner,
     host: Arc<crate::DemoHost>,
     initial: Arc<crate::Catalog>,
+    pairing_events_seen: usize,
+    typed_pairing: Option<Address>,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
     width: f32,
@@ -198,16 +201,20 @@ impl RuneSession {
         let runner =
             RuneScreenRunner::new(state, (DEFAULT_WIDTH, DEFAULT_HEIGHT));
 
-        Self {
+        let mut session = Self {
             runner,
             initial,
             host,
+            pairing_events_seen: 0,
+            typed_pairing: None,
             tree: None,
             in_tree: false,
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             screen: (0.0, DEFAULT_WIDTH),
-        }
+        };
+        session.observe_pairing_events();
+        session
     }
 
     fn ensure_tree(&mut self) -> &mut Runtime<TreeSandboxState> {
@@ -405,7 +412,35 @@ impl RuneSession {
         Ok(element)
     }
 
+    fn observe_pairing_events(&mut self) {
+        let queued = &self.runner.state().pending_workspace_events;
+        for event in &queued[self.pairing_events_seen..] {
+            match event {
+                WorkspaceEvent::Pair(PairRequest::Typed {
+                    address, ..
+                }) => {
+                    self.typed_pairing = Some(address.clone());
+                }
+                WorkspaceEvent::Pair(
+                    PairRequest::Cancel
+                    | PairRequest::Scan
+                    | PairRequest::Retry,
+                ) => {
+                    self.typed_pairing = None;
+                }
+                _ => {}
+            }
+        }
+        self.pairing_events_seen = queued.len();
+    }
+
     fn handle(&mut self, args: Value) -> Result<Value, String> {
+        let outcome = self.handle_op(args);
+        self.observe_pairing_events();
+        outcome
+    }
+
+    fn handle_op(&mut self, args: Value) -> Result<Value, String> {
         let op = args["op"]
             .as_str()
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
@@ -428,6 +463,7 @@ impl RuneSession {
                 if !opened {
                     return Err(format!("unknown demo screen {screen:?}"));
                 }
+                self.typed_pairing = None;
                 if screen == "repository-open" {
                     self.runner.state_mut().repo_row_menu = Some(
                         heiko_ui_plugin::RepoId("heiko-plugins".to_owned()),
@@ -550,6 +586,8 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "fresh" => {
+                self.pairing_events_seen = 0;
+                self.typed_pairing = None;
                 self.in_tree = false;
                 self.width = DEFAULT_WIDTH;
                 self.height = DEFAULT_HEIGHT;
@@ -804,35 +842,25 @@ impl RuneSession {
                     .state()
                     .pending_workspace_events
                     .iter()
-                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .filter_map(|event| serde_json::to_value(event).ok())
                     .collect();
                 Ok(Value::Array(events))
             }
             "take_events" => {
-                let drained: Vec<WorkspaceEvent> =
-                    self.runner.state_mut().take_workspace_events();
+                let drained = self.runner.state_mut().take_workspace_events();
+                self.pairing_events_seen = 0;
                 let events: Vec<Value> = drained
                     .iter()
-                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .filter_map(|event| serde_json::to_value(event).ok())
                     .collect();
                 Ok(Value::Array(events))
             }
             "answer_pairing" => {
-                // The phone's driver pairs with the address the person
-                // typed, as the demo's computer.
+                // Answer only the live typed attempt. Inspecting or draining the
+                // observation queue does not dispatch or cancel it.
                 let address = self
-                    .runner
-                    .state()
-                    .pending_workspace_events
-                    .iter()
-                    .rev()
-                    .find_map(|event| match event {
-                        WorkspaceEvent::Pair(PairRequest::Typed {
-                            address,
-                            ..
-                        }) => Some(address.clone()),
-                        _ => None,
-                    })
+                    .typed_pairing
+                    .take()
                     .ok_or("no typed pairing request to answer")?;
                 let computer = heiko_ui_state::pairing::Computer {
                     address,
