@@ -780,6 +780,7 @@ fn layer2_concurrent_commits_excludes_and_refreshes_coalesce_without_stale_wc()
             text: format!("«write repo-a/{file}::pub fn ok() {{}}»"),
             model: ModelChoice::default(),
             images: Vec::new(),
+            request: None,
             class_a: None,
         });
     }
@@ -857,6 +858,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         text: "«gated gate_clean repo-a/agent_turn.rs::from_agent»".into(),
         model: ModelChoice::default(),
         images: Vec::new(),
+        request: None,
         class_a: None,
     });
     h.gates.gate("gate_clean").wait_entered_blocking();
@@ -909,6 +911,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
             .into(),
         model: ModelChoice::default(),
         images: Vec::new(),
+        request: None,
         class_a: None,
     });
     h.gates.gate("gate_collide").wait_entered_blocking();
@@ -963,6 +966,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         text: "«gated gate_cancel repo-a/later.rs::later»".into(),
         model: ModelChoice::default(),
         images: Vec::new(),
+        request: None,
         class_a: None,
     });
     h.gates.gate("gate_cancel").wait_entered_blocking();

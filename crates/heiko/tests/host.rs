@@ -340,7 +340,7 @@ fn a_steered_message_goes_with_its_images() {
     let read = until_end(&mut events)
         .into_iter()
         .find_map(|event| match event {
-            RunEvent::Steered { run, text } => host.steer_read(&run, &text),
+            RunEvent::Steered { run, text, .. } => host.steer_read(&run, &text),
             _ => None,
         })
         .expect("the run read it");
@@ -3585,6 +3585,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
             text: text.clone(),
             model: ModelChoice::default(),
             images: Vec::new(),
+            request: None,
             class_a: None,
         });
     }

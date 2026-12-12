@@ -825,7 +825,7 @@ impl Replica<'_> {
             HostUpdate::BranchCode { main, fork, code } => {
                 self.set_branch_code(main, fork, code.clone());
             }
-            HostUpdate::Steered { run, text } => {
+            HostUpdate::Steered { run, text, .. } => {
                 if self.steer(run.clone(), text.clone()) {
                     out.runs_shape_changed = true;
                 }
@@ -920,6 +920,7 @@ impl Replica<'_> {
             | HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
+            | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }
             | HostUpdate::Dropped { result: Err(_), .. }
@@ -1087,7 +1088,7 @@ impl Replica<'_> {
         match event {
             // The run read one message it was steered with: it is in the
             // transcript now.
-            RunEvent::Steered { run, text } => {
+            RunEvent::Steered { run, text, .. } => {
                 self.flows.steered(run, text);
             }
             RunEvent::RunStart { run, .. } => {

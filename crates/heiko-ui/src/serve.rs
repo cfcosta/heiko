@@ -278,6 +278,7 @@ pub fn run_headless_mirror(
                                     text,
                                     model,
                                     images: Vec::new(),
+                                    request: None,
                                     class_a: None,
                                 });
                                 let _ = done.send(Ok(()));
@@ -749,6 +750,7 @@ mod tests {
                 1 => HostUpdate::Steered {
                     run: main_id.clone(),
                     text: format!("steer-{step}"),
+                    request: None,
                 },
                 2 => HostUpdate::Titled {
                     run: main_id.clone(),
@@ -820,6 +822,7 @@ mod tests {
         headless.apply(&HostUpdate::Steered {
             run: run.clone(),
             text: "and the docs".into(),
+            request: None,
         });
         headless.apply(&HostUpdate::CallEnded {
             run: run.clone(),
@@ -833,6 +836,7 @@ mod tests {
         headless.apply(&HostUpdate::Event(RunEvent::Steered {
             run: run.clone(),
             text: "Process 3 ended".into(),
+            request: None,
         }));
         assert_eq!(headless.synced().queued[&run], ["and the docs"]);
         let items = &headless.synced().runs[0].items;
@@ -1500,6 +1504,7 @@ mod tests {
                         HostUpdate::Steered {
                             run: main_id.clone(),
                             text: format!("steer-{step}"),
+                            request: None,
                         },
                     );
                 }
@@ -2323,6 +2328,7 @@ mod tests {
             HostUpdate::Steered {
                 run: r1.clone(),
                 text: "queued steer".into(),
+                request: None,
             },
         );
         assert!(!h.headless.synced().closed.contains(&r1));
@@ -2365,6 +2371,7 @@ mod tests {
             HostUpdate::Steered {
                 run: r1.clone(),
                 text: "stays closed".into(),
+                request: None,
             },
         );
         assert!(h.headless.synced().closed.contains(&r1));

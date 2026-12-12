@@ -691,6 +691,7 @@ pub(crate) fn plan_screen(
                     text: "Approve the plan and proceed.".to_owned(),
                     model,
                     images: Vec::new(),
+                    request: None,
                     class_a: None,
                 });
             }),

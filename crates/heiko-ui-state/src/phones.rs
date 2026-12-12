@@ -442,6 +442,7 @@ mod tests {
                     text: "go".into(),
                     model: Default::default(),
                     images: Vec::new(),
+                    request: None,
                     class_a: None,
                 },
                 true,

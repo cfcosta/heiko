@@ -1257,6 +1257,7 @@ mod cases {
             live.apply(&RunEvent::Steered {
                 run: run(),
                 text: text.clone(),
+                request: None,
             });
             timeline.push(said(&text));
         }

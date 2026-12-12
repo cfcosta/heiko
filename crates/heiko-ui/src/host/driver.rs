@@ -170,7 +170,7 @@ fn launch_failed(
     move |error, out| {
         if let Some(request) = request {
             if let Some(host) = host.upgrade() {
-                host.release_launch(&request);
+                host.release_request(&request);
             }
             send_update(
                 out,
@@ -331,6 +331,30 @@ fn joined(unread: Vec<Prompt>) -> Prompt {
     Prompt::new(text).images(images)
 }
 
+fn finish_say(
+    out: &OutTx,
+    run: &RunId,
+    request: Option<&str>,
+    error: Option<String>,
+) {
+    if let Some(request) = request {
+        send_update(
+            out,
+            HostUpdate::SayFinished {
+                run: run.clone(),
+                request: request.to_owned(),
+                error,
+            },
+        );
+    }
+}
+
+fn reject_follow_ups(host: &Host, run: &RunId, out: &OutTx, error: &str) {
+    for prompt in host.clear_follow_ups(run) {
+        finish_say(out, run, prompt.request.as_deref(), Some(error.to_owned()));
+    }
+}
+
 /// Goes on with `run`, a finished chat, on `prompt`: it shows first,
 /// so it comes before what the run does, and is taken back if the run
 /// cannot go on.
@@ -339,12 +363,15 @@ fn go_on(
     run: &RunId,
     prompt: &Prompt,
     model: &ModelChoice,
+    mut requests: Vec<String>,
     out: &OutTx,
 ) {
     let (job_run, job_prompt, job_model) =
         (run.clone(), prompt.clone(), model.clone());
     let (run, failed_run) = (run.clone(), run.clone());
     let finisher = host.clone();
+    requests.extend(prompt.request.iter().cloned());
+    let failed_requests = requests.clone();
     let starting_out = out.clone();
     spawn_host_job(
         host,
@@ -366,6 +393,9 @@ fn go_on(
                 },
             );
             host.resume(&job_run, job_prompt, &job_model).await?;
+            for request in requests {
+                finish_say(&starting_out, &job_run, Some(&request), None);
+            }
             host.finish_starting_say(&job_run);
             // A message opens a closed conversation again unless a newer
             // `CloseRun` won in the Class A CRDT.
@@ -381,9 +411,20 @@ fn go_on(
             }
         },
         move |error, out| {
-            finisher.clear_follow_ups(&failed_run);
-            send_update(out, HostUpdate::ResumeFailed(failed_run));
-            send_alert(out, "Could not go on with the run", error);
+            reject_follow_ups(&finisher, &failed_run, out, &error);
+            send_update(out, HostUpdate::ResumeFailed(failed_run.clone()));
+            if failed_requests.is_empty() {
+                send_alert(out, "Could not go on with the run", error);
+            } else {
+                for request in failed_requests {
+                    finish_say(
+                        out,
+                        &failed_run,
+                        Some(&request),
+                        Some(error.clone()),
+                    );
+                }
+            }
         },
     );
 }
@@ -540,7 +581,11 @@ fn wake(
                             text: Some(text),
                             turn: false,
                         },
-                        None => HostUpdate::Steered { run, text },
+                        None => HostUpdate::Steered {
+                            run,
+                            text,
+                            request: None,
+                        },
                     },
                 ),
                 Delivery::GoOn => {
@@ -724,6 +769,7 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                                 HostUpdate::Event(RunEvent::Steered {
                                     run: chat.clone(),
                                     text: turn.text.clone(),
+                                    request: None,
                                 })
                             }
                         },
@@ -1228,7 +1274,7 @@ fn handle_workspace_event(
             request,
         } => {
             if let Some(request) = request
-                && !handler.claim_launch(request)
+                && !handler.claim_request(request)
             {
                 return;
             }
@@ -1617,17 +1663,25 @@ fn handle_workspace_event(
         WorkspaceEvent::Say {
             run,
             text,
+            request,
             model,
             images,
             ..
         } => {
+            if let Some(request) = request
+                && !handler.claim_request(request)
+            {
+                return;
+            }
             if let Ok((_, delta)) =
                 handler.mark_closed_crdt(run, false, incoming)
             {
                 save_crdt_bg(handler, true, false, commit.take());
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
             }
-            let said = Prompt::new(text).images(images.clone());
+            let mut said = Prompt::new(text).images(images.clone());
+            said.request.clone_from(request);
+            let failed_request = request.clone();
             if !handler.begin_or_queue_say(run, said.clone(), model.clone()) {
                 if let Some(commit) = commit.take() {
                     commit.confirm();
@@ -1646,10 +1700,17 @@ fn handle_workspace_event(
                 move |delivery, out| match delivery {
                     Delivery::Steered => {
                         goer.finish_starting_say(&run);
-                        send_update(out, HostUpdate::Steered { run, text });
+                        send_update(
+                            out,
+                            HostUpdate::Steered {
+                                run,
+                                text,
+                                request: said.request,
+                            },
+                        );
                     }
                     Delivery::GoOn => {
-                        go_on(&goer, &run, &said, &model, out);
+                        go_on(&goer, &run, &said, &model, Vec::new(), out);
                     }
                     Delivery::ToCaller {
                         caller: main,
@@ -1657,6 +1718,7 @@ fn handle_workspace_event(
                         steered,
                     } => {
                         goer.finish_starting_say(&run);
+                        finish_say(out, &run, said.request.as_deref(), None);
                         send_alert(
                             out,
                             "Sent to the run that started it",
@@ -1666,7 +1728,11 @@ fn handle_workspace_event(
                         if steered {
                             send_update(
                                 out,
-                                HostUpdate::Steered { run: main, text },
+                                HostUpdate::Steered {
+                                    run: main,
+                                    text,
+                                    request: None,
+                                },
                             );
                         } else {
                             resolve_main(&goer, &main, text, out);
@@ -1674,8 +1740,12 @@ fn handle_workspace_event(
                     }
                 },
                 move |error, out| {
-                    err_host.clear_follow_ups(&err_run);
-                    send_alert(out, "Could not send the message", error);
+                    reject_follow_ups(&err_host, &err_run, out, &error);
+                    if let Some(request) = failed_request {
+                        finish_say(out, &err_run, Some(&request), Some(error));
+                    } else {
+                        send_alert(out, "Could not send the message", error);
+                    }
                 },
             );
         }
@@ -1697,7 +1767,7 @@ fn handle_workspace_event(
             images,
         } => {
             if let Some(request) = request
-                && !handler.claim_launch(request)
+                && !handler.claim_request(request)
             {
                 return;
             }
@@ -2769,8 +2839,8 @@ impl Host {
                         _ => None,
                     };
                     let steered = match &event {
-                        RunEvent::Steered { run, text } => host_ref
-                            .steer_read(run, text)
+                        RunEvent::Steered { run, text, request } => host_ref
+                            .steer_read_request(run, text, request.as_deref())
                             .filter(|prompt| !prompt.images.is_empty())
                             .map(|prompt| HostUpdate::Pictures {
                                 run: run.clone(),
@@ -2791,35 +2861,36 @@ impl Host {
                         _ => (false, false),
                     };
                     let sub_agent_ended = match &event {
-                        RunEvent::RunEnd { run, .. } if is_sub_agent => {
-                            let unread = host_ref.take_unread(run);
+                        RunEvent::RunEnd { run, stop, .. } if is_sub_agent => {
                             Some((
                                 run.clone(),
-                                unread
-                                    .into_iter()
-                                    .map(|prompt| prompt.text)
-                                    .collect(),
+                                host_ref.take_unread(run),
+                                *stop == StopReason::Cancelled,
                             ))
                         }
                         _ => None,
                     };
+                    let mut cancelled_steers = None;
                     let unread = match &event {
                         RunEvent::RunEnd { .. } if is_sub_agent => None,
                         RunEvent::RunEnd { run, stop, .. } => {
                             let unread = host_ref.take_unread(run);
                             if *stop == StopReason::Cancelled {
-                                host_ref.clear_follow_ups(run);
+                                reject_follow_ups(&host_ref, run, &out, "The run was cancelled");
+                                cancelled_steers = Some((run.clone(), unread));
                                 None
                             } else if !unread.is_empty() {
+                                let requests = unread.iter().filter_map(|prompt| prompt.request.clone()).collect();
                                 Some((
                                     run.clone(),
                                     joined(unread),
                                     host_ref.choice_of(run),
+                                    requests,
                                 ))
                             } else {
                                 host_ref.take_next_follow_up(run).map(
                                     |(prompt, model)| {
-                                        (run.clone(), prompt, model)
+                                        (run.clone(), prompt, model, Vec::new())
                                     },
                                 )
                             }
@@ -2886,17 +2957,47 @@ impl Host {
                     if let Some(stopped) = stopped {
                         send_update(&out, HostUpdate::Stopped(stopped));
                     }
-                    if let Some((run, text, model)) = unread {
-                        go_on(&host_ref, &run, &text, &model, &out);
+                    if let Some((run, text, model, requests)) = unread {
+                        go_on(&host_ref, &run, &text, &model, requests, &out);
                     }
-                    if let Some((child, unread)) = sub_agent_ended {
-                        drain_on_host(
+                    if let Some((run, unread)) = cancelled_steers {
+                        for prompt in unread {
+                            finish_say(&out, &run, prompt.request.as_deref(), Some("The run stopped before reading this message".into()));
+                        }
+                    }
+                    if let Some((child, unread, cancelled)) = sub_agent_ended {
+                        let (requests, texts): (Vec<_>, Vec<_>) = unread.into_iter()
+                            .map(|prompt| (prompt.request, prompt.text)).unzip();
+                        let requests: Vec<String> = requests.into_iter().flatten().collect();
+                        if cancelled {
+                            for request in &requests {
+                                finish_say(&out, &child, Some(request), Some("The run stopped before reading this message".into()));
+                            }
+                        }
+                        let job_child = child.clone();
+                        let failed_child = child.clone();
+                        let failed_requests = requests.clone();
+                        let shower = host_ref.clone();
+                        spawn_host_job(
                             &host_ref,
                             &out,
-                            async move |host| {
-                                host.sub_agent_ended(&child, unread).await
+                            async move |host| host.sub_agent_ended(&job_child, texts).await,
+                            move |report, out| {
+                                show_drain(&shower, report, out);
+                                if !cancelled {
+                                    for request in requests {
+                                        finish_say(out, &child, Some(&request), None);
+                                    }
+                                }
                             },
-                            "Could not land the sub-agent's work",
+                            move |error, out| {
+                                if !cancelled {
+                                    for request in failed_requests {
+                                        finish_say(out, &failed_child, Some(&request), Some(error.clone()));
+                                    }
+                                }
+                                send_alert(out, "Could not land the sub-agent's work", error);
+                            },
                         );
                     }
                     if let Some((main, stopped)) = main_ended {
@@ -2985,6 +3086,56 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn steering_rejection_carries_only_the_failed_run_and_request() {
+        let (_dir, host) = test_host();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let run = RunId("missing-run".into());
+        let event = WorkspaceEvent::Say {
+            run: run.clone(),
+            text: "same text".into(),
+            request: Some("message-1".into()),
+            model: ModelChoice::default(),
+            images: Vec::new(),
+            class_a: None,
+        };
+        handle_workspace_event(&host, event.clone(), &out, None);
+        handle_workspace_event(&host, event, &out, None);
+        let update = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let (out, _) = rx.recv().await.expect("steering result");
+                    match out {
+                        HostOut::Update(
+                            update @ HostUpdate::SayFinished { .. },
+                        ) => break update,
+                        HostOut::Update(HostUpdate::Alert { .. }) => {
+                            panic!("unscoped steering rejection")
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .expect("steering rejection")
+        });
+        assert!(matches!(
+            &update,
+            HostUpdate::SayFinished { run: rejected, request, error: Some(error) }
+                if rejected == &run && request == "message-1" && !error.is_empty()
+        ));
+        let wire = crate::mirror::to_phones(&update).unwrap();
+        assert_eq!(
+            heiko_crdt::canonical::decode::<HostUpdate>(&wire).unwrap(),
+            update
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

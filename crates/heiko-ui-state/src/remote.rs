@@ -1082,6 +1082,7 @@ mod tests {
                 4 => crate::update::HostUpdate::Steered {
                     run: run_id.clone(),
                     text: format!("steer-{i}"),
+                    request: None,
                 },
                 5 => crate::update::HostUpdate::BranchKept(run_id.clone()),
                 6 => crate::update::HostUpdate::Alert {

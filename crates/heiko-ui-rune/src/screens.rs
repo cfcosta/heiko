@@ -2816,7 +2816,11 @@ fn render_pending_steer(run_id: &str, steer: &PendingSteer, t: &Theme) -> El {
         SteeringDelivery::Cancelled => {
             ("Not read · the run was cancelled", t.red, true)
         }
-        SteeringDelivery::Failed => ("Could not send", t.red, true),
+        SteeringDelivery::Failed => (
+            steer.error.as_deref().unwrap_or("Could not send"),
+            t.red,
+            true,
+        ),
     };
 
     let mut meta = row()
@@ -2828,7 +2832,8 @@ fn render_pending_steer(run_id: &str, steer: &PendingSteer, t: &Theme) -> El {
         .child(
             text(status_text)
                 .font(text_style(Type::CAPTION))
-                .color(status_color),
+                .color(status_color)
+                .wrap_anywhere(),
         );
 
     if recoverable {
@@ -2864,6 +2869,12 @@ fn render_pending_steer(run_id: &str, steer: &PendingSteer, t: &Theme) -> El {
                 .min_w(0.0)
                 .gap(sp(1.0))
                 .child(pieces::you_message("C", &steer.text, t))
+                .children(steer.images.iter().map(|image| {
+                    text(&image.label)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim)
+                        .wrap()
+                }))
                 .child(
                     col()
                         .w_full()

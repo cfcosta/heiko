@@ -567,6 +567,7 @@ pub fn apply_plugin_request(
                         text,
                         model,
                         images: Vec::new(),
+                        request: None,
                         class_a: None,
                     }],
                 )
@@ -581,6 +582,7 @@ pub fn apply_plugin_request(
                         text,
                         model,
                         images: Vec::new(),
+                        request: None,
                         class_a: None,
                     },
                     None => WorkspaceEvent::NewRun {

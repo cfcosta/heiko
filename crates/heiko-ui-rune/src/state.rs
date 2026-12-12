@@ -624,9 +624,6 @@ pub enum SteeringDelivery {
     Failed,
 }
 
-/// Title of the host alert sent when a message to a run could not be sent.
-const SEND_FAILED_ALERT: &str = "Could not send the message";
-
 /// A host alert shown on the run screen that was open when it arrived.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunAlert {
@@ -652,6 +649,12 @@ pub struct PendingSteer {
     pub id: u64,
     pub text: String,
     pub delivery: SteeringDelivery,
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub images: Vec<ComposerImage>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// Actions applied to [`RuneShellState`] by UI handlers, keyboard shortcuts, or tests.
@@ -778,6 +781,7 @@ pub struct RuneShellState {
     /// In-flight or undelivered steering messages keyed by run ID.
     pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
     next_steer_id: u64,
+    settled_steers: HashMap<RunId, HashSet<String>>,
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a refused fork checkpoint, a message that could not be sent).
     pub run_alert: Option<RunAlert>,
@@ -872,6 +876,7 @@ impl RuneShellState {
             expanded_cards: HashSet::new(),
             pending_steers: HashMap::new(),
             next_steer_id: 1,
+            settled_steers: HashMap::new(),
             run_alert: None,
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
@@ -1133,16 +1138,28 @@ impl RuneShellState {
         {
             self.pending_open_fork = None;
         }
-        if let HostUpdate::Steered { run, text } = update {
-            self.acknowledge_steered(run.0.as_ref(), text);
-        }
-        if let HostUpdate::Resumed { run, prompt, .. } = update {
-            self.resolve_resumed_steers(run.0.as_ref(), prompt);
+        match update {
+            HostUpdate::Steered { run, text, request } => {
+                self.acknowledge_steered(
+                    run.0.as_ref(),
+                    text,
+                    request.as_deref(),
+                );
+            }
+            HostUpdate::Resumed { run, prompt, .. } => {
+                self.resolve_resumed_steers(run.0.as_ref(), prompt);
+            }
+            HostUpdate::SayFinished {
+                run,
+                request,
+                error,
+            } => {
+                self.finish_steer(run.0.as_ref(), request, error.as_deref());
+            }
+            HostUpdate::Event(event) => self.apply_steering_event(event),
+            _ => {}
         }
         if let HostUpdate::Alert { title, message } = update {
-            if title == SEND_FAILED_ALERT {
-                self.fail_sending_steers();
-            }
             let on_run = self.with_workspace(|ws| match ws.route() {
                 Route::Run(run) => Some(run.0.to_string()),
                 _ => None,
@@ -1210,15 +1227,7 @@ impl RuneShellState {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .apply_streamed(event, now_nanos);
         self.pending_workspace_events.extend(applied.close_run);
-        match event {
-            RunEvent::Steered { run, text } => {
-                self.consume_steered(run.0.as_ref(), text);
-            }
-            RunEvent::RunEnd { run, stop, .. } => {
-                self.mark_unread_steers_stopped(run.0.as_ref(), stop);
-            }
-            _ => {}
-        }
+        self.apply_steering_event(event);
         self.sync_from_workspace();
         applied.mirror_updates
     }
@@ -1410,8 +1419,14 @@ impl RuneShellState {
         }
     }
 
-    /// Records a newly submitted steering message on a live run as `Sending`.
-    pub fn record_sending_steer(&mut self, run_id: &str, text: String) {
+    /// Records a submitted message until its own host reply arrives.
+    fn record_sending_steer(
+        &mut self,
+        run_id: &str,
+        request: String,
+        text: String,
+        images: Vec<ComposerImage>,
+    ) {
         let id = self.next_steer_id;
         self.next_steer_id = self.next_steer_id.saturating_add(1);
         self.pending_steers
@@ -1420,50 +1435,111 @@ impl RuneShellState {
             .push(PendingSteer {
                 id,
                 text,
+                images,
+                request: Some(request),
                 delivery: SteeringDelivery::Sending,
+                error: None,
             });
     }
 
-    /// Transitions the earliest matching `Sending` (or `Failed`, when the
-    /// send was reported failed but the host still delivered it) steer to
-    /// `Queued`, or records a `Queued` steer sent from another device.
-    pub fn acknowledge_steered(&mut self, run_id: &str, text: &str) {
-        let list = self.pending_steers.entry(run_id.to_owned()).or_default();
-        if let Some(entry) = list.iter_mut().find(|entry| {
-            matches!(
-                entry.delivery,
-                SteeringDelivery::Sending | SteeringDelivery::Failed
-            ) && entry.text == text
+    fn acknowledge_steered(
+        &mut self,
+        run_id: &str,
+        text: &str,
+        request: Option<&str>,
+    ) {
+        if request.is_some_and(|id| {
+            self.settled_steers
+                .get(run_id)
+                .is_some_and(|settled| settled.contains(id))
         }) {
-            entry.delivery = SteeringDelivery::Queued;
-        } else {
-            let id = self.next_steer_id;
-            self.next_steer_id = self.next_steer_id.saturating_add(1);
-            list.push(PendingSteer {
-                id,
-                text: text.to_owned(),
-                delivery: SteeringDelivery::Queued,
-            });
+            return;
+        }
+        let list = self.pending_steers.entry(run_id.to_owned()).or_default();
+        if let Some(entry) = request.and_then(|id| {
+            list.iter_mut()
+                .find(|entry| entry.request.as_deref() == Some(id))
+        }) {
+            if entry.delivery == SteeringDelivery::Sending {
+                entry.delivery = SteeringDelivery::Queued;
+            }
+            return;
+        }
+        let id = self.next_steer_id;
+        self.next_steer_id = self.next_steer_id.saturating_add(1);
+        list.push(PendingSteer {
+            id,
+            request: request.map(str::to_owned),
+            text: text.to_owned(),
+            images: Vec::new(),
+            delivery: SteeringDelivery::Queued,
+            error: None,
+        });
+    }
+
+    fn apply_steering_event(&mut self, event: &RunEvent) {
+        match event {
+            RunEvent::Steered { run, text, request } => {
+                if let Some(request) = request {
+                    self.finish_steer(run.0.as_ref(), request, None);
+                } else {
+                    self.consume_legacy_steer(run.0.as_ref(), text);
+                }
+            }
+            RunEvent::RunEnd { run, stop, .. } => {
+                self.mark_unread_steers_stopped(run.0.as_ref(), stop);
+            }
+            _ => {}
         }
     }
 
-    /// Removes the earliest matching in-flight steering message once the agent
-    /// reads it (`RunEvent::Steered`), avoiding duplicates with transcript history.
-    pub fn consume_steered(&mut self, run_id: &str, text: &str) {
+    fn consume_legacy_steer(&mut self, run_id: &str, text: &str) {
         let Some(list) = self.pending_steers.get_mut(run_id) else {
             return;
         };
         if let Some(pos) = list.iter().position(|entry| {
-            matches!(
-                entry.delivery,
-                SteeringDelivery::Queued | SteeringDelivery::Sending
-            ) && entry.text == text
+            entry.request.is_none()
+                && entry.delivery == SteeringDelivery::Queued
+                && entry.text == text
         }) {
             list.remove(pos);
         }
         if list.is_empty() {
             self.pending_steers.remove(run_id);
         }
+    }
+
+    fn finish_steer(
+        &mut self,
+        run_id: &str,
+        request: &str,
+        error: Option<&str>,
+    ) {
+        if let Some(list) = self.pending_steers.get_mut(run_id)
+            && let Some(position) = list
+                .iter()
+                .position(|entry| entry.request.as_deref() == Some(request))
+        {
+            if let Some(error) = error {
+                let entry = &mut list[position];
+                if matches!(
+                    entry.delivery,
+                    SteeringDelivery::Sending | SteeringDelivery::Queued
+                ) {
+                    entry.delivery = SteeringDelivery::Failed;
+                    entry.error = Some(error.to_owned());
+                }
+            } else {
+                list.remove(position);
+            }
+            if list.is_empty() {
+                self.pending_steers.remove(run_id);
+            }
+        }
+        self.settled_steers
+            .entry(run_id.to_owned())
+            .or_default()
+            .insert(request.to_owned());
     }
 
     /// Settles queued steering messages when `run_id` stops before reading
@@ -1488,7 +1564,10 @@ impl RuneShellState {
                 }
             }
         } else {
-            list.retain(|entry| entry.delivery != SteeringDelivery::Queued);
+            list.retain(|entry| {
+                entry.request.is_some()
+                    || entry.delivery != SteeringDelivery::Queued
+            });
         }
         if list.is_empty() {
             self.pending_steers.remove(run_id);
@@ -1504,10 +1583,12 @@ impl RuneShellState {
         };
         let mut rest = prompt;
         list.retain(|entry| {
-            if !matches!(
-                entry.delivery,
-                SteeringDelivery::Sending | SteeringDelivery::Queued
-            ) {
+            if entry.request.is_some()
+                || !matches!(
+                    entry.delivery,
+                    SteeringDelivery::Sending | SteeringDelivery::Queued
+                )
+            {
                 return true;
             }
             match rest.find(entry.text.as_str()) {
@@ -1523,33 +1604,32 @@ impl RuneShellState {
         }
     }
 
-    /// Marks every `Sending` steering message `Failed` once the host reports
-    /// it could not send a message, keeping the text for recovery.
-    pub fn fail_sending_steers(&mut self) {
-        for entry in self.pending_steers.values_mut().flatten() {
-            if entry.delivery == SteeringDelivery::Sending {
-                entry.delivery = SteeringDelivery::Failed;
-            }
-        }
-    }
-
     /// Restores an undelivered steering message's text back into the composer
     /// and removes the pending entry.
     pub fn recover_pending_steer(&mut self, run_id: &str, steer_id: u64) {
         let recovered = self.pending_steers.get_mut(run_id).and_then(|list| {
-            let pos = list.iter().position(|e| e.id == steer_id)?;
-            Some(list.remove(pos).text)
+            let pos = list.iter().position(|entry| {
+                entry.id == steer_id
+                    && matches!(
+                        entry.delivery,
+                        SteeringDelivery::Cancelled | SteeringDelivery::Failed
+                    )
+            })?;
+            Some(list.remove(pos))
         });
         if self.pending_steers.get(run_id).is_some_and(Vec::is_empty) {
             self.pending_steers.remove(run_id);
         }
-        if let Some(text) = recovered {
-            let merged = if self.composer.text.trim().is_empty() {
-                text
-            } else {
-                format!("{}\n{text}", self.composer.text)
-            };
-            self.set_composer_text(merged);
+        if let Some(entry) = recovered {
+            if !entry.text.is_empty() {
+                let merged = if self.composer.text.trim().is_empty() {
+                    entry.text
+                } else {
+                    format!("{}\n{}", self.composer.text, entry.text)
+                };
+                self.set_composer_text(merged);
+            }
+            self.composer_images.extend(entry.images);
         }
     }
 
@@ -2300,7 +2380,8 @@ impl RuneShellState {
                         std::mem::take(&mut self.composer_images);
                     let model_choice = self.active_model_choice();
                     let wire_images = attached_images
-                        .into_iter()
+                        .iter()
+                        .cloned()
                         .map(ComposerImage::into_image_content)
                         .collect();
                     if let Some(run) = target_run {
@@ -2345,25 +2426,20 @@ impl RuneShellState {
                                 &origin,
                             );
                         } else {
-                            let target_live = self.with_workspace(|ws| {
-                                ws.synced
-                                    .runs
-                                    .iter()
-                                    .find(|r| r.id == run)
-                                    .is_some_and(|r| r.status.is_live())
-                            });
-                            if target_live && !prompt.is_empty() {
-                                self.record_sending_steer(
-                                    run.0.as_ref(),
-                                    prompt.clone(),
-                                );
-                            }
+                            let request = uuid::Uuid::new_v4().to_string();
+                            self.record_sending_steer(
+                                run.0.as_ref(),
+                                request.clone(),
+                                prompt.clone(),
+                                attached_images,
+                            );
                             self.pending_workspace_events.push(
                                 WorkspaceEvent::Say {
                                     run,
                                     text: prompt.clone(),
                                     model: model_choice,
                                     images: wire_images,
+                                    request: Some(request),
                                     class_a: None,
                                 },
                             );

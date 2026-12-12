@@ -148,6 +148,12 @@ pub enum RunEvent {
     Steered {
         run: RunId,
         text: String,
+        /// The interface's request for this message, when it supplied one.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        request: Option<String>,
     },
     /// A plugin kept the run from stopping: `message` goes to the model
     /// as the user's, and another turn starts. Comes after the turn's
@@ -409,6 +415,7 @@ mod tests {
             11 => RunEvent::Steered {
                 run,
                 text: text(tc),
+                request: Some(text(tc)),
             },
             12 => RunEvent::Continued {
                 run,

@@ -144,6 +144,14 @@ pub enum HostUpdate {
     Steered {
         run: RunId,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// A tracked message was resumed, forwarded, or rejected.
+    SayFinished {
+        run: RunId,
+        request: String,
+        error: Option<String>,
     },
     /// The host took a message to a finished run: it shows, the run
     /// moves to the top, opens again if it was closed, and starts again
@@ -355,6 +363,7 @@ impl HostUpdate {
             Self::CallEnded { .. } => "call ended",
             Self::BranchCode { .. } => "branch code",
             Self::Steered { .. } => "steered",
+            Self::SayFinished { .. } => "message delivery finished",
             Self::Resumed { .. } => "resumed",
             Self::Pictures { .. } => "pictures",
             Self::Picture { .. } => "picture",

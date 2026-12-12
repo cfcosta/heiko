@@ -99,6 +99,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				t.equal(#sent, 1)
 				t.equal(sent[1].run, run)
 				t.equal(sent[1].text, text)
+				t.equal(type(sent[1].request), "string")
+				return sent[1]
 			end
 			local function failed()
 				local n = 0
@@ -107,18 +109,36 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				end
 				return n
 			end
-			send("retry-after", "first")
+			local first = send("retry-after", "identical")
 			if cross then search(app, "pdf-ingest") end
-			send(cross and "pdf-ingest" or "retry-after", "second")
+			local second = send(cross and "pdf-ingest" or "retry-after", "identical")
+			t.equal(first.request == second.request, false)
 			t.equal(failed(), 0)
-			app:host_update({ Alert = { title = "Could not send the message", message = "denied" } })
-			local n = failed()
-			if cross then
-				search(app, "retry-after")
-				app:assert_route('Run(RunId("retry-after"))')
-				n += failed()
+			app:host_update({ Steered = { run = second.run, text = second.text, request = "peer" } })
+			app:host_update({ SayFinished = { run = first.run, request = first.request, error = "denied" } })
+			t.equal(failed(), cross and 0 or 1)
+			app:host_update({ Steered = { run = second.run, text = second.text, request = second.request } })
+			if cross then search(app, "retry-after") end
+			t.equal(failed(), 1)
+			app:assert_text("denied")
+			click(app, "composer-input")
+			app:type("newer")
+			local restore
+			for _, el in ipairs(app:elements()) do
+				if el.id:match("^steer%-recover%-") then restore = el.id end
 			end
-			t.equal(n <= 1, true, tostring(n) .. " messages marked failed")
+			click(app, restore)
+			t.equal(failed(), 0)
+			app:take_events()
+			click(app, "composer-submit")
+			for _, event in ipairs(app:take_events()) do
+				if event.Say then
+					t.equal(event.Say.run, first.run)
+					t.equal(event.Say.text, "newer\nidentical")
+					return
+				end
+			end
+			error("no recovered Say")
 		end)
 	end
 end

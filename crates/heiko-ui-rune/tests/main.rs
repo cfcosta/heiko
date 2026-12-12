@@ -3984,6 +3984,24 @@ fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_kee
     )));
 }
 
+fn submit_steering(state: &mut RuneShellState, text: &str) -> String {
+    use heiko_ui_state::workspace::WorkspaceEvent;
+
+    state.set_composer_text(text);
+    state.apply(ShellAction::SubmitPrompt);
+    state
+        .take_workspace_events()
+        .into_iter()
+        .find_map(|event| {
+            if let WorkspaceEvent::Say { request, .. } = event {
+                request
+            } else {
+                None
+            }
+        })
+        .expect("tracked Say")
+}
+
 #[test]
 fn steering_delivery_state_machine_property() {
     use hegel::{TestCase, generators as gs};
@@ -3991,201 +4009,194 @@ fn steering_delivery_state_machine_property() {
         event::{RunEvent, StopReason},
         tool::RunId as AgentRunId,
     };
-    use heiko_ui_rune::SteeringDelivery;
+    use heiko_ui_rune::SteeringDelivery::{
+        self,
+        Cancelled,
+        Failed,
+        Queued,
+        Sending,
+    };
     use heiko_ui_state::{
-        models::ModelChoice,
         route::Route,
         update::HostUpdate,
-        view::{Item, RunStatus as ViewRunStatus, RunView},
+        view::{RunStatus, RunView},
     };
 
     hegel::hegel(|tc: TestCase| {
-        let run_id = AgentRunId("run-steer-prop".into());
-        let mut run =
-            RunView::new(run_id.clone(), "Steer prop", "coder", "gpt-5.4");
-        run.status = ViewRunStatus::Running;
-
+        let runs = [AgentRunId("run-a".into()), AgentRunId("run-b".into())];
         let mut state = RuneShellState::new_workspace(1440.0);
-        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
-        state.navigate_workspace(Route::Run(run_id.clone()));
-
-        // The model: what the run screen shows as pending, in order, and how
-        // many person messages the transcript holds.
-        let mut model: Vec<(String, SteeringDelivery)> = Vec::new();
-        let mut users = 0usize;
-        let restart = |state: &mut RuneShellState, at: u64| {
-            state.apply_run_event(
-                &RunEvent::RunStart {
-                    run: run_id.clone(),
-                    parent: None,
-                    agent: "coder".into(),
-                    call: None,
-                },
-                at,
-            );
-        };
-        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(18));
+        for run in &runs {
+            let mut view =
+                RunView::new(run.clone(), "Steer", "coder", "gpt-5.4");
+            view.status = RunStatus::Running;
+            state.apply_host_update(&HostUpdate::Run(Box::new(view)), 1);
+        }
+        let mut model: [Vec<(String, String, SteeringDelivery)>; 2] =
+            [Vec::new(), Vec::new()];
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
         for step in 0..steps {
             let at = (step as u64 + 1) * 10;
-            let text = tc
-                .draw(gs::sampled_from(vec!["alpha", "beta", "gamma"]))
-                .to_owned();
-            match tc.draw(gs::integers::<u8>().max_value(6)) {
+            let index = tc.draw(gs::integers::<usize>().max_value(1));
+            let run = &runs[index];
+            state.navigate_workspace(Route::Run(run.clone()));
+            let pending = &mut model[index];
+            let target =
+                if pending.is_empty() {
+                    None
+                } else {
+                    Some(tc.draw(
+                        gs::integers::<usize>().max_value(pending.len() - 1),
+                    ))
+                };
+            let text = "identical text".to_owned();
+            match tc.draw(gs::integers::<u8>().max_value(8)) {
                 0 => {
-                    // The person sends a steering message to the live run.
-                    state.set_composer_text(text.clone());
-                    state.apply(ShellAction::SubmitPrompt);
-                    model.push((text, SteeringDelivery::Sending));
+                    let request = submit_steering(&mut state, &text);
+                    pending.push((request, text, Sending));
                 }
                 1 => {
-                    // The host accepted one (this device's, or another's).
+                    let request = format!("peer-{step}");
                     state.apply_host_update(
                         &HostUpdate::Steered {
-                            run: run_id.clone(),
+                            run: run.clone(),
                             text: text.clone(),
+                            request: Some(request.clone()),
                         },
                         at,
                     );
-                    if let Some(slot) = model.iter_mut().find(|(t, d)| {
-                        *t == text
-                            && matches!(
-                                d,
-                                SteeringDelivery::Sending
-                                    | SteeringDelivery::Failed
-                            )
-                    }) {
-                        slot.1 = SteeringDelivery::Queued;
-                    } else {
-                        model.push((text, SteeringDelivery::Queued));
-                    }
+                    pending.push((request, text, Queued));
                 }
                 2 => {
-                    // The agent read one: it moves into the transcript.
-                    state.apply_run_event(
-                        &RunEvent::Steered {
-                            run: run_id.clone(),
+                    if let Some(pos) = target {
+                        let (request, text, status) = &mut pending[pos];
+                        let ack = HostUpdate::Steered {
+                            run: run.clone(),
                             text: text.clone(),
-                        },
-                        at,
-                    );
-                    users += 1;
-                    if let Some(pos) = model.iter().position(|(t, d)| {
-                        *t == text
-                            && matches!(
-                                d,
-                                SteeringDelivery::Queued
-                                    | SteeringDelivery::Sending
-                            )
-                    }) {
-                        model.remove(pos);
+                            request: Some(request.clone()),
+                        };
+                        state.apply_host_update(&ack, at);
+                        state.apply_host_update(&ack, at + 1);
+                        if *status == Sending {
+                            *status = Queued;
+                        }
                     }
                 }
                 3 => {
-                    // The run stops before reading what is queued.
-                    let cancelled = tc.draw(gs::booleans());
-                    let stop = if cancelled {
-                        StopReason::Cancelled
-                    } else {
-                        StopReason::Error("interrupted".into())
-                    };
-                    state.apply_run_event(
-                        &RunEvent::RunEnd {
-                            run: run_id.clone(),
-                            parent: None,
-                            stop,
-                            cost: 0.0,
-                        },
-                        at,
-                    );
-                    if cancelled {
-                        for (_, d) in &mut model {
-                            if *d == SteeringDelivery::Queued {
-                                *d = SteeringDelivery::Cancelled;
-                            }
-                        }
-                    } else {
-                        // The host goes on with them as one resumed message.
-                        model.retain(|(_, d)| *d != SteeringDelivery::Queued);
+                    if let Some(pos) = target {
+                        let (request, text, _) = pending.remove(pos);
+                        state.apply_run_event(
+                            &RunEvent::Steered {
+                                run: run.clone(),
+                                text: text.clone(),
+                                request: Some(request.clone()),
+                            },
+                            at,
+                        );
+                        state.apply_host_update(
+                            &HostUpdate::Steered {
+                                run: run.clone(),
+                                text,
+                                request: Some(request),
+                            },
+                            at + 1,
+                        );
                     }
-                    restart(&mut state, at + 1);
                 }
                 4 => {
-                    // The host went on with the run on one message.
-                    state.apply_host_update(
-                        &HostUpdate::Resumed {
-                            run: run_id.clone(),
-                            prompt: text.clone(),
-                            model: ModelChoice::default(),
-                            pictures: Vec::new(),
-                        },
-                        at,
-                    );
-                    users += 1;
-                    if let Some(pos) = model.iter().position(|(t, d)| {
-                        *t == text
-                            && matches!(
-                                d,
-                                SteeringDelivery::Sending
-                                    | SteeringDelivery::Queued
-                            )
-                    }) {
-                        model.remove(pos);
+                    if let Some(pos) = target {
+                        let (request, _, status) = &mut pending[pos];
+                        state.apply_host_update(
+                            &HostUpdate::SayFinished {
+                                run: run.clone(),
+                                request: request.clone(),
+                                error: Some("offline".into()),
+                            },
+                            at,
+                        );
+                        if matches!(status, Sending | Queued) {
+                            *status = Failed;
+                        }
                     }
-                    restart(&mut state, at + 1);
                 }
                 5 => {
-                    // The host could not send what is in flight.
-                    state.apply_host_update(
-                        &HostUpdate::Alert {
-                            title: "Could not send the message".into(),
-                            message: "offline".into(),
+                    state.apply_run_event(
+                        &RunEvent::RunEnd {
+                            run: run.clone(),
+                            parent: None,
+                            stop: StopReason::Cancelled,
+                            cost: Default::default(),
                         },
                         at,
                     );
-                    for (_, d) in &mut model {
-                        if *d == SteeringDelivery::Sending {
-                            *d = SteeringDelivery::Failed;
+                    for (_, _, status) in pending.iter_mut() {
+                        if *status == Queued {
+                            *status = Cancelled;
                         }
+                    }
+                    state.apply_run_event(
+                        &RunEvent::RunStart {
+                            run: run.clone(),
+                            parent: None,
+                            agent: "coder".into(),
+                            call: None,
+                        },
+                        at + 1,
+                    );
+                }
+                6 => {
+                    if let Some(pos) = target
+                        && matches!(pending[pos].2, Cancelled | Failed)
+                    {
+                        let id =
+                            state.pending_steers_for(run.0.as_ref())[pos].id;
+                        state.set_composer_text("newer draft");
+                        state.recover_pending_steer(run.0.as_ref(), id);
+                        assert_eq!(
+                            state.composer.text,
+                            format!("newer draft\n{}", pending[pos].1)
+                        );
+                        pending.remove(pos);
+                    }
+                }
+                7 => {
+                    if let Some(pos) = target
+                        && matches!(pending[pos].2, Cancelled | Failed)
+                    {
+                        let id =
+                            state.pending_steers_for(run.0.as_ref())[pos].id;
+                        state.dismiss_pending_steer(run.0.as_ref(), id);
+                        pending.remove(pos);
                     }
                 }
                 _ => {
-                    // The person restores the first undelivered one.
-                    if let Some(pos) = model.iter().position(|(_, d)| {
-                        matches!(
-                            d,
-                            SteeringDelivery::Cancelled
-                                | SteeringDelivery::Failed
-                        )
-                    }) {
-                        let id =
-                            state.pending_steers_for("run-steer-prop")[pos].id;
-                        state.set_composer_text("");
-                        state.recover_pending_steer("run-steer-prop", id);
-                        assert_eq!(state.composer.text, model[pos].0);
-                        model.remove(pos);
+                    if let Some(pos) = target {
+                        let (request, _, _) = pending.remove(pos);
+                        state.apply_host_update(
+                            &HostUpdate::SayFinished {
+                                run: run.clone(),
+                                request,
+                                error: None,
+                            },
+                            at,
+                        );
                     }
                 }
             }
 
-            let actual: Vec<(String, SteeringDelivery)> = state
-                .pending_steers_for("run-steer-prop")
-                .iter()
-                .map(|p| (p.text.clone(), p.delivery))
-                .collect();
-            assert_eq!(actual, model);
-            let transcript_users = state.with_workspace(|ws| {
-                ws.synced
-                    .runs
+            for (run, expected) in runs.iter().zip(&model) {
+                let seen: Vec<_> = state
+                    .pending_steers_for(run.0.as_ref())
                     .iter()
-                    .find(|r| r.id == run_id)
-                    .map_or(0, |r| {
-                        r.items
-                            .iter()
-                            .filter(|i| matches!(i, Item::User(_)))
-                            .count()
+                    .map(|entry| {
+                        (
+                            entry.request.clone().unwrap(),
+                            entry.text.clone(),
+                            entry.delivery,
+                        )
                     })
-            });
-            assert_eq!(transcript_users, users);
+                    .collect();
+                assert_eq!(&seen, expected);
+            }
         }
     });
 }
@@ -4212,11 +4223,9 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(run_id.clone()));
 
-    // 1. Send two repeated messages with identical text; both appear immediately as Sending.
-    state.set_composer_text("focus on unit tests");
-    state.apply(ShellAction::SubmitPrompt);
-    state.set_composer_text("focus on unit tests");
-    state.apply(ShellAction::SubmitPrompt);
+    let first = submit_steering(&mut state, "focus on unit tests");
+    let second = submit_steering(&mut state, "focus on unit tests");
+    assert_ne!(first, second);
 
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     runner.settle();
@@ -4237,6 +4246,7 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         &HostUpdate::Steered {
             run: run_id.clone(),
             text: "focus on unit tests".to_owned(),
+            request: Some(first.clone()),
         },
         2,
     );
@@ -4258,6 +4268,7 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         &RunEvent::Steered {
             run: run_id.clone(),
             text: "focus on unit tests".to_owned(),
+            request: Some(first),
         },
         3,
     );
@@ -4281,6 +4292,7 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         &HostUpdate::Steered {
             run: run_id.clone(),
             text: "focus on unit tests".to_owned(),
+            request: Some(second),
         },
         4,
     );
@@ -4328,12 +4340,12 @@ fn steering_messages_unread_at_stop_follow_the_host() {
         state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         state.navigate_workspace(Route::Run(run_id.clone()));
         for _ in 0..2 {
-            state.set_composer_text("same words");
-            state.apply(ShellAction::SubmitPrompt);
+            let request = submit_steering(&mut state, "same words");
             state.apply_host_update(
                 &HostUpdate::Steered {
                     run: run_id.clone(),
                     text: "same words".into(),
+                    request: Some(request),
                 },
                 2,
             );
@@ -4367,7 +4379,8 @@ fn steering_messages_unread_at_stop_follow_the_host() {
     // message; they leave the pending list and show once in the transcript.
     let (run, mut state) = live("run-steer-error");
     end(&mut state, &run, StopReason::Error("provider down".into()));
-    assert!(state.pending_steers_for("run-steer-error").is_empty());
+    let remaining = state.pending_steers_for("run-steer-error").to_vec();
+    assert_eq!(remaining.len(), 2);
     state.apply_host_update(
         &HostUpdate::Resumed {
             run: run.clone(),
@@ -4377,16 +4390,26 @@ fn steering_messages_unread_at_stop_follow_the_host() {
         },
         4,
     );
+    for request in remaining.into_iter().map(|steer| steer.request.unwrap()) {
+        state.apply_host_update(
+            &HostUpdate::SayFinished {
+                run: run.clone(),
+                request,
+                error: None,
+            },
+            5,
+        );
+    }
     assert!(state.pending_steers_for("run-steer-error").is_empty());
 
     // A message the host could not send keeps its text for recovery.
     let (run, mut state) = live("run-steer-fail");
-    state.set_composer_text("third");
-    state.apply(ShellAction::SubmitPrompt);
+    let request = submit_steering(&mut state, "third");
     state.apply_host_update(
-        &HostUpdate::Alert {
-            title: "Could not send the message".into(),
-            message: "offline".into(),
+        &HostUpdate::SayFinished {
+            run: run.clone(),
+            request,
+            error: Some("offline".into()),
         },
         5,
     );

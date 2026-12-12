@@ -205,6 +205,9 @@ pub enum WorkspaceEvent {
     Say {
         run: RunId,
         text: String,
+        /// Correlates delivery with the interface that sent this message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
         model: ModelChoice,
         /// Images that go with the text.
         #[serde(default)]

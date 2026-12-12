@@ -279,6 +279,7 @@ impl RuneAppBridge {
                                 crate::state::ComposerImage::into_image_content,
                             )
                             .collect(),
+                        request: None,
                         class_a: None,
                     });
                 }
@@ -313,6 +314,7 @@ impl RuneAppBridge {
                             text: prompt,
                             model,
                             images: Vec::new(),
+                            request: None,
                             class_a: None,
                         });
                     } else if !matches!(

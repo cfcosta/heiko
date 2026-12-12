@@ -1251,6 +1251,7 @@ fn open_uploads(ws: &mut HeadlessWorkspace) {
             text: "This is what the dashboard shows after the change: the \
                    p99 still climbs on the third attempt."
                 .into(),
+            request: None,
         }),
         0,
     );
@@ -1455,6 +1456,7 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
                 text: "Check the workspace layout, README, and current jj \
                        status before touching the retry policy."
                     .into(),
+                request: None,
             }),
             0,
         );
@@ -1731,6 +1733,7 @@ fn open_skill(ws: &mut HeadlessWorkspace, found: bool) {
                 text:
                     "Draft the v0.4 release notes from the commits since v0.3."
                         .into(),
+                request: None,
             }),
             0,
         );

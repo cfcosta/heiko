@@ -328,9 +328,8 @@ pub struct Host {
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
     mirrored: Option<crate::mirror::Mirrored>,
-    /// The New Run and Fork requests the host has seen. A repeated request
-    /// cannot start a second run.
-    launch_requests: Mutex<HashSet<String>>,
+    /// Requests the host has seen, so a repeated launch or message is not sent twice.
+    request_ids: Mutex<HashSet<String>>,
     /// Serializes local additions through inspection, setup, and catalog save.
     adding_local_repo: tokio::sync::Mutex<()>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
@@ -725,16 +724,15 @@ impl Host {
             mirror,
             mirrored: Some(mirrored),
             interrupted,
-            launch_requests: Mutex::default(),
+            request_ids: Mutex::default(),
             adding_local_repo: tokio::sync::Mutex::default(),
         };
         (host, receiver)
     }
 
-    /// Claims the launch `request`: `false` when it is being started or
-    /// started already, so the repeat starts nothing (issue #102).
-    pub fn claim_launch(&self, request: &str) -> bool {
-        self.launch_requests
+    /// Claims delivery of `request`, returning false when the host already received it.
+    pub fn claim_request(&self, request: &str) -> bool {
+        self.request_ids
             .lock()
             .expect("not poisoned")
             .insert(request.to_owned())
@@ -742,8 +740,8 @@ impl Host {
 
     /// Frees the launch `request`, which could not start, to be sent
     /// again (issue #101).
-    pub(crate) fn release_launch(&self, request: &str) {
-        self.launch_requests
+    pub(crate) fn release_request(&self, request: &str) {
+        self.request_ids
             .lock()
             .expect("not poisoned")
             .remove(request);
@@ -2514,8 +2512,9 @@ impl Host {
             });
         };
         self.keep_uploads(&prompt.images).await;
-        control.steer(prompt.clone());
-        self.run_table().entry(run).unread.push(prompt);
+        let mut table = self.run_table();
+        table.entry(run).unread.push(prompt.clone());
+        control.steer(prompt);
         Ok(Delivery::Steered)
     }
 
@@ -2555,18 +2554,33 @@ impl Host {
 
     /// Drops any pending follow-ups for `run` (e.g., on user cancellation or
     /// resume failure).
-    pub(super) fn clear_follow_ups(&self, run: &RunId) {
+    pub(super) fn clear_follow_ups(&self, run: &RunId) -> Vec<Prompt> {
+        let mut dropped = Vec::new();
         if let Some(entry) = self.run_table().get_mut(run) {
+            while let Some((prompt, _)) = entry.follow_up.take_next() {
+                dropped.push(prompt);
+            }
             entry.follow_up.clear();
         }
+        dropped
     }
 
-    /// `run` read `text` it was steered with: the message, with its
-    /// images.
+    /// `run` read `text` it was steered with: the message, with its images.
     pub fn steer_read(&self, run: &RunId, text: &str) -> Option<Prompt> {
+        self.steer_read_request(run, text, None)
+    }
+
+    pub(super) fn steer_read_request(
+        &self,
+        run: &RunId,
+        text: &str,
+        request: Option<&str>,
+    ) -> Option<Prompt> {
         let mut rt = self.run_table();
         let prompts = &mut rt.get_mut(run)?.unread;
-        let at = prompts.iter().position(|unread| unread.text == text)?;
+        let at = prompts.iter().position(|unread| {
+            unread.request.as_deref() == request && unread.text == text
+        })?;
         Some(prompts.remove(at))
     }
 

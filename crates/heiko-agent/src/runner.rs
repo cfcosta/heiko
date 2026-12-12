@@ -454,12 +454,14 @@ impl Runner {
         // unread, for the host to hand on.
         if let Some(prompt) = steered.clone() {
             let text = prompt.text.clone();
+            let request = prompt.request.clone();
             let message = self.said(prompt);
             self.persist(std::slice::from_ref(&message), &Usage::default())
                 .await?;
             self.emit(RunEvent::Steered {
                 run: self.run.clone(),
                 text,
+                request,
             })
             .await;
             transcript.push(message);

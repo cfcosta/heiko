@@ -144,6 +144,7 @@ impl Input {
         Prompt {
             text: self.text.clone(),
             images: self.images.clone(),
+            request: None,
         }
     }
 }
@@ -172,6 +173,8 @@ impl From<&String> for Input {
 pub struct Prompt {
     pub text: String,
     pub images: Vec<ImageContent>,
+    /// Identifies this message for delivery feedback, when submitted by an interface.
+    pub request: Option<String>,
 }
 
 impl Prompt {
@@ -179,6 +182,7 @@ impl Prompt {
         Self {
             text: text.into(),
             images: Vec::new(),
+            request: None,
         }
     }
 

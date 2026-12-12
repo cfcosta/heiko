@@ -723,6 +723,7 @@ fn forward_shell_commands(
                         .into_iter()
                         .map(heiko_ui_rune::ComposerImage::into_image_content)
                         .collect(),
+                    request: None,
                     class_a: None,
                 });
             }
@@ -748,6 +749,7 @@ fn forward_shell_commands(
                         text,
                         model: choice.clone(),
                         images: Vec::new(),
+                        request: None,
                         class_a: None,
                     });
                 } else {
