@@ -100,21 +100,29 @@ fn discover_root(
         });
         return Ok(());
     }
-    if include_suites && let Some(files) = Files::read_suite(root)? {
+    let loose = if include_suites {
+        Files::read_suite(root)?
+    } else {
+        None
+    };
+    let suite_root = (loose.is_some()
+        || root
+            .ancestors()
+            .any(|dir| dir.file_name().is_some_and(|name| name == "tests")))
+    .then_some(root);
+    if let Some(files) = loose {
         out.push(Package {
             folder: root.to_owned(),
             files,
         });
     }
-    let root_is_tests =
-        root.file_name().and_then(|n| n.to_str()) == Some("tests");
-    discover_children(root, include_suites, root_is_tests, out)
+    discover_children(root, include_suites, suite_root, out)
 }
 
 fn discover_children(
     dir: &Path,
     include_suites: bool,
-    in_tests: bool,
+    suite_root: Option<&Path>,
     out: &mut Vec<Package>,
 ) -> Result<(), String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -144,17 +152,35 @@ fn discover_children(
             }
             continue;
         }
-        let child_in_tests = in_tests || name == "tests";
-        if include_suites
-            && child_in_tests
-            && let Some(files) = Files::read_suite(&subdir)?
-        {
-            out.push(Package {
-                folder: subdir.clone(),
-                files,
-            });
+        let child_root = suite_root
+            .or_else(|| (name == "tests").then_some(subdir.as_path()));
+        if include_suites && let Some(root) = child_root {
+            let relative =
+                subdir.strip_prefix(root).expect("descendant of suite root");
+            let qualified = if relative.as_os_str().is_empty() {
+                name.to_owned()
+            } else {
+                let root_name = root
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("suite");
+                format!(
+                    "{root_name}/{}",
+                    relative
+                        .iter()
+                        .map(|part| part.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                )
+            };
+            if let Some(files) = Files::read_suite_named(&subdir, &qualified)? {
+                out.push(Package {
+                    folder: subdir.clone(),
+                    files,
+                });
+            }
         }
-        discover_children(&subdir, include_suites, child_in_tests, out)?;
+        discover_children(&subdir, include_suites, child_root, out)?;
     }
     Ok(())
 }

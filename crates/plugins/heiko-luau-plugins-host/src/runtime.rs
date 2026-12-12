@@ -70,6 +70,13 @@ impl Files {
             .and_then(|n| n.to_str())
             .unwrap_or("suite")
             .to_owned();
+        Self::read_suite_named(folder, &name)
+    }
+
+    pub(crate) fn read_suite_named(
+        folder: &Path,
+        name: &str,
+    ) -> Result<Option<Self>, String> {
         let entries = std::fs::read_dir(folder).map_err(|error| {
             format!("cannot read {}: {error}", folder.display())
         })?;
@@ -95,7 +102,7 @@ impl Files {
         if tests.is_empty() {
             return Ok(None);
         }
-        let mut files = Self::named(&name);
+        let mut files = Self::named(name.rsplit('/').next().unwrap_or(name));
         files.source = "return {}".to_owned();
         files.tests = tests;
         Ok(Some(files))

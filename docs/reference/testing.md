@@ -605,6 +605,9 @@ There is no pixel test. What the interface draws is held four ways:
   laws. Focused phone cases live in the relevant `tests/ui/screen_*.luau`
   feature suites. Run them with `heiko-plugin test tests/ui`, and a package's
   with `heiko-plugin test plugins/<name>`.
+  A standalone suite also discovers nested test files by their paths relative
+  to the suite folder, skipping fixtures and package internals. Use that path
+  with `--filter` to select a file whose name is reused elsewhere.
 - **Fixtures.** A Luau package's `t.fixture` writes the tree its view
   draws for a state to `fixtures/*.json` with `--bless`; the test
   fails when the drawn tree changes without one. The demo draws its

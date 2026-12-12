@@ -491,3 +491,109 @@ fn targeted_zero_match_fails_while_mixed_and_unfiltered_behave_deliberately() {
         text(&regressed)
     );
 }
+
+#[test]
+fn plain_suite_discovers_nested_regressions_once_with_relative_filters() {
+    let dir = tempfile::tempdir().unwrap();
+    let suite = dir.path().join("suite");
+    let folders = ["", "regressions", "regressions/deeper", "sibling"];
+    let mut expected = Vec::new();
+    for (index, folder) in folders.iter().enumerate() {
+        let path = suite.join(folder);
+        fs::create_dir_all(&path).unwrap();
+        let body = if index == 1 {
+            "error('nested negative control')"
+        } else {
+            "assert(true)"
+        };
+        fs::write(
+            path.join("same.luau"),
+            format!("require('heiko').test.case('case {index}', function() {body} end)"),
+        ).unwrap();
+        let file = suite.join(folder).join("same");
+        expected.push(
+            file.strip_prefix(dir.path())
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    expected.sort();
+
+    let path = suite.to_str().unwrap();
+    let output = heiko_plugin(&["test", "--json", path], &source());
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let suites: Vec<serde_json::Value> =
+        serde_json::from_slice(&output.stdout).unwrap();
+    let tests: Vec<_> = suites
+        .iter()
+        .flat_map(|suite| suite["tests"].as_array().unwrap())
+        .collect();
+    let mut files: Vec<_> = tests
+        .iter()
+        .map(|test| test["file"].as_str().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, expected);
+    assert_eq!(
+        tests.iter().filter(|test| test["passed"] == false).count(),
+        1
+    );
+
+    let sibling = heiko_plugin(
+        &["test", path, "--filter", "suite/sibling/same"],
+        &source(),
+    );
+    assert!(sibling.status.success(), "{}", text(&sibling));
+    assert!(text(&sibling).contains("1 passed (1)"));
+
+    let nested = heiko_plugin(
+        &["test", path, "--filter", "suite/regressions/same"],
+        &source(),
+    );
+    assert_eq!(nested.status.code(), Some(1), "{}", text(&nested));
+    assert!(text(&nested).contains("nested negative control"));
+}
+
+#[test]
+fn explicit_plain_suite_matches_generated_directory_manifests() {
+    let paths = ["a/same", "b/same", "a/group/deeper", "b/group/deeper"];
+    for mask in 0..1 << paths.len() {
+        let dir = tempfile::tempdir().unwrap();
+        let suite = dir.path().join("suite");
+        let mut expected = vec!["suite/top".to_owned()];
+        fs::create_dir(&suite).unwrap();
+        let test =
+            "require('heiko').test.case('passes', function() assert(true) end)";
+        fs::write(suite.join("top.luau"), test).unwrap();
+        for (index, relative) in paths.iter().enumerate() {
+            if mask & (1 << index) != 0 {
+                let path = suite.join(relative).with_extension("luau");
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, test).unwrap();
+                expected.push(format!("suite/{relative}"));
+            }
+        }
+        // Fixture helpers are intentionally outside the suite inventory.
+        let fixtures = suite.join("unused/fixtures");
+        fs::create_dir_all(&fixtures).unwrap();
+        fs::write(fixtures.join("helper.luau"), "error('fixture executed')")
+            .unwrap();
+        expected.sort();
+
+        let output = heiko_plugin(
+            &["test", "--json", suite.to_str().unwrap()],
+            &source(),
+        );
+        assert!(output.status.success(), "{}", text(&output));
+        let suites: Vec<serde_json::Value> =
+            serde_json::from_slice(&output.stdout).unwrap();
+        let mut actual: Vec<_> = suites
+            .iter()
+            .flat_map(|suite| suite["tests"].as_array().unwrap())
+            .map(|test| test["file"].as_str().unwrap())
+            .collect();
+        actual.sort();
+        assert_eq!(actual, expected, "directory manifest mask {mask}");
+    }
+}
