@@ -879,6 +879,82 @@ mod tests {
         }
     }
 
+    #[test]
+    fn live_bridge_consumers_phone_applies_updates_forwards_actions_and_flushes()
+     {
+        use heiko_ui_state::class_b::PersistedReplica;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut phone = PhoneRuneState::connect(Platform {
+            dir: directory.path().to_owned(),
+            scan: Arc::new(|| Ok(None)),
+            name: "RunePhone".into(),
+        })
+        .unwrap();
+        assert!(phone.is_connected());
+        phone.poll();
+        assert_eq!(phone.shell.route, ShellRoute::Pairing);
+        assert_eq!(phone.phone_name, "RunePhone");
+        assert!(
+            phone.apply_remote_out(RemoteOut::PhoneName(
+                "Renamed device".into()
+            ))
+        );
+        assert_eq!(phone.phone_name, "Renamed device");
+
+        let run =
+            test_run("bridge-run", "Persisted bridge run", "Synthetic output");
+        assert!(
+            phone.apply_remote_out(RemoteOut::Host(HostUpdate::Run(Box::new(
+                run
+            ))))
+        );
+        phone
+            .shell
+            .navigate_workspace(Route::Run(AgentRunId("bridge-run".into())));
+        assert!(
+            phone
+                .shell
+                .runs
+                .iter()
+                .any(|run| run.title == "Persisted bridge run")
+        );
+        phone.shell.set_composer_text("Continue live");
+        phone.shell.take_workspace_events();
+        phone.shell.apply(ShellAction::SubmitPrompt);
+        let mut sent = Vec::new();
+        phone.poll_to(|remote, event| {
+            sent.push(event.clone());
+            remote.send(event);
+        });
+        let replies: Vec<_> = sent
+            .iter()
+            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .collect();
+        assert!(
+            matches!(replies.as_slice(), [WorkspaceEvent::Say { run, text, request: Some(_), .. }]
+            if run.0.as_ref() == "bridge-run" && text == "Continue live")
+        );
+        phone.poll_to(|_, event| {
+            panic!("polled duplicate outbound event {event:?}")
+        });
+
+        phone.apply_remote_out(RemoteOut::Alert {
+            title: "Connection".into(),
+            message: "Synthetic alert".into(),
+        });
+        assert_eq!(
+            phone.last_alert,
+            Some(("Connection".into(), "Synthetic alert".into()))
+        );
+        phone.apply_remote_out(RemoteOut::PersistReplica);
+        phone.stop();
+        assert!(!phone.is_connected());
+        let snapshot = PersistedReplica::load(directory.path())
+            .expect("phone poll persisted the replica");
+        assert_eq!(snapshot.synced.runs[0].id.0.as_ref(), "bridge-run");
+    }
+
     fn render_qr_luma(payload: &str, scale: usize) -> (Vec<u8>, usize, usize) {
         let qr = qrcode::QrCode::new(payload.as_bytes()).expect("encode qr");
         let modules = qr.width();

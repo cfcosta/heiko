@@ -1,40 +1,29 @@
-//! Live bridge connecting [`HeadlessWorkspace`] (`heiko-ui-state`),
-//! [`heiko_ui_tree_rune::Draw`], and `remote::drive` channels to
-//! [`RuneShellState`] for the Rune frontend (ADR 0028, ADR 0045, ADR 0075).
+//! Projects the toolkit-free workspace into Rune shell and transcript data.
 
 use std::{collections::HashSet, time::Duration};
 
 use heiko_agent::{
-    event::{LimitKind, RunEvent, StopReason},
+    event::{LimitKind, StopReason},
     tool::RunId as AgentRunId,
 };
-use heiko_crdt::dot::ReplicaId;
-use heiko_ui_data::theme::{Accent, Palette, ToolKind};
+use heiko_ui_data::theme::{Accent, ToolKind};
 use heiko_ui_plugin::{
-    ProjectId,
     slots,
     title::{TitlePolicy, TitlePolicyChoice},
-    tree::Node,
 };
 use heiko_ui_state::{
     attention::Attention,
     catalog::Catalog,
-    models::{Effort, ModelChoice},
+    models::Effort,
     pairing::PairStep,
-    remote::{RemoteChannels, RemoteOut},
     route::Route,
     setup::SetupStep,
-    update::HostUpdate,
     view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
     workspace::{
-        AppliedEvent,
-        ReplicaOutcome,
         WorkspaceEvent,
-        headless::{HeadlessWorkspace, TextFieldState, run_attention},
+        headless::{HeadlessWorkspace, run_attention},
     },
 };
-use heiko_ui_tree_rune::{Draw, OnAct};
-use rune::El;
 
 use crate::state::{
     InboxItem,
@@ -46,504 +35,11 @@ use crate::state::{
     RunStatus,
     RunSummary,
     RuneShellState,
-    ShellAction,
-    ShellCommand,
     ShellRoute,
     SpineStep,
     SpineStepState,
     TranscriptItem,
 };
-
-/// Live bridge between toolkit-free [`HeadlessWorkspace`] state,
-/// `remote::drive` channels, plugin [`Node`] rendering, and [`RuneShellState`].
-pub struct RuneAppBridge {
-    /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
-    pub workspace: HeadlessWorkspace,
-    /// Projected Rune shell view state rendered by [`crate::shell::view`].
-    pub shell: RuneShellState,
-    remote: Option<RemoteChannels>,
-    alerts: Vec<(String, String)>,
-    needs_replica_persist: bool,
-}
-
-impl RuneAppBridge {
-    /// Creates a new bridge with an empty [`HeadlessWorkspace`] stamped by
-    /// `replica` and a [`RuneShellState`] sized for `viewport_width`.
-    pub fn new(replica: ReplicaId, viewport_width: f32) -> Self {
-        Self::with_workspace(HeadlessWorkspace::new(replica), viewport_width)
-    }
-
-    /// Creates a bridge around an existing [`HeadlessWorkspace`].
-    pub fn with_workspace(
-        workspace: HeadlessWorkspace,
-        viewport_width: f32,
-    ) -> Self {
-        let mut bridge = Self {
-            workspace,
-            shell: RuneShellState::new(viewport_width),
-            remote: None,
-            alerts: Vec::new(),
-            needs_replica_persist: false,
-        };
-        bridge.sync_shell();
-        bridge
-    }
-
-    /// Alerts received from [`HostUpdate::Alert`] or [`RemoteOut::Alert`].
-    pub fn alerts(&self) -> &[(String, String)] {
-        &self.alerts
-    }
-
-    /// Drains accumulated alerts.
-    pub fn take_alerts(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.alerts)
-    }
-
-    /// Whether the remote driver requested persisting a `replica.cbor` snapshot.
-    pub fn take_needs_replica_persist(&mut self) -> bool {
-        std::mem::take(&mut self.needs_replica_persist)
-    }
-
-    /// Applies one [`HostUpdate`] to [`HeadlessWorkspace`] at `now_nanos`,
-    /// projects the updated live state into [`RuneShellState`], and returns
-    /// any follow-up [`WorkspaceEvent`]s for `Host::drive` / `remote::drive`.
-    pub fn apply_host_update(
-        &mut self,
-        update: &HostUpdate,
-        now_nanos: u64,
-    ) -> Vec<WorkspaceEvent> {
-        if let HostUpdate::Alert { title, message } = update {
-            self.alerts.push((title.clone(), message.clone()));
-        }
-        if !self.shell.composer_images.is_empty() {
-            self.workspace.keep_composing();
-        }
-        let applied = self.workspace.apply(update, now_nanos);
-        self.sync_shell();
-        applied.events
-    }
-
-    /// Applies one streamed [`RunEvent`] directly to [`HeadlessWorkspace`] at
-    /// `now_nanos` and projects the updated transcript, steps, and run status
-    /// into [`RuneShellState`].
-    pub fn apply_run_event(
-        &mut self,
-        event: &RunEvent,
-        now_nanos: u64,
-    ) -> AppliedEvent {
-        let applied = self.workspace.apply_streamed(event, now_nanos);
-        self.sync_shell();
-        applied
-    }
-
-    /// Edits the collaborative composer draft on [`HeadlessWorkspace`] at
-    /// `now_nanos`, mirrors the text into [`RuneShellState`], and returns any
-    /// causal Class A [`WorkspaceEvent::Ui`] delta produced.
-    pub fn edit_composer(
-        &mut self,
-        now_nanos: u64,
-        edit: impl FnOnce(&mut TextFieldState),
-    ) -> Option<WorkspaceEvent> {
-        let event = self.workspace.edit_composer(now_nanos, edit);
-        self.sync_composer_into_shell();
-        event
-    }
-
-    /// Toggles whether `project_id` is expanded in the sidebar/phone list and
-    /// returns the resulting [`WorkspaceEvent::OpenProjects`].
-    pub fn toggle_project_open(&mut self, project_id: &str) -> WorkspaceEvent {
-        let event = self
-            .workspace
-            .toggle_project_open(&ProjectId::from(project_id));
-        self.sync_shell();
-        event
-    }
-
-    /// Applies one [`ShellAction`] to [`RuneShellState`], syncs composer edits
-    /// and queued [`ShellCommand`]s into [`HeadlessWorkspace`], re-projects
-    /// [`RuneShellState`], and returns all [`WorkspaceEvent`]s for the host.
-    pub fn apply_shell_action(
-        &mut self,
-        action: ShellAction,
-        now_nanos: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let mut events = Vec::new();
-        if let Some(draft_event) = self.sync_composer_from_shell(now_nanos) {
-            events.push(draft_event);
-        }
-        let activated_model = match &action {
-            ShellAction::ActivateModel(id) => Some(id.clone()),
-            _ => None,
-        };
-        let set_effort = match &action {
-            ShellAction::SetEffort(effort) => Some(*effort),
-            _ => None,
-        };
-        let set_speed = matches!(&action, ShellAction::SetSpeed(_));
-        self.shell.apply(action);
-        if let Some(model_id) = activated_model {
-            let agent = self.default_agent_name();
-            let choice = self.workspace.synced.catalog.models.fit(
-                ModelChoice::new(model_id, self.shell.selected_effort)
-                    .with_speed(self.shell.selected_speed),
-            );
-            self.workspace
-                .synced
-                .catalog
-                .models
-                .settings
-                .set_default(&agent, choice.clone());
-            events.push(WorkspaceEvent::SetDefaultModel {
-                agent,
-                choice,
-                class_a: None,
-            });
-        }
-        if set_effort.is_some() || set_speed {
-            let agent = self.default_agent_name();
-            let mut choice =
-                self.workspace.synced.catalog.models.default_for(&agent);
-            if let Some(effort) = set_effort {
-                choice.effort = effort;
-            }
-            if set_speed {
-                choice.speed = self.shell.selected_speed;
-            }
-            self.workspace
-                .synced
-                .catalog
-                .models
-                .settings
-                .set_default(&agent, choice.clone());
-            events.push(WorkspaceEvent::SetDefaultModel {
-                agent,
-                choice,
-                class_a: None,
-            });
-        }
-        events.extend(self.drain_shell_commands(now_nanos));
-        self.sync_shell();
-        events
-    }
-
-    /// Drains all queued [`ShellCommand`]s from [`RuneShellState`] and
-    /// translates every one into real [`WorkspaceEvent`]s ready for
-    /// `Host::drive` (`HostEventsTx`) or `remote::drive` (`RemoteEventsTx`).
-    pub fn drain_shell_commands(
-        &mut self,
-        now_nanos: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let commands = self.shell.drain_commands();
-        let mut events = Vec::with_capacity(commands.len());
-        for command in commands {
-            match command {
-                ShellCommand::NewRun {
-                    project_id,
-                    prompt,
-                    images,
-                } => {
-                    if let Some(clear_ev) =
-                        self.workspace.clear_composer_draft(now_nanos)
-                    {
-                        events.push(clear_ev);
-                    }
-                    let project = self.resolve_project_id(project_id);
-                    let model = self.active_model_choice();
-                    events.push(WorkspaceEvent::NewRun {
-                        prompt,
-                        model,
-                        project,
-                        images: images
-                            .into_iter()
-                            .map(
-                                crate::state::ComposerImage::into_image_content,
-                            )
-                            .collect(),
-                        issue: None,
-                        request: None,
-                    });
-                }
-                ShellCommand::SendMessage {
-                    run_id,
-                    prompt,
-                    images,
-                } => {
-                    if let Some(clear_ev) =
-                        self.workspace.clear_composer_draft(now_nanos)
-                    {
-                        events.push(clear_ev);
-                    }
-                    let model = self.active_model_choice();
-                    events.push(WorkspaceEvent::Say {
-                        run: AgentRunId(run_id.into()),
-                        text: prompt,
-                        model,
-                        images: images
-                            .into_iter()
-                            .map(
-                                crate::state::ComposerImage::into_image_content,
-                            )
-                            .collect(),
-                        request: None,
-                        class_a: None,
-                    });
-                }
-                ShellCommand::StopRun { run_id } => {
-                    events.push(WorkspaceEvent::Cancel {
-                        run: AgentRunId(run_id.into()),
-                    });
-                }
-                ShellCommand::OpenRoute { route } => {
-                    let target = shell_route_to_workspace(&route);
-                    events.extend(self.workspace.navigate(target));
-                }
-                ShellCommand::SelectProject { project_id } => {
-                    let id = ProjectId::from(project_id);
-                    events.extend(self.workspace.select_project(&id));
-                }
-                ShellCommand::RunSlashCommand { name, args } => {
-                    if let Some(clear_ev) =
-                        self.workspace.clear_composer_draft(now_nanos)
-                    {
-                        events.push(clear_ev);
-                    }
-                    let prompt = if args.is_empty() {
-                        name
-                    } else {
-                        format!("{name} {args}")
-                    };
-                    let model = self.active_model_choice();
-                    if let Some(run) = self.workspace.composer_target_run() {
-                        events.push(WorkspaceEvent::Say {
-                            run,
-                            text: prompt,
-                            model,
-                            images: Vec::new(),
-                            request: None,
-                            class_a: None,
-                        });
-                    } else if !matches!(
-                        self.workspace.route(),
-                        Route::Inbox { .. }
-                    ) {
-                        let project = self.resolve_project_id(None);
-                        events.push(WorkspaceEvent::NewRun {
-                            prompt,
-                            model,
-                            project,
-                            images: Vec::new(),
-                            issue: None,
-                            request: None,
-                        });
-                    }
-                }
-            }
-        }
-        events
-    }
-
-    /// Renders a Rust or Luau plugin [`Node`] tree into a Rune [`El`] using
-    /// [`heiko_ui_tree_rune::Draw`].
-    pub fn render_plugin_node<S: 'static>(
-        &self,
-        node: &Node,
-        width: f32,
-        compact: bool,
-        on_act: Option<OnAct<S>>,
-    ) -> El {
-        self.render_plugin_node_with_ui(
-            None,
-            "plugin-node",
-            node,
-            width,
-            compact,
-            on_act,
-        )
-    }
-
-    /// Renders a plugin [`Node`] tree with that plugin's live `UiState` map
-    /// attached from [`HeadlessWorkspace::synced`].
-    pub fn render_plugin_node_for_plugin<S: 'static>(
-        &self,
-        plugin: &str,
-        id: impl Into<String>,
-        node: &Node,
-        width: f32,
-        compact: bool,
-        on_act: Option<OnAct<S>>,
-    ) -> El {
-        self.render_plugin_node_with_ui(
-            Some(plugin),
-            id,
-            node,
-            width,
-            compact,
-            on_act,
-        )
-    }
-
-    fn render_plugin_node_with_ui<S: 'static>(
-        &self,
-        plugin: Option<&str>,
-        id: impl Into<String>,
-        node: &Node,
-        width: f32,
-        compact: bool,
-        on_act: Option<OnAct<S>>,
-    ) -> El {
-        let palette = &Palette::HEIKO;
-        let mut draw =
-            Draw::<S>::new(palette, id).width(width).compact(compact);
-        if let Some(plugin_name) = plugin {
-            draw = draw.ui(self.workspace.synced.ui_state.of(plugin_name));
-        }
-        if let Some(handler) = on_act {
-            draw = draw.on_act(handler);
-        }
-        draw.draw(node)
-    }
-
-    /// Attaches live `remote::drive` channels to this bridge.
-    pub fn attach_remote_channels(&mut self, channels: RemoteChannels) {
-        self.remote = Some(channels);
-    }
-
-    /// Detaches and returns the attached [`RemoteChannels`], if any.
-    pub fn detach_remote_channels(&mut self) -> Option<RemoteChannels> {
-        self.remote.take()
-    }
-
-    /// Whether [`RemoteChannels`] are currently attached.
-    pub fn has_remote_channels(&self) -> bool {
-        self.remote.is_some()
-    }
-
-    /// Drains all queued [`RemoteOut`] messages from the attached
-    /// `remote::drive` channel into [`HeadlessWorkspace`] + [`RuneShellState`]
-    /// and flushes outgoing [`WorkspaceEvent`]s into `channels.events_tx`.
-    ///
-    /// Returns the number of [`RemoteOut`] messages processed.
-    pub fn poll_remote(&mut self, now_nanos: u64) -> usize {
-        let mut outgoing = self.drain_shell_commands(now_nanos);
-        let Some(mut channels) = self.remote.take() else {
-            return 0;
-        };
-
-        let mut incoming = Vec::new();
-        while let Ok(out) = channels.updates_rx.try_recv() {
-            incoming.push(out);
-        }
-        let processed = incoming.len();
-
-        let mut outgoing_ups = Vec::new();
-        for out in incoming {
-            if let RemoteOut::Host(HostUpdate::Alert { title, message }) = &out
-            {
-                self.alerts.push((title.clone(), message.clone()));
-            }
-            if !self.shell.composer_images.is_empty() {
-                self.workspace.keep_composing();
-            }
-            let applied = self.workspace.apply_remote(out, now_nanos);
-            outgoing.extend(applied.events);
-            outgoing_ups.extend(applied.ups);
-            if applied.persist_replica {
-                self.needs_replica_persist = true;
-                channels
-                    .events_tx
-                    .save_replica(self.workspace.persisted_replica());
-            }
-            let ReplicaOutcome::Frontend(out) = applied.outcome else {
-                continue;
-            };
-            match *out {
-                RemoteOut::PhoneName(name) => {
-                    self.workspace.fields.phone_name.set_text(name);
-                }
-                RemoteOut::StartPairing(step) => {
-                    outgoing.extend(self.workspace.navigate(Route::Pair(step)));
-                }
-                RemoteOut::NavigateBack => {
-                    outgoing.extend(self.workspace.go_back());
-                }
-                RemoteOut::Alert { title, message } => {
-                    self.alerts.push((title, message));
-                }
-                _ => {}
-            }
-        }
-        for event in outgoing {
-            channels.events_tx.send(event);
-        }
-        for up in outgoing_ups {
-            channels.events_tx.send_up(up);
-        }
-        self.remote = Some(channels);
-        self.sync_shell();
-        processed
-    }
-
-    /// Projects [`HeadlessWorkspace`] state into [`RuneShellState`].
-    pub fn sync_shell(&mut self) {
-        project_workspace_into_shell(&self.workspace, &mut self.shell);
-        self.sync_composer_into_shell();
-    }
-
-    fn sync_composer_into_shell(&mut self) {
-        self.shell.project_composer_from_workspace(
-            self.workspace.composer_draft_key(),
-            self.workspace.fields.composer.text(),
-        );
-    }
-
-    fn sync_composer_from_shell(
-        &mut self,
-        now_nanos: u64,
-    ) -> Option<WorkspaceEvent> {
-        let shell_text = self.shell.composer_text().to_owned();
-        if self.workspace.fields.composer.text() != shell_text {
-            self.workspace.fields.composer.set_text(shell_text);
-            self.workspace.composer_changed(now_nanos)
-        } else {
-            None
-        }
-    }
-
-    fn default_agent_name(&self) -> String {
-        let agent = &self.workspace.synced.catalog.agent;
-        if agent.is_empty() {
-            "coder".to_owned()
-        } else {
-            agent.clone()
-        }
-    }
-
-    fn active_model_choice(&self) -> ModelChoice {
-        let models = &self.workspace.synced.catalog.models;
-        if let Some(active) = self.shell.models.iter().find(|m| m.active) {
-            return models.fit(
-                ModelChoice::new(active.id.clone(), self.shell.selected_effort)
-                    .with_speed(self.shell.selected_speed),
-            );
-        }
-        models.default_for(&self.default_agent_name())
-    }
-
-    fn resolve_project_id(&self, explicit: Option<String>) -> ProjectId {
-        explicit
-            .map(ProjectId::from)
-            .or_else(|| self.workspace.project.clone())
-            .or_else(|| {
-                self.workspace
-                    .synced
-                    .catalog
-                    .listed_projects()
-                    .next()
-                    .map(|p| p.id.clone())
-            })
-            .unwrap_or_default()
-    }
-}
 
 /// The choices a plugin directory can show for a contested host slot.
 pub(crate) struct PluginRole {
@@ -1242,26 +738,28 @@ fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+    use std::{collections::BTreeMap, sync::Arc};
 
     use hegel::{TestCase, generators as gs};
-    use heiko_agent::tool::ToolOutput;
+    use heiko_agent::{event::RunEvent, tool::ToolOutput};
+    use heiko_crdt::dot::ReplicaId;
     use heiko_ui_plugin::{
         PluginInfo,
+        ProjectId,
         RepoId,
         UiEvent,
         UiState,
         provider::ModelOption,
-        tree::{Act, ButtonSize, Kind, Node},
     };
     use heiko_ui_state::{
         catalog::{Project, Repo},
-        remote::{Platform, drive},
+        models::ModelChoice,
+        update::HostUpdate,
     };
-    use rune::{Env, Runtime};
     use serde_json::json;
 
     use super::*;
+    use crate::ShellAction;
 
     fn test_replica() -> ReplicaId {
         ReplicaId::from_bytes([7u8; 16])
@@ -1623,151 +1121,6 @@ mod tests {
             WorkspaceEvent::OpenProjects(projects) if projects.iter().any(|project| project.as_str() == "proj-beta")
         )));
     }
-
-    struct PluginTestState {
-        bridge: RuneAppBridge,
-        node: Node,
-        acts: Vec<Act>,
-    }
-
-    fn plugin_test_view(
-        state: &PluginTestState,
-        _cx: &mut rune::Cx<PluginTestState>,
-    ) -> El {
-        let on_act: OnAct<PluginTestState> =
-            Rc::new(|s: &mut PluginTestState, act: Act| {
-                s.acts.push(act);
-            });
-        state
-            .bridge
-            .render_plugin_node(&state.node, 480.0, false, Some(on_act))
-    }
-
-    #[test]
-    fn render_plugin_node_renders_inside_rune_runtime_and_dispatches_act() {
-        let node = Node::row([
-            Node::text("Plugin panel"),
-            Node::button(
-                "Run check",
-                Kind::Primary,
-                ButtonSize::Small,
-                "run_check",
-                json!({ "target": "all" }),
-            ),
-        ]);
-
-        let state = PluginTestState {
-            bridge: RuneAppBridge::new(test_replica(), 1200.0),
-            node,
-            acts: Vec::new(),
-        };
-
-        let mut runtime = Runtime::new(
-            state,
-            plugin_test_view,
-            (800.0, 600.0),
-            Env::new(true, 1.0),
-        );
-        runtime.frame(0.0);
-        runtime.settle_all();
-
-        let elements = runtime.elements();
-        assert!(
-            elements.iter().any(|el| {
-                el.text
-                    .as_deref()
-                    .is_some_and(|t| t.contains("Plugin panel"))
-            }),
-            "expected rendered plugin text, got {elements:#?}"
-        );
-        assert!(
-            elements.iter().any(|el| {
-                el.text.as_deref().is_some_and(|t| t.contains("Run check"))
-            }),
-            "expected rendered plugin button, got {elements:#?}"
-        );
-
-        let button_target = elements
-            .iter()
-            .find(|el| {
-                el.text.as_deref().is_some_and(|t| t.contains("Run check"))
-            })
-            .map(|el| {
-                el.key
-                    .clone()
-                    .or_else(|| el.test_id.clone())
-                    .unwrap_or_else(|| el.path.clone())
-            })
-            .expect("plugin button target");
-        runtime
-            .try_click(&button_target)
-            .expect("click plugin button");
-        runtime.frame(0.0);
-
-        assert!(
-            runtime.state.acts.iter().any(|act| matches!(
-                act,
-                Act::Plugin { action, args }
-                    if action == "run_check" && args == &json!({ "target": "all" })
-            )),
-            "expected Act::Plugin(run_check), got {:?}",
-            runtime.state.acts
-        );
-    }
-
-    #[test]
-    fn attach_and_poll_remote_channels_drains_updates_and_flushes_events() {
-        let dir = std::env::temp_dir()
-            .join(format!("heiko-rune-bridge-remote-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-
-        let platform = Platform {
-            dir: dir.clone(),
-            scan: Arc::new(|| Ok(None)),
-            name: "RunePhone".to_owned(),
-        };
-        let channels = drive(platform).expect("start remote driver");
-        let handle = channels.handle.clone();
-
-        let mut bridge = RuneAppBridge::new(test_replica(), 390.0);
-        bridge.attach_remote_channels(channels);
-        assert!(bridge.has_remote_channels());
-
-        // Give the background Tokio remote driver a moment to emit initial
-        // cold-start RemoteOuts (PhoneName + StartPairing(Welcome)).
-        let mut total_processed = 0usize;
-        for step in 0..40 {
-            total_processed += bridge.poll_remote(100 + step);
-            if bridge.shell.route == ShellRoute::Pairing
-                && bridge.workspace.fields.phone_name.text() == "RunePhone"
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            total_processed > 0,
-            "expected cold-start RemoteOut messages from remote::drive"
-        );
-        assert_eq!(bridge.workspace.fields.phone_name.text(), "RunePhone");
-        assert_eq!(bridge.shell.route, ShellRoute::Pairing);
-
-        // Queue a shell command and verify poll_remote drains & flushes it.
-        bridge.shell.apply(ShellAction::Navigate(ShellRoute::Inbox));
-        assert!(!bridge.shell.commands.is_empty());
-        let _ = bridge.poll_remote(500);
-        assert!(bridge.shell.commands.is_empty());
-        assert_eq!(bridge.shell.route, ShellRoute::Inbox);
-
-        let _ = bridge.detach_remote_channels();
-        handle.stop();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    // -----------------------------------------------------------------------
-    // Property-based state machine (`#[hegel::state_machine]`)
-    // -----------------------------------------------------------------------
 
     #[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
     enum LiveStep {
@@ -2265,66 +1618,6 @@ mod tests {
                 assert_eq!(tools, expected.tools.iter().collect::<Vec<_>>());
             }
         }
-    }
-
-    fn plugin_ui_state_view(
-        state: &PluginTestState,
-        _cx: &mut rune::Cx<PluginTestState>,
-    ) -> El {
-        state.bridge.render_plugin_node_for_plugin(
-            "demo",
-            "demo-sec",
-            &state.node,
-            600.0,
-            false,
-            None::<OnAct<PluginTestState>>,
-        )
-    }
-
-    #[test]
-    fn render_plugin_node_for_plugin_passes_live_ui_state() {
-        let mut bridge = RuneAppBridge::new(test_replica(), 1200.0);
-        let mut ui_state = UiState::default();
-        ui_state.apply(&UiEvent {
-            plugin: "demo".to_owned(),
-            key: heiko_ui_plugin::tree::open_key("sec-1"),
-            value: Some(json!(true)),
-        });
-        bridge.apply_host_update(&HostUpdate::UiState(ui_state), 10);
-
-        let node = Node::Section {
-            id: "sec-1".to_owned(),
-            title: "Details".to_owned(),
-            open: false,
-            small: false,
-            lead: Vec::new(),
-            children: vec![Node::text("Expanded body")],
-        };
-        let ui_map: &BTreeMap<String, serde_json::Value> =
-            bridge.workspace.synced.ui_state.of("demo");
-        assert_eq!(
-            ui_map.get(&heiko_ui_plugin::tree::open_key("sec-1")),
-            Some(&json!(true))
-        );
-
-        let state = PluginTestState {
-            bridge,
-            node,
-            acts: Vec::new(),
-        };
-        let mut runtime = Runtime::new(
-            state,
-            plugin_ui_state_view,
-            (800.0, 600.0),
-            Env::new(true, 1.0),
-        );
-        runtime.frame(0.0);
-        runtime.settle_all();
-        assert!(runtime.elements().iter().any(|el| {
-            el.text
-                .as_deref()
-                .is_some_and(|t| t.contains("Expanded body"))
-        }));
     }
 
     #[test]

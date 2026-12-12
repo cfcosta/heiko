@@ -1082,6 +1082,137 @@ pub fn link_to_route(
 mod tests {
     use super::*;
 
+    #[test]
+    fn live_bridge_consumers_draw_and_dispatch_under_the_plugin_owner() {
+        use heiko_ui_plugin::{
+            Manifest,
+            Registry,
+            UiEvent,
+            UiPlugin,
+            UiState,
+            ViewCx,
+            tree::{ButtonSize, Kind, open_key},
+        };
+        use heiko_ui_state::update::HostUpdate;
+        use rune::{Env, Runtime};
+        use serde_json::json;
+
+        const DERIVED_OWNER: &str = "demo";
+        struct Panel(&'static str);
+        impl UiPlugin for Panel {
+            type State = ();
+            type Data = ();
+            type ProjectData = ();
+            type Settings = ();
+
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            fn declaration(&self) -> heiko_ui_plugin::Declaration {
+                heiko_ui_plugin::Declaration::default()
+            }
+            fn manifest(&self) -> Manifest<Self> {
+                Manifest::new()
+            }
+            fn on_action(
+                &self,
+                action: &str,
+                args: &Value,
+                view: &mut ViewCx<'_, Self>,
+            ) {
+                view.handle.act(json!({"action": action, "args": args}));
+            }
+        }
+        heiko_ui_state::plugins::install_if_unset(|| {
+            Registry::new()
+                .with(Panel(DERIVED_OWNER))
+                .with(Panel("unrelated-panel"))
+        });
+
+        let render = |state: &RuneShellState,
+                      _: &mut rune::Cx<RuneShellState>| {
+            let node = Node::row([
+                Node::text("Plugin panel"),
+                Node::Section {
+                    id: "sec-1".into(),
+                    title: "Details".into(),
+                    open: false,
+                    small: false,
+                    lead: Vec::new(),
+                    children: vec![
+                        Node::text("Expanded body"),
+                        Node::button(
+                            "Run check",
+                            Kind::Primary,
+                            ButtonSize::Small,
+                            "run_check",
+                            json!({"target":"all"}),
+                        ),
+                    ],
+                },
+            ]);
+            plugin_tree_with_modals(
+                state,
+                DERIVED_OWNER,
+                "demo-sec",
+                &node,
+                Origin::default(),
+                600.0,
+                None,
+            )
+        };
+        let mut state = RuneShellState::new_workspace(1200.0);
+        let mut ui_state = UiState::default();
+        ui_state.apply(&UiEvent {
+            plugin: DERIVED_OWNER.into(),
+            key: open_key("sec-1"),
+            value: Some(json!(true)),
+        });
+        ui_state.apply(&UiEvent {
+            plugin: "unrelated-panel".into(),
+            key: open_key("sec-1"),
+            value: Some(json!(false)),
+        });
+        state.apply_host_update(&HostUpdate::UiState(ui_state), 10);
+        assert_eq!(
+            state.with_workspace(|ws| ws
+                .synced
+                .ui_state
+                .of(DERIVED_OWNER)
+                .get(&open_key("sec-1"))
+                .cloned()),
+            Some(json!(true))
+        );
+
+        let mut runtime =
+            Runtime::new(state, render, (800.0, 600.0), Env::new(true, 1.0));
+        runtime.frame(0.0);
+        runtime.settle_all();
+        let nodes = runtime.elements();
+        for text in ["Plugin panel", "Expanded body", "Run check"] {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|element| element.text.as_deref() == Some(text)),
+                "missing {text}"
+            );
+        }
+        let trigger = nodes
+            .iter()
+            .find(|element| element.text.as_deref() == Some("Run check"))
+            .unwrap();
+        runtime
+            .try_click(trigger.key.as_deref().unwrap_or(&trigger.path))
+            .unwrap();
+        runtime.frame(1.0 / 60.0);
+        let events = runtime.state.take_workspace_events();
+        assert!(
+            matches!(events.as_slice(), [WorkspaceEvent::PluginAct { plugin, action, .. }]
+            if plugin == DERIVED_OWNER && action == &json!({"action":"run_check","args":{"target":"all"}})),
+            "{events:?}"
+        );
+    }
+
     #[hegel::test(test_cases = 16)]
     fn plugin_composer_keeps_project_drafts_and_submits_the_slash_command(
         tc: hegel::TestCase,
