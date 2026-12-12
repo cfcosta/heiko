@@ -99,3 +99,63 @@ fn client_status_types_check_the_literal_guide_example_and_reject_other_shapes()
         );
     }
 }
+
+#[test]
+fn client_composer_types_check_the_literal_wrapper_and_keep_the_base_sealed() {
+    use heiko_ui_client::points::{Output, Point, Props};
+
+    let point = Point::Composer.descriptor();
+    assert_eq!(
+        (point.props, point.output),
+        (Props::Composer, Output::PlanWithBaseMount)
+    );
+    let root = tempfile::tempdir().unwrap();
+    let name = "composer-example";
+    let package = root.path().join(name);
+    let source = example("## Wrap a component");
+    prepare(&package, name, source);
+    let arg = package.to_str().unwrap();
+    for args in [vec!["types", arg], vec!["check", arg, "--json"]] {
+        let output = run(root.path(), &sdk(), &args);
+        assert!(output.status.success(), "{}", report(&output));
+    }
+    let types =
+        fs::read_to_string(package.join(".heiko/heiko-client.luau")).unwrap();
+    assert!(types.contains("read compact: boolean"));
+    assert!(types.contains("read composer:"));
+    assert!(types.contains("ComposerBase"));
+    assert!(!types.contains("read store:"));
+    let editor_map: Value = serde_json::from_slice(
+        &fs::read(package.join(".heiko/resolution.json")).unwrap(),
+    )
+    .unwrap();
+    let file = &editor_map["sources"]["src/client.luau"];
+    assert_eq!(file["sdk"], "heiko-client.luau");
+    assert_eq!(file["imports"][0]["name"], "heiko");
+    for (from, to, token) in [
+        ("props.compact", "props.copmact", "copmact"),
+        ("return base", "return ui.text(base.draft)", "base.draft"),
+        (
+            "return base",
+            "return ui.button(\"Send\", base)",
+            "ui.button",
+        ),
+    ] {
+        let body = source.replacen(from, to, 1);
+        assert_ne!(body, source);
+        let diagnostics = checked(root.path(), &package, &body);
+        let offending_line =
+            body.lines().position(|line| line.contains(token)).unwrap() + 1;
+        assert!(
+            diagnostics.iter().any(|d| {
+                d["code"] == "client_type_error"
+                    && d["span"]["file"] == "src/client.luau"
+                    && d["span"]["line"] == offending_line
+                    && d["span"]["column"]
+                        .as_u64()
+                        .is_some_and(|column| column > 1)
+            }),
+            "{token}: {diagnostics:#?}"
+        );
+    }
+}

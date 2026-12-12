@@ -302,6 +302,62 @@ end }}
     }
 
     #[test]
+    fn client_composer_types_load_the_documented_wrapper_and_keep_its_native_child()
+     {
+        let source =
+            include_str!("../../../docs/research/luau-plugin-authoring.md")
+                .split_once("## Wrap a component")
+                .unwrap()
+                .1
+                .split_once("```luau\n")
+                .unwrap()
+                .1
+                .split_once("```")
+                .unwrap()
+                .0;
+        let cancel = Cancellation::default();
+        let wrapper = Wrapper::load(
+            Program::v1(
+                PackageId::new("example"),
+                BTreeMap::from([("client".into(), source.to_owned())]),
+            ),
+            "client".into(),
+            &cancel,
+        )
+        .unwrap();
+        let base = base();
+        for compact in [true, false] {
+            let frame = wrapper
+                .compose(Props { compact }, &base, &[], &cancel)
+                .unwrap();
+            let (token, mounted) = frame.mounted.unwrap();
+            assert!(std::ptr::eq(mounted, &base));
+            let child = Node::Mount {
+                key: NodeKey("base".to_owned()),
+                token,
+            };
+            if compact {
+                assert_eq!(frame.plan.root(), &child);
+            } else {
+                let Node::Stack { children, .. } = frame.plan.root() else {
+                    panic!("wide wrapper must decorate a stack");
+                };
+                assert_eq!(
+                    children,
+                    &[
+                        Node::Text {
+                            key: None,
+                            text: "Check the selected project before sending."
+                                .into()
+                        },
+                        child,
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn client_base_mount_retains_bundled_owner_and_binding_with_or_without_a_hint()
      {
         let wrapper = fixture(
