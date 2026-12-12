@@ -12,6 +12,7 @@ pub mod client_navigation;
 pub mod client_operations;
 pub mod client_reads;
 pub mod client_release_cache;
+pub mod client_release_selection;
 pub mod crew;
 pub mod launch;
 pub mod models;
