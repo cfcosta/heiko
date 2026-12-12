@@ -1,0 +1,224 @@
+//! Private local-client traffic. None of these values are workspace updates
+//! or part of the v4 wire format.
+
+use std::sync::{Arc, Weak};
+
+use heiko_ui_client::{
+    operation::{Frozen, OperationId, Outcome, Status},
+    read::Failure,
+    resolve::PublicPin,
+};
+use heiko_ui_plugin::{
+    Services,
+    client_services::{self, Error, Origin, Port, Read, Submission},
+};
+use heiko_ui_state::client_reads::{Notice, Reply, Subscriptions, Ticket};
+use tokio::sync::oneshot;
+
+use super::{Host, HostEventsTx};
+
+#[derive(Clone)]
+pub struct LocalClient {
+    host: Weak<Host>,
+    origin: Origin,
+}
+
+impl HostEventsTx {
+    /// `origin` is supplied by the trusted local window when it mounts a package.
+    pub fn client(&self, origin: Origin) -> LocalClient {
+        LocalClient {
+            host: self.host.clone(),
+            origin,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandAnswer {
+    pub id: OperationId,
+    pub origin: Origin,
+    pub project: String,
+    pub result: Result<Outcome, Error>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    Accepted,
+    Refused,
+}
+
+pub struct LocalSubmission {
+    /// Durable admission, including a recorded terminal refusal. It carries
+    /// no promise of execution and is not a completion notification.
+    pub admitted: oneshot::Receiver<Result<Admission, Error>>,
+    pub answer: oneshot::Receiver<CommandAnswer>,
+}
+
+pub struct ReadAnswer {
+    ticket: Ticket,
+    reply: Reply,
+}
+
+impl ReadAnswer {
+    pub fn deliver(self, reads: &mut Subscriptions) -> Vec<Notice> {
+        reads.deliver(&self.ticket, self.reply)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusAnswer {
+    pub id: OperationId,
+    pub origin: Origin,
+    pub project: String,
+    pub result: Result<Status, Error>,
+}
+
+impl LocalClient {
+    pub fn submit(&self, operation: Frozen) -> LocalSubmission {
+        let (admitted, admission_rx) = oneshot::channel();
+        let (answer, answer_rx) = oneshot::channel();
+        let origin = self.origin.clone();
+        let id = operation.request().id;
+        let project = operation.request().project.clone();
+        match self.host.upgrade() {
+            Some(host) => {
+                let runtime = host.runtime_handle();
+                let busy = host.job();
+                runtime.spawn(async move {
+                    let _busy = busy;
+                    let service = port(&host);
+                    let result = match service {
+                        Ok(service) => {
+                            service.submit(origin.clone(), operation).await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    let result = match result {
+                        Ok(Submission::Accepted(completion)) => {
+                            let _ = admitted.send(Ok(Admission::Accepted));
+                            completion.await
+                        }
+                        Ok(Submission::Refused(outcome)) => {
+                            let _ = admitted.send(Ok(Admission::Refused));
+                            Ok(outcome)
+                        }
+                        Err(error) => {
+                            let _ = admitted.send(Err(error));
+                            Err(error)
+                        }
+                    };
+                    let _ = answer.send(CommandAnswer {
+                        id,
+                        origin,
+                        project,
+                        result,
+                    });
+                });
+            }
+            None => {
+                let _ = admitted.send(Err(Error::Unavailable));
+                let _ = answer.send(CommandAnswer {
+                    id,
+                    origin,
+                    project,
+                    result: Err(Error::Unavailable),
+                });
+            }
+        }
+        LocalSubmission {
+            admitted: admission_rx,
+            answer: answer_rx,
+        }
+    }
+
+    pub async fn read(&self, ticket: Ticket, pin: PublicPin) -> ReadAnswer {
+        let key = &ticket.key;
+        let scope = &key.scope;
+        let reply = if scope.host != self.origin.host
+            || scope.principal != self.origin.principal
+            || scope.provider != pin.provider
+            || scope.service != pin.name
+            || scope.version != pin.version
+        {
+            Reply::Denied
+        } else if key.cursor.is_some()
+            || !pin.queries.contains_key(&scope.query)
+        {
+            read_error(Error::Invalid)
+        } else {
+            let result = match self.host.upgrade() {
+                Some(host) => {
+                    let _busy = host.job();
+                    match port(&host) {
+                        Ok(service) => {
+                            service
+                                .read(
+                                    self.origin.clone(),
+                                    Read {
+                                        project: scope.project.clone(),
+                                        pin,
+                                        method: scope.query.clone(),
+                                        arguments: scope.arguments.clone(),
+                                    },
+                                )
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                None => Err(Error::Unavailable),
+            };
+            match result {
+                Ok(page) if page.key() == key => Reply::Ready(page),
+                Ok(_) => read_error(Error::Invalid),
+                Err(error) => read_error(error),
+            }
+        };
+        ReadAnswer { ticket, reply }
+    }
+
+    pub async fn status(
+        &self,
+        project: String,
+        id: OperationId,
+    ) -> StatusAnswer {
+        let origin = self.origin.clone();
+        let result = match self.host.upgrade() {
+            Some(host) => {
+                let _busy = host.job();
+                match port(&host) {
+                    Ok(service) => {
+                        service
+                            .status(origin.clone(), project.clone(), id)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            None => Err(Error::Unavailable),
+        };
+        StatusAnswer {
+            id,
+            origin,
+            project,
+            result,
+        }
+    }
+}
+
+fn port(host: &Arc<Host>) -> Result<Port, Error> {
+    client_services::port(&host.provided(Services::default())).cloned()
+}
+
+fn read_error(error: Error) -> Reply {
+    match error {
+        Error::Unavailable => Reply::Unavailable,
+        Error::Denied => Reply::Denied,
+        Error::Overflow { limit } => Reply::Failed(Failure::Overflow { limit }),
+        Error::Invalid | Error::ChangedPayload | Error::Storage => {
+            Reply::Failed(Failure::ReadFailed(
+                "The client service could not read the records".to_owned(),
+            ))
+        }
+    }
+}

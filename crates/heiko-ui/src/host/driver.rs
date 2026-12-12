@@ -16,6 +16,18 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
+mod client;
+#[cfg(test)]
+mod client_tests;
+pub use client::{
+    Admission,
+    CommandAnswer,
+    LocalClient,
+    LocalSubmission,
+    ReadAnswer,
+    StatusAnswer,
+};
+
 /// What a running [`Host`] emits to its attached frontend (desktop Rune
 /// [`Workspace`] or headless `heiko serve` mirror).
 pub enum HostOut {
@@ -3069,7 +3081,7 @@ mod tests {
     use crate::accounts::Credentials;
 
     #[allow(clippy::disallowed_methods, reason = "in-memory host for tests")]
-    fn test_host() -> (tempfile::TempDir, Arc<Host>) {
+    pub(super) fn test_host() -> (tempfile::TempDir, Arc<Host>) {
         let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

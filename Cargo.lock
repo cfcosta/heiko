@@ -3961,6 +3961,7 @@ dependencies = [
  "heiko-store-sqlite",
  "heiko-sub-agents",
  "heiko-testing",
+ "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-ui-state",

@@ -26,6 +26,7 @@ heiko-ai.workspace = true
 heiko-crdt.workspace = true
 heiko-store.workspace = true
 heiko-sub-agents.workspace = true
+heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 heiko-remote.workspace = true

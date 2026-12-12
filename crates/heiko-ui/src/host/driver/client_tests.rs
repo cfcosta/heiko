@@ -1,0 +1,471 @@
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use heiko_ui_client::{
+    ContributionId,
+    PackageId,
+    RecordId,
+    RecordRef,
+    Revision,
+    activation::Proposal,
+    binding::{Owner, Registry},
+    contract::ServiceContract,
+    imports::ServiceImport,
+    operation::{
+        Frozen,
+        OperationId,
+        Outcome,
+        Resource,
+        Status,
+        SubmittedFields,
+    },
+    read::{Page, QueryKey, QueryScope, RawPage, RawRecord, ReadState},
+    resolve::{PublicPin, PublishedService, Resolution, resolve},
+};
+use heiko_ui_plugin::{
+    client_services::{ClientServices, Error, Origin, Port, Read, Submission},
+    registry::HostFuture,
+};
+use heiko_ui_state::{
+    client_operations::{Observation, Operations, State},
+    client_reads::{Request as ReadRequest, Subscriptions, Ticket},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::{mpsc, oneshot};
+
+use super::{Admission, Host, HostEventsTx, LocalClient, tests::test_host};
+
+fn fixture() -> (Origin, PublicPin) {
+    let contract = ServiceContract::parse_json(
+        r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
+    ).unwrap();
+    let schema = contract.0["tasks"].clone();
+    let provider = PackageId::new("tracker");
+    let name = "tracker.tasks".to_owned();
+    let origin = Origin {
+        host: "desk".to_owned(),
+        principal: "owner".to_owned(),
+        package: PackageId::new("layout"),
+    };
+    let resolutions = resolve(
+        &origin.package,
+        &[],
+        &[PublishedService {
+            provider,
+            name: name.clone(),
+            schema: schema.clone(),
+        }],
+        &BTreeMap::new(),
+        [(
+            "tasks".to_owned(),
+            ServiceImport {
+                service: name,
+                version: schema.version,
+                queries: ["list".to_owned()].into(),
+                commands: ["finish".to_owned()].into(),
+                optional: false,
+            },
+        )],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let Resolution::Available(service) = &resolutions["tasks"] else {
+        panic!("resolved fixture")
+    };
+    (origin, service.public.clone())
+}
+
+fn key(origin: &Origin, pin: &PublicPin) -> QueryKey {
+    QueryKey {
+        scope: QueryScope {
+            host: origin.host.clone(),
+            principal: origin.principal.clone(),
+            provider: pin.provider.clone(),
+            service: pin.name.clone(),
+            project: "garden".to_owned(),
+            version: pin.version,
+            query: "list".to_owned(),
+            arguments: BTreeMap::new(),
+        },
+        cursor: None,
+    }
+}
+
+fn operation(key: &QueryKey, pin: &PublicPin, id: &str) -> Frozen {
+    Frozen::submit(
+        OperationId::new(),
+        &Proposal {
+            scope: key.scope.clone(),
+            pin: pin.clone(),
+            command: "finish".to_owned(),
+            record: RecordRef {
+                id: RecordId::new(id),
+                revision: Revision::new("r-before"),
+            },
+            arguments: BTreeMap::new(),
+        },
+        &SubmittedFields::from([(
+            "done".to_owned(),
+            Revision::new(format!("submitted-{id}")),
+        )]),
+    )
+    .unwrap()
+}
+
+fn applied(frozen: &Frozen) -> Outcome {
+    let request = frozen.request();
+    Outcome::Applied {
+        resource: Resource {
+            provider: request.pin.provider.clone(),
+            service: request.pin.name.clone(),
+            project: request.project.clone(),
+            record: RecordRef {
+                id: request.target.id.clone(),
+                revision: Revision::new("r-applied"),
+            },
+        },
+    }
+}
+
+fn client(host: &Arc<Host>, origin: &Origin) -> LocalClient {
+    let (tx, _) = mpsc::unbounded_channel();
+    HostEventsTx {
+        tx,
+        host: Arc::downgrade(host),
+    }
+    .client(origin.clone())
+}
+
+fn with_port(service: Port) -> (tempfile::TempDir, Arc<Host>) {
+    let (directory, host) = test_host();
+    let host = Arc::into_inner(host)
+        .expect("unique test host")
+        .with_service(service);
+    (directory, Arc::new(host))
+}
+
+fn page(origin: &Origin, read: Read, row: RawRecord) -> Page {
+    let key = QueryKey {
+        scope: QueryScope {
+            host: origin.host.clone(),
+            principal: origin.principal.clone(),
+            project: read.project,
+            provider: read.pin.provider.clone(),
+            service: read.pin.name.clone(),
+            version: read.pin.version,
+            query: read.method.clone(),
+            arguments: read.arguments,
+        },
+        cursor: None,
+    };
+    Page::validate(
+        key,
+        RawPage {
+            snapshot: Revision::new(format!("view-{}", row.revision.as_str())),
+            rows: vec![row],
+            next: None,
+        },
+        &read.pin.queries[&read.method],
+        &read.pin.row,
+    )
+    .unwrap()
+}
+
+struct Pending {
+    origin: Origin,
+    frozen: Frozen,
+    release: oneshot::Sender<Result<Outcome, Error>>,
+}
+
+struct Controlled {
+    captured: mpsc::UnboundedSender<Pending>,
+    row: Mutex<RawRecord>,
+}
+
+impl ClientServices for Controlled {
+    fn read<'a>(
+        &'a self,
+        origin: Origin,
+        read: Read,
+    ) -> HostFuture<'a, Result<Page, Error>> {
+        Box::pin(async move {
+            Ok(page(&origin, read, self.row.lock().unwrap().clone()))
+        })
+    }
+
+    fn submit<'a>(
+        &'a self,
+        origin: Origin,
+        frozen: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>> {
+        Box::pin(async move {
+            let (release, after) = oneshot::channel();
+            self.captured
+                .send(Pending {
+                    origin,
+                    frozen,
+                    release,
+                })
+                .map_err(|_| Error::Storage)?;
+            Ok(Submission::Accepted(Box::pin(async move {
+                after.await.map_err(|_| Error::Unavailable)?
+            })))
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        _: Origin,
+        _: String,
+        _: OperationId,
+    ) -> HostFuture<'a, Result<Status, Error>> {
+        Box::pin(async { Ok(Status::NeedsReview) })
+    }
+}
+
+fn ticket(requests: &[ReadRequest]) -> Ticket {
+    let [ReadRequest::Fetch(ticket)] = requests else {
+        panic!("one coalesced read: {requests:?}")
+    };
+    ticket.clone()
+}
+
+#[test]
+fn client_local_driver_correlates_reverse_answers_and_refreshes_the_window() {
+    let (origin, pin) = fixture();
+    let key = key(&origin, &pin);
+    let one = operation(&key, &pin, "mail");
+    let two = operation(&key, &pin, "invoice");
+    let (tx, mut captured) = mpsc::unbounded_channel();
+    let port = Arc::new(Controlled {
+        captured: tx,
+        row: Mutex::new(RawRecord {
+            id: RecordId::new("mail"),
+            revision: Revision::new("r-before"),
+            fields: [("done".to_owned(), json!(false))].into(),
+        }),
+    });
+    let (_dir, host) = with_port(port.clone());
+    let port_client = client(&host, &origin);
+    host.runtime.block_on(async {
+        let mount = Registry::<()>::default().mount(Owner {
+            window: 1, surface: "page".to_owned(),
+            package: origin.package.clone(),
+            contribution: ContributionId::new("checklist"),
+            project: Some(key.scope.project.clone()),
+        }).unwrap();
+        let mut reads = Subscriptions::default();
+        let watch = reads.select(mount, [key.clone()]);
+        let ready = port_client.read(ticket(&watch.requests), pin.clone()).await.deliver(&mut reads);
+        assert!(matches!(&*ready[0].state, ReadState::Ready(page) if page.rows()[0].reference == one.request().target));
+
+        let mut operations = Operations::default();
+        for frozen in [&one, &two] {
+            assert!(operations.submit(origin.clone(), frozen, Some(mount)));
+        }
+        let mut a = port_client.submit(one.clone());
+        let pending_a = captured.recv().await.unwrap();
+        let b = port_client.submit(two.clone());
+        let pending_b = captured.recv().await.unwrap();
+        assert_eq!((&pending_a.origin, &pending_a.frozen), (&origin, &one));
+        assert_eq!((&pending_b.origin, &pending_b.frozen), (&origin, &two));
+        assert_eq!(a.admitted.await.unwrap(), Ok(Admission::Accepted));
+        assert_eq!(b.admitted.await.unwrap(), Ok(Admission::Accepted));
+        operations.acknowledge(&origin, one.request().id);
+        operations.acknowledge(&origin, two.request().id);
+        assert_eq!(operations.get(two.request().id).unwrap().state(), &State::Waiting);
+        pending_b.release.send(Ok(Outcome::Denied)).unwrap();
+        let b = b.answer.await.unwrap();
+        assert_eq!(b.id, two.request().id);
+        assert_eq!(b.origin, origin);
+        assert_eq!(b.project, "garden");
+        assert_eq!(b.result, Ok(Outcome::Denied));
+        let rejection = operations.answer(&b.origin, b.id, b.result.unwrap()).unwrap();
+        assert_eq!(rejection.id, two.request().id);
+        assert!(matches!(rejection.state, State::Rejected(_)));
+        assert!(matches!(a.answer.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        let answer = applied(&one);
+        let Outcome::Applied { resource } = &answer else { unreachable!() };
+        {
+            let mut row = port.row.lock().unwrap();
+            row.revision = resource.record.revision.clone();
+            row.fields.insert("done".to_owned(), json!(true));
+        }
+        pending_a.release.send(Ok(answer.clone())).unwrap();
+        let a = a.answer.await.unwrap();
+        assert_eq!(a.id, one.request().id);
+        assert_eq!(a.origin, origin);
+        assert_eq!(a.project, "garden");
+        assert_eq!(a.result, Ok(answer.clone()));
+        assert!(operations.answer(&a.origin, a.id, a.result.unwrap()).is_none());
+        let refresh = reads.refresh(&key);
+        let ready = port_client.read(ticket(&refresh.requests), pin).await.deliver(&mut reads);
+        let ReadState::Ready(page) = &*ready[0].state else {
+            panic!("refreshed page")
+        };
+        assert_eq!(page.rows()[0].reference, resource.record);
+        let complete = operations.observe(&Observation {
+            origin: origin.clone(),
+            target: operations.get(a.id).unwrap().submission.target.clone(),
+            revision: Some(page.rows()[0].reference.revision.clone()),
+            verified_after: None,
+        });
+        assert_eq!(complete.len(), 1);
+        assert_eq!(complete[0].id, one.request().id);
+        assert_eq!(complete[0].state, State::Complete(resource.clone()));
+    });
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    replies: BTreeMap<OperationId, ([u8; 32], Outcome)>,
+    writes: usize,
+}
+
+/// An independent persistent port fixture. The driver's envelope and
+/// transport must preserve its frozen identity on every call.
+struct DiskPort(PathBuf);
+
+impl DiskPort {
+    fn load(&self) -> Stored {
+        std::fs::read(&self.0).map_or_else(
+            |error| {
+                assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+                Stored::default()
+            },
+            |bytes| serde_json::from_slice(&bytes).unwrap(),
+        )
+    }
+
+    fn save(&self, state: &Stored) -> Result<(), Error> {
+        let staging = self.0.with_extension("pending");
+        std::fs::write(&staging, serde_json::to_vec(state).unwrap())
+            .map_err(|_| Error::Storage)?;
+        std::fs::rename(&staging, &self.0).map_err(|_| Error::Storage)
+    }
+}
+
+impl ClientServices for DiskPort {
+    fn read<'a>(
+        &'a self,
+        _: Origin,
+        _: Read,
+    ) -> HostFuture<'a, Result<Page, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn submit<'a>(
+        &'a self,
+        _: Origin,
+        frozen: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>> {
+        let file = self.0.clone();
+        Box::pin(async move {
+            let store = Self(file);
+            let id = frozen.request().id;
+            let mut state = store.load();
+            let hash = frozen.hash();
+            if let Some((old, answer)) = state.replies.get(&id) {
+                if *old != hash {
+                    return Err(Error::ChangedPayload);
+                }
+                if *answer != Outcome::Accepted {
+                    let answer = answer.clone();
+                    return Ok(Submission::Accepted(Box::pin(async {
+                        Ok(answer)
+                    })));
+                }
+            }
+            state.replies.insert(id, (hash, Outcome::Accepted));
+            store.save(&state)?;
+            Ok(Submission::Accepted(Box::pin(async move {
+                let mut state = store.load();
+                let answer = applied(&frozen);
+                state.writes += 1;
+                state.replies.insert(id, (hash, answer.clone()));
+                store.save(&state)?;
+                Ok(answer)
+            })))
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        _: Origin,
+        _: String,
+        id: OperationId,
+    ) -> HostFuture<'a, Result<Status, Error>> {
+        Box::pin(async move {
+            Ok(match self.load().replies.remove(&id) {
+                Some((_, Outcome::Accepted)) => Status::Pending,
+                Some((_, outcome)) => Status::Terminal {
+                    version: 1,
+                    outcome,
+                },
+                None => Status::NeedsReview,
+            })
+        })
+    }
+}
+
+#[test]
+fn client_local_driver_recovers_a_lost_answer_and_resends_the_exact_operation()
+{
+    let (origin, pin) = fixture();
+    let key = key(&origin, &pin);
+    let frozen = operation(&key, &pin, "mail");
+    let id = frozen.request().id;
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("results.json");
+    let (_dir, host) = with_port(Arc::new(DiskPort(file.clone())));
+    let local = client(&host, &origin);
+    host.runtime.block_on(async {
+        let submitted = local.submit(frozen.clone());
+        drop(submitted.answer);
+        assert_eq!(submitted.admitted.await.unwrap(), Ok(Admission::Accepted));
+        let recovered = local.status("garden".to_owned(), id).await;
+        assert_eq!(recovered.id, id);
+        assert_eq!(recovered.origin, origin);
+        assert_eq!(recovered.project, "garden");
+        assert_eq!(
+            recovered.result,
+            Ok(Status::Terminal {
+                version: 1,
+                outcome: applied(&frozen)
+            })
+        );
+    });
+    drop(host);
+
+    let (_dir, reopened) = with_port(Arc::new(DiskPort(file.clone())));
+    let local = client(&reopened, &origin);
+    reopened.runtime.block_on(async {
+        let retried = local.submit(frozen.clone());
+        assert_eq!(retried.admitted.await.unwrap(), Ok(Admission::Accepted));
+        let answer = retried.answer.await.unwrap();
+        assert_eq!(answer.id, id);
+        assert_eq!(answer.result, Ok(applied(&frozen)));
+        assert_eq!(DiskPort(file).load().writes, 1);
+    });
+
+    let (_dir, empty) = test_host();
+    let local = client(&empty, &origin);
+    empty.runtime.block_on(async {
+        let unavailable = local.submit(frozen);
+        assert_eq!(
+            unavailable.admitted.await.unwrap(),
+            Err(Error::Unavailable)
+        );
+        let answer = unavailable.answer.await.unwrap();
+        assert_eq!(answer.id, id);
+        assert_eq!(answer.result, Err(Error::Unavailable));
+        assert_eq!(
+            local.status("garden".to_owned(), id).await.result,
+            Err(Error::Unavailable)
+        );
+    });
+}

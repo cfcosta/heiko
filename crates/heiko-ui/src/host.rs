@@ -403,7 +403,17 @@ mod uploads;
 pub use self::{
     attach::MirrorPublisher,
     config::{HostConfig, megamerge_workspace_name},
-    driver::{HostChannels, HostEventsTx, HostOut},
+    driver::{
+        Admission,
+        CommandAnswer,
+        HostChannels,
+        HostEventsTx,
+        HostOut,
+        LocalClient,
+        LocalSubmission,
+        ReadAnswer,
+        StatusAnswer,
+    },
     forecast::RepoForecast,
     history::history,
     landing::{LANDING_INTENT, LandingStep, LandingTarget},
