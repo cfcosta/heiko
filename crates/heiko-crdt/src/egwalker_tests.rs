@@ -949,7 +949,8 @@ struct FugueMaxOracle {
     /// Node `None` is the virtual root `LEFT`. Real nodes are `Some(ItemId)`.
     parent: HashMap<Option<ItemId>, Option<ItemId>>,
     left_children: HashMap<Option<ItemId>, BTreeSet<ItemId>>,
-    right_children: HashMap<Option<ItemId>, BTreeSet<ItemId>>,
+    /// Right children in FugueMax order (see [`Self::insert`]).
+    right_children: HashMap<Option<ItemId>, Vec<ItemId>>,
     chars: HashMap<ItemId, char>,
     /// Recorded `(origin_left, origin_right)` per inserted item.
     origins: HashMap<ItemId, (Option<ItemId>, Option<ItemId>)>,
@@ -1001,11 +1002,32 @@ impl FugueMaxOracle {
             self.parent.insert(Some(id), Some(r));
             self.left_children.entry(Some(r)).or_default().insert(id);
         } else {
+            // FugueMax orders right siblings by their right origin, the one
+            // whose right origin lies further right first (`None`, the end
+            // of the document, furthest), and by ID when right origins tie.
+            // Plain Fugue orders them by ID alone; that is what Fugue and
+            // FugueMax differ in, and FugueMax is what YjsMod computes.
+            // Existing items never change relative order, so a sibling's
+            // place is fixed when it arrives.
+            let order: HashMap<ItemId, usize> = self
+                .traverse()
+                .into_iter()
+                .enumerate()
+                .map(|(pos, (item, _))| (item, pos))
+                .collect();
+            let right_pos =
+                |right: Option<ItemId>| right.map_or(usize::MAX, |r| order[&r]);
+            let key = (std::cmp::Reverse(right_pos(origin_right)), id);
+            let siblings = self.right_children.entry(origin_left).or_default();
+            let at = siblings
+                .iter()
+                .position(|sibling| {
+                    let sibling_right = self.origins[sibling].1;
+                    key < (std::cmp::Reverse(right_pos(sibling_right)), *sibling)
+                })
+                .unwrap_or(siblings.len());
+            siblings.insert(at, id);
             self.parent.insert(Some(id), origin_left);
-            self.right_children
-                .entry(origin_left)
-                .or_default()
-                .insert(id);
         }
     }
 
@@ -1296,6 +1318,42 @@ fn issue_70_integrate_char_matches_fuguemax_and_def4(tc: TestCase) {
         })
         .collect();
     assert_fuguemax_properties(merged.events(), &full_order, &origins);
+}
+
+/// The case the #70 model found. `x` and `y` are concurrent inserts at the
+/// start, merged as `xy`. Replica 1 then inserts `p` between them, and
+/// replica 3, which saw only `x`, concurrently appends `q` after `x`. Both
+/// are right children of `x`; FugueMax puts the one whose right origin lies
+/// further right (`q`, right origin the end) before the one anchored on
+/// `y` (`p`), as YjsMod does: `x q p y`. The model's oracle ordered right
+/// siblings by ID alone, which is plain Fugue, and expected `x p q y`.
+#[test]
+fn issue_70_right_siblings_follow_their_right_origin_as_fuguemax() {
+    let [r1, r2, r3] = test_replicas();
+    let mut one = EgText::new();
+    one.insert(0, "a", r1);
+    let mut three = one.clone();
+    let mut two = EgText::new();
+    two.insert(0, "a", r2);
+    one.join(two.clone());
+    one.insert(1, "a", r1);
+    three.insert(1, "a", r3);
+
+    let mut merged = one.clone();
+    merged.join(two);
+    merged.join(three);
+    let order: Vec<Dot> = materialize_items(merged.events(), None)
+        .into_iter()
+        .map(|(id, _)| id.dot)
+        .collect();
+    let dot = |replica, counter| Dot { replica, counter };
+    assert_eq!(
+        order,
+        vec![dot(r1, 1), dot(r3, 1), dot(r1, 2), dot(r2, 1)],
+        "x q p y"
+    );
+    let (fugue, _) = run_fuguemax_oracle(merged.events());
+    assert_eq!(materialize_items(merged.events(), None), fugue);
 }
 
 #[test]
