@@ -7,7 +7,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, color as kit_color, radius, size, sp, text_style},
 };
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::{ProjectId, title::TitlePolicyChoice};
 use heiko_ui_state::{
     plugins::registry,
     route::Route,
@@ -16,7 +16,12 @@ use heiko_ui_state::{
 use rune::{Cursor, El, FileDialogOptions, col, row, text};
 
 use crate::{
-    bridge::{choose_plugin_role, plugin_roles},
+    bridge::{
+        choose_luau_title_policy,
+        choose_plugin_role,
+        luau_title_policy,
+        plugin_roles,
+    },
     plugins::plugin_setup_meta,
     screens::page_shell,
     state::{
@@ -150,6 +155,113 @@ fn plugin_card(
         .child(status)
 }
 
+fn role_card(title: &str, t: &Theme) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(0.5))
+        .px(sp(3.5))
+        .py(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(
+            text(title)
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .wrap(),
+        )
+}
+
+fn role_choice(
+    key: String,
+    candidate: &str,
+    preferred: bool,
+    t: &Theme,
+    on_press: impl Fn(&mut RuneShellState) + 'static,
+) -> El {
+    let label = if preferred {
+        format!("{candidate}, preferred")
+    } else {
+        candidate.to_owned()
+    };
+    row()
+        .key(key)
+        .role("radio")
+        .label(label)
+        .checked(preferred)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::PILL)
+        .center_y()
+        .gap(sp(2.0))
+        .child(
+            text(candidate)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(text_style(Type::BODY))
+                .color(t.text)
+                .wrap(),
+        )
+        .children(preferred.then(|| {
+            text("Preferred")
+                .font(text_style(Type::CAPTION))
+                .color(t.green)
+        }))
+        .on_press(on_press)
+}
+
+fn title_policy_card(s: &RuneShellState, t: &Theme) -> Option<El> {
+    let policy = s.with_workspace(luau_title_policy)?;
+    if policy.candidates.is_empty() && policy.preferred.is_none() {
+        return None;
+    }
+    let mut choices = role_card("Luau title policy", t);
+    if policy.effective.is_none() {
+        choices = choices.child(
+            text("Preferred title policy is unavailable.")
+                .font(text_style(Type::BODY))
+                .color(t.muted)
+                .wrap(),
+        );
+    }
+    for package in policy.candidates {
+        let active = policy.effective.as_ref() == Some(&package);
+        let choice = TitlePolicyChoice::Select {
+            package: package.clone(),
+        };
+        choices = choices.child(role_choice(
+            format!("title-policy:{package}"),
+            &package,
+            active,
+            t,
+            move |state| submit_title_policy(state, &choice),
+        ));
+    }
+    if policy.preferred.is_some() {
+        choices = choices.child(
+            pieces::btn(
+                "Reset to default",
+                BtnKind::Secondary,
+                BtnSize::Base,
+                t,
+            )
+            .key("title-policy-reset")
+            .on_press(|state: &mut RuneShellState| {
+                submit_title_policy(state, &TitlePolicyChoice::Reset);
+            }),
+        );
+    }
+    Some(choices)
+}
+
+fn submit_title_policy(state: &mut RuneShellState, choice: &TitlePolicyChoice) {
+    let event = state.with_workspace(|ws| choose_luau_title_policy(ws, choice));
+    state.pending_workspace_events.extend(event);
+}
+
 pub(crate) fn plugins_screen(
     s: &RuneShellState,
     layout: ShellLayout,
@@ -159,59 +271,21 @@ pub(crate) fn plugins_screen(
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
 
     let roles = s.with_workspace(plugin_roles);
-    if !roles.is_empty() {
+    let title_policy = title_policy_card(s, t);
+    if !roles.is_empty() || title_policy.is_some() {
         rows = rows.child(pieces::sub_heading("Roles", t));
         for role in roles {
-            let mut choices = col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(0.5))
-                .px(sp(3.5))
-                .py(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text(&role.slot)
-                        .font(text_style(Type::CAPTION))
-                        .color(t.muted)
-                        .wrap(),
-                );
+            let mut choices = role_card(&role.slot, t);
             for candidate in role.candidates {
                 let slot = role.slot.clone();
-                let preferred = candidate == role.preferred;
-                let label = if preferred {
-                    format!("{candidate}, preferred")
-                } else {
-                    candidate.clone()
-                };
-                choices = choices.child(
-                    row()
-                        .key(format!("role:{slot}:{candidate}"))
-                        .role("radio")
-                        .label(label)
-                        .checked(preferred)
-                        .focusable(true)
-                        .cursor(Cursor::Pointer)
-                        .w_full()
-                        .min_w(0.0)
-                        .min_h(size::PILL)
-                        .center_y()
-                        .gap(sp(2.0))
-                        .child(
-                            text(&candidate)
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .font(text_style(Type::BODY))
-                                .color(t.text)
-                                .wrap(),
-                        )
-                        .children(preferred.then(|| {
-                            text("Preferred")
-                                .font(text_style(Type::CAPTION))
-                                .color(t.green)
-                        }))
-                        .on_press(move |state: &mut RuneShellState| {
+                choices = choices.child(role_choice(
+                    format!("role:{slot}:{candidate}"),
+                    &candidate,
+                    candidate == role.preferred,
+                    t,
+                    {
+                        let candidate = candidate.clone();
+                        move |state| {
                             let now = heiko_ui_state::class_a::now_nanos();
                             state.update_workspace(|ws| {
                                 let event = choose_plugin_role(
@@ -219,12 +293,15 @@ pub(crate) fn plugins_screen(
                                 );
                                 ((), event.into_iter().collect())
                             });
-                        }),
-                );
+                        }
+                    },
+                ));
             }
             rows = rows.child(choices);
         }
     }
+
+    rows = rows.children(title_policy);
 
     let has_rust = s.plugins.iter().any(|plugin| !plugin.is_luau);
     let has_luau = s.plugins.iter().any(|plugin| plugin.is_luau);

@@ -30,7 +30,7 @@ local function role_id(plugin)
 	return "role:" .. provider_slot .. ":" .. plugin
 end
 
-local function publish_roles(app, names)
+local function publish_roles(app, names, title_policy)
 	local empty = json.decode("[]")
 	app:host_update({ Catalog = {
 		agent = "coder",
@@ -40,6 +40,15 @@ local function publish_roles(app, names)
 			{ name = alternate, description = "Provider", ui = true },
 		},
 		slots = {{ name = provider_slot, candidates = if #names == 0 then empty else names }},
+		plugin_data = if title_policy then {
+			["heiko-luau-plugins"] = {
+				plugins = {
+					{ name = "alpha", description = "Title policy", standing = { state = "active" }, tests = empty, keeps_earlier = false },
+					{ name = "beta", description = "Title policy", standing = { state = "active" }, tests = empty, keeps_earlier = false },
+				},
+				title_policy = title_policy,
+			},
+		} else nil,
 		repos = empty, open_projects = empty, closed_runs = empty,
 		store = { path = "", size = "", sample_query = "" },
 		pull_requests = false, checkout = "Unknown",
@@ -117,6 +126,57 @@ t.screen_property("plugin_role_choices follow the ordered membership model", fun
 	publish_roles(app, next_order)
 	assert_roles(app, next_order, if pick and table.find(next_order, pick) then pick else next_order[1])
 end, { cases = 24 })
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("title_policy_picker " .. mode .. " commits only host-confirmed choices", function(app)
+		app[mode](app)
+		app:open("plugins")
+		local function publish(candidates, effective, preferred)
+			publish_roles(app, { chatgpt, openrouter }, {
+				candidates = candidates, effective = effective, preferred = preferred,
+			})
+		end
+		local function select(id, choice)
+			app:take_events()
+			app:assert_hittable(id)
+			app:click(id)
+			local events = app:take_events()
+			t.equal(#events, 1)
+			t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
+			t.equal(events[1].PluginAct.action, { act = "set_title_policy", choice = choice })
+		end
+		local function preferred(name)
+			t.equal(find_element(app, "title-policy:" .. name).text, name .. ", preferred")
+			t.equal(find_element(app, role_id(chatgpt)).text, chatgpt .. ", preferred")
+			app:assert_layout_clean()
+		end
+
+		publish({ "alpha", "beta" }, "alpha", nil)
+		preferred("alpha")
+		select("title-policy:beta", { kind = "select", package = "beta" })
+		preferred("alpha")
+		publish({ "beta", "alpha" }, "beta", "beta")
+		preferred("beta")
+		publish({ "alpha", "beta" }, "beta", "beta")
+		app:open("repositories")
+		app:open("plugins")
+		preferred("beta")
+		select("title-policy-reset", { kind = "reset" })
+		preferred("beta")
+		publish({ "alpha", "beta" }, "alpha", nil)
+		preferred("alpha")
+
+		publish({ "alpha" }, "alpha", nil)
+		t.equal(find_element(app, "title-policy:beta"), nil)
+		publish({ "alpha", "beta" }, "alpha", nil)
+		select("title-policy:beta", { kind = "select", package = "beta" })
+		-- A rejected save leaves host state as it was.
+		publish({ "alpha", "beta" }, "alpha", nil)
+		preferred("alpha")
+		t.equal(find_element(app, "plugin-toggle-alpha").text, "on")
+		t.equal(find_element(app, "plugin-toggle-beta").text, "on")
+	end)
+end
 
 t.screen("plugins screen toggles a plugin without navigating away and opens plugin page on left click", function(app)
 	app:desktop()

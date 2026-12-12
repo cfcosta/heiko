@@ -10,7 +10,12 @@ use heiko_agent::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, Palette, ToolKind};
-use heiko_ui_plugin::{ProjectId, slots, tree::Node};
+use heiko_ui_plugin::{
+    ProjectId,
+    slots,
+    title::{TitlePolicy, TitlePolicyChoice},
+    tree::Node,
+};
 use heiko_ui_state::{
     attention::Attention,
     catalog::Catalog,
@@ -600,6 +605,31 @@ pub(crate) fn choose_plugin_role(
         return None;
     }
     Some(ws.set_plugin_ui(slots::PICKS, slot, Some(value), now))
+}
+
+pub(crate) fn luau_title_policy(ws: &HeadlessWorkspace) -> Option<TitlePolicy> {
+    let overview = ws.synced.catalog.plugin_data.get("heiko-luau-plugins")?;
+    serde_json::from_value(overview.json().get("title_policy")?.clone()).ok()
+}
+
+pub(crate) fn choose_luau_title_policy(
+    ws: &HeadlessWorkspace,
+    choice: &TitlePolicyChoice,
+) -> Option<WorkspaceEvent> {
+    let policy = luau_title_policy(ws)?;
+    let changed = match choice {
+        TitlePolicyChoice::Select { package } => {
+            policy.candidates.contains(package)
+                && policy.preferred.as_ref() != Some(package)
+        }
+        TitlePolicyChoice::Reset => policy.preferred.is_some(),
+    };
+    changed.then(|| WorkspaceEvent::PluginAct {
+        plugin: "heiko-luau-plugins".to_owned(),
+        action: serde_json::json!({ "act": "set_title_policy", "choice": choice }),
+        asker: None,
+        request: None,
+    })
 }
 
 /// Projects a toolkit-free [`HeadlessWorkspace`] into [`RuneShellState`].

@@ -2,16 +2,10 @@
 
 use std::fmt;
 
-use heiko_ui_plugin::title::TITLE;
+pub use heiko_ui_plugin::title::TitlePolicy;
+use heiko_ui_plugin::title::{LUAU_TITLE_POLICY, TITLE, TitlePolicyChoice};
 
 use super::{Active, Registry};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TitlePolicy {
-    pub candidates: Vec<String>,
-    pub preferred: Option<String>,
-    pub effective: Option<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnavailableTitlePolicy {
@@ -27,6 +21,30 @@ impl fmt::Display for UnavailableTitlePolicy {
 impl std::error::Error for UnavailableTitlePolicy {}
 
 impl Registry {
+    pub(crate) async fn save_title_policy(
+        &self,
+        choice: TitlePolicyChoice,
+    ) -> anyhow::Result<()> {
+        let saved = self.0.title_policy_settings.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("This host saves no title policy settings")
+        })?;
+        let policy = self.title_policy();
+        let preferred = match choice {
+            TitlePolicyChoice::Select { package } => {
+                if !policy.candidates.contains(&package) {
+                    return Err(UnavailableTitlePolicy { package }.into());
+                }
+                Some(package)
+            }
+            TitlePolicyChoice::Reset => None,
+        };
+        saved
+            .save(LUAU_TITLE_POLICY, None, serde_json::to_value(preferred)?)
+            .await?;
+        (self.0.refresh)();
+        Ok(())
+    }
+
     /// Supplies the host's trusted preference independently of package approval.
     pub fn set_title_policy(&self, package: Option<String>) {
         let mut preferred = self.0.title_policy.write().expect("not poisoned");
@@ -58,7 +76,12 @@ impl Registry {
     }
 
     fn select_title(&self) -> (TitlePolicy, Option<Active>) {
-        let preferred = self.0.title_policy.read().expect("not poisoned");
+        let preferred = match &self.0.title_policy_settings {
+            Some(settings) => settings
+                .read(LUAU_TITLE_POLICY, None)
+                .and_then(|value| value.as_str().map(str::to_owned)),
+            None => self.0.title_policy.read().expect("not poisoned").clone(),
+        };
         let state = self.0.state.read().expect("not poisoned");
         let mut effective = None;
         let mut candidates = Vec::new();
@@ -78,7 +101,7 @@ impl Registry {
         (
             TitlePolicy {
                 candidates,
-                preferred: preferred.clone(),
+                preferred,
                 effective: effective
                     .as_ref()
                     .map(|active| active.loaded.declaration.name.clone()),

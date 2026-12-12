@@ -92,6 +92,7 @@ struct Shared {
     state: RwLock<State>,
     client_service_policy: RwLock<client_authority::Policy>,
     title_policy: RwLock<Option<String>>,
+    title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
     /// Versions read from runs' workspaces, by their files' digest: how
     /// loading and testing them went, which their files alone decide.
     /// Each is loaded and tested once; what it may reach is weighed
@@ -294,29 +295,33 @@ impl PluginHost for Registry {
         let refresher = cx.refresher();
         let saved =
             cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
-        let registry = Self::at(
+        let mut registry = Self::at(
             cx.dir.join(ROOT),
             cx.plugin_dir(crate::NAME).join("allowed.json"),
             move || refresher(),
-        )
-        .with_settings(move || {
-            saved
-                .as_ref()
-                .and_then(|saved| saved.read(crate::NAME, None))
-                .and_then(|value| serde_json::from_value(value).ok())
-                .unwrap_or_default()
-        })
-        .with_built_in(
-            crate::built_in::loaded()
-                .await
-                .map_err(anyhow::Error::msg)?,
-        )
-        .with_default_disabled(
-            crate::built_in::default_disabled()
-                .await
-                .map_err(anyhow::Error::msg)?,
-        )
-        .with_chats(cx.conversations());
+        );
+        Arc::get_mut(&mut registry.0)
+            .expect("registry is still local")
+            .title_policy_settings = saved.clone();
+        let registry = registry
+            .with_settings(move || {
+                saved
+                    .as_ref()
+                    .and_then(|saved| saved.read(crate::NAME, None))
+                    .and_then(|value| serde_json::from_value(value).ok())
+                    .unwrap_or_default()
+            })
+            .with_built_in(
+                crate::built_in::loaded()
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+            )
+            .with_default_disabled(
+                crate::built_in::default_disabled()
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+            )
+            .with_chats(cx.conversations());
         let registry = match cx.config_dir() {
             Some(config) => registry.with_config(config.to_owned()),
             None => registry,
@@ -392,6 +397,7 @@ impl Registry {
             state: RwLock::default(),
             client_service_policy: RwLock::default(),
             title_policy: RwLock::default(),
+            title_policy_settings: None,
             tried: std::sync::Mutex::default(),
             built_in: Vec::new(),
             default_disabled: BTreeSet::new(),

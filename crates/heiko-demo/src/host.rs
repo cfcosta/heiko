@@ -589,6 +589,7 @@ fn luau_built_ins(
         commit: None,
         projects: Vec::new(),
         own_project: None,
+        title_policy: None,
         plugins,
         error: None,
     };

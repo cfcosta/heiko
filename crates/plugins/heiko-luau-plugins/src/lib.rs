@@ -839,6 +839,9 @@ pub struct Overview {
     /// its id is given, never made from its name.
     #[serde(default)]
     pub own_project: Option<String>,
+    /// The host's active Luau title policies, independently of plugin enablement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_policy: Option<heiko_ui_plugin::title::TitlePolicy>,
 }
 
 /// A project the host lists: its id, and what the switcher calls it.
@@ -878,6 +881,10 @@ pub enum Act {
     Allow { plugin: String, grown: Vec<String> },
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
+    /// Changes the host's preference among already approved title policies.
+    SetTitlePolicy {
+        choice: heiko_ui_plugin::title::TitlePolicyChoice,
+    },
     /// Copies the shipped built-in `plugin` into the plugins repository so the
     /// person can customize and override it (ADR 0066).
     ForkBuiltIn { plugin: String },

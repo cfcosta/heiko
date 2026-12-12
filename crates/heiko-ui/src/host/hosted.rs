@@ -617,6 +617,10 @@ impl Host {
         repo: Option<String>,
         value: Option<Value>,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            plugin != heiko_ui_plugin::title::LUAU_TITLE_POLICY,
+            "Use the Plugins directory to select an approved title policy"
+        );
         let plugin = plugin.to_owned();
         self.change_settings(move |settings| match (repo, value) {
             (None, Some(value)) => {

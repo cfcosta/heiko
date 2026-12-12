@@ -620,6 +620,7 @@ impl HostHalf for LuauPluginsHost {
     async fn data(&self, host: &Self::Host, cx: &HostCx) -> Overview {
         host.lists_projects(&cx.projects);
         let mut overview = host.app_overview().await;
+        overview.title_policy = Some(host.title_policy());
         // What a page names a project by, and which one the plugins
         // repository is: an id says neither.
         overview.projects = cx
@@ -724,6 +725,9 @@ impl HostHalf for LuauPluginsHost {
             Act::Allow { plugin, grown } => host.allow(&plugin, &grown).await?,
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
+            }
+            Act::SetTitlePolicy { choice } => {
+                host.save_title_policy(choice).await?;
             }
             Act::ForkBuiltIn { plugin } => {
                 host.fork_built_in(&plugin).await?;
