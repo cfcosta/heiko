@@ -12,6 +12,7 @@ pub mod client_fields;
 pub mod client_graph_replica;
 pub mod client_navigation;
 pub mod client_operations;
+pub mod client_preferences;
 pub mod client_reads;
 pub mod client_release_activation;
 pub mod client_release_cache;
