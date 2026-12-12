@@ -252,11 +252,6 @@ pub fn run_headless_mirror(
                     let Some((item, _guard)) = out else { break };
                     match item {
                         HostOut::Update(update) => {
-                            if let Some(feed) =
-                                state.reactor.feed_update(&update)
-                            {
-                                state.send_feed(feed);
-                            }
                             if let Some(close_ev) =
                                 state.apply_update_inner(&update)
                             {
@@ -264,12 +259,6 @@ pub fn run_headless_mirror(
                             }
                         }
                         HostOut::Streamed(ev) => {
-                            if let Some(feed) = state
-                                .reactor
-                                .feed_update_owned(HostUpdate::Event(ev.clone()))
-                            {
-                                state.send_feed(feed);
-                            }
                             if let Some(close_ev) =
                                 state.apply_event_inner(&ev)
                             {
@@ -580,7 +569,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::mirror::{to_phones, to_phones_owned, transient};
 
     #[test]
     fn render_qr_unicode_matches_qrcode_matrix_and_quiet_zone() {
@@ -1138,12 +1126,21 @@ mod tests {
         }
     }
 
+    /// A feed as phones receive it: body, transient, target.
+    type SentFeeds = Vec<(Vec<u8>, bool, Option<String>)>;
+
+    /// Desktop and headless hosts on one trace (#85): `headless` is what
+    /// `heiko serve` runs, `ws` + `ws_mirror` what a window runs
+    /// (`attach::apply_and_publish`). After every step the applied state,
+    /// the frames phones are sent, and the events for the host must match.
     struct ParityHarness {
         ws: HeadlessWorkspace,
+        ws_mirror: MirrorReactor,
+        ws_feeds: SentFeeds,
         headless: HeadlessState,
         shared_now: Arc<std::sync::atomic::AtomicU64>,
         ws_closes: Vec<WorkspaceEvent>,
-        headless_feeds: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+        headless_feeds: Arc<std::sync::Mutex<SentFeeds>>,
     }
 
     impl ParityHarness {
@@ -1163,19 +1160,28 @@ mod tests {
             headless.set_clock(Some(Arc::new(move || {
                 now_hl.load(Ordering::Relaxed)
             })));
-            let headless_feeds: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+            let headless_feeds: Arc<Mutex<SentFeeds>> = Arc::default();
             let sink_feeds = headless_feeds.clone();
             let events_tx = crate::host::HostEventsTx::disconnected();
             headless.handle_ask(
                 Ask::Mirrored(Some(Arc::new(move |feed| {
-                    sink_feeds.lock().unwrap().push(feed.body);
+                    sink_feeds.lock().unwrap().push((
+                        feed.body,
+                        feed.transient,
+                        feed.target,
+                    ));
                 }))),
                 &events_tx,
             );
             headless.handle_ask(Ask::Seen("phone-1".into()), &events_tx);
 
+            let mut ws_mirror = MirrorReactor::new();
+            ws_mirror.set_mirrored(true);
+            ws_mirror.see("phone-1");
             Self {
                 ws,
+                ws_mirror,
+                ws_feeds: Vec::new(),
                 headless,
                 shared_now,
                 ws_closes: Vec::new(),
@@ -1191,16 +1197,18 @@ mod tests {
             self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
-            if let Some(body) = to_phones(&update) {
-                self.headless.send_feed(Feed {
-                    body,
-                    transient: transient(&update),
-                    target: None,
-                });
-            }
             let hl_close = self.headless.apply_update_inner(&update);
-            let applied = self.ws.apply(&update, now);
-            for ev in applied.events {
+            let (feeds, events) = crate::host::attach::apply_and_publish(
+                &mut self.ws,
+                &self.ws_mirror,
+                &update,
+                now,
+            );
+            self.ws_feeds = feeds
+                .into_iter()
+                .map(|f| (f.body, f.transient, f.target))
+                .collect();
+            for ev in events {
                 if matches!(ev, WorkspaceEvent::CloseRun { .. }) {
                     self.ws_closes.push(ev);
                 }
@@ -1217,18 +1225,18 @@ mod tests {
             self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
-            if let Some(body) =
-                to_phones_owned(HostUpdate::Event(event.clone()))
-            {
-                self.headless.send_feed(Feed {
-                    body,
-                    transient: false,
-                    target: None,
-                });
-            }
             let hl_close = self.headless.apply_event_inner(&event);
-            let applied = self.ws.apply_streamed(&event, now);
-            if let Some(ev) = applied.close_run {
+            let (feeds, close) = crate::host::attach::apply_and_publish_event(
+                &mut self.ws,
+                &self.ws_mirror,
+                &event,
+                now,
+            );
+            self.ws_feeds = feeds
+                .into_iter()
+                .map(|f| (f.body, f.transient, f.target))
+                .collect();
+            if let Some(ev) = close {
                 self.ws_closes.push(ev);
             }
 
@@ -1244,6 +1252,11 @@ mod tests {
                 self.headless.synced(),
                 &self.ws.synced,
                 "{label}: Synced diverged"
+            );
+            assert_eq!(
+                *self.headless_feeds.lock().unwrap(),
+                self.ws_feeds,
+                "{label}: frames sent to phones diverged"
             );
             let hl_closes: Vec<WorkspaceEvent> = hl_close.into_iter().collect();
             assert_eq!(
@@ -2572,7 +2585,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .map(|b| heiko_crdt::canonical::decode(b).unwrap())
+            .map(|(b, _, _)| heiko_crdt::canonical::decode(b).unwrap())
             .collect();
         assert!(
             decoded_feeds

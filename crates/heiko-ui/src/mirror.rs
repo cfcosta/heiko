@@ -440,8 +440,38 @@ impl MirrorReactor {
         })
     }
 
-    /// Applies `update` to `synced` and returns any echoed mirror feeds plus
-    /// any `close_run` event produced by `Synced::apply_update`.
+    /// What phones are sent once the window applied `update` (#85): the
+    /// update itself, then what applying it derived (`mirror_updates`, such
+    /// as a host-computed title or plugin fold). Every host — `heiko serve`,
+    /// the desktop window, `Host::attach_headless` — publishes through this,
+    /// so phones see the same frames whichever one runs.
+    pub fn publish_update(
+        &self,
+        update: &HostUpdate,
+        derived: Vec<HostUpdate>,
+    ) -> Vec<heiko_ui_plugin::app::Feed> {
+        let mut feeds: Vec<_> = self.feed_update(update).into_iter().collect();
+        feeds.extend(self.encode_mirror_updates(derived));
+        feeds
+    }
+
+    /// [`Self::publish_update`] for a run's streamed `event`.
+    pub fn publish_event(
+        &self,
+        event: &RunEvent,
+        derived: Vec<HostUpdate>,
+    ) -> Vec<heiko_ui_plugin::app::Feed> {
+        let mut feeds: Vec<_> = self
+            .feed_update_owned(HostUpdate::Event(event.clone()))
+            .into_iter()
+            .collect();
+        feeds.extend(self.encode_mirror_updates(derived));
+        feeds
+    }
+
+    /// Applies `update` to `synced` and returns what phones are sent
+    /// ([`Self::publish_update`]) plus any `close_run` event produced by
+    /// `Synced::apply_update`.
     pub fn apply_update(
         &self,
         synced: &mut Synced,
@@ -451,12 +481,12 @@ impl MirrorReactor {
         update: &HostUpdate,
     ) -> (Vec<heiko_ui_plugin::app::Feed>, Option<WorkspaceEvent>) {
         let out = synced.apply_update(flows, hlc, now, update);
-        let feeds = self.encode_mirror_updates(out.mirror_updates);
-        (feeds, out.close_run)
+        (self.publish_update(update, out.mirror_updates), out.close_run)
     }
 
-    /// Applies streamed `event` to `synced` and returns any echoed mirror feeds
-    /// plus any `close_run` event produced by `Synced::apply_event`.
+    /// Applies streamed `event` to `synced` and returns what phones are sent
+    /// ([`Self::publish_event`]) plus any `close_run` event produced by
+    /// `Synced::apply_event`.
     pub fn apply_event(
         &self,
         synced: &mut Synced,
@@ -466,8 +496,7 @@ impl MirrorReactor {
         event: &RunEvent,
     ) -> (Vec<heiko_ui_plugin::app::Feed>, Option<WorkspaceEvent>) {
         let out = synced.apply_event(flows, hlc, now, event);
-        let feeds = self.encode_mirror_updates(out.mirror_updates);
-        (feeds, out.close_run)
+        (self.publish_event(event, out.mirror_updates), out.close_run)
     }
 
     fn encode_mirror_updates(

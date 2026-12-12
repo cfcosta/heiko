@@ -405,6 +405,7 @@ use self::{
     run_table::{RunTable, SessionRun},
 };
 pub use self::{
+    attach::MirrorPublisher,
     config::{HostConfig, megamerge_workspace_name},
     driver::{HostChannels, HostEventsTx, HostOut},
     forecast::RepoForecast,

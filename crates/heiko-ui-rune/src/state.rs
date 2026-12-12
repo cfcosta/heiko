@@ -943,8 +943,14 @@ impl RuneShellState {
         self.overlay.dismiss();
     }
 
-    /// Applies one [`HostUpdate`] to the underlying [`HeadlessWorkspace`].
-    pub fn apply_host_update(&mut self, update: &HostUpdate, now_nanos: u64) {
+    /// Applies one [`HostUpdate`] to the underlying [`HeadlessWorkspace`],
+    /// returning what applying it derived for phones
+    /// (`Applied::mirror_updates`).
+    pub fn apply_host_update(
+        &mut self,
+        update: &HostUpdate,
+        now_nanos: u64,
+    ) -> Vec<HostUpdate> {
         self.workspace_backed = true;
         if let HostUpdate::Picture { picture, data, .. } = update
             && let Some(preview) =
@@ -960,13 +966,13 @@ impl RuneShellState {
                 })
                 .map_or(PicturePreview::Unavailable, PicturePreview::Ready);
         }
-        let mut events = {
+        let (mut events, derived) = {
             let mut ws = self
                 .workspace
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let applied = ws.apply(update, now_nanos);
-            applied.events
+            (applied.events, applied.mirror_updates)
         };
         // If the forge just signed in during a BeforeRepositories plugin step,
         // advance onboarding to the Repos step automatically.
@@ -1074,18 +1080,24 @@ impl RuneShellState {
         }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
+        derived
     }
 
-    /// Applies one streamed [`RunEvent`] to the underlying [`HeadlessWorkspace`].
-    pub fn apply_run_event(&mut self, event: &RunEvent, now_nanos: u64) {
+    /// Applies one streamed [`RunEvent`] to the underlying
+    /// [`HeadlessWorkspace`], returning what applying it derived for phones.
+    /// A `close_run` it produces goes to the host, as `heiko serve` sends it.
+    pub fn apply_run_event(
+        &mut self,
+        event: &RunEvent,
+        now_nanos: u64,
+    ) -> Vec<HostUpdate> {
         self.workspace_backed = true;
-        {
-            let mut ws = self
-                .workspace
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = ws.apply_streamed(event, now_nanos);
-        }
+        let applied = self
+            .workspace
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .apply_streamed(event, now_nanos);
+        self.pending_workspace_events.extend(applied.close_run);
         match event {
             RunEvent::Steered { run, text } => {
                 self.consume_steered(run.0.as_ref(), text);
@@ -1096,6 +1108,7 @@ impl RuneShellState {
             _ => {}
         }
         self.sync_from_workspace();
+        applied.mirror_updates
     }
 
     /// Projects [`HeadlessWorkspace`] state into the flat shell summary fields

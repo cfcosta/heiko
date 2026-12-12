@@ -23,7 +23,8 @@ mod scripted_demo;
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
-    host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut},
+    host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut, MirrorPublisher},
+    mirror::Mirrored,
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 use heiko_ui_plugin::ProjectId;
@@ -273,8 +274,12 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
 
 /// Live host connection owned by the desktop Rune process.
 struct LiveBridge {
-    _host: Arc<Host>,
+    host: Arc<Host>,
     events_tx: HostEventsTx,
+    /// The phone mirror, until the first poll attaches it to the window's
+    /// workspace; then what the window publishes to phones (#85).
+    mirrored: Option<Mirrored>,
+    publisher: MirrorPublisher,
     updates_rx: std_mpsc::Receiver<HostOut>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
@@ -290,8 +295,8 @@ impl LiveBridge {
         let HostChannels {
             events_tx,
             mut updates_rx,
+            mirrored,
             closed,
-            ..
         } = channels;
         let (std_tx, std_rx) = std_mpsc::channel::<HostOut>();
         let waker_slot: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
@@ -324,8 +329,10 @@ impl LiveBridge {
         });
 
         Self {
-            _host: host,
+            host,
             events_tx,
+            mirrored,
+            publisher: MirrorPublisher::default(),
             updates_rx: std_rx,
             waker_slot,
             closed,
@@ -340,9 +347,19 @@ impl LiveBridge {
     }
 
     fn poll(&mut self, state: &mut RuneShellState) -> bool {
+        if let Some(mirrored) = self.mirrored.take() {
+            // Phones are answered from the window's own replica, as
+            // `heiko serve` answers them from its own.
+            self.publisher = self.host.attach_mirror(
+                mirrored,
+                Arc::clone(&state.workspace),
+                self.events_tx.clone(),
+                self.closed.clone(),
+            );
+        }
         let mut changed = false;
         while let Ok(out) = self.updates_rx.try_recv() {
-            if apply_host_out(state, out) {
+            if apply_host_out(state, &self.publisher, out) {
                 changed = true;
             }
         }
@@ -1156,18 +1173,26 @@ fn execute_desktop_action(action: &DesktopAction) {
     }
 }
 
-fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
+/// Applies one host output to the window and publishes it to phones
+/// through the shared mirror step (#85).
+fn apply_host_out(
+    state: &mut RuneShellState,
+    publisher: &MirrorPublisher,
+    out: HostOut,
+) -> bool {
     let now = now_nanos();
     match out {
         HostOut::Update(update) => {
             if let HostUpdate::Alert { title, message } = &update {
                 eprintln!("heiko: {title}: {message}");
             }
-            state.apply_host_update(&update, now);
+            let derived = state.apply_host_update(&update, now);
+            publisher.update(&update, derived);
             true
         }
         HostOut::Streamed(event) => {
-            state.apply_run_event(&event, now);
+            let derived = state.apply_run_event(&event, now);
+            publisher.event(&event, derived);
             true
         }
         HostOut::Steer { run, text, done } => {
@@ -2261,6 +2286,7 @@ mod tests {
         ));
         assert!(apply_host_out(
             &mut state,
+            &MirrorPublisher::default(),
             HostOut::Update(HostUpdate::Catalog(Box::new(catalog))),
         ));
         assert_eq!(state.projects.len(), 1);
@@ -2274,10 +2300,12 @@ mod tests {
         );
         assert!(apply_host_out(
             &mut state,
+            &MirrorPublisher::default(),
             HostOut::Update(HostUpdate::Run(Box::new(view))),
         ));
         assert!(apply_host_out(
             &mut state,
+            &MirrorPublisher::default(),
             HostOut::Streamed(heiko_agent::event::RunEvent::TextDelta {
                 run: AgentRunId("run-live".into()),
                 parent: None,

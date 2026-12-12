@@ -710,9 +710,6 @@ impl SyncSeamHarness {
                     now,
                     &update,
                 );
-                if let Some(feed) = self.mirror.feed_update(&update) {
-                    self.dispatch_mirror_feed(feed);
-                }
                 for feed in feeds {
                     self.dispatch_mirror_feed(feed);
                 }
@@ -734,9 +731,6 @@ impl SyncSeamHarness {
                     now,
                     &update,
                 );
-                if let Some(feed) = self.mirror.feed_update(&update) {
-                    self.dispatch_mirror_feed(feed);
-                }
                 for feed in feeds {
                     self.dispatch_mirror_feed(feed);
                 }
@@ -813,9 +807,6 @@ impl SyncSeamHarness {
         rv.title = format!("title-{step_num}");
         let update = HostUpdate::Run(Box::new(rv));
         let now = self.tick_hlc();
-        if let Some(feed) = self.mirror.feed_update(&update) {
-            self.dispatch_mirror_feed(feed);
-        }
         let (feeds, _) = self.mirror.apply_update(
             &mut self.host_synced,
             &mut self.host_flows,

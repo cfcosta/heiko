@@ -82,10 +82,10 @@ pub(crate) fn apply_host_output(
 ) {
     match output {
         HostOut::Update(update) => {
-            screen.state_mut().apply_host_update(update, 1)
+            screen.state_mut().apply_host_update(update, 1);
         }
         HostOut::Streamed(event) => {
-            screen.state_mut().apply_run_event(event, 1)
+            screen.state_mut().apply_run_event(event, 1);
         }
         _ => return,
     }

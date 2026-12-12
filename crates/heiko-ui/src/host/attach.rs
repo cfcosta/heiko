@@ -43,8 +43,6 @@ use crate::{
         MirrorTarget,
         Mirrored,
         PhoneViewSubscriptions,
-        to_phones,
-        transient,
     },
     notify::{Notifier, Sighting, Sink as NoticeSink, Slotted},
     phones::PhoneUp,
@@ -121,6 +119,24 @@ impl Drop for HeadlessHost {
 }
 
 impl Host {
+    /// Answers phones from a window's own `workspace` (the desktop app):
+    /// their asks on the host's runtime, and what the window applies
+    /// through the returned [`MirrorPublisher`] (#85).
+    pub fn attach_mirror(
+        &self,
+        mirrored: Mirrored,
+        workspace: Arc<Mutex<HeadlessWorkspace>>,
+        events_tx: HostEventsTx,
+        closed: CancellationToken,
+    ) -> MirrorPublisher {
+        mirrored.attach_headless(
+            workspace,
+            events_tx,
+            self.runtime.handle(),
+            closed,
+        )
+    }
+
     /// Wires the host to a pure-Tokio [`HeadlessWorkspace`]: its events drive
     /// [`Host::drive`], and the host's [`HostOut`] updates drive the workspace.
     pub fn attach_headless(
@@ -149,16 +165,16 @@ impl Host {
             }
         }
 
-        let mirror_sink: Arc<Mutex<Option<Sink>>> = Arc::default();
-        if let Some(mirrored) = mirrored {
-            mirrored.attach_headless(
-                Arc::clone(&workspace),
-                events_tx.clone(),
-                Arc::clone(&mirror_sink),
-                host.runtime.handle(),
-                closed.clone(),
-            );
-        }
+        let publisher = mirrored
+            .map(|mirrored| {
+                mirrored.attach_headless(
+                    Arc::clone(&workspace),
+                    events_tx.clone(),
+                    host.runtime.handle(),
+                    closed.clone(),
+                )
+            })
+            .unwrap_or_default();
 
         let planner = Arc::new(Mutex::new(ForecastPlanner::default()));
         let shape_version = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -166,7 +182,8 @@ impl Host {
         {
             let host_bg = Arc::clone(&host);
             let ws_bg = Arc::clone(&workspace);
-            let sink_bg = Arc::clone(&mirror_sink);
+            let publisher_bg = publisher.clone();
+            let events_bg = events_tx.clone();
             let planner_bg = Arc::clone(&planner);
             let version_bg = Arc::clone(&shape_version);
             let closed_bg = closed.clone();
@@ -205,48 +222,31 @@ impl Host {
                                 }
                             }
                             let now = now_wall().as_nanos();
-                            {
+                            let closes: Vec<_> = {
                                 let mut ws = ws_bg
                                     .lock()
                                     .expect("headless workspace lock");
-                                for ev in &batch {
-                                    ws.apply_streamed(ev, now);
-                                }
-                            }
-                            if let Some(sink) =
-                                sink_bg.lock().expect("mirror sink").clone()
-                            {
-                                for ev in batch {
-                                    let update = HostUpdate::Event(ev);
-                                    if let Some(body) = to_phones(&update) {
-                                        sink(Feed {
-                                            body,
-                                            transient: transient(&update),
-                                            target: None,
-                                        });
-                                    }
-                                }
+                                batch
+                                    .iter()
+                                    .filter_map(|ev| {
+                                        publisher_bg.apply_event(&mut ws, ev, now)
+                                    })
+                                    .collect()
+                            };
+                            for close in closes {
+                                events_bg.send(close);
                             }
                             drop(guards);
                         }
                         HostOut::Streamed(ev) => {
                             let now = now_wall().as_nanos();
-                            {
-                                let mut ws = ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock");
-                                ws.apply_streamed(&ev, now);
-                            }
-                            let update = HostUpdate::Event(ev);
-                            if let Some(sink) =
-                                sink_bg.lock().expect("mirror sink").clone()
-                                && let Some(body) = to_phones(&update)
-                            {
-                                sink(Feed {
-                                    body,
-                                    transient: transient(&update),
-                                    target: None,
-                                });
+                            let close = publisher_bg.apply_event(
+                                &mut ws_bg.lock().expect("headless workspace lock"),
+                                &ev,
+                                now,
+                            );
+                            if let Some(close) = close {
+                                events_bg.send(close);
                             }
                             schedule_forecasts(
                                 &host_bg,
@@ -257,21 +257,13 @@ impl Host {
                         }
                         HostOut::Update(update) => {
                             let now = now_wall().as_nanos();
-                            {
-                                let mut ws = ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock");
-                                ws.apply(&update, now);
-                            }
-                            if let Some(sink) =
-                                sink_bg.lock().expect("mirror sink").clone()
-                                && let Some(body) = to_phones(&update)
-                            {
-                                sink(Feed {
-                                    body,
-                                    transient: transient(&update),
-                                    target: None,
-                                });
+                            let events = publisher_bg.apply(
+                                &mut ws_bg.lock().expect("headless workspace lock"),
+                                &update,
+                                now,
+                            );
+                            for event in events {
+                                events_bg.send(event);
                             }
                             schedule_forecasts(
                                 &host_bg,
@@ -422,17 +414,126 @@ impl MirrorTarget for WorkspaceMirrorTarget<'_> {
     }
 }
 
+/// The window's side of an attached mirror: what it publishes to phones
+/// when it applies a host update, through the same [`MirrorReactor`] that
+/// answers the phones' asks (#85).
+#[derive(Clone, Default)]
+pub struct MirrorPublisher {
+    reactor: Arc<Mutex<MirrorReactor>>,
+    sink: Arc<Mutex<Option<Sink>>>,
+}
+
+impl MirrorPublisher {
+    fn send(&self, feeds: Vec<Feed>) {
+        if feeds.is_empty() {
+            return;
+        }
+        let target = self.sink.lock().expect("mirror sink").clone();
+        if let Some(target) = target {
+            for feed in feeds {
+                target(feed);
+            }
+        }
+    }
+
+    /// Sends phones what the window's applying `update` published:
+    /// `derived` is what applying it gave back (`Applied::mirror_updates`).
+    pub fn update(&self, update: &HostUpdate, derived: Vec<HostUpdate>) {
+        let feeds = self
+            .reactor
+            .lock()
+            .expect("mirror reactor")
+            .publish_update(update, derived);
+        self.send(feeds);
+    }
+
+    /// Applies `update` to `ws` and publishes it ([`apply_and_publish`]),
+    /// returning the events for the host.
+    pub fn apply(
+        &self,
+        ws: &mut HeadlessWorkspace,
+        update: &HostUpdate,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let (feeds, events) = apply_and_publish(
+            ws,
+            &self.reactor.lock().expect("mirror reactor"),
+            update,
+            now,
+        );
+        self.send(feeds);
+        events
+    }
+
+    /// Applies streamed `event` to `ws` and publishes it
+    /// ([`apply_and_publish_event`]), returning any `close_run` event.
+    pub fn apply_event(
+        &self,
+        ws: &mut HeadlessWorkspace,
+        event: &RunEvent,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let (feeds, close) = apply_and_publish_event(
+            ws,
+            &self.reactor.lock().expect("mirror reactor"),
+            event,
+            now,
+        );
+        self.send(feeds);
+        close
+    }
+
+    /// [`Self::update`] for a run's streamed `event`.
+    pub fn event(&self, event: &RunEvent, derived: Vec<HostUpdate>) {
+        let feeds = self
+            .reactor
+            .lock()
+            .expect("mirror reactor")
+            .publish_event(event, derived);
+        self.send(feeds);
+    }
+}
+
+/// One host update as a window holding a [`HeadlessWorkspace`] applies
+/// and publishes it: what phones are sent, and the events for the host.
+/// The live adapters and the desktop/headless parity test share it.
+pub fn apply_and_publish(
+    ws: &mut HeadlessWorkspace,
+    reactor: &MirrorReactor,
+    update: &HostUpdate,
+    now: u64,
+) -> (Vec<Feed>, Vec<WorkspaceEvent>) {
+    let applied = ws.apply(update, now);
+    (reactor.publish_update(update, applied.mirror_updates), applied.events)
+}
+
+/// [`apply_and_publish`] for a run's streamed `event`.
+pub fn apply_and_publish_event(
+    ws: &mut HeadlessWorkspace,
+    reactor: &MirrorReactor,
+    event: &RunEvent,
+    now: u64,
+) -> (Vec<Feed>, Option<WorkspaceEvent>) {
+    let applied = ws.apply_streamed(event, now);
+    (
+        reactor.publish_event(event, applied.mirror_updates),
+        applied.close_run,
+    )
+}
+
 impl Mirrored {
-    /// Answers what the mirror is asked from `workspace` on pure Tokio.
+    /// Answers what the mirror is asked from `workspace` on pure Tokio, and
+    /// returns where the window publishes what it applies.
     pub fn attach_headless(
         self,
         workspace: Arc<Mutex<HeadlessWorkspace>>,
         events_tx: HostEventsTx,
-        sink: Arc<Mutex<Option<Sink>>>,
         runtime: &tokio::runtime::Handle,
         closed: CancellationToken,
-    ) {
+    ) -> MirrorPublisher {
         let Self { mut asked } = self;
+        let publisher = MirrorPublisher::default();
+        let sink = Arc::clone(&publisher.sink);
         let send = {
             let sink = Arc::clone(&sink);
             move |feed: Feed| {
@@ -442,7 +543,7 @@ impl Mirrored {
                 }
             }
         };
-        let reactor: Arc<Mutex<MirrorReactor>> = Arc::default();
+        let reactor = Arc::clone(&publisher.reactor);
         let heartbeat_cancel: Arc<Mutex<Option<CancellationToken>>> =
             Arc::default();
         let rt = runtime.clone();
@@ -526,6 +627,7 @@ impl Mirrored {
                 }
             }
         });
+        publisher
     }
 }
 
@@ -537,13 +639,7 @@ pub fn app(
     closed: CancellationToken,
 ) -> Arc<dyn heiko_ui_plugin::app::App> {
     let (mirror, mirrored) = Mirror::new();
-    mirrored.attach_headless(
-        workspace,
-        events_tx,
-        Arc::default(),
-        runtime,
-        closed,
-    );
+    let _ = mirrored.attach_headless(workspace, events_tx, runtime, closed);
     mirror
 }
 
@@ -699,6 +795,61 @@ mod tests {
         view::{Origin, RunView},
         workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
     };
+
+    /// #85: the desktop window answers phones from its own replica and
+    /// sends them what it applies. Before, it dropped `mirrored`, so a
+    /// phone paired to the desktop app got no snapshot and no updates.
+    #[test]
+    fn window_mirror_answers_snapshots_and_publishes_what_it_applies() {
+        use std::sync::{Arc, Mutex, mpsc};
+
+        use heiko_ui_plugin::app::App as _;
+        use heiko_ui_state::catalog::{Catalog, Project};
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let ws = Arc::new(Mutex::new(HeadlessWorkspace::new(
+            ReplicaId::from_bytes([4; 16]),
+        )));
+        let (mirror, mirrored) = crate::mirror::Mirror::new();
+        let closed = tokio_util::sync::CancellationToken::new();
+        let publisher = mirrored.attach_headless(
+            Arc::clone(&ws),
+            crate::host::HostEventsTx::disconnected(),
+            runtime.handle(),
+            closed.clone(),
+        );
+
+        let (feeds_tx, feeds_rx) = mpsc::channel();
+        let feeds_tx = Mutex::new(feeds_tx);
+        mirror.mirror(Some(Arc::new(move |feed| {
+            let _ = feeds_tx.lock().unwrap().send(feed.body);
+        })));
+        let (snap_tx, snap_rx) = mpsc::channel();
+        let snap_tx = Mutex::new(snap_tx);
+        mirror.snapshot(Box::new(move |snapshot| {
+            let _ = snap_tx.lock().unwrap().send(snapshot);
+        }));
+        snap_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the window's mirror answers a phone's snapshot");
+
+        while feeds_rx.try_recv().is_ok() {}
+        let mut catalog = Catalog::default();
+        catalog.projects.push(Project::new("heiko", "heiko", []));
+        let update = HostUpdate::catalog(catalog);
+        let events = publisher.apply(&mut ws.lock().unwrap(), &update, 1);
+        assert!(events.is_empty());
+        let body = feeds_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the window publishes what it applied");
+        let sent: HostUpdate = heiko_crdt::canonical::decode(&body).unwrap();
+        assert_eq!(sent, update);
+        closed.cancel();
+    }
 
     #[test]
     fn desktop_host_and_headless_paths_share_nanosecond_hlc_unit() {
