@@ -176,7 +176,7 @@ impl Transition<'_> {
                 },
             ),
             "run-review-ship" => route(r#"PullRequest(RunId("retry-after"))"#),
-            _ => Ok(None),
+            _ => self.plugin_action(id, commands),
         }
     }
 }

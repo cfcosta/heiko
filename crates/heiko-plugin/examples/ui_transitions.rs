@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 #[path = "ui_transitions/actions.rs"]
 mod actions;
+#[path = "ui_transitions/plugins.rs"]
+mod plugins;
 
 type App = dyn ScreenSession;
 
@@ -187,6 +189,7 @@ fn active_project(elements: &Value) -> Option<&str> {
 }
 
 struct Transition<'a> {
+    screen: &'a str,
     mode: &'a str,
     from: &'a Value,
     to: &'a Value,
@@ -465,6 +468,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             }
         } else {
             Transition {
+                screen,
                 mode,
                 from: &from,
                 to: &to,
@@ -583,6 +587,7 @@ mod tests {
         let projects = json!([{"kind":"button","id":"project-a"},{"kind":"button","id":"project-b"}]);
         let events = json!([{"SetRunWorkspaceExcluded":{"run":"a"}}]);
         let edge = Transition {
+            screen: "workspace",
             mode: "desktop",
             from: &page,
             to: &page,
