@@ -40,12 +40,17 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Admission, Host, HostEventsTx, LocalClient, tests::test_host};
 
 fn fixture() -> (Origin, PublicPin) {
+    read_pin("tracker", 1)
+}
+
+fn read_pin(provider_name: &str, version: u32) -> (Origin, PublicPin) {
     let contract = ServiceContract::parse_json(
         r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
     ).unwrap();
-    let schema = contract.0["tasks"].clone();
-    let provider = PackageId::new("tracker");
-    let name = "tracker.tasks".to_owned();
+    let mut schema = contract.0["tasks"].clone();
+    schema.version = version.try_into().unwrap();
+    let provider = PackageId::new(provider_name);
+    let name = format!("{provider_name}.tasks");
     let origin = Origin {
         host: "desk".to_owned(),
         principal: "owner".to_owned(),
@@ -1012,6 +1017,14 @@ mod remote_lookup {
             request: ClientRequest,
         ) -> (ClientReplyTarget, ClientOrigin, Vec<u8>) {
             let body = Payload::encode_wire(&request).unwrap();
+            self.capture_payload(phone, body).await
+        }
+
+        async fn capture_payload(
+            &mut self,
+            phone: &sockets::Connection,
+            body: Payload,
+        ) -> (ClientReplyTarget, ClientOrigin, Vec<u8>) {
             phone
                 .sender()
                 .send(Up::Client {
@@ -1321,6 +1334,312 @@ mod remote_lookup {
                     }
                 );
             }
+        });
+    }
+    struct ReadPort {
+        allowed: Mutex<Option<Origin>>,
+        pin: PublicPin,
+        calls: Mutex<Vec<(Origin, Read)>>,
+    }
+
+    impl ClientServices for ReadPort {
+        fn read<'a>(
+            &'a self,
+            origin: Origin,
+            call: Read,
+        ) -> HostFuture<'a, Result<Page, Error>> {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push((origin.clone(), call.clone()));
+                if self.allowed.lock().unwrap().as_ref() != Some(&origin) {
+                    return Err(Error::Denied);
+                }
+                if call.pin != self.pin {
+                    return Err(Error::Unavailable);
+                }
+                let (field, rows) = match call.project.as_str() {
+                    "garden" => {
+                        let field = if call.cursor.is_some() {
+                            "private-second-row"
+                        } else {
+                            "private-read-canary"
+                        };
+                        (field, true)
+                    }
+                    "empty" => ("unused", false),
+                    "overflow" => return Err(Error::Overflow { limit: 50 }),
+                    _ => return Err(Error::Unavailable),
+                };
+                let mut key = key(&origin, &call.pin);
+                key.scope.project = call.project;
+                key.cursor = call.cursor;
+                let snapshot = Revision::new("snapshot-before");
+                let next = (key.cursor.is_none() && rows).then(|| {
+                    heiko_ui_client::read::Cursor {
+                        scope: key.scope.clone(),
+                        snapshot: snapshot.clone(),
+                        token: "after-first-row".into(),
+                    }
+                });
+                Page::validate(
+                    key,
+                    RawPage {
+                        snapshot,
+                        rows: rows
+                            .then(|| RawRecord {
+                                id: RecordId::new(field),
+                                revision: Revision::new("record-revision"),
+                                fields: BTreeMap::from([(
+                                    "done".into(),
+                                    json!(false),
+                                )]),
+                            })
+                            .into_iter()
+                            .collect(),
+                        next,
+                    },
+                    &call.pin.queries[&call.method],
+                    &call.pin.row,
+                )
+                .map_err(|_| Error::Invalid)
+            })
+        }
+
+        fn submit<'a>(
+            &'a self,
+            _: Origin,
+            _: Frozen,
+        ) -> HostFuture<'a, Result<Submission, Error>> {
+            Box::pin(async { panic!("reads must never invoke a command") })
+        }
+
+        fn status<'a>(
+            &'a self,
+            _: Origin,
+            _: String,
+            _: OperationId,
+        ) -> HostFuture<'a, Result<Status, Error>> {
+            Box::pin(async { panic!("reads must never access receipts") })
+        }
+    }
+
+    #[test]
+    fn client_remote_read_is_bounded_and_private_to_the_authenticated_connection()
+     {
+        use heiko_ui_client::remote::{
+            ClientCursor,
+            ClientQuery,
+            ClientReadReply,
+            ClientReadStatus,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let (origin, pin) = fixture();
+        let service = Arc::new(ReadPort {
+            allowed: Mutex::new(None),
+            pin: pin.clone(),
+            calls: Mutex::new(Vec::new()),
+        });
+        let (_host_directory, host) = socket_host(service.clone());
+        let driver = driver(&host);
+        heiko_testing::block_on_io(async {
+            let mut wire = Loopback::start(root.path()).await;
+            let (mut owner, creds, replica, seq) = wire.pair().await;
+            let (mut stranger, stranger_creds, _, _) = wire.pair().await;
+            let origin = Origin {
+                host: wire.server.host_id().to_string(),
+                principal: creds.device.clone(),
+                ..origin
+            };
+            *service.allowed.lock().unwrap() = Some(origin.clone());
+            let query = ClientQuery {
+                project: "garden".into(),
+                method: "list".into(),
+                pin: pin.clone(),
+                limit: 50,
+                cursor: None,
+                arguments: BTreeMap::new(),
+            };
+            let request =
+                |correlation, query: &ClientQuery| ClientRequest::Read {
+                    correlation,
+                    package: origin.package.clone(),
+                    query: query.clone(),
+                };
+            async fn read_answer(
+                phone: &mut sockets::Connection,
+                expected: u64,
+            ) -> ClientReadStatus {
+                let Down::ClientReply { correlation, body } = recv(phone).await
+                else {
+                    panic!("expected a private read")
+                };
+                assert_eq!(correlation, expected);
+                body.decode::<ClientReadReply>().unwrap().answer
+            }
+
+            let authorized =
+                wire.capture_request(&owner, request(1, &query)).await;
+            wire.dispatch(&driver, authorized).await.unwrap();
+            let ClientReadStatus::Ready { page } =
+                read_answer(&mut owner, 1).await
+            else {
+                panic!("missing authorized page")
+            };
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.rows[0].id.as_str(), "private-read-canary");
+            let continuation = ClientCursor {
+                schema: pin.fingerprint.clone(),
+                cursor: page.next.unwrap(),
+            };
+            let denied =
+                wire.capture_request(&stranger, request(1, &query)).await;
+            wire.dispatch(&driver, denied).await.unwrap();
+            assert_eq!(
+                read_answer(&mut stranger, 1).await,
+                ClientReadStatus::Denied
+            );
+            assert_eq!(service.calls.lock().unwrap().len(), 2);
+            assert_eq!(
+                service.calls.lock().unwrap()[1].0.principal,
+                stranger_creds.device
+            );
+
+            for (project, expected) in [
+                ("unavailable", ClientReadStatus::Unavailable),
+                (
+                    "empty",
+                    ClientReadStatus::Ready {
+                        page: RawPage {
+                            snapshot: Revision::new("snapshot-before"),
+                            rows: vec![],
+                            next: None,
+                        },
+                    },
+                ),
+                ("overflow", ClientReadStatus::Overflow { limit: 50 }),
+            ] {
+                let read = ClientQuery {
+                    project: project.into(),
+                    ..query.clone()
+                };
+                let captured =
+                    wire.capture_request(&owner, request(2, &read)).await;
+                wire.dispatch(&driver, captured).await.unwrap();
+                assert_eq!(read_answer(&mut owner, 2).await, expected);
+            }
+            let continued = ClientQuery {
+                cursor: Some(continuation),
+                ..query.clone()
+            };
+            let captured =
+                wire.capture_request(&owner, request(3, &continued)).await;
+            wire.dispatch(&driver, captured).await.unwrap();
+            let ClientReadStatus::Ready { page } =
+                read_answer(&mut owner, 3).await
+            else {
+                panic!("missing second page");
+            };
+            assert_eq!(page.rows[0].id.as_str(), "private-second-row");
+            assert!(page.next.is_none());
+            let calls = service.calls.lock().unwrap().len();
+            assert_eq!(calls, 6);
+            for invalid in [
+                ClientQuery {
+                    project: "other-project".into(),
+                    ..continued.clone()
+                },
+                ClientQuery {
+                    pin: read_pin("another", 1).1,
+                    ..continued.clone()
+                },
+                ClientQuery {
+                    pin: read_pin("tracker", 2).1,
+                    ..continued.clone()
+                },
+                ClientQuery {
+                    limit: 51,
+                    ..query.clone()
+                },
+                ClientQuery {
+                    method: "unknown".into(),
+                    ..query.clone()
+                },
+            ] {
+                let captured =
+                    wire.capture_request(&owner, request(4, &invalid)).await;
+                wire.dispatch(&driver, captured).await.unwrap();
+                assert_eq!(
+                    read_answer(&mut owner, 4).await,
+                    ClientReadStatus::Invalid
+                );
+            }
+            let captured = wire
+                .capture_request(&stranger, request(5, &continued))
+                .await;
+            wire.dispatch(&driver, captured).await.unwrap();
+            assert_eq!(
+                read_answer(&mut stranger, 5).await,
+                ClientReadStatus::Invalid
+            );
+
+            let mut spoofed = serde_json::to_value(request(6, &query)).unwrap();
+            spoofed["read"]["principal"] = json!(origin.principal);
+            let (_, sender, body) = wire
+                .capture_payload(
+                    &stranger,
+                    Payload::encode_wire(&spoofed).unwrap(),
+                )
+                .await;
+            wire.carrier.client_up(ClientUp {
+                origin: sender,
+                delivery: None,
+                body,
+                commit: Commit::noop(),
+                reply: Arc::new(|_, _| {
+                    Box::pin(async { panic!("spoofed payload was routed") })
+                }),
+            });
+            assert!(wire.window.asked.try_recv().is_err());
+            assert_eq!(service.calls.lock().unwrap().len(), calls);
+
+            // Keep an authorized result unread at disconnect. It must not
+            // appear in the resumed feed or in the other phone's feed.
+            let lost = wire.capture_request(&owner, request(7, &query)).await;
+            wire.dispatch(&driver, lost).await.unwrap();
+            let resume = owner.cursor(seq);
+            drop(owner);
+            let marker = Payload::new(b"after-private-read".to_vec());
+            wire.server.broadcast(marker.clone());
+            let public = Down::Message {
+                seq: seq + 1,
+                body: marker,
+            };
+            assert_eq!(recv(&mut stranger).await, public);
+            owner = sockets::resume(&creds, replica, Some(resume))
+                .await
+                .unwrap();
+            assert!(owner.resumed());
+            assert_eq!(recv(&mut owner).await, public);
+
+            let about_to_revoke =
+                wire.capture_request(&owner, request(8, &query)).await;
+            assert!(wire.server.revoke(&creds.device).await.unwrap());
+            assert_eq!(
+                wire.dispatch(&driver, about_to_revoke).await,
+                Err(heiko_remote::ClientReplyError::Unavailable)
+            );
+            assert_eq!(service.calls.lock().unwrap().len(), calls + 2);
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(40),
+                    stranger.recv()
+                )
+                .await
+                .is_err()
+            );
         });
     }
 }

@@ -42,6 +42,9 @@ impl ClientServices for Provider {
     ) -> HostFuture<'a, Result<Page, Error>> {
         Box::pin(async move {
             let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            if call.cursor.is_some() {
+                return Err(Error::Invalid);
+            }
             host.query_client_records(
                 origin,
                 Call {
@@ -224,6 +227,7 @@ mod tests {
         let origin = caller("owner");
         let request = operation(&provider, "finish", BTreeMap::new());
         let read = Read {
+            cursor: None,
             project: "work".to_owned(),
             pin: pin(&provider, true),
             method: "list".to_owned(),
@@ -288,6 +292,7 @@ mod tests {
             Err(Error::Unavailable)
         ));
         let read = Read {
+            cursor: None,
             project: "work".to_owned(),
             pin: pin(&provider, true),
             method: "list".to_owned(),

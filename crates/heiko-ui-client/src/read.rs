@@ -238,6 +238,39 @@ impl Page {
         })
     }
 
+    pub fn into_raw(self) -> RawPage {
+        let rows = self
+            .rows
+            .into_iter()
+            .map(|record| RawRecord {
+                id: record.reference.id,
+                revision: record.reference.revision,
+                fields: record
+                    .fields
+                    .into_iter()
+                    .map(|(name, field)| {
+                        (
+                            name,
+                            match field {
+                                FieldValue::Boolean(value) => {
+                                    Value::Bool(value)
+                                }
+                                FieldValue::String(value) => {
+                                    Value::String(value)
+                                }
+                            },
+                        )
+                    })
+                    .collect(),
+            })
+            .collect();
+        RawPage {
+            snapshot: self.snapshot,
+            rows,
+            next: self.next,
+        }
+    }
+
     pub fn rows(&self) -> &[Record] {
         &self.rows
     }

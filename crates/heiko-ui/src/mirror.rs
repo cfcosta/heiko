@@ -108,6 +108,10 @@ pub struct RemoteClientRequest {
 }
 
 pub enum RemoteClientService {
+    Read {
+        correlation: u64,
+        query: Box<heiko_ui_client::remote::ClientQuery>,
+    },
     Command(Frozen),
     Lookup {
         correlation: u64,
@@ -137,6 +141,17 @@ impl RemoteClientRequest {
                     RemoteClientService::Command(Frozen::decode(&frozen).ok()?),
                 )
             }
+            ClientRequest::Read {
+                correlation,
+                package,
+                query,
+            } if up.delivery.is_none() => (
+                package,
+                RemoteClientService::Read {
+                    correlation,
+                    query: Box::new(query),
+                },
+            ),
             ClientRequest::Lookup {
                 correlation,
                 package,

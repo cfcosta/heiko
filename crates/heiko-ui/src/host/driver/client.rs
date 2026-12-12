@@ -6,7 +6,12 @@ use std::sync::{Arc, Weak};
 use heiko_ui_client::{
     operation::{Frozen, OperationId, Outcome, Status},
     read::Failure,
-    remote::ClientConsumedReply,
+    remote::{
+        ClientConsumedReply,
+        ClientQuery,
+        ClientReadReply,
+        ClientReadStatus,
+    },
     resolve::PublicPin,
 };
 use heiko_ui_plugin::{
@@ -55,6 +60,27 @@ impl HostEventsTx {
                             remote.commit,
                         )
                         .await;
+                    }
+                }
+                RemoteClientService::Read { correlation, query }
+                    if remote.delivery.is_none() =>
+                {
+                    let answer =
+                        remote_read(service, remote.origin, *query).await;
+                    let mut encoded =
+                        heiko_crdt::canonical::encode(&ClientReadReply {
+                            answer,
+                        });
+                    if encoded.as_ref().is_ok_and(|body| {
+                        body.len() > heiko_remote::wire::MAX_CLIENT_REPLY
+                    }) {
+                        encoded =
+                            heiko_crdt::canonical::encode(&ClientReadReply {
+                                answer: ClientReadStatus::Failed,
+                            });
+                    }
+                    if let Ok(body) = encoded {
+                        let _ = (remote.reply)(correlation, body).await;
                     }
                 }
                 RemoteClientService::Lookup {
@@ -122,6 +148,55 @@ impl HostEventsTx {
                 _ => {}
             }
         });
+    }
+}
+
+async fn remote_read(
+    service: Result<Port, Error>,
+    origin: Origin,
+    query: ClientQuery,
+) -> ClientReadStatus {
+    let Some(key) = query.key(&origin.host, &origin.principal) else {
+        return ClientReadStatus::Invalid;
+    };
+    let result = match service {
+        Ok(service) => {
+            service
+                .read(
+                    origin,
+                    Read {
+                        project: query.project,
+                        pin: query.pin,
+                        method: query.method,
+                        arguments: query.arguments,
+                        cursor: key.cursor.clone(),
+                    },
+                )
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(page)
+            if page.key() == &key
+                && page.rows().len() <= query.limit as usize =>
+        {
+            ClientReadStatus::Ready {
+                page: page.into_raw(),
+            }
+        }
+        Ok(page) if page.key() == &key => {
+            ClientReadStatus::Overflow { limit: query.limit }
+        }
+        Ok(_) | Err(Error::Invalid | Error::ChangedPayload) => {
+            ClientReadStatus::Invalid
+        }
+        Err(Error::Unavailable) => ClientReadStatus::Unavailable,
+        Err(Error::Denied) => ClientReadStatus::Denied,
+        Err(Error::Overflow { .. }) => {
+            ClientReadStatus::Overflow { limit: query.limit }
+        }
+        Err(Error::Storage) => ClientReadStatus::Failed,
     }
 }
 
@@ -270,8 +345,11 @@ impl LocalClient {
             || scope.version != pin.version
         {
             Reply::Denied
-        } else if key.cursor.is_some()
-            || !pin.queries.contains_key(&scope.query)
+        } else if !pin.queries.contains_key(&scope.query)
+            || key
+                .cursor
+                .as_ref()
+                .is_some_and(|cursor| &cursor.scope != scope)
         {
             read_error(Error::Invalid)
         } else {
@@ -288,6 +366,7 @@ impl LocalClient {
                                         pin,
                                         method: scope.query.clone(),
                                         arguments: scope.arguments.clone(),
+                                        cursor: key.cursor.clone(),
                                     },
                                 )
                                 .await

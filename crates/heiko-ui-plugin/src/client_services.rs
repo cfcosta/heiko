@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use heiko_ui_client::{
     PackageId,
     operation::{Frozen, OperationId, Outcome, Status},
-    read::{FieldValue, Page},
+    read::{Cursor, FieldValue, Page},
     resolve::PublicPin,
 };
 
@@ -26,6 +26,7 @@ pub struct Read {
     pub pin: PublicPin,
     pub method: String,
     pub arguments: BTreeMap<String, FieldValue>,
+    pub cursor: Option<Cursor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
