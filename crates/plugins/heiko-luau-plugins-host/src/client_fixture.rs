@@ -25,7 +25,7 @@ use crate::{
         Registry,
         client_authority::{Call, Caller, Grant, Operation, Policy},
     },
-    runtime::Loaded,
+    runtime::{Files, Loaded},
     store::{Kv, Stores},
 };
 
@@ -36,7 +36,7 @@ pub use execution::Committed;
 pub const PIN_FILE: &str = "heiko.client.lock.json";
 
 pub struct Package {
-    loaded: Loaded,
+    loaded: Option<Loaded>,
     program: Program,
     module: String,
     pins: BTreeMap<String, PublicPin>,
@@ -44,7 +44,26 @@ pub struct Package {
 
 impl Package {
     pub fn read(loaded: &Loaded, folder: &Path) -> Result<Self, String> {
-        let files = &loaded.files;
+        let provider = loaded
+            .files
+            .client
+            .as_ref()
+            .filter(|client| client.has_host)
+            .map(|_| loaded);
+        Self::compile(&loaded.files, provider, folder)
+    }
+
+    /// Compiles the presentation and its public schemas without loading a
+    /// provider entry. All fixture reads and commands will be scripted.
+    pub fn preview(files: &Files, folder: &Path) -> Result<Self, String> {
+        Self::compile(files, None, folder)
+    }
+
+    fn compile(
+        files: &Files,
+        loaded: Option<&Loaded>,
+        folder: &Path,
+    ) -> Result<Self, String> {
         let client = files
             .manifest
             .client
@@ -65,13 +84,15 @@ impl Package {
                 })
                 .collect()
         } else {
-            let exports = loaded
-                .services
+            let contract =
+                files.public_contract().map_err(|error| error.to_string())?;
+            let exports = contract
                 .iter()
-                .map(|(name, service)| PublishedService {
+                .flat_map(|contract| &contract.schema.0)
+                .map(|(name, schema)| PublishedService {
                     provider: package.clone(),
                     name: format!("{}.{name}", package.as_str()),
-                    schema: service.schema.clone(),
+                    schema: schema.clone(),
                 })
                 .collect::<Vec<_>>();
             let resolutions = resolve(&package, &exports, &[], &BTreeMap::new(), client.imports.clone(), &Resolutions::new())
@@ -98,7 +119,7 @@ impl Package {
             }
         }
         Ok(Self {
-            loaded: loaded.clone(),
+            loaded: loaded.cloned(),
             program: Program::v1(package, modules),
             module: entry,
             pins,
@@ -171,15 +192,7 @@ impl Package {
         let directory =
             tempfile::tempdir().map_err(|error| error.to_string())?;
         let stores = Arc::new(Stores::at(directory.path().join("stores")));
-        let providers = self
-            .loaded
-            .files
-            .client
-            .as_ref()
-            .filter(|client| client.has_host)
-            .map(|_| self.loaded.clone())
-            .into_iter()
-            .collect();
+        let providers = self.loaded.iter().cloned().collect();
         let registry = Registry::at(
             directory.path().join("packages"),
             directory.path().join("allowed.json"),
@@ -239,14 +252,17 @@ impl Package {
         });
         let mut scopes = BTreeMap::new();
         for (alias, pin) in &self.pins {
-            let native = pin.provider == caller.package;
-            let prefix = if native {
+            let provider = self
+                .loaded
+                .as_ref()
+                .filter(|_| pin.provider == caller.package);
+            let prefix = if let Some(provider) = provider {
                 let name = pin
                     .name
                     .split_once('.')
                     .ok_or("invalid provider service")?
                     .1;
-                self.loaded
+                provider
                     .services
                     .get(name)
                     .ok_or("provider did not register the fixture service")?
@@ -272,7 +288,7 @@ impl Package {
                     pin: pin.clone(),
                     store,
                     prefix,
-                    native,
+                    native: provider.is_some(),
                     read: spec.reads.get(alias).copied().unwrap_or_default(),
                     commands: spec
                         .commands
@@ -290,6 +306,11 @@ impl Package {
             scopes,
             reverse: spec.reverse,
         })
+    }
+
+    pub fn set_connection(&self, spec: &mut Spec, state: Scripted) {
+        spec.reads
+            .extend(self.pins.keys().map(|alias| (alias.clone(), state)));
     }
 }
 

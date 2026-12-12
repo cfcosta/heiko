@@ -43,7 +43,10 @@ use heiko_luau_plugins_host::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+mod preview;
 mod ui_starter;
+
+use heiko_demo::screen_harness::preview::Connection;
 
 const USAGE: &str = "\
 usage: heiko-plugin <command> [<folder>...] [options]
@@ -54,6 +57,7 @@ commands:
   check    load each package and say what it declares and reaches
   test     run each package's tests
   types    write Luau type declarations or a package role map
+  preview  open a layout with disposable fixture records
 
 options:
   -h, --help          show this help message and exit
@@ -72,6 +76,11 @@ options:
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
   --ui                new: a client layout with offline fixtures
+  --fixture <name>    preview: open preview/<name>.json (default: default)
+  --viewport <WxH>    preview: window dimensions (default: 1440x900)
+  --connection <mode> preview: online, stale, or disconnected
+  --headless          preview: print the rendered elements as JSON
+  --click <X,Y>       preview --headless: click at window coordinates
   --out <path>        types: write declarations to a file or package SDKs to a folder
 
 With no folder: every plugin package (and, for test, every Luau test suite)
@@ -87,6 +96,7 @@ struct Asked {
     watch: bool,
     built_in: bool,
     ui: bool,
+    preview: PreviewOptions,
     within: Option<PathBuf>,
     out: Option<PathBuf>,
     filter: Option<String>,
@@ -96,6 +106,15 @@ struct Asked {
     timeout: Option<Duration>,
     allow_no_tests: bool,
     jobs: Option<usize>,
+}
+
+#[derive(Default)]
+struct PreviewOptions {
+    fixture: Option<String>,
+    viewport: Option<(f32, f32)>,
+    connection: Option<Connection>,
+    headless: bool,
+    click: Option<(f32, f32)>,
 }
 
 enum Cli {
@@ -121,6 +140,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         watch: false,
         built_in: false,
         ui: false,
+        preview: PreviewOptions::default(),
         within: None,
         out: None,
         filter: None,
@@ -141,6 +161,39 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--watch" => asked.watch = true,
             "--built-in" => asked.built_in = true,
             "--ui" => asked.ui = true,
+            "--headless" => asked.preview.headless = true,
+            "--fixture" => {
+                let fixture = args.next().ok_or("--fixture takes a name")?;
+                heiko_luau_plugins_host::scaffold::check_name(fixture, false)?;
+                asked.preview.fixture = Some(fixture.clone());
+            }
+            "--viewport" => {
+                let (width, height) = pair(args.next(), 'x')
+                    .filter(|(w, h)| (200.0..=4096.0).contains(w) && (200.0..=4096.0).contains(h))
+                    .ok_or("--viewport takes a size like 390x844, with sides between 200 and 4096")?;
+                asked.preview.viewport = Some((width, height));
+            }
+            "--connection" => {
+                asked.preview.connection =
+                    Some(match args.next().map(String::as_str) {
+                        Some("online") => Connection::Online,
+                        Some("stale") => Connection::Stale,
+                        Some("disconnected") => Connection::Disconnected,
+                        _ => return Err(
+                            "--connection takes online, stale, or disconnected"
+                                .to_owned(),
+                        ),
+                    });
+            }
+            "--click" => {
+                asked.preview.click = Some(
+                    pair(args.next(), ',')
+                        .filter(|(x, y)| *x >= 0.0 && *y >= 0.0)
+                        .ok_or(
+                            "--click takes nonnegative coordinates like 80,120",
+                        )?,
+                );
+            }
             "--allow-no-tests" => asked.allow_no_tests = true,
             "--in" => {
                 asked.within = Some(PathBuf::from(
@@ -208,7 +261,30 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--ui is only available for new without --built-in".to_owned()
         );
     }
+    let preview = &asked.preview;
+    if asked.command == "preview" {
+        if preview.click.is_some() && !preview.headless {
+            return Err("--click requires --headless".to_owned());
+        }
+        if asked.watch {
+            return Err("preview does not accept --watch".to_owned());
+        }
+    } else if preview.fixture.is_some()
+        || preview.viewport.is_some()
+        || preview.connection.is_some()
+        || preview.headless
+        || preview.click.is_some()
+    {
+        return Err("preview options require the preview command".to_owned());
+    }
     Ok(Cli::Run(Box::new(asked)))
+}
+
+fn pair(value: Option<&String>, separator: char) -> Option<(f32, f32)> {
+    let (first, second) = value?.split_once(separator)?;
+    let (first, second): (f32, f32) =
+        (first.parse().ok()?, second.parse().ok()?);
+    (first.is_finite() && second.is_finite()).then_some((first, second))
 }
 
 fn main() -> ExitCode {
@@ -227,9 +303,29 @@ fn main() -> ExitCode {
     };
     if !matches!(
         asked.command.as_str(),
-        "new" | "install" | "check" | "test" | "types"
+        "new" | "install" | "check" | "test" | "types" | "preview"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if asked.command == "preview" {
+        let [folder] = asked.folders.as_slice() else {
+            return asked_wrongly("preview takes one package folder");
+        };
+        let options = asked.preview;
+        return match preview::open(
+            folder,
+            options.fixture.as_deref().unwrap_or("default"),
+            options.viewport.unwrap_or((1440.0, 900.0)),
+            options.connection.unwrap_or_default(),
+            options.headless,
+            options.click,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if asked.command == "types" {
         let result = match asked.folders.as_slice() {

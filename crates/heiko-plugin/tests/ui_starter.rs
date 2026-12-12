@@ -8,11 +8,11 @@ use std::{
 
 const CHECKLIST: &str = "finish one checklist record";
 
-fn command(sandbox: &Path, args: &[&str]) -> Output {
+pub(super) fn command(sandbox: &Path, args: &[&str]) -> Output {
     run(sandbox, &sandbox.join("sdk"), args)
 }
 
-fn run(sandbox: &Path, plugins: &Path, args: &[&str]) -> Output {
+pub(super) fn run(sandbox: &Path, plugins: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_heiko-plugin"))
         .args(args)
         .current_dir(sandbox)
@@ -29,7 +29,7 @@ fn run(sandbox: &Path, plugins: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn report(output: &Output) -> String {
+pub(super) fn report(output: &Output) -> String {
     format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),

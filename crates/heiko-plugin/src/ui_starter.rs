@@ -46,6 +46,18 @@ return ui.project_page {
 }
 "#;
 
+const PREVIEW: &str = r#"{
+  "project": "sample",
+  "records": {
+    "tasks": [
+      { "id": "mail", "title": "Mail", "done": false, "revision": "r1" },
+      { "id": "invoice", "title": "Invoice", "done": false, "revision": "r2" }
+    ]
+  },
+  "commands": { "tasks": { "finish": { "done": true } } }
+}
+"#;
+
 const TEST: &str = r#"--!strict
 local t = require("heiko").test
 local tasks = t.service("tasks")
@@ -123,6 +135,7 @@ Run these commands from this package.
 heiko-plugin check .
 heiko-plugin types .
 heiko-plugin test . --filter 'finish one checklist record'
+heiko-plugin preview .
 ```
 "#
     );
@@ -133,6 +146,7 @@ heiko-plugin test . --filter 'finish one checklist record'
             ("heiko.toml", manifest),
             ("src/client.luau", CLIENT.to_owned()),
             ("tests/checklist.luau", TEST.to_owned()),
+            ("preview/default.json", PREVIEW.to_owned()),
             (PIN_FILE, pinned),
             ("README.md", readme),
         ],

@@ -62,6 +62,51 @@ impl ScreenRunner for ClientScreen {
     }
 }
 
+pub(super) fn mount_shell(
+    mounted: &Arc<Mounted>,
+    project: &str,
+    viewport: (f32, f32),
+    root_package: &str,
+    root_source: String,
+) -> Result<RuneShellState, String> {
+    let address = mounted.address();
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.apply_host_update(
+        &HostUpdate::Catalog(Box::new(Catalog {
+            projects: vec![Project::new(project, project, [])],
+            ..Default::default()
+        })),
+        0,
+    );
+    state.select_workspace_project(&project.into());
+    state.mount_client_page(mounted.clone())?;
+    state.navigate_workspace(Route::Plugin {
+        plugin: address.package.as_str().to_owned(),
+        page: address.page.as_str().to_owned(),
+        params: address.params,
+    });
+    state.take_workspace_events();
+    let id = ClientContribution {
+        api: ApiVersion::V1,
+        package: PackageId::new(root_package),
+        contribution: ContributionId::new("root"),
+    };
+    let mut roots = Roots::default();
+    roots
+        .register_luau(
+            id.clone(),
+            1,
+            [("root".to_owned(), root_source)].into(),
+            "root".to_owned(),
+        )
+        .map_err(|error| format!("{error:?}"))?;
+    state.window_size = viewport;
+    state
+        .choose_root(&roots, &Choice::Installed(id))
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(state)
+}
+
 struct Session {
     package: Arc<Package>,
     runtime: tokio::runtime::Runtime,
@@ -91,48 +136,14 @@ impl Session {
         let mounted = Mounted::new(source, origin, project.clone(), next)?;
         let read = self.runtime.block_on(fixture.read(mounted.query()))?;
         mounted.publish(&read)?;
-        let address = mounted.address();
-        let mut state = RuneShellState::new_workspace(self.viewport.0);
-        state.apply_host_update(
-            &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![Project::new(
-                    project.as_str(),
-                    project.as_str(),
-                    [],
-                )],
-                ..Default::default()
-            })),
-            0,
-        );
-        state.select_workspace_project(&project.into());
-        state.mount_client_page(mounted.clone())?;
-        state.navigate_workspace(Route::Plugin {
-            plugin: address.package.as_str().to_owned(),
-            page: address.page.as_str().to_owned(),
-            params: address.params,
-        });
-        state.take_workspace_events();
-        let id = ClientContribution {
-            api: ApiVersion::V1,
-            package: PackageId::new("test-frame"),
-            contribution: ContributionId::new("root"),
-        };
-        let mut roots = Roots::default();
-        roots
-            .register_luau(
-                id.clone(),
-                1,
-                [("root".to_owned(), FIXTURE_ROOT.to_owned())].into(),
-                "root".to_owned(),
-            )
-            .map_err(|error| format!("{error:?}"))?;
-        let runner = RuneScreenRunner::with_root(
-            state,
+        let state = mount_shell(
+            &mounted,
+            &project,
             self.viewport,
-            &roots,
-            &Choice::Installed(id),
-        )
-        .map_err(|error| format!("{error:?}"))?;
+            "test-frame",
+            FIXTURE_ROOT.to_owned(),
+        )?;
+        let runner = RuneScreenRunner::new(state, self.viewport);
         self.view = Some(View {
             fixture,
             runner,
