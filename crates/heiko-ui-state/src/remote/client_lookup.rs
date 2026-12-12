@@ -3,10 +3,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use heiko_remote::outbox::PendingClientOperation;
-use heiko_ui_client::{
-    operation::OperationId,
-    remote::{ClientRequest, ClientStatusReply},
-};
+use heiko_ui_client::{operation::OperationId, remote::ClientRequest};
 
 const MAX_PER_ROUND: usize = 8;
 const MAX_ATTEMPTS: u8 = 5;
@@ -15,7 +12,7 @@ const MAX_ATTEMPTS: u8 = 5;
 pub(super) struct Lookups {
     connection: Option<u64>,
     next_token: u64,
-    attempts: BTreeMap<OperationId, u8>,
+    attempts: BTreeMap<(OperationId, Work), u8>,
     asked: BTreeMap<u64, Ticket>,
     timer: Option<u64>,
 }
@@ -25,6 +22,13 @@ struct Ticket {
     id: OperationId,
     project: String,
     answered: bool,
+    work: Work,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Work {
+    Lookup,
+    Consume,
 }
 
 pub(super) struct Retry {
@@ -45,25 +49,37 @@ impl Lookups {
     pub fn ask<'a>(
         &mut self,
         operations: impl Iterator<Item = &'a PendingClientOperation>,
+        can_consume: impl Fn(OperationId) -> bool,
     ) -> (Vec<ClientRequest>, Option<Retry>) {
         let mut requests = Vec::new();
         let already = self
             .asked
             .values()
-            .map(|ticket| ticket.id)
+            .map(|ticket| (ticket.id, ticket.work))
             .collect::<Vec<_>>();
         let remaining = MAX_PER_ROUND.saturating_sub(self.asked.len());
         let mut retry_count = 1;
-        for operation in operations
-            .filter(|operation| {
-                operation.delivery_confirmed() && operation.outcome.is_none()
-            })
-            .filter(|operation| !already.contains(&operation.id))
+        for operation in
+            operations.filter(|operation| operation.delivery_confirmed())
         {
             if requests.len() == remaining {
                 break;
             }
-            let attempts = self.attempts.entry(operation.id).or_default();
+            let selected = match &operation.outcome {
+                None => Work::Lookup,
+                Some(_)
+                    if can_consume(operation.id)
+                        && operation.outcome_to_confirm().is_some() =>
+                {
+                    Work::Consume
+                }
+                _ => continue,
+            };
+            let key = (operation.id, selected);
+            if already.contains(&key) {
+                continue;
+            }
+            let attempts = self.attempts.entry(key).or_default();
             if *attempts >= MAX_ATTEMPTS {
                 continue;
             }
@@ -79,13 +95,26 @@ impl Lookups {
                     id: operation.id,
                     project: operation.project.clone(),
                     answered: false,
+                    work: selected,
                 },
             );
-            requests.push(ClientRequest::Lookup {
-                correlation: self.next_token,
-                package: operation.package.clone(),
-                project: operation.project.clone(),
-                operation: operation.id,
+            requests.push(match selected {
+                Work::Lookup => ClientRequest::Lookup {
+                    correlation: self.next_token,
+                    package: operation.package.clone(),
+                    project: operation.project.clone(),
+                    operation: operation.id,
+                },
+                Work::Consume => ClientRequest::Consume {
+                    correlation: self.next_token,
+                    package: operation.package.clone(),
+                    project: operation.project.clone(),
+                    operation: operation.id,
+                    status: operation
+                        .outcome_to_confirm()
+                        .expect("eligible terminal status")
+                        .clone(),
+                },
             });
         }
         let retry = if !requests.is_empty() && self.timer.is_none() {
@@ -108,7 +137,9 @@ impl Lookups {
         &mut self,
         conn_id: u64,
         correlation: u64,
-        reply: &ClientStatusReply,
+        work: Work,
+        id: OperationId,
+        project: &str,
     ) -> bool {
         if self.connection != Some(conn_id) {
             return false;
@@ -117,8 +148,9 @@ impl Lookups {
             return false;
         };
         if ticket.answered
-            || ticket.id != reply.operation
-            || ticket.project != reply.project
+            || ticket.id != id
+            || ticket.project != project
+            || ticket.work != work
         {
             return false;
         }
@@ -135,7 +167,7 @@ impl Lookups {
         true
     }
 
-    pub fn terminal(&mut self, operation: OperationId) {
-        self.attempts.remove(&operation);
+    pub fn terminal(&mut self, id: OperationId, work: Work) {
+        self.attempts.remove(&(id, work));
     }
 }

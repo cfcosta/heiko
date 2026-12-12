@@ -52,6 +52,8 @@ pub struct PendingClientOperation {
     pub target: RecordRef,
     pub submitted: SubmittedFields,
     pub outcome: Option<Status>,
+    #[serde(default)]
+    consumption_confirmed: bool,
     body: Payload,
 }
 
@@ -86,6 +88,17 @@ impl PendingClientOperation {
             return None;
         };
         Frozen::decode(&frozen).ok()
+    }
+
+    pub fn consumption_confirmed(&self) -> bool {
+        self.consumption_confirmed
+    }
+
+    pub fn outcome_to_confirm(&self) -> Option<&Status> {
+        self.outcome.as_ref().filter(|status| {
+            !self.consumption_confirmed
+                && matches!(status, Status::Terminal { .. })
+        })
     }
 }
 
@@ -206,6 +219,7 @@ impl Outbox {
                 submitted: request.submitted.clone(),
                 delivery_confirmed: false,
                 outcome: None,
+                consumption_confirmed: false,
                 body,
             },
         );
@@ -241,6 +255,28 @@ impl Outbox {
         true
     }
 
+    pub fn confirm_client_consumption(
+        &mut self,
+        scope: &ClientScope,
+        id: OperationId,
+    ) -> bool {
+        if !self.matches_client_scope(scope) {
+            return false;
+        }
+        let Some(record) = self
+            .client_operations
+            .values_mut()
+            .find(|entry| entry.id == id)
+        else {
+            return false;
+        };
+        if record.outcome_to_confirm().is_none() {
+            return false;
+        }
+        record.consumption_confirmed = true;
+        true
+    }
+
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         if self.version != FORMAT_VERSION {
             return Err("unsupported outbox format");
@@ -270,6 +306,8 @@ impl Outbox {
                 || *delivery > self.last
                 || record.dot != Dot::new(self.replica, *delivery)
                 || !operations.insert(record.id)
+                || (record.consumption_confirmed
+                    && !matches!(record.outcome, Some(Status::Terminal { .. })))
                 || record.outcome.as_ref().is_some_and(|outcome| {
                     !record.delivery_confirmed
                         || !is_review_or_terminal(outcome)

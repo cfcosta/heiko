@@ -639,7 +639,7 @@ mod tests {
             status: heiko_ui_client::operation::Status,
         ) -> MachineStep {
             use heiko_ui_client::remote::{ClientStatus, ClientStatusReply};
-            machine.handle(MachineEvent::ClientStatusReply {
+            machine.handle(MachineEvent::ClientReply {
                 conn_id,
                 correlation,
                 body: heiko_remote::Payload::encode_wire(&ClientStatusReply {
@@ -917,6 +917,248 @@ mod tests {
                 .handle(MachineEvent::ClientLookupReady { conn_id, token });
             assert!(elapsed.is_empty());
             assert!(wire(&unknown).is_empty());
+        }
+
+        fn consumptions(
+            step: &MachineStep,
+        ) -> Vec<(u64, u64, OperationId, heiko_ui_client::operation::Status)>
+        {
+            step.commands
+                .iter()
+                .filter_map(|command| {
+                    let DriverCommand::SendEphemeral {
+                        conn_id,
+                        up: Up::Client { id: None, body },
+                    } = command
+                    else {
+                        return None;
+                    };
+                    match body.decode::<ClientRequest>().ok()? {
+                        ClientRequest::Consume {
+                            correlation,
+                            operation,
+                            status,
+                            ..
+                        } => Some((*conn_id, correlation, operation, status)),
+                        _ => None,
+                    }
+                })
+                .collect()
+        }
+
+        fn consumed(
+            system: &mut RemoteMachine,
+            conn_id: u64,
+            correlation: u64,
+            operation: OperationId,
+        ) -> MachineStep {
+            let response = heiko_ui_client::remote::ClientConsumedReply {
+                operation,
+                project: "garden".into(),
+                consumed: true,
+            };
+            system.handle(MachineEvent::ClientReply {
+                conn_id,
+                correlation,
+                body: heiko_remote::Payload::encode_wire(&response).unwrap(),
+            })
+        }
+
+        #[test]
+        fn client_result_consumed_requires_the_terminal_snapshot_and_retries_after_restart()
+         {
+            use crate::client_operations::State;
+
+            let root = tempfile::tempdir().unwrap();
+            let credentials = paired_credentials();
+            let scope = ClientScope::from(&credentials);
+            let command = frozen("invoice", true);
+            let id = command.request().id;
+            let (_, outcome) = result(&command, &scope);
+            let mut live = connected_machine(7);
+            capability(&mut live, 7, Some(ClientServices::V1));
+            let accepted = persisted_accepted(&mut live, &[command]);
+            accepted.store(root.path()).unwrap();
+            let boot = || {
+                RemoteMachine::boot(
+                    "phone".into(),
+                    Some(credentials.clone()),
+                    Outbox::load_existing(root.path()).unwrap(),
+                    None,
+                )
+                .0
+            };
+            let mut machine = boot();
+            let [(older_save, _)] = saves(&session(&mut machine, 8))[..] else {
+                panic!("welcome stores the earlier outbox snapshot");
+            };
+            let connected =
+                capability(&mut machine, 8, Some(ClientServices::V1));
+            let [(8, lookup, operation)] = read_requests(&connected)[..] else {
+                panic!("lookup after boot");
+            };
+            assert_eq!(operation, id);
+            let answered = reply(&mut machine, 8, lookup, id, outcome.clone());
+            let [(terminal_save, _)] = saves(&answered)[..] else {
+                panic!("terminal result requires a save");
+            };
+            assert!(consumptions(&answered).is_empty());
+            let unrelated = machine.handle(MachineEvent::OutboxSaved {
+                save: older_save,
+                result: Ok(()),
+            });
+            assert!(consumptions(&unrelated).is_empty());
+            let failed = machine.handle(MachineEvent::OutboxSaved {
+                save: terminal_save,
+                result: Err("disk full".into()),
+            });
+            assert!(consumptions(&failed).is_empty());
+            drop(machine);
+            let mut machine = boot();
+            assert_eq!(
+                machine.client_operation_state(id),
+                Some(&State::Waiting)
+            );
+            session(&mut machine, 9);
+            let repeated =
+                capability(&mut machine, 9, Some(ClientServices::V1));
+            let [(9, lookup, _)] = read_requests(&repeated)[..] else {
+                panic!("the lost answer is requested again");
+            };
+            let answered = reply(&mut machine, 9, lookup, id, outcome.clone());
+            let [(saved, ref durable_terminal)] = saves(&answered)[..] else {
+                panic!("one protected terminal save");
+            };
+            assert!(consumptions(&answered).is_empty());
+            durable_terminal.store(root.path()).unwrap();
+            let written = machine.handle(MachineEvent::OutboxSaved {
+                save: saved,
+                result: Ok(()),
+            });
+            assert_eq!(consumptions(&written).len(), 1);
+            drop(machine);
+
+            let mut machine = boot();
+            assert!(matches!(
+                machine.client_operation_state(id),
+                Some(State::AppliedAwaitingRefresh(_))
+            ));
+            assert!(consumptions(&session(&mut machine, 10)).is_empty());
+            let connected =
+                capability(&mut machine, 10, Some(ClientServices::V1));
+            let [(10, missed, operation, ref received)] =
+                consumptions(&connected)[..]
+            else {
+                panic!("boot confirms the durable receipt");
+            };
+            assert_eq!((operation, received), (id, &outcome));
+            assert!(
+                connected.outs.is_empty(),
+                "recovered consumption does not navigate or invoke a widget"
+            );
+            let (conn_id, token, _) = lookup_timer(&connected).unwrap();
+            let retry = machine
+                .handle(MachineEvent::ClientLookupReady { conn_id, token });
+            let [(10, sent, operation, ref received)] =
+                consumptions(&retry)[..]
+            else {
+                panic!("lost consumption retried");
+            };
+            assert_eq!((operation, received), (id, &outcome));
+            assert_ne!(sent, missed);
+            assert!(consumed(&mut machine, 10, missed, id).is_empty());
+            assert!(consumed(&mut machine, 9, sent, id).is_empty());
+            let confirmed = consumed(&mut machine, 10, sent, id);
+            let [(_, ref durable_confirmation)] = saves(&confirmed)[..] else {
+                panic!("confirmation becomes durable");
+            };
+            assert!(confirmed.outs.is_empty());
+            assert!(consumed(&mut machine, 10, sent, id).is_empty());
+            assert!(
+                consumptions(&confirmed).is_empty() && wire(&retry).is_empty()
+            );
+            assert!(
+                !Outbox::load_existing(root.path())
+                    .unwrap()
+                    .client_operations(&scope)
+                    .next()
+                    .unwrap()
+                    .consumption_confirmed()
+            );
+            drop(machine);
+
+            let mut machine = boot();
+            session(&mut machine, 11);
+            let after_loss =
+                capability(&mut machine, 11, Some(ClientServices::V1));
+            assert_eq!(
+                consumptions(&after_loss).len(),
+                1,
+                "a lost confirmation save is retried"
+            );
+            durable_confirmation.store(root.path()).unwrap();
+            let stored = Outbox::load_existing(root.path()).unwrap();
+            let [pending] =
+                stored.client_operations(&scope).collect::<Vec<_>>()[..]
+            else {
+                panic!("one protected operation");
+            };
+            assert_eq!(pending.outcome, Some(outcome));
+            assert!(pending.consumption_confirmed());
+            let mut machine = boot();
+            session(&mut machine, 12);
+            let after_confirmation =
+                capability(&mut machine, 12, Some(ClientServices::V1));
+            assert!(
+                consumptions(&after_confirmation).is_empty()
+                    && read_requests(&after_confirmation).is_empty()
+            );
+            assert!(wire(&after_confirmation).is_empty());
+        }
+
+        #[test]
+        fn client_result_consumed_does_not_acknowledge_pending_or_unknown_outcomes()
+         {
+            use heiko_ui_client::operation::Status;
+
+            let command = frozen("invoice", true);
+            let id = command.request().id;
+            let mut live = connected_machine(7);
+            capability(&mut live, 7, Some(ClientServices::V1));
+            let accepted = persisted_accepted(&mut live, &[command]);
+            let (mut machine, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(paired_credentials()),
+                accepted,
+                None,
+            );
+            session(&mut machine, 8);
+            let active = capability(&mut machine, 8, Some(ClientServices::V1));
+            let [(_, first, _)] = read_requests(&active)[..] else {
+                panic!("read pending receipt");
+            };
+            assert!(
+                reply(&mut machine, 8, first, id, Status::Pending).is_empty()
+            );
+            let (conn_id, token, _) = lookup_timer(&active).unwrap();
+            let retry = machine
+                .handle(MachineEvent::ClientLookupReady { conn_id, token });
+            let [(_, second, _)] = read_requests(&retry)[..] else {
+                panic!("retry pending receipt");
+            };
+            let review =
+                reply(&mut machine, 8, second, id, Status::NeedsReview);
+            let [(save, _)] = saves(&review)[..] else {
+                panic!("needs review is recorded");
+            };
+            let stored = machine.handle(MachineEvent::OutboxSaved {
+                save,
+                result: Ok(()),
+            });
+            assert!(
+                consumptions(&review).is_empty()
+                    && consumptions(&stored).is_empty()
+            );
         }
     }
 

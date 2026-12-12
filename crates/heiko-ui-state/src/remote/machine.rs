@@ -27,7 +27,10 @@
 //!   computer never saw (#67, #84).
 //! - Class A CRDT and Class B BLAKE3 Merkle anti-entropy sync trigger routing.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use heiko_remote::{
     Address,
@@ -49,7 +52,7 @@ use heiko_ui_client::{
     PackageId,
     contract::OfflinePolicy,
     operation::{Frozen, OperationId, Outcome, Status},
-    remote::{ClientStatus, ClientStatusReply},
+    remote::{ClientConsumedReply, ClientStatus, ClientStatusReply},
 };
 use heiko_ui_plugin::client_services::Origin;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
@@ -58,7 +61,7 @@ pub use self::{
     pairing_flow::{PairingFlow, PairingState},
     session_flow::{SessionFlow, SessionState},
 };
-use super::client_lookup::Lookups;
+use super::client_lookup::{Lookups, Work};
 use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
@@ -331,7 +334,7 @@ pub enum MachineEvent {
     },
     /// A scoped native read observed a record after or before its answer.
     ClientObserved(Observation),
-    ClientStatusReply {
+    ClientReply {
         conn_id: u64,
         correlation: u64,
         body: Payload,
@@ -1458,9 +1461,10 @@ pub struct OutboxDurability {
     /// The last [`SaveId`] handed out.
     issued: u64,
     /// Saves not yet completed, with the [`newest_pending`] of their snapshot.
-    in_flight: BTreeMap<SaveId, u64>,
+    in_flight: BTreeMap<SaveId, SavePoint>,
     /// Every request numbered up to this is in a stored snapshot.
     durable_last: u64,
+    saved_terminal: Option<SavedTerminal>,
     /// `(conn_id, id)`: the highest request sent on that connection.
     sent: Option<(u64, u64)>,
     /// Consecutive failed saves (`0` after a save succeeds).
@@ -1469,10 +1473,41 @@ pub struct OutboxDurability {
     retry_waiting: bool,
 }
 
-impl OutboxDurability {
-    fn stored(last: u64) -> Self {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SavePoint {
+    last: u64,
+    terminal: Option<SavedTerminal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SavedTerminal {
+    scope: ClientScope,
+    pending: BTreeSet<OperationId>,
+}
+
+impl SavePoint {
+    fn snapshot(outbox: &Outbox) -> Self {
+        let terminal = outbox.client_scope().map(|scope| SavedTerminal {
+            pending: outbox
+                .client_operations(&scope)
+                .filter(|operation| operation.outcome_to_confirm().is_some())
+                .map(|operation| operation.id)
+                .collect(),
+            scope,
+        });
         Self {
-            durable_last: last,
+            last: newest_pending(outbox),
+            terminal,
+        }
+    }
+}
+
+impl OutboxDurability {
+    fn stored(outbox: &Outbox) -> Self {
+        let saved = SavePoint::snapshot(outbox);
+        Self {
+            durable_last: saved.last,
+            saved_terminal: saved.terminal,
             ..Self::default()
         }
     }
@@ -1543,7 +1578,7 @@ impl RemoteMachine {
     pub fn new(phone_name: impl Into<String>, outbox: Outbox) -> Self {
         Self {
             phone_name: phone_name.into(),
-            durability: OutboxDurability::stored(newest_pending(&outbox)),
+            durability: OutboxDurability::stored(&outbox),
             outbox,
             sends: std::collections::BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
@@ -1864,7 +1899,7 @@ impl RemoteMachine {
             MachineEvent::ClientObserved(observation) => {
                 self.client_observed(&observation, &mut step);
             }
-            MachineEvent::ClientStatusReply {
+            MachineEvent::ClientReply {
                 conn_id,
                 correlation,
                 body,
@@ -1874,7 +1909,7 @@ impl RemoteMachine {
                 {
                     return step;
                 }
-                self.client_status(conn_id, correlation, body, &mut step);
+                self.client_reply(conn_id, correlation, body, &mut step);
             }
             MachineEvent::ClientLookupReady { conn_id, token } => {
                 if self.active_connection() != Some(conn_id)
@@ -2043,8 +2078,15 @@ impl RemoteMachine {
         let Some(scope) = &self.operations_scope else {
             return;
         };
+        let durable = self
+            .durability
+            .saved_terminal
+            .as_ref()
+            .filter(|point| &point.scope == scope);
         let (requests, retry) =
-            self.lookup.ask(self.outbox.client_operations(scope));
+            self.lookup.ask(self.outbox.client_operations(scope), |id| {
+                durable.is_some_and(|point| point.pending.contains(&id))
+            });
         for request in requests {
             if let Ok(body) = Payload::encode_wire(&request) {
                 step.commands.push(DriverCommand::SendEphemeral {
@@ -2062,7 +2104,7 @@ impl RemoteMachine {
         }
     }
 
-    fn client_status(
+    fn client_reply(
         &mut self,
         conn_id: u64,
         correlation: u64,
@@ -2070,9 +2112,18 @@ impl RemoteMachine {
         step: &mut MachineStep,
     ) {
         let Ok(reply) = body.decode::<ClientStatusReply>() else {
+            if let Ok(reply) = body.decode::<ClientConsumedReply>() {
+                self.client_consumed(conn_id, correlation, reply, step);
+            }
             return;
         };
-        if !self.lookup.answer(conn_id, correlation, &reply) {
+        if !self.lookup.answer(
+            conn_id,
+            correlation,
+            Work::Lookup,
+            reply.operation,
+            &reply.project,
+        ) {
             return;
         }
         let ClientStatus::Report { status } = reply.answer else {
@@ -2104,11 +2155,40 @@ impl RemoteMachine {
             operation: reply.operation,
             state: after.clone(),
         });
-        self.lookup.terminal(reply.operation);
+        self.lookup.terminal(reply.operation, Work::Lookup);
         if self
             .outbox
             .record_client_outcome(scope, reply.operation, status)
         {
+            self.request_save(step);
+        }
+    }
+
+    fn client_consumed(
+        &mut self,
+        conn_id: u64,
+        correlation: u64,
+        reply: ClientConsumedReply,
+        step: &mut MachineStep,
+    ) {
+        if !self.lookup.answer(
+            conn_id,
+            correlation,
+            Work::Consume,
+            reply.operation,
+            &reply.project,
+        ) || !reply.consumed
+        {
+            return;
+        }
+        let Some(scope) = &self.operations_scope else {
+            return;
+        };
+        if self
+            .outbox
+            .confirm_client_consumption(scope, reply.operation)
+        {
+            self.lookup.terminal(reply.operation, Work::Consume);
             self.request_save(step);
         }
     }
@@ -2148,7 +2228,7 @@ impl RemoteMachine {
         let save = SaveId(self.durability.issued);
         self.durability
             .in_flight
-            .insert(save, newest_pending(&self.outbox));
+            .insert(save, SavePoint::snapshot(&self.outbox));
         step.commands.push(DriverCommand::SaveOutbox {
             save,
             snapshot: self.outbox.clone(),
@@ -2163,14 +2243,19 @@ impl RemoteMachine {
         result: Result<(), String>,
         step: &mut MachineStep,
     ) {
-        let Some(&last) = self.durability.in_flight.get(&save) else {
+        let Some(saved) = self.durability.in_flight.remove(&save) else {
             return;
         };
         self.durability.in_flight.retain(|id, _| *id > save);
         match result {
             Ok(()) => {
                 self.durability.durable_last =
-                    self.durability.durable_last.max(last);
+                    self.durability.durable_last.max(saved.last);
+                if saved.terminal.as_ref().map(|point| &point.scope)
+                    == self.operations_scope.as_ref()
+                {
+                    self.durability.saved_terminal = saved.terminal;
+                }
                 self.durability.failures = 0;
             }
             Err(error) => {

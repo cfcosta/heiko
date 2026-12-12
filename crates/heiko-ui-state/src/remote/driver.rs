@@ -895,7 +895,7 @@ async fn run_connection_reader(
             Ok(Some(down)) => {
                 let event = match down {
                     heiko_remote::Down::ClientReply { correlation, body } => {
-                        MachineEvent::ClientStatusReply {
+                        MachineEvent::ClientReply {
                             conn_id,
                             correlation,
                             body,

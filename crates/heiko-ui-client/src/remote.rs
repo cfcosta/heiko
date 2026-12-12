@@ -21,6 +21,21 @@ pub enum ClientRequest {
         project: String,
         operation: OperationId,
     },
+    Consume {
+        correlation: u64,
+        package: PackageId,
+        project: String,
+        operation: OperationId,
+        status: Status,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientConsumedReply {
+    pub operation: OperationId,
+    pub project: String,
+    pub consumed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
