@@ -990,6 +990,36 @@ impl Stores {
             .cloned()
     }
 
+    pub(crate) async fn existing_client_project(
+        &self,
+        plugin: &str,
+        project: &str,
+    ) -> Result<Option<Arc<Kv>>, String> {
+        let key = (plugin.to_owned(), project.to_owned());
+        if let Some(store) = self
+            .open
+            .read()
+            .expect("not poisoned")
+            .get(&key)
+            .and_then(|cell| cell.get())
+            .cloned()
+        {
+            return Ok(Some(store));
+        }
+        let Some(dir) = &self.dir else {
+            return Ok(None);
+        };
+        let path = dir.join(plugin).join(format!("{}.db", safe(project)));
+        if tokio::fs::try_exists(path)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            self.of(plugin, project).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// `plugin`'s store in the project with the id `project`: its own
     /// database, which holds no other project's keys.
     pub async fn of(

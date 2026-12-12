@@ -213,6 +213,15 @@ pub enum Outcome {
     NeedsReview,
 }
 
+/// The safe, versioned projection of a stored command receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Status {
+    Pending,
+    Terminal { version: u32, outcome: Outcome },
+    NeedsReview,
+}
+
 fn error(path: &str, message: &str) -> ContractError {
     ContractError {
         path: path.to_owned(),

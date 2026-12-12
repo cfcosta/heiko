@@ -16,6 +16,8 @@ use super::{
 };
 use crate::store::client_receipts::{Admission, Completion, Error};
 
+mod status;
+
 impl Registry {
     /// The host-wide index binds an ID to one immutable request across
     /// providers and projects. The project store owns the terminal receipt.

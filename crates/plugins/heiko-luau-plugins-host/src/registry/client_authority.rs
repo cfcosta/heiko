@@ -109,23 +109,7 @@ impl Registry {
         start: impl FnOnce(Authorized<'_>) -> R,
     ) -> Result<R, Refusal> {
         let policy = self.0.client_service_policy.read().expect("not poisoned");
-        if policy.host.is_empty() || caller.host != policy.host {
-            return Err(Refusal::WrongHost);
-        }
-        if !policy
-            .approved_clients
-            .contains(&(caller.principal.clone(), caller.package.clone()))
-        {
-            return Err(Refusal::CallerNotApproved);
-        }
-        if !policy
-            .projects
-            .get(&caller.principal)
-            .is_some_and(|projects| projects.contains(&call.project))
-            || self.project_ctx(&call.project).is_none()
-        {
-            return Err(Refusal::UnknownProject);
-        }
+        self.check_client_scope(&policy, caller, &call.project)?;
         let pin = &call.pin;
         let selected = policy.selected_providers.get(&pin.name);
         if selected != Some(&pin.provider) {
@@ -173,14 +157,7 @@ impl Registry {
             Operation::Command(name) if pin.commands.contains_key(name) => {}
             _ => return Err(Refusal::MethodNotImported),
         }
-        if !policy.grants.contains(&Grant {
-            principal: caller.principal.clone(),
-            caller: caller.package.clone(),
-            project: call.project.clone(),
-            provider: pin.provider.clone(),
-            service: pin.name.clone(),
-            operation: call.operation.clone(),
-        }) {
+        if !granted(&policy, caller, call) {
             return Err(Refusal::GrantRequired);
         }
         Ok(start(Authorized {
@@ -190,6 +167,56 @@ impl Registry {
             service,
         }))
     }
+
+    /// Status only consumes the existing grant. Its stable receipt remains
+    /// readable when that provider's executable version is gone.
+    pub(super) fn can_access_client_operation(
+        &self,
+        caller: &Caller,
+        call: &Call,
+    ) -> bool {
+        let policy = self.0.client_service_policy.read().expect("not poisoned");
+        self.check_client_scope(&policy, caller, &call.project)
+            .is_ok()
+            && granted(&policy, caller, call)
+    }
+
+    fn check_client_scope(
+        &self,
+        policy: &Policy,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<(), Refusal> {
+        if policy.host.is_empty() || caller.host != policy.host {
+            return Err(Refusal::WrongHost);
+        }
+        if !policy
+            .approved_clients
+            .contains(&(caller.principal.clone(), caller.package.clone()))
+        {
+            return Err(Refusal::CallerNotApproved);
+        }
+        if !policy
+            .projects
+            .get(&caller.principal)
+            .is_some_and(|projects| projects.contains(project))
+            || self.project_ctx(project).is_none()
+        {
+            return Err(Refusal::UnknownProject);
+        }
+        Ok(())
+    }
+}
+
+fn granted(policy: &Policy, caller: &Caller, call: &Call) -> bool {
+    policy.grants.contains(&Grant {
+        principal: caller.principal.clone(),
+        caller: caller.package.clone(),
+        project: call.project.clone(),
+        provider: call.pin.provider.clone(),
+        service: call.pin.name.clone(),
+        operation: call.operation.clone(),
+    })
 }
 
 impl Executor {
