@@ -372,8 +372,8 @@ pub enum Act {
     Add { name: String, entry: Value },
     /// Replaces a settings server's entry.
     Edit { name: String, entry: Value },
-    /// Removes a settings server.
-    Remove { name: String },
+    /// Removes a settings server if the entry still matches the page.
+    Remove { name: String, expected: String },
     /// Turns any server on or off in `project`, or one of the user's
     /// servers in every project without one, in the settings: its
     /// entry is not touched.

@@ -147,6 +147,7 @@ pub fn with_plugin<R>(
                     .insert(key.to_owned(), Value::String(edit.text.clone()));
             }
         }
+        let empty_transient = BTreeMap::new();
         let env = Env {
             state: run_state.or(run.map(|_| &no_state)),
             data,
@@ -161,6 +162,10 @@ pub fn with_plugin<R>(
             cards: &cards,
             others: &ws.synced.catalog.plugin_data,
             ui_state: &ui_state,
+            transient_ui: state
+                .transient_plugin_ui
+                .get(name)
+                .unwrap_or(&empty_transient),
         };
         f(plugin, env)
     });
@@ -634,6 +639,31 @@ pub fn apply_plugin_request(
         }
         Request::LocalUi { key, value } => {
             set_local_ui(state, plugin, key, value)
+        }
+        Request::TransientUi { key, value } => {
+            if let Some(value) = value {
+                let (scope, settings) = state.with_workspace(|ws| {
+                    (
+                        (ws.route().clone(), ws.active_project_id()),
+                        ws.synced.catalog.settings_in(plugin, None).cloned(),
+                    )
+                });
+                state.transient_plugin_scope = Some(scope);
+                state.transient_plugin_settings.insert(plugin, settings);
+                state
+                    .transient_plugin_ui
+                    .entry(plugin)
+                    .or_default()
+                    .insert(key, value);
+            } else if let Some(values) =
+                state.transient_plugin_ui.get_mut(plugin)
+            {
+                values.remove(&key);
+                if values.is_empty() {
+                    state.transient_plugin_ui.remove(plugin);
+                    state.transient_plugin_settings.remove(plugin);
+                }
+            }
         }
         Request::SaveUi {
             action,

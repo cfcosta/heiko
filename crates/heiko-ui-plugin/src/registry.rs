@@ -49,6 +49,7 @@ pub struct Env<'a> {
     pub others: &'a BTreeMap<String, PluginValue>,
     /// The plugin's UI state (ADR 0045).
     pub ui_state: &'a BTreeMap<String, Value>,
+    pub transient_ui: &'a BTreeMap<String, Value>,
 }
 
 /// A page, by name.
@@ -392,7 +393,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
             env.cards,
         )
         .with_others(env.others)
-        .with_ui_state(env.ui_state);
+        .with_ui_state(env.ui_state)
+        .with_transient_ui(env.transient_ui);
         Some(f(&mut view))
     }
 }

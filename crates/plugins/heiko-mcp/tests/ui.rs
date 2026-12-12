@@ -92,6 +92,8 @@ enum Step {
     Add(usize, String),
     Edit(usize, String),
     Remove(usize),
+    Remember(usize),
+    RemoveRemembered(usize),
     Enable(usize, bool),
 }
 
@@ -101,10 +103,12 @@ hegel::pretty_print_as_debug!(Step);
 fn step(tc: &TestCase) -> Step {
     let name: usize = tc.draw(gs::integers().max_value(NAMES.len() - 1));
     let command: String = tc.draw(gs::from_regex("[a-z]{1,6}"));
-    match tc.draw(gs::integers::<u8>().max_value(3)) {
+    match tc.draw(gs::integers::<u8>().max_value(5)) {
         0 => Step::Add(name, command),
         1 => Step::Edit(name, command),
         2 => Step::Remove(name),
+        3 => Step::Remember(name),
+        4 => Step::RemoveRemembered(name),
         _ => Step::Enable(name, tc.draw(gs::booleans())),
     }
 }
@@ -128,6 +132,7 @@ fn settings_follow_the_actions(tc: TestCase) {
     let mut model: BTreeMap<String, (String, bool)> = BTreeMap::new();
     // The names turned off.
     let mut off: BTreeSet<String> = BTreeSet::new();
+    let mut remembered = BTreeMap::new();
     for step in steps {
         let (act, expected) = match step {
             Step::Add(n, command) => {
@@ -168,8 +173,48 @@ fn settings_follow_the_actions(tc: TestCase) {
             Step::Remove(n) => {
                 let name = NAMES[n].to_owned();
                 let mut next = model.clone();
-                let ok = next.remove(&name).is_some();
-                (Act::Remove { name }, ok.then_some(next))
+                let expected = next.remove(&name).map(|(command, _)| {
+                    heiko_mcp::config::entry_hash(
+                        &json!({ "command": command }),
+                    )
+                });
+                let saved = expected.is_some();
+                (
+                    Act::Remove {
+                        name,
+                        expected: expected.unwrap_or_default(),
+                    },
+                    saved.then_some(next),
+                )
+            }
+            Step::Remember(n) => {
+                let name = NAMES[n];
+                if let Some((command, _)) = model.get(name) {
+                    remembered.insert(name, command.clone());
+                }
+                continue;
+            }
+            Step::RemoveRemembered(n) => {
+                let name = NAMES[n];
+                let Some(command) = remembered.get(name) else {
+                    continue;
+                };
+                let mut next = model.clone();
+                let matches = next
+                    .get(name)
+                    .is_some_and(|(current, _)| current == command);
+                if matches {
+                    next.remove(name);
+                }
+                (
+                    Act::Remove {
+                        name: name.to_owned(),
+                        expected: heiko_mcp::config::entry_hash(
+                            &json!({ "command": command }),
+                        ),
+                    },
+                    matches.then_some(next),
+                )
             }
             // Any name: turning a server off leaves its entry alone.
             Step::Enable(n, enabled) => {
@@ -1032,6 +1077,7 @@ fn find(node: &Value, label: &str) -> Option<(String, Value)> {
 struct Window_ {
     asked: Asked,
     ui: BTreeMap<String, Value>,
+    transient: BTreeMap<String, Value>,
     acts: Vec<Act>,
     project: Option<String>,
     saving: Option<(String, Vec<String>, String)>,
@@ -1056,10 +1102,10 @@ impl Window_ {
                 .get(&page::editor_key(self.project.as_deref()))
                 .map(|value| serde_json::from_value(value.clone()).unwrap()),
             removing: self
-                .ui
-                .get(page::REMOVING)
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+                .transient
+                .values()
+                .next()
+                .map(|value| serde_json::from_value(value.clone()).unwrap()),
             open: self
                 .ui
                 .get(page::OPEN)
@@ -1105,6 +1151,15 @@ impl Window_ {
                 | Request::LocalUi { key, value: None } => {
                     self.ui.remove(&key);
                 }
+                Request::TransientUi {
+                    key,
+                    value: Some(value),
+                } => {
+                    self.transient.insert(key, value);
+                }
+                Request::TransientUi { key, value: None } => {
+                    self.transient.remove(&key);
+                }
                 Request::SaveUi {
                     action,
                     editor,
@@ -1142,6 +1197,7 @@ impl Window_ {
             params: &params,
             data: &data,
             ui_state: &self.ui,
+            transient: &self.transient,
             run: None,
             compact: false,
         };
@@ -1216,14 +1272,22 @@ fn the_editor_sends_what_it_may() {
     window.click(repo, &servers, "Save");
     window.finish_save();
     // Cancel closes the editor, and forgets a removal asked.
-    window.click(repo, &servers, "Add a server");
     window.click(repo, &servers, "Remove");
-    assert_eq!(window.held().removing.as_deref(), Some("git"));
+    window.click(repo, &servers, "Add a server");
+    assert_eq!(window.held().removing, None);
     window.click(repo, &servers, "Cancel");
     assert_eq!(window.held(), page::Held::default());
-    // Removing asks twice.
+    // A previous release or another window may still publish this key.
+    window.ui.insert(page::REMOVING.to_owned(), json!("git"));
     window.click(repo, &servers, "Remove");
-    assert_eq!(window.held().removing.as_deref(), Some("git"));
+    assert_eq!(
+        window
+            .held()
+            .removing
+            .as_ref()
+            .map(|target| target.name.as_str()),
+        Some("git")
+    );
     window.click(repo, &servers, "Remove it");
     assert_eq!(window.held().removing, None);
     // The rest asks the host half as clicked.
@@ -1245,7 +1309,12 @@ fn the_editor_sends_what_it_may() {
                 name: "git".into(),
                 entry: json!({ "command": "git-mcp" }),
             },
-            Act::Remove { name: "git".into() },
+            Act::Remove {
+                name: "git".into(),
+                expected: heiko_mcp::config::entry_hash(
+                    &json!({ "command": "uvx", "args": ["mcp-server-git"] })
+                ),
+            },
             Act::Enable {
                 project: None,
                 name: "git".into(),
@@ -1266,6 +1335,162 @@ fn the_editor_sends_what_it_may() {
             },
         ]
     );
+}
+
+#[test]
+fn stale_removal_cannot_delete_the_replacement() {
+    let original = json!({ "command": "old" });
+    let replacement = json!({ "command": "new" });
+    let mut settings = Settings::default();
+    settings.servers.insert("git".into(), replacement.clone());
+    settings.servers.insert("other".into(), original.clone());
+    let make_remove = |entry: &Value| Act::Remove {
+        name: "git".into(),
+        expected: heiko_mcp::config::entry_hash(entry),
+    };
+    // A name-only remover would delete the replacement.
+    assert_eq!(
+        settings.clone().servers.remove("git"),
+        Some(replacement.clone())
+    );
+    assert!(
+        heiko_mcp::apply(
+            &settings,
+            &BTreeSet::new(),
+            &[],
+            &make_remove(&original)
+        )
+        .is_err()
+    );
+    let after = heiko_mcp::apply(
+        &settings,
+        &BTreeSet::new(),
+        &[],
+        &make_remove(&replacement),
+    )
+    .unwrap();
+    assert_eq!(
+        after.servers,
+        [("other".into(), original)]
+            .into_iter()
+            .collect::<serde_json::Map<_, _>>()
+    );
+}
+
+/// Each window confirms its own current row. A delete already sent can
+/// arrive after a replacement, in which case the host rejects it.
+#[hegel::test(test_cases = 100)]
+fn removal_confirmation_tracks_window_and_definition(tc: TestCase) {
+    let steps: Vec<usize> =
+        tc.draw(gs::vecs(gs::integers().max_value(27)).max_size(30));
+    let names = ["first", "second"];
+    let entry = |version| json!({ "command": format!("server-{version}") });
+    let mut versions = [Some(0), Some(0)];
+    let mut settings = Settings::default();
+    for name in names {
+        settings.servers.insert(name.to_owned(), entry(0));
+    }
+    let mut windows = [Window_::default(), Window_::default()];
+    let mut armed = [None, None];
+    let mut pending = [None, None];
+    for choice in steps {
+        let (window, server, step) = (choice % 2, choice / 2 % 2, choice / 4);
+        let name = names[server];
+        match step {
+            0 | 1 if versions[server].is_some() => {
+                let version = versions[server].unwrap();
+                let visible = Servers {
+                    started: true,
+                    servers: [server, 1 - server]
+                        .into_iter()
+                        .filter_map(|id| {
+                            Some(ServerRow {
+                                name: names[id].to_owned(),
+                                defined: Defined::Settings,
+                                entry: Some(entry(versions[id]?)),
+                                ..ServerRow::default()
+                            })
+                        })
+                        .collect(),
+                    ..Servers::default()
+                };
+                let confirmed = armed[window] == Some((server, version));
+                windows[window].click(
+                    None,
+                    &visible,
+                    if confirmed { "Remove it" } else { "Remove" },
+                );
+                let actions = std::mem::take(&mut windows[window].acts);
+                if confirmed {
+                    let [action]: [Act; 1] =
+                        actions.try_into().expect("one removal");
+                    assert!(
+                        matches!(&action, Act::Remove { name: target, .. } if target == name)
+                    );
+                    pending[window] = Some((server, version, action));
+                    armed[window] = None;
+                } else {
+                    assert!(actions.is_empty());
+                    armed[window] = Some((server, version));
+                }
+            }
+            2 => {
+                // Navigation and Escape expire only the current window's state.
+                windows[window].transient.clear();
+                armed[window] = None;
+            }
+            3 => {
+                windows[window]
+                    .ui
+                    .insert(page::REMOVING.to_owned(), json!(name));
+            }
+            4 if versions[server].is_some() => {
+                let version = versions[server].unwrap() + 1;
+                settings = heiko_mcp::apply(
+                    &settings,
+                    &BTreeSet::new(),
+                    &[],
+                    &Act::Edit {
+                        name: name.to_owned(),
+                        entry: entry(version),
+                    },
+                )
+                .unwrap();
+                versions[server] = Some(version);
+                for confirmation in &mut armed {
+                    if confirmation.is_some_and(|(id, _)| id == server) {
+                        *confirmation = None;
+                    }
+                }
+            }
+            5 => {
+                if let Some((id, version, action)) = pending[window].take() {
+                    let result = heiko_mcp::apply(
+                        &settings,
+                        &BTreeSet::new(),
+                        &[],
+                        &action,
+                    );
+                    if versions[id] == Some(version) {
+                        settings = result.expect("current definition");
+                        versions[id] = None;
+                    } else {
+                        assert!(
+                            result.is_err(),
+                            "a name alone cannot authorize a stale delete"
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (id, name) in names.iter().enumerate() {
+            assert_eq!(
+                settings.servers.get(*name).cloned(),
+                versions[id].map(entry)
+            );
+        }
+    }
 }
 
 /// A run of the project `project`, in its repository of the same name.
@@ -1393,6 +1618,7 @@ struct At<'a> {
     params: &'a BTreeMap<String, String>,
     data: &'a Servers,
     ui_state: &'a BTreeMap<String, Value>,
+    transient: &'a BTreeMap<String, Value>,
     run: Option<&'a RunInfo>,
     compact: bool,
 }
@@ -1423,7 +1649,8 @@ impl At<'_> {
             &list,
             &cards,
         )
-        .with_ui_state(self.ui_state);
+        .with_ui_state(self.ui_state)
+        .with_transient_ui(self.transient);
         f(&mut view)
     }
 }
@@ -1458,6 +1685,7 @@ fn with_view_handle<R>(
         params,
         data: &Servers::default(),
         ui_state: &BTreeMap::new(),
+        transient: &BTreeMap::new(),
         run,
         compact,
     };
@@ -1489,6 +1717,7 @@ fn draw_page_in(
         params: &params,
         data: &Servers::default(),
         ui_state: &ui_state,
+        transient: &BTreeMap::new(),
         run: None,
         compact,
     };

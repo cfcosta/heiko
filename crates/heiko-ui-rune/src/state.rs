@@ -819,6 +819,13 @@ pub struct RuneShellState {
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
+    pub(crate) transient_plugin_ui: HashMap<
+        &'static str,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    >,
+    pub(crate) transient_plugin_settings:
+        HashMap<&'static str, Option<heiko_ui_plugin::PluginValue>>,
+    pub(crate) transient_plugin_scope: Option<(Route, Option<ProjectId>)>,
     pub(crate) plugin_saves:
         HashMap<(&'static str, String), crate::plugins::PendingPluginSave>,
     pub plugin_inputs: HashMap<String, TextEdit>,
@@ -915,6 +922,9 @@ impl RuneShellState {
             pair_code: SyncedEdit::default(),
             phone_name: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
+            transient_plugin_ui: HashMap::new(),
+            transient_plugin_settings: HashMap::new(),
+            transient_plugin_scope: None,
             plugin_saves: HashMap::new(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
@@ -1271,6 +1281,12 @@ impl RuneShellState {
         applied.mirror_updates
     }
 
+    fn clear_transient_plugin_ui(&mut self) {
+        self.transient_plugin_ui.clear();
+        self.transient_plugin_settings.clear();
+        self.transient_plugin_scope = None;
+    }
+
     /// Projects [`HeadlessWorkspace`] state into the flat shell summary fields
     /// and syncs `TextEdit` fields.
     pub fn sync_from_workspace(&mut self) {
@@ -1291,6 +1307,22 @@ impl RuneShellState {
             },
         ) {
             self.pending_open_fork = None;
+        }
+        if self.transient_plugin_scope.as_ref().is_some_and(
+            |(route, project)| {
+                route != ws.route() || *project != ws.active_project_id()
+            },
+        ) {
+            self.clear_transient_plugin_ui();
+        } else {
+            self.transient_plugin_settings.retain(|plugin, settings| {
+                let unchanged = settings.as_ref()
+                    == ws.synced.catalog.settings_in(plugin, None);
+                if !unchanged {
+                    self.transient_plugin_ui.remove(plugin);
+                }
+                unchanged
+            });
         }
         crate::bridge::project_workspace_into_shell(&ws, self);
         self.cancelling_runs.retain(|run_id| {
@@ -2327,6 +2359,8 @@ impl RuneShellState {
                 self.composer_popover.toggle(target);
             }
             ShellAction::DismissTopOverlay => {
+                let had_transient_ui = !self.transient_plugin_ui.is_empty();
+                self.clear_transient_plugin_ui();
                 if self.dismiss_slash_suggestions()
                     || self.composer_popover.close()
                 {
@@ -2347,7 +2381,9 @@ impl RuneShellState {
                             .push(ShellEvent::InspectorChanged { open: false });
                     }
                     None | Some(ShellOverlay::None) => {
-                        self.apply(ShellAction::GoBack);
+                        if !had_transient_ui {
+                            self.apply(ShellAction::GoBack);
+                        }
                     }
                 }
             }

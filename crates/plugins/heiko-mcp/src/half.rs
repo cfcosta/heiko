@@ -1194,8 +1194,12 @@ pub fn apply(
             next.servers
                 .insert(name.clone(), server_entry(name, entry)?);
         }
-        Act::Remove { name } => {
-            settings_entry(name)?;
+        Act::Remove { name, expected } => {
+            if &crate::config::entry_hash(settings_entry(name)?) != expected {
+                return Err(format!(
+                    "The entry for `{name}` changed. Review it before removing it."
+                ));
+            }
             next.servers.remove(name);
         }
         Act::Enable {

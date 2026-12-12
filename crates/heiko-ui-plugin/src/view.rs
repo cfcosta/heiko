@@ -305,6 +305,11 @@ pub enum Request {
         key: String,
         value: Option<Value>,
     },
+    /// Sets window-local UI state that expires when its page is left.
+    TransientUi {
+        key: String,
+        value: Option<Value>,
+    },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
     SaveUi {
@@ -344,6 +349,7 @@ impl Request {
                 | Self::Note(_)
                 | Self::SetupDone
                 | Self::LocalUi { .. }
+                | Self::TransientUi { .. }
                 | Self::SaveUi { .. }
         )
     }
@@ -392,6 +398,18 @@ impl Handle {
     /// Sets a window-local UI value without writing it to shared state.
     pub fn set_local_ui(&self, key: impl Into<String>, value: Option<Value>) {
         self.request(Request::LocalUi {
+            key: key.into(),
+            value,
+        });
+    }
+
+    /// Sets window-local UI state scoped to the current page.
+    pub fn set_transient_ui(
+        &self,
+        key: impl Into<String>,
+        value: Option<Value>,
+    ) {
+        self.request(Request::TransientUi {
             key: key.into(),
             value,
         });
@@ -595,6 +613,7 @@ pub struct ViewCx<'a, P: UiPlugin> {
     others: &'a BTreeMap<String, crate::PluginValue>,
     /// The plugin's UI state: see [`Self::ui_value`].
     ui_state: &'a BTreeMap<String, Value>,
+    transient_ui: &'a BTreeMap<String, Value>,
 }
 
 /// No plugin's data, for a view made without it.
@@ -633,6 +652,7 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
             cards,
             others: &NO_OTHERS,
             ui_state: &NO_UI_STATE,
+            transient_ui: &NO_UI_STATE,
         }
     }
 
@@ -643,6 +663,20 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
     ) -> Self {
         self.ui_state = ui_state;
         self
+    }
+
+    /// The same view, reading its window's page-scoped state.
+    pub fn with_transient_ui(
+        mut self,
+        ui: &'a BTreeMap<String, Value>,
+    ) -> Self {
+        self.transient_ui = ui;
+        self
+    }
+
+    /// A page-scoped value from this window.
+    pub fn transient_ui_value(&self, key: &str) -> Option<&'a Value> {
+        self.transient_ui.get(key)
     }
 
     /// `key` of the plugin's UI state, as every interface has it

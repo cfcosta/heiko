@@ -163,6 +163,7 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             if s.composer_popover.is_open()
                 || !s.slash_suggestions().is_empty()
                 || s.overlay != crate::machines::ShellOverlay::None
+                || !s.transient_plugin_ui.is_empty()
             {
                 s.apply(ShellAction::DismissTopOverlay);
                 return true;

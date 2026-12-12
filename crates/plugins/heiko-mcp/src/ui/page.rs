@@ -29,12 +29,11 @@ use super::{
     ToolRow,
     server_entry,
 };
-use crate::info::Annotations;
+use crate::{config::entry_hash, info::Annotations};
 
 /// The UI state key of the editor while it is open: an [`Editor`].
 pub const EDITOR: &str = "editor";
-/// The UI state key of the server whose removal waits for a second
-/// click.
+/// The window-local key of the pending removal.
 pub const REMOVING: &str = "removing";
 /// The UI state key of the servers whose details show: their names.
 pub const OPEN: &str = "open";
@@ -56,9 +55,29 @@ pub const EDIT: &str = "edit";
 pub const CANCEL: &str = "cancel";
 /// Saves the server written: `{ editing, name, entry }`.
 pub const SAVE: &str = "save";
-/// Asks to remove a server, or removes it once asked: `{ name,
-/// confirmed }`.
+/// Arms or confirms removal of one server definition.
 pub const REMOVE: &str = "remove";
+pub const CANCEL_REMOVE: &str = "cancel-remove";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removal {
+    pub name: String,
+    pub expected: String,
+}
+
+impl Removal {
+    fn of(server: &ServerRow) -> Option<Self> {
+        let entry = server
+            .entry
+            .as_ref()
+            .filter(|_| server.defined == Defined::Settings)?;
+        Some(Self {
+            name: server.name.clone(),
+            expected: entry_hash(entry),
+        })
+    }
+}
+
 /// Shows a server's details, or hides them: `{ name }`.
 pub const DETAILS: &str = "details";
 
@@ -117,7 +136,7 @@ pub(super) fn answered(handle: &Handle, reply: Reply) {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Held {
     pub editor: Option<Editor>,
-    pub removing: Option<String>,
+    pub removing: Option<Removal>,
     pub open: BTreeSet<String>,
     pub name: String,
     pub entry: String,
@@ -141,9 +160,8 @@ impl Held {
                 .ui_value(&editor_key(project))
                 .and_then(|value| serde_json::from_value(value.clone()).ok()),
             removing: view
-                .ui_value(REMOVING)
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+                .transient_ui_value(&scope_key(REMOVING, project))
+                .and_then(|value| serde_json::from_value(value.clone()).ok()),
             open: view
                 .ui_value(OPEN)
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
@@ -195,7 +213,9 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
         |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     match action {
         ACT => {
-            if let Ok(act) = serde_json::from_value::<Act>(args.clone()) {
+            if let Ok(act) = serde_json::from_value::<Act>(args.clone())
+                && !matches!(act, Act::Remove { .. })
+            {
                 handle.act(act);
             }
         }
@@ -231,6 +251,7 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
             } else {
                 (Editor::default(), String::new())
             };
+            handle.set_transient_ui(scope_key(REMOVING, project), None);
             open(handle, project, editor, entry);
         }
         CANCEL => {
@@ -245,7 +266,7 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
             if !Held::of(view).saving {
                 handle.set_local_ui(save_status_key(project), None);
             }
-            handle.set_ui(REMOVING, None);
+            handle.set_transient_ui(scope_key(REMOVING, project), None);
         }
         SAVE => {
             let held = Held::of(view);
@@ -289,15 +310,39 @@ pub fn on_action(action: &str, args: &Value, view: &mut ViewCx<'_, McpUi>) {
                 }
             }
         }
+        CANCEL_REMOVE => {
+            handle.set_transient_ui(
+                scope_key(REMOVING, editor_scope(view)),
+                None,
+            );
+        }
         REMOVE => {
-            let Some(name) = text("name") else {
+            let key = scope_key(REMOVING, editor_scope(view));
+            let held = Held::of(view);
+            let Ok(target) = serde_json::from_value::<Removal>(args.clone())
+            else {
                 return;
             };
+            let (_, servers) = servers_of(view);
+            let current = servers
+                .servers
+                .iter()
+                .filter(|row| row.name == target.name)
+                .find_map(Removal::of);
+            if held.editor.is_some() || current.as_ref() != Some(&target) {
+                handle.set_transient_ui(key, None);
+                return;
+            }
             if args.get("confirmed").and_then(Value::as_bool) == Some(true) {
-                handle.set_ui(REMOVING, None);
-                handle.act(Act::Remove { name });
+                handle.set_transient_ui(key, None);
+                if held.removing.as_ref() == Some(&target) {
+                    handle.act(Act::Remove {
+                        name: target.name,
+                        expected: target.expected,
+                    });
+                }
             } else {
-                handle.set_ui(REMOVING, Some(Value::String(name)));
+                handle.set_transient_ui(key, serde_json::to_value(target).ok());
             }
         }
         DETAILS => {
@@ -388,8 +433,7 @@ pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
         page.push(empty_state());
     } else if !servers.servers.is_empty() {
         for server in &servers.servers {
-            let removing =
-                held.removing.as_deref() == Some(server.name.as_str());
+            let removing = held.removing.as_ref();
             let open = held.open.contains(&server.name);
             page.push(server_node(project, server, removing, open));
         }
@@ -831,7 +875,7 @@ fn origin(server: &ServerRow) -> String {
 fn server_actions(
     project: Option<&str>,
     server: &ServerRow,
-    removing: bool,
+    removing: Option<&Removal>,
 ) -> Vec<Node> {
     let (project, name) = (project.map(str::to_owned), server.name.clone());
     let waiting = server.state.as_deref() == Some(super::NEEDS_AUTH);
@@ -856,11 +900,21 @@ fn server_actions(
                 "entry": server.entry.clone().unwrap_or(Value::Null),
             }),
         ));
-        actions.push(row_button(
-            if removing { "Remove it" } else { "Remove" },
-            REMOVE,
-            json!({ "name": name, "confirmed": removing }),
-        ));
+        if let Some(target) = Removal::of(server) {
+            let confirmed = removing == Some(&target);
+            actions.push(row_button(
+                if confirmed { "Remove it" } else { "Remove" },
+                REMOVE,
+                json!({ "name": name, "expected": target.expected, "confirmed": confirmed }),
+            ));
+            if confirmed {
+                actions.push(row_button(
+                    "Cancel removal",
+                    CANCEL_REMOVE,
+                    Value::Null,
+                ));
+            }
+        }
     }
     if signed_in {
         actions.push(row_button(
@@ -896,7 +950,7 @@ fn server_actions(
 fn server_node(
     project: Option<&str>,
     server: &ServerRow,
-    removing: bool,
+    removing: Option<&Removal>,
     open: bool,
 ) -> Node {
     let (status_text, status_tone) = status_badge(server);

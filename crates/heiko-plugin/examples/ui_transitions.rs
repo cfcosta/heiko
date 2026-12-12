@@ -253,7 +253,7 @@ impl Transition<'_> {
             });
             return match label {
                 Some("Cancel")
-                    if !dialog && from == to && commands == ["Ui"] =>
+                    if !dialog && from == to && commands.is_empty() =>
                 {
                     Ok(Some("overlay"))
                 }

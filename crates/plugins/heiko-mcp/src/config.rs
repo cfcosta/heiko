@@ -1439,6 +1439,11 @@ pub fn expand_home(text: &str, home: Option<&Path>) -> String {
     }
 }
 
+/// Fingerprint of the saved settings entry for a conditional removal.
+pub fn entry_hash(entry: &Value) -> String {
+    hex(&Sha256::digest(entry.to_string().as_bytes()))
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
