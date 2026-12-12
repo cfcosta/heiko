@@ -225,6 +225,9 @@ remains the gate for moving this form.
 
 ## Where the package runs
 
+The companion [Luau UI and sync proposal](luau-ui-sync.md) follows an offline
+edit through a package upgrade, a host restart and a lost reply.
+
 Run a small, restricted Luau VM on each client, including the phone. The
 bundled interface must work before setup, during pairing and offline. Keep
 remote plugins on the computer. The existing
