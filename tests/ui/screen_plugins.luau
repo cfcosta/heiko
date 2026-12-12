@@ -26,26 +26,26 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 	app:desktop()
 	app:open("plugins")
 	app:assert_route("Plugins")
-	app:assert_visible("plugin-heiko-phones")
-	app:assert_visible("plugin-toggle-heiko-phones")
+	app:assert_visible("plugin-heiko-orchestrate")
+	app:assert_visible("plugin-toggle-heiko-orchestrate")
 	app:assert_layout_clean()
 
-	local before = find_element(app, "plugin-toggle-heiko-phones")
+	local before = find_element(app, "plugin-toggle-heiko-orchestrate")
 	t.equal(before ~= nil, true, "plugin toggle pill is present")
 	t.equal(before.text, "on", "plugin starts enabled")
 
 	-- Clicking the toggle pill flips state without leaving Plugins.
-	app:click("plugin-toggle-heiko-phones")
+	app:click("plugin-toggle-heiko-orchestrate")
 	app:assert_route("Plugins")
-	local after_off = find_element(app, "plugin-toggle-heiko-phones")
+	local after_off = find_element(app, "plugin-toggle-heiko-orchestrate")
 	t.equal(after_off ~= nil, true, "plugin toggle pill stays visible after toggling off")
 	t.equal(after_off.text, "off", "clicking toggle flips plugin to off")
 	app:assert_layout_clean()
 
 	-- Clicking again restores enabled state without leaving Plugins.
-	app:click("plugin-toggle-heiko-phones")
+	app:click("plugin-toggle-heiko-orchestrate")
 	app:assert_route("Plugins")
-	local after_on = find_element(app, "plugin-toggle-heiko-phones")
+	local after_on = find_element(app, "plugin-toggle-heiko-orchestrate")
 	t.equal(after_on ~= nil, true, "plugin toggle pill stays visible after toggling on")
 	t.equal(after_on.text, "on", "clicking toggle again flips plugin back to on")
 
@@ -58,11 +58,11 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 
 	-- Clicking the left plugin area still opens the plugin's page.
 	app:desktop()
-	app:click("plugin-heiko-phones")
+	app:click("plugin-heiko-orchestrate")
 	t.equal(
 		string.sub(app:route(), 1, 7),
 		"Plugin ",
-		"clicking plugin-heiko-phones opens its Plugin route"
+		"clicking plugin-heiko-orchestrate opens its Plugin route"
 	)
 	app:assert_layout_clean()
 end)
@@ -87,8 +87,8 @@ t.screen("plugins screen opens a plugin's page when clicked", function(app)
 	app:open("plugins")
 	app:assert_layout_clean()
 
-	app:assert_visible("plugin-heiko-phones")
-	app:click("plugin-heiko-phones")
+	app:assert_visible("plugin-heiko-orchestrate")
+	app:click("plugin-heiko-orchestrate")
 	t.equal(
 		string.sub(app:route(), 1, 7),
 		"Plugin ",
