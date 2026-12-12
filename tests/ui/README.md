@@ -79,7 +79,7 @@ cargo nextest run --release -p heiko-ui -E 'test(chat::) | test(mcp::) | test(me
 ## Property-based UI tests (`t.screen_property`)
 
 Use `t.screen_property(name, function(draw, app) ... end, opts)` to drive
-Hegel generators against a reused headless Rune session (`app:reset()` runs
+Hegel generators against an isolated headless Rune session (`app:reset()` runs
 before each case, and `--seed` / `--cases` / `--reproduce` all work):
 
 ```lua
@@ -97,3 +97,41 @@ Plugins can also mount their own `heiko.ui` trees directly via
 `app:take_tree_actions()` (see `plugins/heiko-ask/tests/ui.luau`,
 `plugins/heiko-todo/tests/ui.luau`, `plugins/heiko-issues/tests/ui.luau`,
 and `plugins/heiko-constitution/tests/ui.luau`).
+
+## Stateful Rune workflows
+
+Use `t.screen_machine(name, spec, opts)` for sequences where the next legal
+action depends on earlier user input and host messages. It runs the same
+Hegel scheduler as `t.machine`. Each case, shrink and replay resets the Rune
+session and calls `spec.init(draw, app)`. Return a model containing the app
+and independent expected state. Rules get `(model, draw)`. Call `t.assume`
+before touching the UI to reject an inapplicable rule. The invariant runs
+at initialization and after every accepted step. The driver captures
+commands, so a rule can delay a reply while other actions run.
+
+[launch_workflow.luau](launch_workflow.luau) uses the same steps for two checks.
+
+- A breadth-first traversal replays the shortest path to each of six
+  modeled states, then tests every outgoing transition on desktop and
+  phone. The counts guard against accidentally losing a path. Several
+  states share a route, so the model also checks launch IDs and status.
+- Hegel explores longer histories, including repeated taps, resize, an
+  unrelated run with the same prompt, retries and late replies. Every
+  submission needs a new ID. A retry must reuse the complete payload.
+
+Run the regular checks or stress just the generated machine from a checkout
+inside the dev shell. Use a matching binary because the test library is
+compiled into the runner.
+
+```sh
+cargo build --release -p heiko-plugin
+export HEIKO_PLUGINS_DIR="$PWD/plugins"
+target/release/heiko-plugin test tests/ui --filter 'launch workflow'
+target/release/heiko-plugin test tests/ui --filter 'preserves intent' --seed 42 --cases 50
+```
+
+For a failure, keep the filter and replace the seed and case options with
+`--reproduce '<blob>'` from Hegel's output. The deterministic tests report
+an action path. Neither test mode enumerates unmodeled controls, arbitrary
+host states or all possible histories. For disk persistence, use the real
+host tests described above.

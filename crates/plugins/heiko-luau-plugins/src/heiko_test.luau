@@ -2022,6 +2022,22 @@ function test.screen_property(name, check, opts)
 	heiko._mark_last_property_screen()
 end
 
+-- Use the same weighted rules, assumptions, shrinking and replay as
+-- test.machine. Reset the live driver even when replaying a shrunk case.
+function test.screen_machine(name, spec, opts)
+	local app = make_app()
+	test.machine(name, {
+		init = function(draw)
+			app:reset()
+			return spec.init(draw, app)
+		end,
+		rules = spec.rules,
+		steps = spec.steps,
+		invariant = spec.invariant,
+	}, opts)
+	heiko._mark_last_property_screen()
+end
+
 -- Makes every fixture, each on its own: its value, or why it failed.
 function heiko._run_fixtures()
 	local made = array({})

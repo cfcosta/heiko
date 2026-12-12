@@ -662,8 +662,18 @@ type HeikoTest = {
 	screen: (name: string, check: (app: ScreenApp) -> ()) -> (),
 	screen_property: (
 		name: string,
-		check: (draw: HeikoDraw, app: ScreenApp) -> (),
-		opts: HeikoPropertyOpts?
+		check: (draw: Draw, app: ScreenApp) -> (),
+		opts: { cases: number?, reproduce: string? }?
+	) -> (),
+	screen_machine: (
+		name: string,
+		spec: {
+			init: (draw: Draw, app: ScreenApp) -> any,
+			rules: { [string]: any },
+			steps: number?,
+			invariant: ((model: any) -> ())?,
+		},
+		opts: { cases: number?, reproduce: string? }?
 	) -> (),
 	png: (width: number, height: number) -> { png: { width: number, height: number } },
 	bytes: (base64: string) -> { base64: string },
