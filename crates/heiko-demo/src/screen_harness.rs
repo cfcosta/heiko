@@ -54,6 +54,11 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
                 PairRequest::Name(name) => json!({"Name": name}),
                 PairRequest::Retry => json!("Retry"),
                 PairRequest::Discard(id) => json!({"Discard": id}),
+                PairRequest::Client {
+                    operation, action, ..
+                } => {
+                    json!({"Client": {"operation": operation, "action": format!("{action:?}")}})
+                }
                 PairRequest::Cancel => json!("Cancel"),
             };
             return Ok(json!({"Pair": request}));
