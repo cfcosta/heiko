@@ -1947,7 +1947,7 @@ fn search_palette_overlay(
         .min_w(0.0)
         .color(t.text)
         .placeholder("Jump to a screen, run, or issue", t.dim)
-        .active_descendant(active_key)
+        .active_descendant(active_key.clone())
         .on_edit(edit_access(|state: &mut RuneShellState| {
             &mut state.search_input
         }))
@@ -2023,6 +2023,14 @@ fn search_palette_overlay(
                 .w_full()
                 .min_w(0.0)
                 .max_h(results_max_h)
+                .on_layout_any(move |_, tx| {
+                    if !active_key.is_empty() {
+                        tx.scroll_into_view_in(
+                            "search-results",
+                            active_key.clone(),
+                        );
+                    }
+                })
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

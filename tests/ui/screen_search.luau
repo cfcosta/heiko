@@ -208,3 +208,48 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
 	t.equal(find_by_id(app, "repo-remove-repo-28"), nil)
 end)
+
+t.screen_property("search resize keeps the keyboard result hittable and focused", function(draw, app)
+	local phone = draw(t.gen.booleans())
+	if phone then app:phone() else app:desktop() end
+	app:open("inbox")
+	app:click("btn-search")
+	for _ = 1, 23 do app:key("down") end
+	for _ = 1, draw(t.gen.integers({ min = 0, max = 4 })) do
+		app:key("up")
+		app:key("down")
+	end
+
+	local id = "search-run-pdf-ingest"
+	app:assert_hittable(id)
+	local origin = app:route()
+	app:take_events()
+	app:resize(draw(t.gen.sampled_from({ 390, 640, 780 })), draw(t.gen.sampled_from({ 540, 672, 844 })))
+	app:assert_hittable(id)
+	app:assert_route(origin)
+	t.equal(#app:take_events(), 0)
+
+	if draw(t.gen.booleans()) then
+		app:desktop()
+		app:assert_hittable(id)
+	end
+	app:key("enter")
+	app:assert_route('Run(RunId("pdf-ingest"))')
+end, { cases = 16 })
+
+t.screen("search reflows an empty result list and restores keyboard selection", function(app)
+	app:desktop()
+	app:open("inbox")
+	app:click("btn-search")
+	for _ = 1, 23 do app:key("down") end
+	app:type("zz-no-matches")
+	app:resize(390, 540)
+	app:assert_visible("search-empty")
+	local origin = app:route()
+	app:key("enter")
+	app:assert_route(origin)
+	for _ = 1, #"zz-no-matches" do app:key("backspace") end
+	app:assert_hittable("search-route-inbox")
+	app:key("enter")
+	app:assert_route(origin)
+end)
