@@ -1239,6 +1239,112 @@ mod tests {
         }
 
         #[test]
+        fn client_saved_frontier_emits_only_on_the_matched_host_reply_after_reopen()
+         {
+            use heiko_crdt::dot::HlcClock;
+
+            use crate::{
+                class_a::ClassAState,
+                client_edit_sessions::Open,
+                client_fields::Scope,
+                client_saved_frontier::FormVersion,
+            };
+
+            let credentials = paired_credentials();
+            let scope = ClientScope::from(&credentials);
+            let mut live = connected_machine(7);
+            capability(&mut live, 7, Some(ClientServices::V1));
+            let template = frozen("issue-A", true);
+            let mut command = template.request().clone();
+            let mut drafts = ClassAState::new();
+            let mut clock = HlcClock::new(ReplicaId::from_bytes([3; 16]));
+            let stamp = clock.tick(10);
+            let Open::Created { session: edit, .. } = drafts
+                .open_shared_edit_session(
+                    Scope {
+                        host: scope.host.to_string(),
+                        workflow: "fixture.tasks/finish".into(),
+                        project: "garden".into(),
+                        entity: command.target.id.clone(),
+                        schema: "fixture.tasks/v1".into(),
+                        edit_session: None,
+                    },
+                    command.target.revision.clone(),
+                    &BTreeMap::from([("title".into(), "Draft".into())]),
+                    clock.replica(),
+                    stamp,
+                )
+                .unwrap()
+            else {
+                panic!("new session")
+            };
+            let form = FormVersion::capture(&drafts, &edit).unwrap();
+            command.submitted = form.submitted().clone();
+            let command =
+                Frozen::decode(&serde_json::to_vec(&command).unwrap()).unwrap();
+            let accepted =
+                persisted_accepted(&mut live, std::slice::from_ref(&command));
+            let directory = tempfile::tempdir().unwrap();
+            accepted.store(directory.path()).unwrap();
+            let (mut reopened, boot) = RemoteMachine::boot(
+                "phone".into(),
+                Some(credentials),
+                Outbox::load_existing(directory.path()).unwrap(),
+                None,
+            );
+            assert!(
+                boot.outs.iter().all(|out| !matches!(
+                    out,
+                    RemoteOut::ClientFormSaved { .. }
+                ))
+            );
+            assert!(read_requests(&session(&mut reopened, 8)).is_empty());
+            let opened = capability(&mut reopened, 8, Some(ClientServices::V1));
+            let requests = read_requests(&opened);
+            let [(_, correlation, operation)] = requests.as_slice() else {
+                panic!("one pending lookup")
+            };
+            let (_, status) = result(&command, &scope);
+            assert!(
+                reply(
+                    &mut reopened,
+                    7,
+                    *correlation,
+                    *operation,
+                    status.clone()
+                )
+                .is_empty()
+            );
+            let confirmed =
+                reply(&mut reopened, 8, *correlation, *operation, status);
+            let saves: Vec<_> = confirmed.outs.into_iter().filter(|out| matches!(out, RemoteOut::ClientFormSaved { scope: actual, .. } if actual == &scope)).collect();
+            let [saved] = saves.as_slice() else {
+                panic!("one confirmed form")
+            };
+            use crate::workspace::{
+                ReplicaOutcome,
+                headless::HeadlessWorkspace,
+            };
+            let mut workspace = HeadlessWorkspace::new(clock.replica());
+            workspace.synced.crdt = drafts;
+            assert!(matches!(
+                workspace.apply_remote(saved.clone(), 11).outcome,
+                ReplicaOutcome::Stale
+            ));
+            assert!(!workspace.synced.crdt.is_client_form_saved(&edit));
+            workspace
+                .apply_remote(RemoteOut::ClientScopeChanged(Some(scope)), 12);
+            let published = workspace.apply_remote(saved.clone(), 13);
+            assert!(matches!(published.outcome, ReplicaOutcome::Applied));
+            assert!(published.persist_replica);
+            assert_eq!(published.events.len(), 1);
+            assert!(workspace.synced.crdt.is_client_form_saved(&edit));
+            let replay = workspace.apply_remote(saved.clone(), 14);
+            assert!(matches!(replay.outcome, ReplicaOutcome::Unchanged));
+            assert!(replay.events.is_empty());
+        }
+
+        #[test]
         fn client_phone_recovery_reconciles_both_result_orders_after_losing_the_reply()
          {
             use heiko_ui_client::operation::Status;

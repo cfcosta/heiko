@@ -591,7 +591,7 @@ pub struct HeadlessWorkspace {
     client_release: NoticeHistory,
     client_release_host: Option<ReplicaId>,
     client_graph: crate::client_graph_replica::Replica,
-    client_graph_peer: Option<heiko_remote::outbox::ClientScope>,
+    pub(super) client_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
@@ -681,7 +681,7 @@ impl HeadlessWorkspace {
             client_release: NoticeHistory::default(),
             client_release_host: None,
             client_graph: crate::client_graph_replica::Replica::default(),
-            client_graph_peer: None,
+            client_peer: None,
             synced: Synced::default(),
             views: BTreeMap::new(),
             flows: RunFlows::default(),
@@ -817,7 +817,7 @@ impl HeadlessWorkspace {
         peer: Option<heiko_remote::outbox::ClientScope>,
     ) {
         self.client_graph.retain_peer(peer.as_ref());
-        self.client_graph_peer = peer;
+        self.client_peer = peer;
     }
 
     /// Sets the authority for the selected graph independently of its catalog values.
@@ -825,7 +825,7 @@ impl HeadlessWorkspace {
         &mut self,
         access: Option<heiko_ui_client::graph::shared::Access>,
     ) {
-        if let Some(peer) = &self.client_graph_peer {
+        if let Some(peer) = &self.client_peer {
             self.client_graph.bind(peer, access);
             self.observe_shared_client_graph();
         }
@@ -836,7 +836,7 @@ impl HeadlessWorkspace {
         epic: Option<&heiko_ui_client::RecordId>,
         offline: bool,
     ) -> crate::client_graph_replica::View<'_> {
-        if self.client_graph_peer.is_none() {
+        if self.client_peer.is_none() {
             return crate::client_graph_replica::View::Waiting;
         }
         self.client_graph.view(epic, offline)
@@ -859,8 +859,7 @@ impl HeadlessWorkspace {
         }
         if let Some(online) = phone_online {
             if let Some(scope) = self.client_graph.scope() {
-                if self.client_graph_peer.is_none() || scope.project != project
-                {
+                if self.client_peer.is_none() || scope.project != project {
                     return Page::new(project, epic, PageState::Denied);
                 }
                 return self.client_graph.page(
@@ -939,7 +938,7 @@ impl HeadlessWorkspace {
             ..
         } = replica;
         client_graph.validate();
-        if let Some(peer) = &self.client_graph_peer {
+        if let Some(peer) = &self.client_peer {
             client_graph.retain_peer(Some(peer));
         }
         self.client_graph = client_graph;
@@ -2747,6 +2746,21 @@ impl HeadlessWorkspace {
             stamp,
         )?;
         Some(client_edit_event(session.index_key(), stamp, delta))
+    }
+
+    /// Records native confirmation as a synchronized display marker.
+    pub fn mark_client_form_saved(
+        &mut self,
+        saved: &crate::client_saved_frontier::SavedForm,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let stamp = self.hlc.tick(now);
+        let (key, delta) = self.synced.crdt.mark_client_form_saved(
+            saved,
+            self.hlc.replica(),
+            stamp,
+        )?;
+        Some(client_edit_event(key, stamp, *delta))
     }
 
     fn client_edit_project(&self, scope: &crate::client_fields::Scope) -> bool {

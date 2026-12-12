@@ -80,6 +80,7 @@ use crate::{
         Operations,
         State as OperationState,
     },
+    client_saved_frontier::SavedForm,
     pairing::{
         ClientAction,
         Computer,
@@ -499,6 +500,10 @@ pub enum RemoteOut {
     ClientOperation {
         origin: Origin,
         notice: Notice,
+    },
+    ClientFormSaved {
+        scope: ClientScope,
+        saved: SavedForm,
     },
     ClientScopeChanged(Option<ClientScope>),
     LegacyPageReply {
@@ -2229,6 +2234,16 @@ impl RemoteMachine {
                     state: entry.state().clone(),
                 },
             });
+            if let Some(scope) = &self.operations_scope
+                && let Some(saved) = self
+                    .operations
+                    .confirmed_form_save(&entry.submission.origin, id)
+            {
+                step.outs.push(RemoteOut::ClientFormSaved {
+                    scope: scope.clone(),
+                    saved,
+                });
+            }
         }
     }
 

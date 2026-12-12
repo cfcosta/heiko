@@ -150,6 +150,20 @@ impl HeadlessWorkspace {
                 }
                 RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
             }
+            RemoteOut::ClientFormSaved { scope, saved } => {
+                if self.client_peer.as_ref() != Some(&scope) {
+                    return RemoteApplied::of(ReplicaOutcome::Stale);
+                }
+                let Some(event) = self.mark_client_form_saved(&saved, now)
+                else {
+                    return RemoteApplied::of(ReplicaOutcome::Unchanged);
+                };
+                RemoteApplied {
+                    events: vec![event],
+                    persist_replica: true,
+                    ..RemoteApplied::of(ReplicaOutcome::Applied)
+                }
+            }
             RemoteOut::Pairing(update) => RemoteApplied {
                 events: self.apply_pairing(update.clone()),
                 ..RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(

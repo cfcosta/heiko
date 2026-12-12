@@ -20,6 +20,7 @@ pub mod client_release_cache;
 #[cfg(test)]
 mod client_release_model;
 pub mod client_release_selection;
+pub mod client_saved_frontier;
 pub mod crew;
 pub mod launch;
 pub mod models;
