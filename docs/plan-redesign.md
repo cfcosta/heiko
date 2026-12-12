@@ -84,7 +84,6 @@ Every step below is built (2026-12-04).
   RocknRoll One; real radii (panel 10, card 8 and 10, control 6); the
   type scale the boards use. Roles, syntax and terminal colors follow.
 - The theme tests state the new look instead of the old one.
-- `design::check` also catches raw `rems(` and `gpui::white()`.
 
 ### 2. The kit: components
 

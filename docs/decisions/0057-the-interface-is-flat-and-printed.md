@@ -36,8 +36,7 @@ letter that says nothing of what it does.
 
 The interface is redrawn in one language, called flat printed here, and
 the app is named heiko. Colors stay Tokyo Night. The language is in
-`heiko-ui-kit`, and the test that keeps raw design values out of every
-other crate (`design::check`) stays.
+`heiko-ui-kit`. Tests keep raw palette colors in the theme definitions.
 
 ### Structure comes from rules, not boxes
 

@@ -13,12 +13,4 @@ pub mod prose;
 pub mod terminal;
 pub mod theme;
 
-pub use heiko_ui_data::{
-    design,
-    format,
-    markdown,
-    probe,
-    selection,
-    syntax,
-    ticker,
-};
+pub use heiko_ui_data::{format, markdown, probe, selection, syntax, ticker};

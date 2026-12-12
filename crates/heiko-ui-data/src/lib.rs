@@ -5,7 +5,6 @@
 //! the design lint, and tickers.
 
 pub mod assets;
-pub mod design;
 pub mod diff;
 pub mod format;
 pub mod markdown;
