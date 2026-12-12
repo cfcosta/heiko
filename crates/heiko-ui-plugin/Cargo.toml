@@ -17,6 +17,7 @@ serde_json.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-store.workspace = true
+heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true

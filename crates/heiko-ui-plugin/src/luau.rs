@@ -49,9 +49,35 @@ pub struct Manifest {
     pub description: String,
     /// The entry's path in the folder; empty for the [`Root`]'s default.
     pub entry: String,
+    pub contract: Option<String>,
+    pub client: Option<ClientManifest>,
     /// Optional semantic accent token for the plugin's name and notes
     /// (ADR 0068).
     pub accent: Option<heiko_ui_data::theme::Accent>,
+}
+
+/// Opt-in to a local presentation entry, independent of the host entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientManifest {
+    pub api: heiko_ui_client::ApiVersion,
+    #[serde(default = "default_client_entry")]
+    pub entry: String,
+}
+
+fn default_client_entry() -> String {
+    "src/client.luau".to_owned()
+}
+
+fn source_stem(path: &str) -> Option<&str> {
+    path.strip_prefix("src/")?
+        .strip_suffix(".luau")
+        .filter(|stem| {
+            !stem.is_empty()
+                && *stem != "heiko"
+                && !stem.contains(['/', '\\', '\0'])
+                && !stem.contains("..")
+        })
 }
 
 /// `heiko.toml` as written.
@@ -62,6 +88,8 @@ struct WrittenManifest {
     version: String,
     description: String,
     entry: Option<String>,
+    contract: Option<String>,
+    client: Option<ClientManifest>,
     accent: Option<String>,
 }
 
@@ -108,20 +136,41 @@ impl Manifest {
             return Err(bad("`description` is one line, not empty".to_owned()));
         }
         let entry = written.entry.unwrap_or_default();
-        if !entry.is_empty() {
-            let stem = entry
-                .strip_prefix("src/")
-                .and_then(|rest| rest.strip_suffix(".luau"));
-            if !stem.is_some_and(|stem| {
-                !stem.is_empty()
-                    && stem != "heiko"
-                    && !stem.contains(['/', '\\'])
-                    && !stem.contains("..")
-            }) {
-                return Err(bad(format!(
-                    "`entry` is {entry:?}, not `src/<name>.luau`"
-                )));
+        if !entry.is_empty() && source_stem(&entry).is_none() {
+            return Err(bad(format!(
+                "`entry` is {entry:?}, not `src/<name>.luau`"
+            )));
+        }
+        let host_path = if entry.is_empty() {
+            PLUGIN.entry
+        } else {
+            &entry
+        };
+        let client_path =
+            written.client.as_ref().map(|client| client.entry.as_str());
+        let contract_path = written.contract.as_deref();
+        for (field, path) in
+            [("client.entry", client_path), ("contract", contract_path)]
+        {
+            if let Some(path) = path {
+                if source_stem(path).is_none_or(|stem| {
+                    matches!(stem, "heiko-client" | "heiko_client")
+                }) {
+                    return Err(bad(format!(
+                        "`{field}` is {path:?}, not an available `src/<name>.luau`"
+                    )));
+                }
+                if path == host_path {
+                    return Err(bad(format!(
+                        "`{field}` uses the host entry `{path}`"
+                    )));
+                }
             }
+        }
+        if contract_path.is_some() && contract_path == client_path {
+            return Err(bad(
+                "`client.entry` uses the `contract` source".to_owned()
+            ));
         }
         let accent = match written.accent {
             None => None,
@@ -145,6 +194,8 @@ impl Manifest {
             version: written.version,
             description: written.description,
             entry,
+            contract: written.contract,
+            client: written.client,
             accent,
         })
     }
@@ -177,6 +228,19 @@ impl Manifest {
             out.push_str(&format!(
                 "accent = {}\n",
                 toml::Value::from(accent.name())
+            ));
+        }
+        if let Some(contract) = &self.contract {
+            out.push_str(&format!(
+                "contract = {}\n",
+                toml::Value::from(contract.as_str())
+            ));
+        }
+        if let Some(client) = &self.client {
+            out.push_str(&format!(
+                "\n[client]\napi = {}\nentry = {}\n",
+                u32::from(client.api),
+                toml::Value::from(client.entry.as_str())
             ));
         }
         out
@@ -270,4 +334,97 @@ pub trait LuauPackages: Send + Sync {
         paths: &'a [(String, Vec<u8>)],
         root: Root,
     ) -> HostFuture<'a, Result<Arc<dyn CompiledPackage>, String>>;
+}
+
+#[cfg(test)]
+mod client_manifest_tests {
+    use super::*;
+
+    #[test]
+    fn client_manifest_round_trips_supported_roles() {
+        for (suffix, client, contract, host) in [
+            ("", None, None, ""),
+            (
+                "entry = \"src/custom.luau\"\n",
+                None,
+                None,
+                "src/custom.luau",
+            ),
+            (
+                "contract = \"src/contract.luau\"\n",
+                None,
+                Some("src/contract.luau"),
+                "",
+            ),
+            ("\n[client]\napi = 1\n", Some("src/client.luau"), None, ""),
+            (
+                "entry = \"src/host.luau\"\ncontract = \"src/contract.luau\"\n[client]\napi = 1\nentry = \"src/front.luau\"\n",
+                Some("src/front.luau"),
+                Some("src/contract.luau"),
+                "src/host.luau",
+            ),
+        ] {
+            let manifest = Manifest::parse(
+                &(Manifest::text("demo", "Test package") + suffix),
+            )
+            .unwrap();
+            assert_eq!(manifest.entry, host);
+            assert_eq!(manifest.contract.as_deref(), contract);
+            assert_eq!(
+                manifest.client.as_ref().map(|client| client.entry.as_str()),
+                client
+            );
+            assert_eq!(Manifest::parse(&manifest.to_toml()).unwrap(), manifest);
+        }
+    }
+
+    #[test]
+    fn client_manifest_rejects_versions_fields_and_role_collisions() {
+        for (suffix, field) in [
+            ("[client]\n", "api"),
+            ("[client]\napi = 2\n", "unsupported client API version"),
+            ("[client]\napi = 1\nextra = true\n", "extra"),
+            (
+                "entry = \"src/custom.luau\"\n[client]\napi = 1\nentry = \"src/custom.luau\"\n",
+                "client.entry",
+            ),
+            (
+                "contract = \"src/client.luau\"\n[client]\napi = 1\n",
+                "client.entry",
+            ),
+            ("contract = \"src/plugin.luau\"\n", "contract"),
+        ] {
+            let error = Manifest::parse(
+                &(Manifest::text("demo", "Test package") + suffix),
+            )
+            .unwrap_err();
+            assert!(error.contains(field), "{error}");
+        }
+    }
+
+    #[hegel::test(test_cases = 64)]
+    fn client_manifest_reports_the_invalid_source_field(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let name = tc.draw(gs::from_regex("[A-Za-z0-9_]{1,20}"));
+        let path = tc.draw(gs::sampled_from(vec![
+            format!("src/../{name}.luau"),
+            format!("src/nested/{name}.luau"),
+            format!("../{name}.luau"),
+            format!("src/{name}.lua"),
+            "src/heiko.luau".to_owned(),
+            "src/heiko_client.luau".to_owned(),
+        ]));
+        for (declaration, field) in [
+            ("contract = ".to_owned(), "contract"),
+            ("[client]\napi = 1\nentry = ".to_owned(), "client.entry"),
+        ] {
+            let manifest = format!(
+                "{}{declaration}{}",
+                Manifest::text("demo", "Test package"),
+                toml::Value::from(path.as_str())
+            );
+            let error = Manifest::parse(&manifest).unwrap_err();
+            assert!(error.contains(field), "{error}");
+        }
+    }
 }

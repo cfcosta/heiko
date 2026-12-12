@@ -72,6 +72,7 @@ fn a_manifest_is_refused_for_what_is_wrong_with_it() {
             description: "Says \"hello\".".into(),
             entry: String::new(),
             accent: None,
+            ..Manifest::default()
         }
     );
 }
@@ -334,6 +335,7 @@ fn a_manifest_heiko_writes_reads_back(tc: hegel::TestCase) {
             description,
             entry: String::new(),
             accent: None,
+            ..Manifest::default()
         }),
         "{text:?}"
     );

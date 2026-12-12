@@ -4026,6 +4026,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
+ "heiko-ui-client",
  "heiko-ui-data",
  "serde",
  "serde_json",
