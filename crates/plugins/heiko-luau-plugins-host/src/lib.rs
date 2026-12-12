@@ -14,6 +14,7 @@ pub mod agents_bridge;
 pub mod archive;
 pub mod built_in;
 pub mod chats;
+pub mod client_contract;
 pub mod desktop;
 pub mod files;
 pub mod forms;

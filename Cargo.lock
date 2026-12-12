@@ -3517,6 +3517,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
+ "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs",
@@ -3532,6 +3533,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+ "tree-sitter",
+ "tree-sitter-luau",
 ]
 
 [[package]]

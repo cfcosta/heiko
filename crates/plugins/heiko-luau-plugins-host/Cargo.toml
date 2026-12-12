@@ -38,6 +38,7 @@ base64.workspace = true
 # YAML block scalars.
 saphyr.workspace = true
 heiko-luau-plugins.workspace = true
+heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 # A forge's repository from a Git URL in any form Git takes. gix is
@@ -48,6 +49,8 @@ gix = { workspace = true, features = ["sha1"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
 toml.workspace = true
+tree-sitter.workspace = true
+tree-sitter-luau.workspace = true
 # `t.loop` (ADR 0053): a real run, on a scripted model and a store in
 # memory, in a folder of its own.
 futures-util.workspace = true
