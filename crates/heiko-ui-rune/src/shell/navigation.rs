@@ -11,7 +11,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_state::{
     client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
-    route::{Route, Tab},
+    route::{PROJECT_PARAM, Route, Tab},
     setup::SetupStep,
     workspace::headless::HeadlessWorkspace,
 };
@@ -118,13 +118,21 @@ fn destination(
         };
     let route = match effect {
         Effect::Navigate(route) => {
-            let destination = Route::from_client(route.clone(), setup).ok()?;
-            if let heiko_ui_client::route::Route::Plugin { address } = route
-                && !pages
-                    .contains(&(address.package.clone(), address.page.clone()))
-                && destination.issues_graph().is_none()
-            {
-                return None;
+            let mut destination =
+                Route::from_client(route.clone(), setup).ok()?;
+            if let heiko_ui_client::route::Route::Plugin { address } = route {
+                let declared = pages
+                    .contains(&(address.package.clone(), address.page.clone()));
+                if !declared && destination.issues_graph().is_none() {
+                    return None;
+                }
+                if declared
+                    && let Route::Plugin { params, .. } = &mut destination
+                {
+                    params
+                        .entry(PROJECT_PARAM.to_owned())
+                        .or_insert(project?.to_owned());
+                }
             }
             match &destination {
                 Route::Run(id) | Route::Plan(id) | Route::PullRequest(id)

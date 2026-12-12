@@ -718,6 +718,22 @@ fn sidebar(
                 );
             }
         }
+        let route = s.with_workspace(|workspace| workspace.route().clone());
+        for entry in s.client_page_entries() {
+            let active = matches!(&route, Route::Plugin { plugin, page, .. }
+                if plugin == entry.address.package.as_str() && page == entry.address.page.as_str());
+            sec = sec.child(
+                pieces::side_row(None, &entry.title, None, active, t)
+                    .key(format!("{key_prefix}nav-client-page-{}", entry.key()))
+                    .role("button")
+                    .label(entry.title.clone())
+                    .focusable(true)
+                    .motion(tok::motion::SNAPPY)
+                    .on_press(move |state: &mut RuneShellState| {
+                        let _ = state.open_listed_client_page(entry.clone());
+                    }),
+            );
+        }
         sec
     } else {
         col()
@@ -1580,6 +1596,7 @@ enum SearchTarget {
     Shell(ShellRoute),
     Workspace(Route),
     PluginLink(&'static str, heiko_ui_plugin::Link),
+    ClientPage(client_page::PageEntry),
     Project(String),
     Repository(heiko_ui_plugin::RepoId),
 }
@@ -1592,6 +1609,9 @@ impl SearchTarget {
             Self::PluginLink(plugin, link) => {
                 let target = link_to_route(state, plugin, link);
                 state.navigate_workspace(target);
+            }
+            Self::ClientPage(entry) => {
+                let _ = state.open_listed_client_page(entry);
             }
             Self::Project(id) => {
                 state.apply(ShellAction::SelectProject(id));
@@ -1750,6 +1770,18 @@ fn search_palette_overlay(
                     SearchTarget::PluginLink(plugin, entry.to),
                 );
             }
+        }
+    }
+
+    for entry in s.client_page_entries() {
+        if matches(&entry.title) || matches(entry.address.package.as_str()) {
+            push_result(
+                format!("search-client-page-{}", entry.key()),
+                None,
+                entry.title.clone(),
+                entry.address.package.as_str(),
+                SearchTarget::ClientPage(entry.clone()),
+            );
         }
     }
 

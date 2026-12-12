@@ -4038,6 +4038,14 @@ fn plugin_page_screen(
     {
         return page;
     }
+    if s.declares_client_page(plugin_name, page) {
+        return page_shell(
+            layout,
+            plugin_name,
+            text("This project page is unavailable."),
+            t,
+        );
+    }
     if s.remote_legacy_pages.is_some() {
         return remote_plugin_page(s, plugin_name, page, params, layout, t);
     }

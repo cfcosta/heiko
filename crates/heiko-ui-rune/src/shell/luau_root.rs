@@ -22,6 +22,7 @@ use rune::{El, edit_access, text, text_input};
 use super::{
     ContentFrame,
     client_fields::{self, Context, Control, Mounted},
+    client_page::PageEntry,
     navigation::KnownPages,
     root::{ActiveRoot, Render},
 };
@@ -94,6 +95,7 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::run_header::Read>,
+    project_pages: Vec<PageEntry>,
     viewport: (f32, f32),
     fields: Option<Context>,
 }
@@ -104,8 +106,8 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
     ) -> Self {
-        let (navigation, issues_graph, run_header, fields) = state
-            .with_workspace(|workspace| {
+        let (navigation, issues_graph, run_header, project_pages, fields) =
+            state.with_workspace(|workspace| {
                 let navigation = workspace
                     .client_navigation(
                         NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
@@ -138,7 +140,9 @@ impl Input {
                 let run_header = workspace.client_run_header(
                     state.remote_page_connection().unwrap_or(true),
                 );
-                (navigation, graph, run_header, fields)
+                let pages = state
+                    .client_page_entries_for(navigation.project.as_deref());
+                (navigation, graph, run_header, pages, fields)
             });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -149,6 +153,7 @@ impl Input {
             navigation,
             issues_graph,
             run_header,
+            project_pages,
             viewport,
             fields,
         }
@@ -158,6 +163,7 @@ impl Input {
         let (width, height) = self.viewport;
         let mut props = serde_json::json!({
             "navigation": self.navigation,
+            "project_pages": self.project_pages,
             "viewport": { "width": width, "height": height },
         });
         if let Some(graph) = &self.issues_graph {
@@ -349,13 +355,9 @@ impl Live {
             return;
         };
         let pages = state
-            .client_pages
-            .iter()
-            .filter_map(|(key, page)| {
-                (Some(page.query().scope.project.as_str())
-                    == current.owner.project.as_deref())
-                .then(|| key.clone())
-            })
+            .client_page_entries()
+            .into_iter()
+            .map(|entry| (entry.address.package, entry.address.page))
             .collect::<KnownPages>();
         let _ = state.activate_navigation(
             &mut self.dispatcher,

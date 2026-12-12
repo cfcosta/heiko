@@ -104,14 +104,12 @@ impl RuneShellState {
                 plugin,
                 page,
                 params,
-            } if self.mounted_client_page(&plugin, &page).is_none() => {
-                Some(keys(
-                    &plugin,
-                    &page,
-                    &params,
-                    Layout::of(self.is_compact(), self.screen_width()),
-                ))
-            }
+            } if !self.declares_client_page(&plugin, &page) => Some(keys(
+                &plugin,
+                &page,
+                &params,
+                Layout::of(self.is_compact(), self.screen_width()),
+            )),
             _ => None,
         }
     }

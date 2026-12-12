@@ -103,6 +103,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read run_header: RunHeaderRead?,
+    read project_pages: { read [number]: { read address: PageAddress, read title: string } },
     read text_fields: { read [number]: string }?,
 }
 export type Navigation = {
@@ -652,6 +653,29 @@ return h.plugin {
             "{source}\n{}\n{}",
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
+        );
+    }
+
+    #[test]
+    fn client_page_registration_sdk_carries_the_qualified_project_address() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local h = require("./client")
+return h.ui.root { id = "root", render = function(window, nav, body)
+    local page = window.project_pages[1]
+    if page == nil then return body end
+    return h.ui.button(page.title, nav.go({route="plugin", address=page.address}))
+end }
+"#;
+        check(dir.path(), source, true);
+        check(
+            dir.path(),
+            &source.replace("page.title", "page.mount"),
+            false,
         );
     }
 

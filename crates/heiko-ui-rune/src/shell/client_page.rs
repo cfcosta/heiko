@@ -17,7 +17,7 @@ use heiko_ui_client::{
     plan::NodeKey,
     read::{QueryKey, ReadState},
     resolve::PublicPin,
-    route::PageAddress,
+    route::{PageAddress, Route as ClientRoute},
 };
 use heiko_ui_client_luau::{
     Cancellation,
@@ -28,7 +28,7 @@ use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_state::{
     pairing::ClientScope,
     remote::{ClientReadNotice, ClientReadSelection},
-    route::Route,
+    route::{PROJECT_PARAM, Route},
 };
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, text};
@@ -58,6 +58,47 @@ struct Live {
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PageEntry {
+    pub address: PageAddress,
+    pub title: String,
+    #[serde(skip)]
+    pub mount: MountId,
+}
+
+impl PageEntry {
+    pub fn key(&self) -> String {
+        format!(
+            "{}/{}",
+            self.address.package.as_str(),
+            self.address.page.as_str()
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    Undeclared,
+    Unavailable,
+    WrongProject,
+    InvalidParameters,
+    Expired,
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.write_str(match self {
+            Self::Undeclared => "No installed package declares this page",
+            Self::Unavailable => "This project page is disabled or outside the current grant",
+            Self::WrongProject => "Open the project that owns this page before following the link",
+            Self::InvalidParameters => "The page address contains an invalid parameter name",
+            Self::Expired => "The page was replaced. Open it from the current navigation list",
+        })
+    }
+}
+
+impl std::error::Error for OpenError {}
 
 pub struct SemanticControl {
     pub key: String,
@@ -130,6 +171,22 @@ impl Mounted {
 
     pub fn query(&self) -> &QueryKey {
         &self.query
+    }
+
+    fn navigation_entry(&self) -> PageEntry {
+        let mut address = self.address();
+        address
+            .params
+            .insert(PROJECT_PARAM.to_owned(), self.query.scope.project.clone());
+        PageEntry {
+            address,
+            title: self.source.page().title.clone(),
+            mount: self.mount,
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.live.lock().expect("mounted project page").active
     }
 
     fn matches_pairing(&self, scope: &ClientScope) -> bool {
@@ -337,13 +394,17 @@ impl Mounted {
                 if plugin == address.package.as_str() && page == address.page.as_str())
                 && workspace.active_project_id().as_ref().map(|id| id.as_str()) == self.owner.project.as_deref()
         });
-        let active = state.client_pages.get(&(address.package, address.page));
+        let active = state
+            .client_pages
+            .get(&(address.package.clone(), address.page.clone()));
         if !visible
             || !active.is_some_and(|active| Arc::ptr_eq(self, active))
             || state
-                .client_scope
-                .as_ref()
-                .is_some_and(|scope| !self.matches_pairing(scope))
+                .mounted_client_page(
+                    address.package.as_str(),
+                    address.page.as_str(),
+                )
+                .is_none()
         {
             return;
         }
@@ -433,18 +494,12 @@ impl RuneShellState {
         Ok(())
     }
     fn paired_client_page(&self, scope: &ClientScope) -> Option<&Arc<Mounted>> {
-        self.with_workspace(|workspace| {
-            let Route::Plugin { plugin, page, .. } = workspace.route() else {
-                return None;
-            };
-            let mounted = self
-                .client_pages
-                .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
-            (mounted.matches_pairing(scope)
-                && workspace.active_project_id().as_ref().map(|id| id.as_str())
-                    == mounted.owner.project.as_deref())
-            .then_some(mounted)
-        })
+        let route = self.with_workspace(|workspace| workspace.route().clone());
+        let Route::Plugin { plugin, page, .. } = route else {
+            return None;
+        };
+        let mounted = self.mounted_client_page(&plugin, &page)?;
+        mounted.matches_pairing(scope).then_some(mounted)
     }
 
     pub fn active_client_read(
@@ -496,13 +551,19 @@ impl RuneShellState {
         page: Arc<Mounted>,
     ) -> Result<(), String> {
         let address = page.address();
-        let key = (address.package, address.page);
-        let std::collections::btree_map::Entry::Vacant(entry) =
-            self.client_pages.entry(key)
-        else {
-            return Err("this project page is already mounted".to_owned());
-        };
-        entry.insert(page);
+        let (package, contribution) = (address.package, address.page);
+        match self.client_pages.entry((package, contribution)) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(page);
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                return Err(format!(
+                    "project page {}/{} is already mounted",
+                    entry.key().0.as_str(),
+                    entry.key().1.as_str()
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -529,6 +590,15 @@ impl RuneShellState {
         &self.client_submissions
     }
 
+    pub(crate) fn declares_client_page(
+        &self,
+        package: &str,
+        page: &str,
+    ) -> bool {
+        self.client_pages
+            .contains_key(&(PackageId::new(package), ContributionId::new(page)))
+    }
+
     pub(crate) fn draw_client_page(
         &self,
         plugin: &str,
@@ -539,25 +609,430 @@ impl RuneShellState {
             .map(|mounted| mounted.draw(compact, self.window_size.0))
     }
 
+    fn page_eligible(&self, mounted: &Mounted, project: Option<&str>) -> bool {
+        project == mounted.owner.project.as_deref()
+            && self
+                .client_scope
+                .as_ref()
+                .is_none_or(|scope| mounted.matches_pairing(scope))
+            && self
+                .plugins
+                .iter()
+                .find(|plugin| plugin.name == mounted.owner.package.as_str())
+                .is_none_or(|plugin| plugin.enabled)
+            && mounted.active()
+    }
+
+    pub(crate) fn client_page_entries(&self) -> Vec<PageEntry> {
+        let project =
+            self.with_workspace(|workspace| workspace.active_project_id());
+        self.client_page_entries_for(project.as_ref().map(|id| id.as_str()))
+    }
+
+    pub(super) fn client_page_entries_for(
+        &self,
+        project: Option<&str>,
+    ) -> Vec<PageEntry> {
+        if !self.workspace_backed {
+            return Vec::new();
+        }
+        self.client_pages
+            .values()
+            .filter(|mounted| self.page_eligible(mounted, project))
+            .map(|mounted| mounted.navigation_entry())
+            .collect()
+    }
+
+    pub fn open_client_page(
+        &mut self,
+        address: PageAddress,
+    ) -> Result<(), OpenError> {
+        self.open_client_page_at(address, None)
+    }
+
+    pub(crate) fn open_listed_client_page(
+        &mut self,
+        entry: PageEntry,
+    ) -> Result<(), OpenError> {
+        self.open_client_page_at(entry.address, Some(entry.mount))
+    }
+
+    fn open_client_page_at(
+        &mut self,
+        mut address: PageAddress,
+        expected: Option<MountId>,
+    ) -> Result<(), OpenError> {
+        let mounted = self
+            .client_pages
+            .get(&(address.package.clone(), address.page.clone()))
+            .ok_or(OpenError::Undeclared)?;
+        if expected.is_some_and(|expected| expected != mounted.mount()) {
+            return Err(OpenError::Expired);
+        }
+        let project =
+            self.with_workspace(|workspace| workspace.active_project_id());
+        let project = project.as_ref().map(|project| project.as_str());
+        if address
+            .params
+            .get(PROJECT_PARAM)
+            .is_some_and(|requested| Some(requested.as_str()) != project)
+            || mounted.owner.project.as_deref() != project
+        {
+            return Err(OpenError::WrongProject);
+        }
+        if !self.workspace_backed || !self.page_eligible(mounted, project) {
+            return Err(OpenError::Unavailable);
+        }
+        let project = project.ok_or(OpenError::WrongProject)?;
+        address
+            .params
+            .insert(PROJECT_PARAM.to_owned(), project.to_owned());
+        let route = Route::from_client(ClientRoute::Plugin { address }, &[])
+            .map_err(|_| OpenError::InvalidParameters)?;
+        self.navigate_workspace(route);
+        Ok(())
+    }
+
     pub(crate) fn mounted_client_page(
         &self,
         plugin: &str,
         page: &str,
-    ) -> Option<&std::sync::Arc<Mounted>> {
+    ) -> Option<&Arc<Mounted>> {
         let mounted = self
             .client_pages
             .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
-        if self
-            .client_scope
-            .as_ref()
-            .is_some_and(|scope| !mounted.matches_pairing(scope))
-        {
-            return None;
-        }
         let project =
             self.with_workspace(|workspace| workspace.active_project_id());
-        (project.as_ref().map(|id| id.as_str())
-            == mounted.owner.project.as_deref())
-        .then_some(mounted)
+        self.page_eligible(mounted, project.as_ref().map(|id| id.as_str()))
+            .then_some(mounted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use heiko_ui_client::{
+        ApiVersion,
+        ClientContribution,
+        contract::ServiceContract,
+        imports::ServiceImport,
+        resolve::{PublishedService, Resolutions, resolve},
+    };
+    use heiko_ui_client_luau::Program;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        update::HostUpdate,
+    };
+    use rune::{Key, KeyEvent, Mods};
+
+    use super::*;
+    use crate::{PluginEntry, RuneScreenRunner, ShellAction, shell::root};
+
+    fn checklist(package: &str, project: &str) -> Arc<Mounted> {
+        let contract = ServiceContract::parse_json(
+            r#"{
+            "tasks": {
+                "version": 1, "scope": "project", "row": {"title":"string"},
+                "queries": {"list":{"returns":"rows","limit":10}}, "commands":{}
+            }
+        }"#,
+        )
+        .unwrap();
+        let package = PackageId::new(package);
+        let pins = resolve(
+            &package,
+            &[],
+            &[PublishedService {
+                provider: PackageId::new("tracker"),
+                name: "tracker.tasks".into(),
+                schema: contract.0["tasks"].clone(),
+            }],
+            &BTreeMap::new(),
+            [(
+                "tasks".to_owned(),
+                ServiceImport {
+                    service: "tracker.tasks".into(),
+                    version: 1.try_into().unwrap(),
+                    queries: ["list".into()].into(),
+                    commands: Default::default(),
+                    optional: false,
+                },
+            )],
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let source = r#"
+local h = require("heiko")
+return h.ui.project_page {
+    id = "checklist", title = "Checklist",
+    body = h.services.tasks.list():each(function(row) return h.ui.text(row.title) end),
+}
+"#;
+        let program = Program::v1(
+            package.clone(),
+            [("client".into(), source.into())].into(),
+        );
+        let list = ListPage::load(program, "client".into(), &pins).unwrap();
+        Mounted::new(
+            list,
+            Origin {
+                host: "host".into(),
+                principal: "person".into(),
+                package,
+            },
+            project.into(),
+            1,
+        )
+        .unwrap()
+    }
+
+    fn workspace() -> RuneShellState {
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                projects: vec![
+                    Project::new("work", "Work", []),
+                    Project::new("home", "Home", []),
+                ],
+                ..Catalog::default()
+            })),
+            0,
+        );
+        state.select_workspace_project(&"work".into());
+        state.navigate_workspace(Route::inbox());
+        state.take_workspace_events();
+        state
+    }
+
+    fn snapshot(state: &RuneShellState) -> (Route, Vec<Route>) {
+        state.with_workspace(|work| {
+            (work.route().clone(), work.back_stack().cloned().collect())
+        })
+    }
+
+    fn redraw(runner: &mut RuneScreenRunner) {
+        runner.invalidate();
+        runner.settle();
+    }
+
+    fn search(runner: &mut RuneScreenRunner) {
+        runner.state_mut().apply(ShellAction::ToggleSearch);
+        redraw(runner);
+        runner.send_key(KeyEvent {
+            key: Key::Text("Checklist".into()),
+            mods: Mods::default(),
+        });
+    }
+
+    #[test]
+    fn client_page_registration_uses_one_descriptor_for_sidebar_search_and_deep_links()
+     {
+        let mut state = workspace();
+        let a = checklist("layout-a", "work");
+        let b = checklist("layout-b", "work");
+        state.mount_client_page(a.clone()).unwrap();
+        state.mount_client_page(b.clone()).unwrap();
+        let start = snapshot(&state);
+        let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+        let sidebar_a = "nav-client-page-layout-a/checklist";
+        let sidebar_b = "nav-client-page-layout-b/checklist";
+        for key in [sidebar_a, sidebar_b] {
+            assert_eq!(
+                runner
+                    .elements()
+                    .iter()
+                    .filter(|el| el.key.as_deref() == Some(key))
+                    .count(),
+                1
+            );
+        }
+        runner.click(sidebar_a).unwrap();
+        let visiting_a = snapshot(runner.state());
+        assert!(
+            matches!(&visiting_a.0, Route::Plugin {plugin, page, params} if
+            plugin == "layout-a" && page == "checklist" && params["project"] == "work")
+        );
+        assert_eq!(visiting_a.1, [start.1.clone(), vec![start.0]].concat());
+
+        search(&mut runner);
+        let hit_a = "search-client-page-layout-a/checklist";
+        let hit_b = "search-client-page-layout-b/checklist";
+        for key in [hit_a, hit_b] {
+            assert_eq!(
+                runner
+                    .elements()
+                    .iter()
+                    .filter(|el| el.key.as_deref() == Some(key))
+                    .count(),
+                1
+            );
+        }
+        runner.click(hit_b).unwrap();
+        assert!(
+            matches!(snapshot(runner.state()).0, Route::Plugin {plugin, ..} if plugin == "layout-b")
+        );
+        runner.state_mut().apply(ShellAction::GoBack);
+        redraw(&mut runner);
+        assert_eq!(snapshot(runner.state()), visiting_a);
+
+        let mut address = b.address();
+        address
+            .params
+            .insert("filter".into(), "open & waiting".into());
+        address.params.insert("page_number".into(), "02".into());
+        runner.state_mut().open_client_page(address).unwrap();
+        redraw(&mut runner);
+        let deep = snapshot(runner.state());
+        assert!(matches!(&deep.0, Route::Plugin {plugin, params, ..}
+            if plugin == "layout-b" && params["project"] == "work" && params["filter"] == "open & waiting" && params["page_number"] == "02"));
+
+        let mut roots = root::Catalog::default();
+        let id = ClientContribution {
+            api: ApiVersion::V1,
+            package: PackageId::new("alternate"),
+            contribution: ContributionId::new("window"),
+        };
+        roots
+            .register_luau(
+                id.clone(),
+                1,
+                [(
+                    "client".into(),
+                    r#"
+local h = require("heiko")
+return h.ui.root { id = "window", render = function(window, nav, body)
+    local links = {}
+    for _, entry in ipairs(window.project_pages) do
+        assert(entry.mount == nil and entry.address.params.project == "work")
+        table.insert(links, h.ui.button(
+            "Open " .. entry.address.package,
+            nav.go({route = "plugin", address = entry.address}),
+            "open-" .. entry.address.package
+        ))
+    end
+    return h.ui.stack({h.ui.row(links), body})
+end }
+
+"#
+                    .into(),
+                )]
+                .into(),
+                "client".into(),
+            )
+            .unwrap();
+        runner
+            .choose_root(&roots, &root::Choice::Installed(id))
+            .unwrap();
+        assert_eq!(snapshot(runner.state()), deep);
+        runner.state_mut().apply(ShellAction::GoBack);
+        redraw(&mut runner);
+        assert_eq!(snapshot(runner.state()), visiting_a);
+        let key = runner
+            .elements()
+            .iter()
+            .find(|element| {
+                !element.exiting
+                    && element.label.as_deref() == Some("Open layout-b")
+            })
+            .and_then(|element| element.key.clone())
+            .expect("Luau page link");
+        runner.click(&key).unwrap();
+        assert!(
+            matches!(snapshot(runner.state()).0, Route::Plugin { plugin, params, .. }
+            if plugin == "layout-b" && params["project"] == "work")
+        );
+        assert!(runner.state_mut().take_client_submissions().is_empty());
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+    }
+
+    #[test]
+    fn client_page_registration_refuses_stale_search_and_wrong_project_addresses()
+     {
+        let mut state = workspace();
+        let a = checklist("layout-a", "work");
+        let b = checklist("layout-b", "work");
+        state.mount_client_page(a.clone()).unwrap();
+        state.mount_client_page(b.clone()).unwrap();
+        assert!(
+            state
+                .mount_client_page(checklist("layout-a", "work"))
+                .unwrap_err()
+                .contains("layout-a/checklist")
+        );
+        let mut wrong = b.address();
+        wrong.params.insert("project".into(), "home".into());
+        assert_eq!(state.open_client_page(wrong), Err(OpenError::WrongProject));
+        let mut missing = b.address();
+        missing.page = ContributionId::new("missing");
+        assert_eq!(state.open_client_page(missing), Err(OpenError::Undeclared));
+
+        let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+        search(&mut runner);
+        let key = "search-client-page-layout-a/checklist";
+        runner.send_key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        let captured = runner
+            .state()
+            .client_page_entries()
+            .into_iter()
+            .find(|entry| entry.address.package == PackageId::new("layout-a"))
+            .unwrap();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some(key))
+        );
+        let before = snapshot(runner.state());
+        runner.state_mut().plugins.push(PluginEntry {
+            name: "layout-a".to_owned(),
+            summary: String::new(),
+            enabled: false,
+            accent: None,
+            is_luau: true,
+            status_note: None,
+        });
+        // Rune drops the ineligible row at redraw. The previous capture
+        // still has to fail the same gate used by its click callback.
+        assert!(runner.click(key).is_err());
+        assert_eq!(snapshot(runner.state()), before);
+        assert_eq!(
+            runner.state_mut().open_listed_client_page(captured),
+            Err(OpenError::Unavailable)
+        );
+        assert!(
+            runner
+                .state()
+                .client_page_entries()
+                .iter()
+                .all(
+                    |entry| entry.address.package != PackageId::new("layout-a")
+                )
+        );
+        assert!(
+            runner
+                .state()
+                .client_page_entries()
+                .iter()
+                .any(
+                    |entry| entry.address.package == PackageId::new("layout-b")
+                )
+        );
+
+        let old = runner.state().client_page_entries().pop().unwrap();
+        assert!(runner.state_mut().unmount_client_page(&b));
+        runner
+            .state_mut()
+            .mount_client_page(checklist("layout-b", "work"))
+            .unwrap();
+        assert_eq!(
+            runner.state_mut().open_listed_client_page(old),
+            Err(OpenError::Expired)
+        );
+        assert_eq!(snapshot(runner.state()), before);
+        assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 }

@@ -360,6 +360,15 @@ the case count for properties.
    Delivery still rechecks the current grant and record. Route the
    eventual result by operation ID.
 
+## Link to a mounted project page
+
+A mounted `ui.project_page` has one qualified address and title. The
+sidebar, search palette and `window.project_pages` use that same entry.
+A root can pass `entry.address` to `nav.go({route = "plugin", address =
+entry.address})`. The address carries the active project and any string
+route parameters. Navigation rechecks scope and availability when the
+person activates a link.
+
 ## Read the selected run header
 
 A root receives `window.run_header` when the current route names a run in
