@@ -1,5 +1,6 @@
 //! Rune renderer for [`heiko_ui_plugin::tree::Node`] trees (ADR 0045, ADR 0055, ADR 0060, ADR 0064).
 
+pub mod client;
 pub mod prose;
 mod render;
 mod style;

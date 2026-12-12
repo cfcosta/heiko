@@ -14,7 +14,9 @@ use crate::ContractError;
 pub struct NodeKey(pub String);
 
 /// A reference within a frame. The native action registry owns the live handle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct BindingRef(pub u64);
 

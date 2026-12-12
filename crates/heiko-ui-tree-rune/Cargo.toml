@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 heiko-terminal.workspace = true
+heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true

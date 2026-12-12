@@ -9,7 +9,7 @@ use crate::{ContributionId, PackageId, RecordId, plan::NodeKey};
 
 static NEXT_MOUNT: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Owner {
     pub window: u64,
     /// Identifies a logical mounted surface, including a copy's position in its parent.
@@ -19,13 +19,13 @@ pub struct Owner {
     pub project: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LocalControl {
     pub entity: Option<RecordId>,
     pub key: NodeKey,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ControlKey {
     pub owner: Owner,
     pub local: LocalControl,
@@ -165,6 +165,14 @@ impl<T: Eq> Registry<T> {
             owner: current.owner.clone(),
             local: local.clone(),
         })
+    }
+
+    pub fn handle(
+        &self,
+        mount: MountId,
+        local: &LocalControl,
+    ) -> Option<Handle> {
+        self.mounts.get(&mount)?.controls.get(local).copied()
     }
 
     pub fn resolve(&self, owner: &Owner, handle: Handle) -> Option<&T> {

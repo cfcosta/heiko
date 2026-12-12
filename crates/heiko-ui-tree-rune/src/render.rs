@@ -2529,7 +2529,7 @@ pub fn draw_node<S: 'static>(draw: &Draw<'_, S>, node: &Node) -> El {
     draw.draw(node)
 }
 
-fn draw_badge(content: &str, hot: bool, palette: &Palette) -> El {
+pub(crate) fn draw_badge(content: &str, hot: bool, palette: &Palette) -> El {
     let (bg, fg) = if hot {
         (to_rune_color(palette.red), to_rune_color(palette.panel))
     } else {

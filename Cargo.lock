@@ -4105,6 +4105,7 @@ version = "0.1.0"
 dependencies = [
  "hegeltest",
  "heiko-terminal",
+ "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-kit-rune",
  "heiko-ui-plugin",
