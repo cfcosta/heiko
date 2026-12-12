@@ -45,7 +45,10 @@ enum Declaration {
         render: Function,
         wraps: Option<String>,
     },
-    Root(Function),
+    Root {
+        render: Function,
+        shortcuts: Vec<crate::root::Shortcut>,
+    },
 }
 
 impl Collection {
@@ -87,6 +90,7 @@ impl Collection {
                         contribution: ContributionId::new(id.clone()),
                     };
                     let (point, entry) = parse(
+                        lua,
                         &descriptor,
                         contribution.clone(),
                     )
@@ -183,13 +187,16 @@ impl Collection {
             )
     }
 
-    pub(crate) fn root(&self, id: &str) -> &Function {
-        let Declaration::Root(render) =
+    pub(crate) fn root(
+        &self,
+        id: &str,
+    ) -> (&Function, &[crate::root::Shortcut]) {
+        let Declaration::Root { render, shortcuts } =
             &self.runtime.index[&(Point::Root, id.to_owned())]
         else {
             unreachable!("validated root descriptor")
         };
-        render
+        (render, shortcuts)
     }
 
     pub(crate) fn status(&self, id: &str) -> &Function {
@@ -252,40 +259,65 @@ fn descriptors(entry: Table) -> mlua::Result<Vec<Table>> {
 }
 
 fn parse(
+    lua: &Lua,
     table: &Table,
     id: ClientContribution,
 ) -> mlua::Result<(Point, Declaration)> {
-    let (point, fields, declaration) = match table
-        .raw_get::<String>("point")?
-        .as_str()
-    {
-        "run_status" => (
-            Point::RunStatus,
-            3,
-            Declaration::Status(table.raw_get("render")?),
-        ),
-        "project_page" => {
-            let (page, list) = list_page::declaration(table, id)?;
-            (Point::ProjectPage, 4, Declaration::Page(page, list))
-        }
-        "composer" => {
-            let wraps: Option<String> = table.raw_get("wraps")?;
-            (
-                Point::Composer,
-                3 + usize::from(wraps.is_some()),
-                Declaration::Composer {
-                    render: table.raw_get("render")?,
-                    wraps,
-                },
-            )
-        }
-        "root" => (Point::Root, 3, Declaration::Root(table.raw_get("render")?)),
-        point => {
-            return Err(Error::runtime(format!(
-                "unknown public point {point:?}"
-            )));
-        }
-    };
+    let (point, fields, declaration) =
+        match table.raw_get::<String>("point")?.as_str() {
+            "run_status" => (
+                Point::RunStatus,
+                3,
+                Declaration::Status(table.raw_get("render")?),
+            ),
+            "project_page" => {
+                let (page, list) = list_page::declaration(table, id)?;
+                (Point::ProjectPage, 4, Declaration::Page(page, list))
+            }
+            "composer" => {
+                let wraps: Option<String> = table.raw_get("wraps")?;
+                (
+                    Point::Composer,
+                    3 + usize::from(wraps.is_some()),
+                    Declaration::Composer {
+                        render: table.raw_get("render")?,
+                        wraps,
+                    },
+                )
+            }
+            "root" => {
+                let source = table.raw_get::<Value>("shortcuts")?;
+                let field_count =
+                    3 + usize::from(!matches!(source, Value::Nil));
+                let shortcuts = crate::component::list::<crate::root::Shortcut>(
+                    lua, source, 64,
+                )?;
+                if shortcuts.iter().any(|entry| {
+                    [&entry.chord, &entry.control.0].into_iter().any(|text| {
+                        text.trim().is_empty()
+                            || text.len() > 128
+                            || text.chars().any(char::is_control)
+                    })
+                }) {
+                    return Err(Error::runtime(
+                        "a shortcut needs a bounded chord and control key",
+                    ));
+                }
+                (
+                    Point::Root,
+                    field_count,
+                    Declaration::Root {
+                        render: table.raw_get("render")?,
+                        shortcuts,
+                    },
+                )
+            }
+            point => {
+                return Err(Error::runtime(format!(
+                    "unknown public point {point:?}"
+                )));
+            }
+        };
     if table.pairs::<Value, Value>().count() != fields {
         return Err(Error::runtime("unexpected fields in public contribution"));
     }

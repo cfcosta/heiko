@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc,
+        Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -21,7 +22,7 @@ use heiko_ui_client_luau::{
 };
 use rune::{El, KeyEvent};
 
-use super::ContentFrame;
+use super::{ContentFrame, luau_root::Live};
 use crate::state::{RuneShellState, ShellAction};
 
 pub type Render =
@@ -30,8 +31,13 @@ pub type Render =
 pub type Shortcuts =
     Arc<dyn Fn(&KeyEvent) -> Option<ShellAction> + Send + Sync>;
 
+pub(super) struct Prepared {
+    pub render: Render,
+    pub client: Option<Arc<Mutex<Live>>>,
+}
+
 type Factory =
-    Arc<dyn Fn(&RuneShellState, u64) -> Result<Render, String> + Send + Sync>;
+    Arc<dyn Fn(&RuneShellState, u64) -> Result<Prepared, String> + Send + Sync>;
 
 static NEXT_INSTALLATION: AtomicU64 = AtomicU64::new(1);
 
@@ -79,8 +85,12 @@ impl Catalog {
         self.add(
             id,
             render.map(|render| {
-                let factory: Factory =
-                    Arc::new(move |_, _| Ok(Arc::clone(&render)));
+                let factory: Factory = Arc::new(move |_, _| {
+                    Ok(Prepared {
+                        render: Arc::clone(&render),
+                        client: None,
+                    })
+                });
                 factory
             }),
             shortcuts,
@@ -177,11 +187,13 @@ impl Catalog {
                     .map_err(|message| invalid(message.clone()))?;
                 let installation =
                     NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-                let render = factory(state, installation).map_err(invalid)?;
+                let Prepared { render, client } =
+                    factory(state, installation).map_err(invalid)?;
                 Ok(ActiveRoot::Installed {
                     id: id.clone(),
                     digest: None,
                     render,
+                    client,
                     shortcuts: entry.shortcuts.clone(),
                     installation,
                 })
@@ -197,6 +209,7 @@ pub(crate) enum ActiveRoot {
         id: ClientContribution,
         digest: Option<String>,
         render: Render,
+        client: Option<Arc<Mutex<Live>>>,
         shortcuts: Option<Shortcuts>,
         installation: u64,
     },
@@ -224,16 +237,18 @@ impl RuneShellState {
             pins: services,
         };
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let (id, render) = super::luau_root::prepare_release(
-            self,
-            verified,
-            &approval,
-            installation,
-        )?;
+        let (id, Prepared { render, client }) =
+            super::luau_root::prepare_release(
+                self,
+                verified,
+                &approval,
+                installation,
+            )?;
         Ok(StagedRelease(ActiveRoot::Installed {
             id,
             digest: Some(verified.digest().to_owned()),
             render,
+            client,
             shortcuts: None,
             installation,
         }))
@@ -269,7 +284,7 @@ impl RuneShellState {
     ) -> Result<(), String> {
         let id = super::packaged_root::identity();
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let render = super::luau_root::prepare_verified(
+        let Prepared { render, client } = super::luau_root::prepare_verified(
             self,
             verified,
             &id,
@@ -279,6 +294,7 @@ impl RuneShellState {
             id,
             digest: Some(verified.digest().to_owned()),
             render,
+            client,
             shortcuts: None,
             installation,
         };

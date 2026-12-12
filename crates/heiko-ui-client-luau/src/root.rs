@@ -22,6 +22,15 @@ use crate::{
     contributions::Collection,
 };
 
+/// A declarative shortcut names a current control. Native code resolves the
+/// chord and the live handle before it can dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shortcut {
+    pub chord: String,
+    pub control: NodeKey,
+}
+
 #[derive(Clone)]
 pub struct Root {
     collection: Collection,
@@ -71,6 +80,10 @@ impl Root {
         &self.identity
     }
 
+    pub fn shortcuts(&self) -> &[Shortcut] {
+        self.collection.root(self.identity.contribution.as_str()).1
+    }
+
     pub fn render(&self, view: &Data) -> Result<Frame, Failure> {
         self.render_with_children(view, &BTreeMap::new())
     }
@@ -83,7 +96,7 @@ impl Root {
     ) -> Result<Frame, Failure> {
         let id = self.identity.contribution.as_str();
         self.collection.render(id, Cancellation::default(), |lua| {
-            let render = self.collection.root(id);
+            let (render, _) = self.collection.root(id);
             let (sealed, mut lower) = Lower::seal(lua)?;
             if children.len() > 64
                 || children

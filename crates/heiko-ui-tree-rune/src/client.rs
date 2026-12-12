@@ -44,6 +44,7 @@ pub fn control_id(control: &ControlKey) -> String {
 
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle)>;
 type InputView<'a> = dyn Fn(&NodeKey, &str) -> Option<El> + 'a;
+type ShortcutHint<'a> = dyn Fn(Handle) -> Option<String> + 'a;
 
 pub struct Draw<'a, S, T> {
     pub palette: &'a Palette,
@@ -72,8 +73,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         plan: &Plan,
         input: &InputView<'_>,
     ) -> Result<Frame, String> {
+        self.render_with_shortcuts(plan, input, &|_| None)
+    }
+
+    pub fn render_with_shortcuts(
+        &self,
+        plan: &Plan,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<Frame, String> {
         let mut controls = BTreeMap::new();
-        let view = self.node(plan.root(), &mut controls, input)?;
+        let view = self.node(plan.root(), &mut controls, input, shortcuts)?;
         Ok(Frame { view, controls })
     }
 
@@ -82,6 +92,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         node: &Node,
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
         let palette = self.palette;
         Ok(match node {
@@ -91,15 +102,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 .wrap_anywhere()
                 .shrink(),
             Node::Badge { text, hot, .. } => draw_badge(text, *hot, palette),
-            Node::Row { children, .. } => row()
-                .gap(sp(2.0))
-                .items_center()
-                .min_w(0.0)
-                .children(self.children(children, controls, input)?),
+            Node::Row { children, .. } => {
+                row().gap(sp(2.0)).items_center().min_w(0.0).children(
+                    self.children(children, controls, input, shortcuts)?,
+                )
+            }
             Node::Stack { children, .. } => col()
                 .gap(sp(2.0))
                 .min_w(0.0)
-                .children(self.children(children, controls, input)?),
+                .children(self.children(children, controls, input, shortcuts)?),
             Node::Input { key, label, .. } => {
                 input(key, label).ok_or_else(|| {
                     "client text field has no native binding".to_owned()
@@ -165,17 +176,23 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         };
                         let handle = *handle;
                         let press = Rc::clone(&self.on_press);
-                        item.key(id.clone())
-                            .role("button")
-                            .label(
-                                node.label
-                                    .clone()
-                                    .expect("client graph labels are required"),
-                            )
-                            .focusable(true)
-                            .press_on_return()
-                            .cursor(Cursor::Pointer)
-                            .on_press::<S>(move |state| press(state, handle))
+                        let hint = shortcuts(handle);
+                        with_shortcut(
+                            item.key(id.clone())
+                                .role("button")
+                                .label(
+                                    node.label.clone().expect(
+                                        "client graph labels are required",
+                                    ),
+                                )
+                                .focusable(true)
+                                .press_on_return()
+                                .cursor(Cursor::Pointer)
+                                .on_press::<S>(move |state| {
+                                    press(state, handle)
+                                }),
+                            hint,
+                        )
                     },
                 )
                 .key(key.0.clone())
@@ -188,30 +205,37 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let (id, handle) =
                     self.control(*binding, key, None, controls)?;
                 let press = Rc::clone(&self.on_press);
-                el().key(id)
-                    .role("button")
-                    .label(label.clone())
-                    .focusable(true)
-                    .press_on_return()
-                    .cursor(Cursor::Pointer)
-                    .min_h(if self.compact {
-                        size::BUTTON_TOUCH
-                    } else {
-                        size::BUTTON
-                    })
-                    .px(sp(3.0))
-                    .center()
-                    .radius(radius::CONTROL)
-                    .fill(to_rune_color(palette.card))
-                    .border(size::LINE, to_rune_color(palette.border_strong))
-                    .hover_fill(to_rune_color(palette.raised))
-                    .child(
-                        text(label.clone())
-                            .font(to_text_style(Type::LABEL))
-                            .color(to_rune_color(palette.text))
-                            .truncate(),
-                    )
-                    .on_press::<S>(move |state| press(state, handle))
+                let hint = shortcuts(handle);
+                with_shortcut(
+                    el().key(id)
+                        .role("button")
+                        .label(label.clone())
+                        .focusable(true)
+                        .press_on_return()
+                        .cursor(Cursor::Pointer)
+                        .min_h(if self.compact {
+                            size::BUTTON_TOUCH
+                        } else {
+                            size::BUTTON
+                        })
+                        .px(sp(3.0))
+                        .center()
+                        .radius(radius::CONTROL)
+                        .fill(to_rune_color(palette.card))
+                        .border(
+                            size::LINE,
+                            to_rune_color(palette.border_strong),
+                        )
+                        .hover_fill(to_rune_color(palette.raised))
+                        .child(
+                            text(label.clone())
+                                .font(to_text_style(Type::LABEL))
+                                .color(to_rune_color(palette.text))
+                                .truncate(),
+                        )
+                        .on_press::<S>(move |state| press(state, handle)),
+                    hint,
+                )
             }
         })
     }
@@ -255,11 +279,19 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         children: &[Node],
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
     ) -> Result<Vec<El>, String> {
         children
             .iter()
-            .map(|node| self.node(node, controls, input))
+            .map(|node| self.node(node, controls, input, shortcuts))
             .collect()
+    }
+}
+
+fn with_shortcut(element: El, hint: Option<String>) -> El {
+    match hint {
+        Some(hint) => element.shortcut_hint(hint),
+        None => element,
     }
 }
 

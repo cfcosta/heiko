@@ -33,6 +33,7 @@ local function declaration(point, spec, fields)
 end
 
 local renderFields = table.freeze({ id = true, render = true })
+local rootFields = table.freeze({ id = true, render = true, shortcuts = true })
 local composerFields = table.freeze({ id = true, render = true, wraps = true })
 local pageFields = table.freeze({ id = true, title = true, body = true })
 
@@ -59,7 +60,7 @@ function heiko.ui.project_page(spec)
 end
 
 function heiko.ui.root(spec)
-	return declaration("root", spec, renderFields)
+	return declaration("root", spec, rootFields)
 end
 
 function heiko.ui.input(key, label, field)

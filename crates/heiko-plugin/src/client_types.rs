@@ -115,7 +115,9 @@ export type Navigation = {
 }
 export type RootChildren = { read [string]: Piece? }
 type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece
-type RootContribution = { read point: "root", read id: string, read render: RootRender }
+export type Shortcut = { read chord: string, read control: string }
+type ShortcutList = { read [number]: Shortcut }
+type RootContribution = { read point: "root", read id: string, read render: RootRender, read shortcuts: ShortcutList? }
 export type Contribution = StatusContribution | Page | ComposerContribution | RootContribution
 export type ClientEntry = Contribution | { read [number]: Contribution }
 export type ClientComponent<Props, Inputs, Model> = {
@@ -142,7 +144,7 @@ type UI = {
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,
-    read root: ({ id: string, render: RootRender }) -> RootContribution,
+    read root: ({ id: string, render: RootRender, shortcuts: ShortcutList? }) -> RootContribution,
 }
 
 "#;
@@ -654,6 +656,29 @@ return h.plugin {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
         );
+    }
+
+    #[test]
+    fn client_shortcut_sdk_requires_a_chord_and_a_control_key() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local h = require("./client")
+local shortcuts: {h.Shortcut} = { { chord = "mod+shift+j", control = "history" } }
+return h.ui.root { id = "root", shortcuts = shortcuts, render = function(_, nav)
+    return h.ui.button("History", nav.go({route="history"}), "history")
+end }
+"#;
+        check(dir.path(), source, true);
+        check(
+            dir.path(),
+            &source.replace("control = \"history\"", "control = false"),
+            false,
+        );
+        check(dir.path(), &source.replace("chord = ", "chrod = "), false);
     }
 
     #[test]

@@ -218,6 +218,21 @@ impl RuneScreenRunner {
     }
 
     #[cfg(test)]
+    pub(crate) fn send_physical_key(
+        &mut self,
+        input: rune::PhysicalInput,
+        logical: KeyEvent,
+    ) {
+        self.runtime.physical_key_input(input, logical, None);
+        self.settle();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn accessibility_json(&self) -> serde_json::Value {
+        self.runtime.accessibility_json()
+    }
+
+    #[cfg(test)]
     pub(crate) fn accessibility_action(
         &mut self,
         key: &str,

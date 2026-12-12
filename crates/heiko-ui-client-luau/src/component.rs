@@ -509,7 +509,7 @@ fn candidate(
     })
 }
 
-fn list<T: serde::de::DeserializeOwned>(
+pub(crate) fn list<T: serde::de::DeserializeOwned>(
     lua: &Lua,
     value: Value,
     max: usize,

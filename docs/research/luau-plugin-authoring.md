@@ -360,6 +360,19 @@ the case count for properties.
    Delivery still rechecks the current grant and record. Route the
    eventual result by operation ID.
 
+## Bind a keyboard shortcut
+
+A root can declare `shortcuts = { { chord = "mod+shift+j", control =
+"open-history" } }`. Use the same control key when calling
+`ui.button("History", nav.go({route = "history"}), "open-history")`.
+`mod` means Command on macOS and Control elsewhere. The native control
+advertises its platform label to assistive technology.
+
+The shortcut follows the current frame's live control. Hidden controls
+have no live shortcut. Duplicate chords and native editing, Back and
+dismissal keys are refused. Focused text fields and trusted overlays
+handle their own input first.
+
 ## Link to a mounted project page
 
 A mounted `ui.project_page` has one qualified address and title. The

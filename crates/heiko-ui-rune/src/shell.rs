@@ -101,11 +101,11 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 }
 
 /// Native Rune dispatch offers the focused control the key before this hook.
-pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.client_consent.offer.is_some() {
         return false;
     }
-    shortcuts::handle(s, ev)
+    shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)
 }
 
 fn desktop_shell(

@@ -1,12 +1,145 @@
 //! Ordered handling of keys that Rune's native controls pass to the window.
 
-use rune::{Key, KeyEvent};
+use std::sync::Arc;
+
+use heiko_ui_client::{
+    binding::{Handle, LocalControl},
+    plan::NodeKey,
+};
+use heiko_ui_client_luau::root::{Frame, Shortcut};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Tx};
 
 use super::root::ActiveRoot;
 use crate::{
     machines::ShellOverlay,
     state::{RuneShellState, ShellAction, ShellRoute},
 };
+
+pub(super) struct Specification {
+    pub chord: Chord,
+    control: NodeKey,
+}
+
+pub(super) struct Binding {
+    pub chord: Chord,
+    pub control: String,
+    pub handle: Handle,
+}
+
+impl Specification {
+    pub fn parse(entries: &[Shortcut]) -> Result<Vec<Self>, String> {
+        let platform = KeyPlatform::current();
+        let mut result = Vec::<Self>::new();
+        for entry in entries {
+            let chord = Chord::parse(&entry.chord)
+                .map_err(|error| error.to_string())?;
+            let held = chord.mods_on(platform);
+            let reserved = match chord.key() {
+                ChordKey::Escape
+                | ChordKey::Tab
+                | ChordKey::Enter
+                | ChordKey::Backspace
+                | ChordKey::BrowserBack
+                | ChordKey::BrowserForward => true,
+                ChordKey::Left => held.contains(&ChordMod::Alt),
+                ChordKey::Char(key) => {
+                    held.contains(&ChordMod::Primary)
+                        && matches!(
+                            key,
+                            'a' | 'c' | 'q' | 'v' | 'w' | 'x' | 'y' | 'z'
+                        )
+                }
+                _ => false,
+            };
+            if reserved {
+                return Err(format!(
+                    "shortcut {:?} is reserved for native input",
+                    entry.chord
+                ));
+            }
+            if result
+                .iter()
+                .any(|prior| prior.chord.same_keys(&chord, platform))
+            {
+                return Err(format!(
+                    "duplicate shortcut {:?} on this platform",
+                    entry.chord
+                ));
+            }
+            result.push(Self {
+                chord,
+                control: entry.control.clone(),
+            });
+        }
+        Ok(result)
+    }
+
+    pub fn select<'a>(
+        entries: &[Self],
+        frame: &'a Frame,
+    ) -> Result<Vec<(Chord, &'a LocalControl)>, String> {
+        let mut matches = Vec::new();
+        for entry in entries {
+            let mut controls = frame
+                .targets
+                .keys()
+                .filter(|control| control.key == entry.control);
+            if let Some(control) = controls.next() {
+                if controls.next().is_some() {
+                    return Err(format!(
+                        "shortcut {:?} names an ambiguous control {:?}",
+                        entry.chord, entry.control.0
+                    ));
+                }
+                matches.push((entry.chord, control));
+            }
+        }
+        Ok(matches)
+    }
+}
+
+pub(super) fn activate_client(
+    state: &mut RuneShellState,
+    event: &KeyEvent,
+    tx: &Tx,
+) -> bool {
+    if has_overlay(state)
+        || tx.text_focused()
+        || reserved(event)
+        || super::uses_native_route(state)
+    {
+        return false;
+    }
+    let ActiveRoot::Installed {
+        client: Some(client),
+        ..
+    } = &state.window_root
+    else {
+        return false;
+    };
+    let client = Arc::clone(client);
+    client
+        .lock()
+        .expect("client root")
+        .shortcut(state, event, tx)
+}
+
+impl RuneShellState {
+    /// Current live control keys and their platform labels for accessibility.
+    pub fn client_shortcut_labels(&self) -> Vec<(String, String)> {
+        if super::uses_native_route(self) {
+            return Vec::new();
+        }
+        let ActiveRoot::Installed {
+            client: Some(client),
+            ..
+        } = &self.window_root
+        else {
+            return Vec::new();
+        };
+        client.lock().expect("client root").shortcut_labels()
+    }
+}
 
 pub(super) fn handle(state: &mut RuneShellState, event: &KeyEvent) -> bool {
     let overlay = has_overlay(state);
@@ -109,6 +242,315 @@ mod tests {
                 ..Mods::default()
             },
         }
+    }
+
+    fn window_state() -> RuneShellState {
+        use heiko_ui_state::{
+            catalog::{Catalog, Project},
+            update::HostUpdate,
+        };
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                projects: vec![
+                    Project::new("work", "Work", []),
+                    Project::new("home", "Home", []),
+                ],
+                ..Default::default()
+            })),
+            0,
+        );
+        state.select_workspace_project(&"work".into());
+        state.navigate_workspace(heiko_ui_state::route::Route::inbox());
+        state.take_workspace_events();
+        state
+    }
+
+    fn install(
+        catalog: &mut Catalog,
+        name: &str,
+        declaration: &str,
+        content: &str,
+    ) -> Choice {
+        let identity = ClientContribution {
+            package: PackageId::new(name),
+            contribution: ContributionId::new("layout"),
+            api: ApiVersion::V1,
+        };
+        let source = format!(
+            r#"
+local h = require("heiko")
+return h.ui.root {{
+    id = "layout",
+    shortcuts = {declaration},
+    render = function(window, nav, body)
+        {content}
+    end,
+}}
+"#
+        );
+        catalog
+            .register_luau(
+                identity.clone(),
+                1,
+                [("client".into(), source)].into(),
+                "client".into(),
+            )
+            .unwrap();
+        Choice::Installed(identity)
+    }
+
+    fn live_button(runner: &RuneScreenRunner, label: &str) -> String {
+        runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting && element.label.as_deref() == Some(label)
+            })
+            .and_then(|element| element.key)
+            .expect("live client control")
+    }
+
+    #[test]
+    fn client_shortcut_sdk_keyboard_pointer_and_accessibility_share_the_live_target()
+     {
+        const CONTROL: &str = r#"
+return h.ui.button("Select Home", nav.project("home"), "switch-home")
+"#;
+        let mut catalog = Catalog::default();
+        for (name, chord) in [("first", "mod+j"), ("second", "f8")] {
+            let root = install(
+                &mut catalog,
+                name,
+                &format!(
+                    r#"{{ {{ chord = "{chord}", control = "switch-home" }} }}"#
+                ),
+                CONTROL,
+            );
+            let mut results = Vec::new();
+            for input in [
+                SourceOfTest::Pointer,
+                SourceOfTest::Keyboard,
+                SourceOfTest::Accessibility,
+            ] {
+                let mut runner = RuneScreenRunner::with_root(
+                    window_state(),
+                    (1440.0, 900.0),
+                    &catalog,
+                    &root,
+                )
+                .unwrap();
+                let key = live_button(&runner, "Select Home");
+                let label = Chord::parse(chord).unwrap().label();
+                assert_eq!(
+                    runner.state().client_shortcut_labels(),
+                    [("switch-home".into(), label.clone())]
+                );
+                assert!(
+                    runner
+                        .accessibility_json()
+                        .to_string()
+                        .contains(&format!(r#""shortcut":"{label}""#))
+                );
+                match input {
+                    SourceOfTest::Pointer => runner.click(&key).unwrap(),
+                    SourceOfTest::Keyboard if chord == "f8" => {
+                        runner.send_key(key_event(8))
+                    }
+                    SourceOfTest::Keyboard => runner.send_key(press(
+                        'J',
+                        KeyPlatform::current() == KeyPlatform::Mac,
+                    )),
+                    SourceOfTest::Accessibility => {
+                        assert!(runner.accessibility_action(
+                            &key,
+                            rune::accesskit::Action::Click,
+                            None
+                        ));
+                    }
+                }
+                let selected = runner.state().with_workspace(|workspace| {
+                    (
+                        workspace.active_project_id(),
+                        workspace.route().clone(),
+                        workspace.back_stack().cloned().collect::<Vec<_>>(),
+                    )
+                });
+                assert_eq!(
+                    selected.0.as_ref().map(|project| project.as_str()),
+                    Some("home")
+                );
+                let events = runner.state_mut().take_workspace_events();
+                assert_eq!(events.len(), 1);
+                results.push((selected, events));
+            }
+            assert_eq!(results[0], results[1]);
+            assert_eq!(results[0], results[2]);
+        }
+    }
+
+    enum SourceOfTest {
+        Pointer,
+        Keyboard,
+        Accessibility,
+    }
+
+    fn key_event(function: u8) -> KeyEvent {
+        KeyEvent {
+            key: Key::Function(function),
+            mods: Mods::default(),
+        }
+    }
+
+    fn key_eight(runner: &mut RuneScreenRunner, pressed: bool, repeat: bool) {
+        runner.send_physical_key(
+            rune::PhysicalInput::Key {
+                key: rune::PhysicalKeyCode::F8,
+                mods: Mods::default(),
+                pressed,
+                repeat,
+                text: None,
+                consumed_mods: Mods::default(),
+            },
+            key_event(8),
+        );
+    }
+
+    #[test]
+    fn client_shortcut_sdk_hidden_controls_repeat_and_native_inputs_cannot_dispatch()
+     {
+        let mut roots = Catalog::default();
+        let src = r#"
+local control = h.ui.button("Open History", nav.go({route="history"}), "history")
+return h.ui.stack({control, body})
+"#;
+        let spec = r#"{ { chord = "f8", control = "history" }, { chord = "j", control = "history" } }"#;
+        let first = install(&mut roots, "first", spec, src);
+        let second = install(&mut roots, "second", spec, src);
+        let hidden = install(&mut roots, "hidden", spec, "return body");
+        let disabled = install(
+            &mut roots,
+            "disabled",
+            spec,
+            r#"return h.ui.button("Private project", nav.project("missing"), "history")"#,
+        );
+        let mut run = RuneScreenRunner::with_root(
+            window_state(),
+            (1440.0, 900.0),
+            &roots,
+            &first,
+        )
+        .unwrap();
+        key_eight(&mut run, true, false);
+        assert_eq!(run.state().route, ShellRoute::History);
+        run.open(ShellRoute::NewRun);
+        run.choose_root(&roots, &second).unwrap();
+        key_eight(&mut run, true, true);
+        assert_eq!(run.state().route, ShellRoute::NewRun);
+        key_eight(&mut run, false, false);
+        key_eight(&mut run, true, false);
+        assert_eq!(run.state().route, ShellRoute::History);
+        key_eight(&mut run, false, false);
+
+        run.open(ShellRoute::NewRun);
+        run.choose_root(&roots, &hidden).unwrap();
+        assert!(run.state().client_shortcut_labels().is_empty());
+        run.send_key(key_event(8));
+        assert_eq!(run.state().route, ShellRoute::NewRun);
+        run.choose_root(&roots, &disabled).unwrap();
+        run.send_key(key_event(8));
+        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert_eq!(run.state().selected_project.as_deref(), Some("work"));
+
+        run.choose_root(&roots, &second).unwrap();
+        run.click("composer-input").unwrap();
+        run.ime(rune::Ime::Preedit("に".into(), Some((3, 3)), Vec::new()));
+        run.send_key(key(Key::Text("j".into())));
+        run.ime(rune::Ime::Commit("日本".into()));
+        assert_eq!(run.state().route, ShellRoute::NewRun);
+        assert!(run.state().composer_text().contains("日本"));
+        run.state_mut().apply(ShellAction::OpenSearch);
+        run.invalidate();
+        run.settle();
+        run.send_key(key_event(8));
+        assert!(run.state().overlay.is_search());
+        run.send_key(key(Key::Escape));
+        assert!(!run.state().overlay.is_search());
+        assert_eq!(run.state().route, ShellRoute::NewRun);
+    }
+
+    #[test]
+    fn client_shortcut_sdk_rejects_duplicate_reserved_and_ambiguous_declarations()
+     {
+        let mut roots = Catalog::default();
+        let content = r#"return h.ui.button("Open History", nav.go({route="history"}), "target")"#;
+        for (name, spec, reason) in [
+            (
+                "duplicate",
+                r#"{ { chord="f8",control="target" }, { chord="F8",control="other" } }"#,
+                "duplicate shortcut",
+            ),
+            (
+                "dismiss",
+                r#"{ { chord="Escape",control="target" } }"#,
+                "reserved",
+            ),
+            (
+                "back",
+                r#"{ { chord="alt+left",control="target" } }"#,
+                "reserved",
+            ),
+            (
+                "invalid",
+                r#"{ { chord="bork+zz",control="target" } }"#,
+                "invalid key chord",
+            ),
+        ] {
+            let invalid = install(&mut roots, name, spec, content);
+            let mut state = window_state();
+            let error = state.choose_root(&roots, &invalid).unwrap_err();
+            assert!(
+                matches!(error, super::super::root::Error::Invalid { message, .. } if message.contains(reason))
+            );
+            assert_eq!(state.selected_root(), Choice::Bundled);
+            assert!(state.take_workspace_events().is_empty());
+        }
+        let mut frame = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                PackageId::new("sample"),
+                [(
+                    "client".into(),
+                    format!(
+                        r#"local h = require("heiko")
+return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
+                    ),
+                )]
+                .into(),
+            ),
+            "client".into(),
+        )
+        .unwrap()
+        .render(&serde_json::json!({}))
+        .unwrap();
+        use heiko_ui_client::{RecordId, activation::Effect};
+        frame.targets.insert(
+            LocalControl {
+                entity: Some(RecordId::new("child")),
+                key: NodeKey("target".into()),
+            },
+            Effect::Back,
+        );
+        let specs = Specification::parse(&[Shortcut {
+            chord: "f8".into(),
+            control: NodeKey("target".into()),
+        }])
+        .unwrap();
+        assert!(
+            Specification::select(&specs, &frame)
+                .err()
+                .unwrap()
+                .contains("ambiguous control")
+        );
     }
 
     #[test]

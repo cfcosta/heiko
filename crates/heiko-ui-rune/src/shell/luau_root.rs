@@ -24,7 +24,8 @@ use super::{
     client_fields::{self, Context, Control, Mounted},
     client_page::PageEntry,
     navigation::KnownPages,
-    root::{ActiveRoot, Render},
+    root::{ActiveRoot, Prepared, Render},
+    shortcuts::{Binding as ShortcutBinding, Specification},
 };
 use crate::RuneShellState;
 
@@ -32,7 +33,7 @@ pub(super) fn prepare(
     state: &RuneShellState,
     root: Root,
     installation: u64,
-) -> Result<Render, String> {
+) -> Result<Prepared, String> {
     if !state.workspace_backed {
         return Err("a client root requires a workspace".to_owned());
     }
@@ -43,7 +44,7 @@ pub(super) fn prepare(
         Some((live.root.identity(), installation)),
     );
     live.refresh(input)?;
-    Ok(live.into_renderer())
+    Ok(live.into_prepared())
 }
 
 pub(super) fn prepare_verified(
@@ -51,7 +52,7 @@ pub(super) fn prepare_verified(
     verified: &heiko_ui_client::bundle::Verified,
     identity: &heiko_ui_client::ClientContribution,
     installation: u64,
-) -> Result<Render, String> {
+) -> Result<Prepared, String> {
     let approval = heiko_ui_client_luau::bundle::Approval {
         package: &identity.package,
         digest: verified.digest(),
@@ -72,7 +73,7 @@ pub(super) fn prepare_release(
     verified: &heiko_ui_client::bundle::Verified,
     approval: &heiko_ui_client_luau::bundle::Approval<'_>,
     installation: u64,
-) -> Result<(heiko_ui_client::ClientContribution, Render), String> {
+) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
     if !state.workspace_backed {
         return Err("a client root requires a workspace".to_owned());
     }
@@ -87,7 +88,7 @@ pub(super) fn prepare_release(
     let mut live = Live::new(root, installation);
     live.install(&input, frame)?;
     live.input = Some(input);
-    Ok((identity, live.into_renderer()))
+    Ok((identity, live.into_prepared()))
 }
 
 #[derive(PartialEq)]
@@ -182,7 +183,7 @@ impl Input {
     }
 }
 
-struct Live {
+pub(crate) struct Live {
     root: Root,
     installation: u64,
     input: Option<Input>,
@@ -191,16 +192,19 @@ struct Live {
     registry: Registry<Target>,
     dispatcher: Dispatcher,
     fields: Mounted,
+    shortcut_specs: Result<Vec<Specification>, String>,
 }
 
 struct Rendered {
     owner: Owner,
     mount: MountId,
     frame: Frame,
+    shortcuts: Vec<ShortcutBinding>,
 }
 
 impl Live {
     fn new(root: Root, installation: u64) -> Self {
+        let shortcut_specs = Specification::parse(root.shortcuts());
         Self {
             root,
             installation,
@@ -210,11 +214,16 @@ impl Live {
             registry: Registry::default(),
             dispatcher: Dispatcher::default(),
             fields: Mounted::default(),
+            shortcut_specs,
         }
     }
 
-    fn into_renderer(self) -> Render {
-        Self::renderer(Arc::new(Mutex::new(self)))
+    fn into_prepared(self) -> Prepared {
+        let client = Arc::new(Mutex::new(self));
+        Prepared {
+            render: Self::renderer(Arc::clone(&client)),
+            client: Some(client),
+        }
     }
 
     fn renderer(live: Arc<Mutex<Self>>) -> Render {
@@ -264,6 +273,8 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        let specs = self.shortcut_specs.as_ref().map_err(Clone::clone)?;
+        let selected = Specification::select(specs, &frame)?;
         let project = &input.navigation.project;
         if self
             .rendered
@@ -294,10 +305,22 @@ impl Live {
                 }),
             )
             .map_err(|error| format!("{error:?}"))?;
+        let shortcuts = selected
+            .into_iter()
+            .filter_map(|(chord, control)| {
+                let handle = self.registry.handle(mount, control)?;
+                Some(ShortcutBinding {
+                    chord,
+                    control: control.key.0.clone(),
+                    handle,
+                })
+            })
+            .collect();
         self.rendered = Some(Rendered {
             owner,
             mount,
             frame,
+            shortcuts,
         });
         Ok(())
     }
@@ -335,15 +358,89 @@ impl Live {
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
         }
-        .render_with_inputs(&current.frame.plan, &|key, label| {
-            let field = self.fields.control(key)?.clone();
-            Some(draw_text_field(state, &controller, field, label))
-        })
+        .render_with_shortcuts(
+            &current.frame.plan,
+            &|key, label| {
+                let field = self.fields.control(key)?.clone();
+                Some(draw_text_field(state, &controller, field, label))
+            },
+            &|handle| self.shortcut_for(handle),
+        )
         .map(|frame| frame.view.key("luau-window-root").w_full().h_full())
         .unwrap_or_else(text)
     }
 
+    fn shortcut_for(&self, handle: Handle) -> Option<String> {
+        if self.failure.is_some() {
+            return None;
+        }
+        let bindings = &self.rendered.as_ref()?.shortcuts;
+        let hints = bindings
+            .iter()
+            .filter(|item| item.handle == handle)
+            .map(|item| item.chord.label())
+            .collect::<Vec<_>>();
+        (!hints.is_empty()).then(|| hints.join(", "))
+    }
+
+    pub(super) fn shortcut_labels(&self) -> Vec<(String, String)> {
+        if self.failure.is_some() {
+            return Vec::new();
+        }
+        self.rendered
+            .as_ref()
+            .into_iter()
+            .flat_map(|rendered| &rendered.shortcuts)
+            .map(|binding| (binding.control.clone(), binding.chord.label()))
+            .collect()
+    }
+
+    pub(super) fn shortcut(
+        &mut self,
+        state: &mut RuneShellState,
+        event: &rune::KeyEvent,
+        tx: &rune::Tx,
+    ) -> bool {
+        let matches = |chord: &rune::Chord| chord.matches_tx(event, tx);
+        if self
+            .shortcut_specs
+            .as_ref()
+            .is_ok_and(|specs| specs.iter().any(|spec| matches(&spec.chord)))
+        {
+            if !tx.key_repeat()
+                && self.failure.is_none()
+                && self.input.as_ref().is_some_and(|input| {
+                    state.with_workspace(|workspace| {
+                        heiko_ui_client::route::Route::from(workspace.route())
+                            == input.navigation.route
+                    })
+                })
+                && let Some(handle) = self
+                    .rendered
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|rendered| &rendered.shortcuts)
+                    .find(|binding| matches(&binding.chord))
+                    .map(|binding| binding.handle)
+            {
+                self.activate(state, handle, Source::Keyboard);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     fn press(&mut self, state: &mut RuneShellState, handle: Handle) {
+        self.activate(state, handle, Source::Pointer);
+    }
+
+    fn activate(
+        &mut self,
+        state: &mut RuneShellState,
+        handle: Handle,
+        source: Source,
+    ) {
         if !matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
         {
             return;
@@ -351,7 +448,7 @@ impl Live {
         let Some(current) = &self.rendered else {
             return;
         };
-        let Ok(event) = Event::capture(handle, Source::Pointer) else {
+        let Ok(event) = Event::capture(handle, source) else {
             return;
         };
         let pages = state
@@ -875,6 +972,7 @@ end }
             digest: None,
             render: Arc::new(|_, _| rune::text("Previous root")),
             shortcuts: None,
+            client: None,
             installation: old.installation,
         };
         old.press(&mut state, captured);
@@ -923,6 +1021,7 @@ end}
             digest: None,
             render: Live::renderer(Arc::clone(&live)),
             shortcuts: None,
+            client: None,
             installation: 9190,
         };
         (RuneScreenRunner::new(state, (1440., 900.)), live)
