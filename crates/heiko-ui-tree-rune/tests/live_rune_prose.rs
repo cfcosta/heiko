@@ -1,0 +1,219 @@
+use hegel::{TestCase, generators as gs};
+use heiko_ui_data::theme::Palette;
+use heiko_ui_tree_rune::{Node, prose::draw_markdown_prose_with_links};
+use rune::{
+    Cx,
+    El,
+    ElementInfo,
+    Env,
+    Key,
+    KeyEvent,
+    Mods,
+    Runtime,
+    ScrollSpec,
+    col,
+};
+
+use super::{Harness, assert_layout_within_bounds, render_harness};
+
+fn element(elements: &[ElementInfo], expected: &str) -> ElementInfo {
+    elements
+        .iter()
+        .find(|el| !el.exiting && el.text.as_deref() == Some(expected))
+        .unwrap_or_else(|| panic!("missing Markdown text {expected:?}"))
+        .clone()
+}
+
+fn click<S: 'static>(runtime: &mut Runtime<S>, x: f32, y: f32) {
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(1.0 / 60.0);
+}
+
+fn key<S: 'static>(runtime: &mut Runtime<S>, key: Key, cmd: bool) {
+    let event = KeyEvent {
+        key,
+        mods: Mods {
+            cmd,
+            ..Mods::default()
+        },
+    };
+    runtime.key(event.clone());
+    runtime.key_up(event);
+    runtime.frame(1.0 / 60.0);
+}
+
+#[test]
+fn live_rune_prose_draws_gfm_and_copies_logical_bytes_at_each_width() {
+    let code = format!("let answer = {};", "very_long_identifier".repeat(7));
+    let logical = "A flat-printed example with theme.rs and שלום وأهلاً 🦀";
+    let markdown = format!(
+        "# Flat Printed UI\n\nA **flat-printed** *example* with `theme.rs` and שלום وأهلاً 🦀\n\n\
+         > Quoted note with `code`.\n\n\
+         - First item\n  - Nested item\n  - [x] Completed task\n- Second item\n\n\
+         | Column | Value |\n| :--- | ---: |\n| Theme | Heiko |\n| Tokens | 42 |\n\n\
+         ```rust\n{code}\n```"
+    );
+    for width in [375.0, 680.0, 1440.0] {
+        let viewport = (width, 850.0);
+        let mut runtime = Runtime::new(
+            Harness::new(
+                Node::Markdown {
+                    text: markdown.clone(),
+                },
+                width,
+                viewport.1,
+            ),
+            render_harness,
+            viewport,
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        let clipboard = rune::clipboard::memory();
+        runtime.use_clipboard(&clipboard);
+        runtime.frame(0.0);
+        assert_layout_within_bounds(&runtime, width);
+
+        let elements = runtime.elements();
+        for expected in [
+            "Flat Printed UI",
+            logical,
+            "Quoted note with code.",
+            "First item",
+            "Nested item",
+            "☑ Completed task",
+            "Second item",
+            "Column",
+            "Value",
+            "Theme",
+            "Heiko",
+            "Tokens",
+            "42",
+            &code,
+        ] {
+            let item = element(&elements, expected);
+            assert!(
+                item.visible[2] > 0.0 && item.visible[3] > 0.0,
+                "{expected:?}"
+            );
+        }
+        let displayed_code = element(&elements, &code);
+        assert!(displayed_code.wrap);
+        if width == 375.0 {
+            let height = displayed_code.text_size.unwrap()[1];
+            assert!(
+                height > 2.0 * displayed_code.text_style.unwrap().line_height
+            );
+        }
+        for expected in [logical, &code] {
+            let item = element(&elements, expected);
+            let [x, y, _, _] = item.visible;
+            let first_line = item.text_style.unwrap().line_height;
+            click(&mut runtime, x + 5.0, y + first_line / 2.0);
+            key(&mut runtime, Key::Command('a'), true);
+            assert_eq!(runtime.selected_text().as_deref(), Some(expected));
+            key(&mut runtime, Key::Command('c'), true);
+            assert_eq!(
+                clipboard.content().unwrap().text().as_bytes(),
+                expected.as_bytes()
+            );
+        }
+    }
+}
+
+struct Article {
+    source: String,
+    width: f32,
+    height: f32,
+    opened: Vec<String>,
+}
+
+fn article(state: &Article, _: &mut Cx<Article>) -> El {
+    col()
+        .key("article")
+        .size(state.width, state.height)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(draw_markdown_prose_with_links(
+            &state.source,
+            &Palette::HEIKO,
+            |s: &mut Article, url| s.opened.push(url.to_owned()),
+        ))
+}
+
+fn render_article(source: String, width: f32, height: f32) -> Runtime<Article> {
+    let state = Article {
+        source,
+        width,
+        height,
+        opened: Vec::new(),
+    };
+    let mut runtime =
+        Runtime::new(state, article, (width, height), Env::new(true, 1.0));
+    heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+    runtime.frame(0.0);
+    runtime
+}
+
+#[hegel::test(test_cases = 36)]
+fn live_rune_prose_routes_only_the_generated_allowed_link(tc: TestCase) {
+    let slug = tc.draw(
+        gs::text()
+            .alphabet("abcdef0123456789")
+            .min_size(1)
+            .max_size(10),
+    );
+    let width = tc.draw(gs::sampled_from(vec![375.0, 680.0, 1440.0]));
+    let prefix =
+        tc.draw(gs::sampled_from(vec!["**Review**", "*Review*", "`Review`"]));
+    let marker =
+        tc.draw(gs::sampled_from(vec!["", "> ", "- ", "- Parent\n  - "]));
+    let allowed = format!("https://example.com/{slug}");
+    let denied = format!("javascript:{slug}");
+    let source =
+        format!("{marker}{prefix} [issue]({allowed}) [script]({denied})");
+    let mut runtime = render_article(source, width, 450.0);
+    let expected = "Review issue script";
+    assert!(element(&runtime.elements(), expected).visible[3] > 0.0);
+    assert!(
+        runtime.find(&denied).is_none(),
+        "unsupported link registered"
+    );
+    let (x, y) = runtime.find(&allowed).expect("usable allowed link");
+    click(&mut runtime, x, y);
+    assert_eq!(runtime.state.opened, [allowed.clone()]);
+
+    let mut keyboard =
+        render_article(runtime.state.source.clone(), width, 450.0);
+    key(&mut keyboard, Key::Tab, false);
+    key(&mut keyboard, Key::Enter, false);
+    assert_eq!(keyboard.state.opened, [allowed]);
+}
+
+#[test]
+fn live_rune_prose_retains_a_reading_anchor_after_appending_markdown() {
+    let anchor = "Reading anchor";
+    let mut paragraphs = vec!["Past content"; 12];
+    paragraphs.push(anchor);
+    paragraphs.extend(["More content"; 12]);
+    let mut runtime = render_article(paragraphs.join("\n\n"), 375.0, 225.0);
+    let initial = element(&runtime.elements(), anchor);
+    runtime.update(|_, tx| tx.scroll_to_y("article", initial.rect[1] - 40.0));
+    runtime.frame(1.0 / 60.0);
+    let before = element(&runtime.elements(), anchor);
+    assert!((before.rect[1] - 40.0).abs() < 0.5);
+    assert!(before.visible[3] > 0.0);
+    runtime.update(|state, _| {
+        state.source.push_str("\n\nA newly streamed paragraph.")
+    });
+    runtime.frame(1.0 / 60.0);
+    let after = element(&runtime.elements(), anchor);
+    assert_eq!(after.rect, before.rect);
+    assert_eq!(after.visible, before.visible);
+    assert!(
+        element(&runtime.elements(), "A newly streamed paragraph.").rect[3]
+            > 0.0
+    );
+}

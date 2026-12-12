@@ -1,20 +1,6 @@
 //! Shared flat-printed components built from [`crate::theme`] and [`crate::pieces`].
 
-use heiko_ui_data::{markdown::Align, syntax};
-use rune::{
-    Color,
-    Cursor,
-    El,
-    Shape,
-    Span,
-    canvas,
-    col,
-    el,
-    rich,
-    row,
-    spacer,
-    text,
-};
+use rune::{Color, Cursor, El, Shape, canvas, col, el, row, spacer, text};
 
 pub use crate::{assets::State, pieces::*};
 use crate::{
@@ -31,11 +17,6 @@ use crate::{
         text_style_weighted,
     },
 };
-
-/// A 1 pt horizontal hairline rule.
-pub fn rule(t: &Theme) -> El {
-    el().w_full().h(size::LINE).fill(t.hairline)
-}
 
 /// A section header with title and optional right-aligned metadata.
 pub fn section_header(
@@ -360,166 +341,6 @@ pub fn checkbox(checked: bool, large: bool, t: &Theme) -> El {
     }
 }
 
-/// A table with optional header row, column alignments, and horizontal rules.
-pub fn table(
-    align: &[Align],
-    head: Vec<El>,
-    rows: Vec<Vec<El>>,
-    t: &Theme,
-) -> El {
-    weighted_table(align, &[], head, rows, t)
-}
-
-/// [`table`] with explicit column flex weights (defaulting to 1.0).
-pub fn weighted_table(
-    align: &[Align],
-    weights: &[f32],
-    head: Vec<El>,
-    rows: Vec<Vec<El>>,
-    t: &Theme,
-) -> El {
-    let cell_wrap = |idx: usize, cell: El| {
-        let weight = weights.get(idx).copied().unwrap_or(1.0).max(0.1);
-        let col_align = align.get(idx).copied().unwrap_or(Align::Left);
-        let r = row().grow(weight).min_w(0.0).px(sp(2.0)).py(sp(1.5));
-        let r = match col_align {
-            Align::Left => r.justify_start(),
-            Align::Center => r.justify_center(),
-            Align::Right => r.justify_end(),
-        };
-        r.child(cell)
-    };
-
-    let mut tbl = col().w_full().min_w(0.0);
-    if !head.is_empty() {
-        tbl = tbl.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::TABLE_HEAD)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.border_strong)
-                .children(
-                    head.into_iter()
-                        .enumerate()
-                        .map(|(i, cell)| cell_wrap(i, cell)),
-                ),
-        );
-    }
-    for r in rows {
-        tbl = tbl.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::TABLE_ROW)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.hairline)
-                .children(
-                    r.into_iter()
-                        .enumerate()
-                        .map(|(i, cell)| cell_wrap(i, cell)),
-                ),
-        );
-    }
-    tbl
-}
-
-/// Converts [`syntax::Spans`] into Rune [`Span`]s colored with `t.syntax`.
-pub fn syntax_spans(
-    parts: &[(std::ops::Range<usize>, syntax::Kind)],
-    t: &Theme,
-) -> Vec<Span> {
-    parts
-        .iter()
-        .filter(|(range, _)| range.start < range.end)
-        .map(|(range, kind)| {
-            Span::new(range.start, range.end).color(t.syntax.color(*kind))
-        })
-        .collect()
-}
-
-/// A fenced code block in a dark well with syntax highlighting and optional language tag.
-pub fn code_block(lang: Option<&str>, code: &str, t: &Theme) -> El {
-    well_code(lang, code, None, true, t)
-}
-
-/// Numbered code block in a dark well (no language label; line numbers in a left gutter).
-pub fn numbered_code_block(
-    lang: Option<&str>,
-    code: &str,
-    first: Option<u32>,
-    t: &Theme,
-) -> El {
-    well_code(lang, code, first, false, t)
-}
-
-fn well_code(
-    lang: Option<&str>,
-    code: &str,
-    first: Option<u32>,
-    labeled: bool,
-    t: &Theme,
-) -> El {
-    let code_ty = text_style(Type::CODE.leading(1.6));
-    let mut box_el = col()
-        .w_full()
-        .min_w(0.0)
-        .px(sp(3.5))
-        .py(sp(3.0))
-        .fill(t.well)
-        .border(1.0, t.border_strong)
-        .radius(radius::BOX)
-        .clip_rounded(radius::BOX);
-
-    if labeled && let Some(tag) = lang {
-        box_el = box_el.child(
-            row().w_full().justify_end().pb(sp(1.0)).child(
-                text(tag.to_owned())
-                    .font(text_style(Type::MICRO.mono()))
-                    .color(t.dim),
-            ),
-        );
-    }
-
-    let body_text = match lang
-        .and_then(syntax::Lang::of_name)
-        .filter(|_| !code.is_empty())
-    {
-        Some(l) => {
-            let parts = syntax::highlight_cached(l, code);
-            let spans = syntax_spans(&parts, t);
-            rich(code.to_owned(), spans)
-                .font(code_ty)
-                .color(t.text_soft)
-                .selectable(true)
-                .grow(1.0)
-                .min_w(0.0)
-        }
-        None => text(code.to_owned())
-            .font(code_ty)
-            .color(t.text_soft)
-            .wrap()
-            .selectable(true)
-            .grow(1.0)
-            .min_w(0.0),
-    };
-
-    let mut content = row().w_full().min_w(0.0).items_start();
-    if let Some(start) = first {
-        let count = code.lines().count().max(1) as u32;
-        let numbers: String = (start..start + count)
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        content = content.child(
-            col()
-                .pr(sp(3.5))
-                .child(text(numbers).font(code_ty).color(t.dim)),
-        );
-    }
-    box_el.child(content.child(body_text))
-}
-
 /// Flat-printed left-rule strip in `accent_color` with zero background fill (ADR 0057).
 pub fn left_rule_strip(accent_color: Color, body: El, _t: &Theme) -> El {
     col()
@@ -528,36 +349,6 @@ pub fn left_rule_strip(accent_color: Color, body: El, _t: &Theme) -> El {
         .pl(sp(3.5))
         .border_sides([0.0, 0.0, 0.0, 2.0], accent_color)
         .child(body)
-}
-
-/// Blockquote container with a 2 pt left rule.
-pub fn quote(children: Vec<El>, t: &Theme) -> El {
-    left_rule_strip(
-        t.border_strong,
-        col().w_full().min_w(0.0).gap(sp(2.0)).children(children),
-        t,
-    )
-}
-
-/// A list item: bullet or number marker beside its stacked blocks.
-pub fn list_item(marker: String, children: Vec<El>, t: &Theme) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .items_start()
-        .gap(sp(2.0))
-        .child(
-            row()
-                .min_w(sp(4.0))
-                .child(text(marker).font(text_style(Type::BODY)).color(t.dim)),
-        )
-        .child(col().grow(1.0).min_w(0.0).gap(sp(1.5)).children(children))
-}
-
-/// A markdown heading (H1 largest, H2 subtitle, H3+ semibold body).
-pub fn md_heading(level: u8, content: El, _t: &Theme) -> El {
-    let _ = level;
-    col().w_full().min_w(0.0).pt(sp(1.0)).child(content)
 }
 
 /// Quiet zone around a QR code, in modules (ISO/IEC 18004 standard: 4 modules).

@@ -25,7 +25,6 @@ use heiko_ui_kit_rune::{
         btn_disabled,
         change_counts,
         checkbox,
-        code_block,
         composer_shell,
         content_panel,
         diff_line,
@@ -56,8 +55,7 @@ use heiko_ui_kit_rune::{
         with_sentence,
         word,
     },
-    prose,
-    theme::{IconSize, Theme, color, heiko_kit, sp},
+    theme::{IconSize, Theme, Type, color, heiko_kit, sp, text_style},
 };
 use rune::{Color, Cx, El, Env, Runtime, col, row, text};
 
@@ -285,11 +283,9 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
                 card_el,
                 refusal,
                 feed_said(
-                    prose::rich_prose(
-                        "Updated `theme.rs` with **flat-printed** tokens.",
-                        t.text,
-                        &t,
-                    ),
+                    text("Updated theme.rs with flat-printed tokens.")
+                        .font(text_style(Type::PROSE))
+                        .color(t.text),
                     false,
                     &t,
                 )
@@ -365,41 +361,15 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
 }
 
 #[test]
-fn headless_markdown_syntax_prose_and_qr_code_render_within_bounds() {
+fn headless_printed_qr_code_renders_within_bounds() {
     fn view(_: &(), _: &mut Cx<()>) -> El {
         let t = Theme::heiko();
-        let md = "\
-# Flat Printed UI
-
-A paragraph with **bold**, *italic*, `inline_code`, and [a link](https://example.com).
-
-> Quoted note with `code` inside.
-
-- First item
-- Second item
-
-| Column | Value |
-| :--- | ---: |
-| Theme | Heiko |
-| Tokens | 42 |
-
-```rust
-pub fn answer() -> u32 {
-    42
-}
-```
-";
         col()
             .w(390.0)
             .h(844.0)
             .padding(sp(3.0))
             .gap(sp(3.0))
             .fill(t.bg)
-            .child(prose::markdown(md, t.text, &t).key("prose-md"))
-            .child(
-                code_block(Some("rust"), "let x = 1 + 2;", &t)
-                    .key("code-block"),
-            )
             .child(
                 printed_qr_code("https://heiko.local/pair?t=abc123", 3.0, &t)
                     .expect("valid QR")
@@ -411,7 +381,7 @@ pub fn answer() -> u32 {
     register_fonts(&mut rt);
     rt.frame(0.0);
 
-    assert_within_width(&rt, &["prose-md", "code-block", "qr"], 390.0);
+    assert_within_width(&rt, &["qr"], 390.0);
 }
 
 // ── Hegel property tests ──────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 //! Integration and property tests for `heiko-ui-tree-rune`.
 
+mod live_rune_prose;
 mod shared_rune_tokens;
 
 use std::{collections::BTreeMap, rc::Rc};
