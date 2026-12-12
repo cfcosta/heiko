@@ -751,6 +751,7 @@ pub struct RuneShellState {
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
     pub composer_popover: ComposerPopover,
+    slash_suggestions_dismissed: bool,
     /// Selected reasoning effort for new/steered/forked runs.
     pub selected_effort: heiko_ui_state::models::Effort,
     pub selected_speed: Speed,
@@ -846,6 +847,7 @@ impl RuneShellState {
             local_repo_add: LocalRepoAdd::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
+            slash_suggestions_dismissed: false,
             selected_effort: heiko_ui_state::models::Effort::Medium,
             selected_speed: Speed::Standard,
             inspector_events_open: false,
@@ -2048,10 +2050,22 @@ impl RuneShellState {
                 }
             }
             ShellAction::ToggleComposerPopover(target) => {
+                if target != ComposerPopover::Slash
+                    || self.composer_popover == ComposerPopover::Slash
+                {
+                    let was_slash =
+                        self.composer_popover == ComposerPopover::Slash;
+                    self.dismiss_slash_suggestions();
+                    if target == ComposerPopover::Slash && was_slash {
+                        return;
+                    }
+                }
                 self.composer_popover.toggle(target);
             }
             ShellAction::DismissTopOverlay => {
-                if self.composer_popover.close() {
+                if self.dismiss_slash_suggestions()
+                    || self.composer_popover.close()
+                {
                     return;
                 }
                 match self.overlay.dismiss() {
@@ -2387,6 +2401,7 @@ impl RuneShellState {
                 self.composer_images.clear();
             }
             ShellAction::ApplySlashCommand(cmd) => {
+                self.dismiss_slash_suggestions();
                 if cmd == "/clear" {
                     self.composer.clear();
                     self.composer_images.clear();
@@ -2864,6 +2879,15 @@ impl RuneShellState {
     /// workspace-backed.
     pub fn set_composer_text(&mut self, text: impl Into<String>) {
         self.composer.replace_text(text);
+        self.composer_input_changed();
+    }
+
+    /// A local edit takes over from the toolbar and can filter a typed command.
+    pub(crate) fn composer_input_changed(&mut self) {
+        if self.composer_popover == ComposerPopover::Slash {
+            self.composer_popover.close();
+        }
+        self.slash_suggestions_dismissed = false;
         self.sync_composer_edit_to_workspace();
     }
 
@@ -3061,6 +3085,10 @@ impl RuneShellState {
         workspace_text: &str,
     ) {
         let key_changed = self.composer_draft_key != key;
+        if key_changed {
+            self.composer_popover.close();
+            self.slash_suggestions_dismissed = false;
+        }
         self.composer_draft_key = key;
         if self.composer.text != workspace_text {
             if key_changed {
@@ -3149,10 +3177,17 @@ impl RuneShellState {
         attached > 0
     }
 
-    /// Matching slash commands when the composer starts with `/`.
+    /// Matches typed command prefixes and lets the toolbar browse all commands.
     pub fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
+        if self.composer_popover == ComposerPopover::Slash {
+            return SLASH_COMMANDS.iter().collect();
+        }
         let trimmed = self.composer.text.trim_start();
-        if !trimmed.starts_with('/') || trimmed.contains(' ') {
+        if self.composer_popover.is_open()
+            || self.slash_suggestions_dismissed
+            || !trimmed.starts_with('/')
+            || trimmed.contains(char::is_whitespace)
+        {
             return Vec::new();
         }
         let query = trimmed.to_ascii_lowercase();
@@ -3160,6 +3195,18 @@ impl RuneShellState {
             .iter()
             .filter(|cmd| cmd.name.starts_with(&query))
             .collect()
+    }
+
+    /// Closes the visible command menu without making a draft edit.
+    pub(crate) fn dismiss_slash_suggestions(&mut self) -> bool {
+        if self.slash_suggestions().is_empty() {
+            return false;
+        }
+        if self.composer_popover == ComposerPopover::Slash {
+            self.composer_popover.close();
+        }
+        self.slash_suggestions_dismissed = true;
+        true
     }
 
     /// Drains all queued outgoing [`ShellCommand`]s.

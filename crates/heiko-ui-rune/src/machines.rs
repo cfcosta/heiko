@@ -20,6 +20,7 @@ pub enum ComposerPopover {
     Speed,
     Issue,
     Mention,
+    Slash,
 }
 
 impl ComposerPopover {
@@ -36,6 +37,7 @@ impl ComposerPopover {
                 | (Self::Speed, Self::Speed)
                 | (Self::Issue, Self::Issue)
                 | (Self::Mention, Self::Mention)
+                | (Self::Slash, Self::Slash)
         )
     }
 
@@ -359,6 +361,7 @@ mod tests {
                 ComposerPopover::Speed,
                 ComposerPopover::Issue,
                 ComposerPopover::Mention,
+                ComposerPopover::Slash,
             ]));
             let was = self.popover;
             self.popover.toggle(target);

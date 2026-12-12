@@ -1692,6 +1692,16 @@ fn composer_bar(
     let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
 
     if !suggestions.is_empty() {
+        container = container
+            .on_key_preview(|state: &mut RuneShellState, event, _| {
+                matches!(event.key, rune::Key::Escape)
+                    && state.dismiss_slash_suggestions()
+            })
+            .on_any_press(|state: &mut RuneShellState, _, p, _| {
+                if p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h {
+                    state.dismiss_slash_suggestions();
+                }
+            });
         let mut popover = col()
             .key("slash-popover")
             .w_full()
@@ -2107,7 +2117,7 @@ fn composer_bar(
             &mut state.composer
         }))
         .on_input_change(|state: &mut RuneShellState, _tx| {
-            state.sync_composer_edit_to_workspace();
+            state.composer_input_changed();
         })
         .on_input_paste(|state: &mut RuneShellState, content, _tx| {
             state.attach_clipboard_content(content)
@@ -2266,7 +2276,9 @@ fn composer_bar(
             .focusable(true)
             .cursor(Cursor::Pointer)
             .on_press(|state: &mut RuneShellState| {
-                state.set_composer_text("/");
+                state.apply(ShellAction::ToggleComposerPopover(
+                    crate::machines::ComposerPopover::Slash,
+                ));
             }),
     ];
 

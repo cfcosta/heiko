@@ -161,6 +161,7 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     match &ev.key {
         Key::Escape => {
             if s.composer_popover.is_open()
+                || !s.slash_suggestions().is_empty()
                 || s.overlay != crate::machines::ShellOverlay::None
             {
                 s.apply(ShellAction::DismissTopOverlay);

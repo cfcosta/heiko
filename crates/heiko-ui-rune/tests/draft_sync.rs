@@ -1406,3 +1406,28 @@ fn issue_88_disjoint_rewrite_against_concurrent_backspace_keeps_the_delete() {
     assert_eq!(phone.state().composer_text(), "[AC]");
     assert_converged(&desktop, &phone);
 }
+
+#[test]
+fn dismissing_the_slash_toolbar_leaves_the_peer_draft_untouched() {
+    let (mut desktop, mut phone) = two_composers();
+    desktop.set_composer("keep café");
+    send_deltas(&mut desktop, &mut phone, 100);
+    let before = desktop
+        .state()
+        .with_workspace(|ws| ws.synced.crdt.root_hash());
+
+    desktop.click("composer-slash-btn").unwrap();
+    desktop.send_key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    assert_eq!(desktop.state().composer_text(), "keep café");
+    assert!(desktop.state_mut().take_workspace_events().is_empty());
+    assert_eq!(
+        desktop
+            .state()
+            .with_workspace(|ws| ws.synced.crdt.root_hash()),
+        before
+    );
+    assert_converged(&desktop, &phone);
+}
