@@ -10,7 +10,7 @@ use super::{
 };
 use crate::state::{RuneShellState, ShellLayout};
 
-pub(super) struct ContentFrame<'a> {
+pub struct ContentFrame<'a> {
     pub layout: ShellLayout,
     pub titlebar_inset: f32,
     pub theme: &'a Theme,

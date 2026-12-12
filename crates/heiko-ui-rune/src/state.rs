@@ -749,6 +749,7 @@ pub(crate) struct PrInput {
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
+    pub(crate) window_root: crate::shell::root::ActiveRoot,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
     /// When `true`, views read live state from `workspace` and plugin points
@@ -886,6 +887,7 @@ impl RuneShellState {
     /// Creates an empty shell state sized for `viewport_width`.
     pub fn new(viewport_width: f32) -> Self {
         Self {
+            window_root: crate::shell::root::ActiveRoot::Bundled,
             workspace: Arc::new(Mutex::new(HeadlessWorkspace::new(
                 ReplicaId::from_bytes([1; 16]),
             ))),

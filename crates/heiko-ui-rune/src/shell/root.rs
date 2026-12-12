@@ -1,0 +1,203 @@
+//! Selection of an already loaded root for one window.
+
+use std::sync::Arc;
+
+use heiko_ui_client::{
+    ClientContribution,
+    points::{Availability, Contribution, Point, Registry},
+};
+use rune::El;
+
+use super::ContentFrame;
+use crate::state::RuneShellState;
+
+pub type Render =
+    Arc<dyn Fn(&RuneShellState, ContentFrame<'_>) -> El + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Bundled,
+    Installed(ClientContribution),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    Missing(ClientContribution),
+    Invalid {
+        root: ClientContribution,
+        message: String,
+    },
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    roots: Vec<(ClientContribution, Result<Render, String>)>,
+}
+
+impl Catalog {
+    pub fn register(
+        &mut self,
+        id: ClientContribution,
+        render: Result<Render, String>,
+    ) -> Result<(), Error> {
+        if self.roots.iter().any(|(registered, _)| registered == &id) {
+            return Err(Error::Invalid {
+                root: id,
+                message: "duplicate window root".to_owned(),
+            });
+        }
+        Registry::new(vec![Contribution {
+            id: id.clone(),
+            point: Point::Root,
+            availability: Availability::Ready,
+        }])
+        .map_err(|error| Error::Invalid {
+            root: id.clone(),
+            message: format!("{error:?}"),
+        })?;
+        self.roots.push((id, render));
+        Ok(())
+    }
+
+    fn resolve(&self, choice: &Choice) -> Result<ActiveRoot, Error> {
+        match choice {
+            Choice::Bundled => Ok(ActiveRoot::Bundled),
+            Choice::Installed(id) => {
+                let (_, render) = self
+                    .roots
+                    .iter()
+                    .find(|(entry, _)| entry == id)
+                    .ok_or_else(|| Error::Missing(id.clone()))?;
+                let render =
+                    render.as_ref().map_err(|message| Error::Invalid {
+                        root: id.clone(),
+                        message: message.clone(),
+                    })?;
+                Ok(ActiveRoot::Installed {
+                    id: id.clone(),
+                    render: Arc::clone(render),
+                })
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ActiveRoot {
+    Bundled,
+    Installed {
+        id: ClientContribution,
+        render: Render,
+    },
+}
+
+impl RuneShellState {
+    pub fn choose_root(
+        &mut self,
+        catalog: &Catalog,
+        choice: &Choice,
+    ) -> Result<(), Error> {
+        self.window_root = catalog.resolve(choice)?;
+        Ok(())
+    }
+
+    /// The exact root that this window's frame draws.
+    pub fn root(&self) -> Choice {
+        match &self.window_root {
+            ActiveRoot::Bundled => Choice::Bundled,
+            ActiveRoot::Installed { id, .. } => Choice::Installed(id.clone()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_client::{ApiVersion, ContributionId, PackageId};
+    use rune::el;
+
+    use super::*;
+    use crate::RuneScreenRunner;
+
+    fn id(name: &str) -> ClientContribution {
+        ClientContribution {
+            api: ApiVersion::V1,
+            package: PackageId::new(name),
+            contribution: ContributionId::new("root"),
+        }
+    }
+
+    fn control(runner: &RuneScreenRunner, name: &str) -> Option<[f32; 4]> {
+        runner
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(name))
+            .map(|el| el.rect)
+    }
+
+    #[test]
+    fn client_window_root_isolated_choices_never_silently_fall_back() {
+        let mut catalog = Catalog::default();
+        for (root, key, gap) in
+            [("one", "view-one", 24.0), ("two", "view-two", 60.0)]
+        {
+            let render: Render = Arc::new(move |_, frame| {
+                rune::col().pt(gap).child(
+                    el().key(key).label(key).role("button").min_w(64.0).min_h(
+                        if frame.layout.is_phone() { 44.0 } else { 32.0 },
+                    ),
+                )
+            });
+            catalog.register(id(root), Ok(render)).unwrap();
+        }
+        catalog
+            .register(id("broken"), Err("bad package".to_owned()))
+            .unwrap();
+        let one = Choice::Installed(id("one"));
+        let two = Choice::Installed(id("two"));
+        let viewport = (1440.0, 900.0);
+        let mut desktop = RuneScreenRunner::with_root(
+            RuneShellState::sample(),
+            viewport,
+            &catalog,
+            &one,
+        )
+        .unwrap();
+        let mut phone = RuneScreenRunner::with_root(
+            RuneShellState::sample(),
+            viewport,
+            &catalog,
+            &two,
+        )
+        .unwrap();
+        let route = desktop.state().route_debug();
+        assert_eq!(desktop.root(), one);
+        assert_eq!(phone.root(), two);
+        assert_eq!(control(&desktop, "view-one").unwrap()[1], 24.0);
+        assert_eq!(control(&phone, "view-two").unwrap()[1], 60.0);
+        phone.resize(390.0, 844.0);
+        assert_eq!(control(&phone, "view-two").unwrap()[3], 44.0);
+        desktop.choose_root(&catalog, &two).unwrap();
+        assert_eq!(desktop.root(), two);
+        assert!(control(&desktop, "view-one").is_none());
+        assert_eq!(control(&desktop, "view-two").unwrap()[3], 32.0);
+        assert_eq!(phone.root(), two);
+        assert_eq!(desktop.state().route_debug(), route);
+        assert_eq!(phone.state().route_debug(), route);
+        assert!(desktop.state_mut().take_workspace_events().is_empty());
+        assert!(phone.state_mut().take_workspace_events().is_empty());
+
+        assert!(matches!(
+            desktop.choose_root(&catalog, &Choice::Installed(id("missing"))),
+            Err(Error::Missing(_))
+        ));
+        assert!(matches!(
+            RuneScreenRunner::with_root(RuneShellState::sample(), viewport, &catalog, &Choice::Installed(id("broken"))),
+            Err(Error::Invalid { message, .. }) if message == "bad package"
+        ));
+        assert_eq!(desktop.root(), two);
+        desktop.choose_root(&catalog, &Choice::Bundled).unwrap();
+        assert_eq!(desktop.root(), Choice::Bundled);
+        assert!(control(&desktop, "view-two").is_none());
+        assert!(control(&phone, "view-two").is_some());
+    }
+}

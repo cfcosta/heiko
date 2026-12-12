@@ -97,6 +97,32 @@ impl RuneScreenRunner {
         runner
     }
 
+    /// Creates a runner with exactly the requested root or returns its load error.
+    pub fn with_root(
+        mut state: RuneShellState,
+        viewport: (f32, f32),
+        roots: &crate::shell::root::Catalog,
+        choice: &crate::shell::root::Choice,
+    ) -> Result<Self, crate::shell::root::Error> {
+        state.choose_root(roots, choice)?;
+        Ok(Self::new(state, viewport))
+    }
+
+    pub fn choose_root(
+        &mut self,
+        roots: &crate::shell::root::Catalog,
+        choice: &crate::shell::root::Choice,
+    ) -> Result<(), crate::shell::root::Error> {
+        self.runtime.state.choose_root(roots, choice)?;
+        self.runtime.invalidate();
+        self.settle();
+        Ok(())
+    }
+
+    pub fn root(&self) -> crate::shell::root::Choice {
+        self.runtime.state.root()
+    }
+
     /// Creates a headless runner preloaded with [`RuneShellState::sample`].
     pub fn sample(viewport: (f32, f32)) -> Self {
         Self::new(RuneShellState::sample(), viewport)

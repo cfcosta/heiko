@@ -42,12 +42,16 @@ use crate::{
 };
 
 mod frame;
+pub mod root;
 
-use frame::ContentFrame;
+pub use frame::ContentFrame;
 
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
-    frame::render(s, cx, legacy_contents)
+    frame::render(s, cx, |state, frame| match &state.window_root {
+        root::ActiveRoot::Bundled => legacy_contents(state, frame),
+        root::ActiveRoot::Installed { render, .. } => render(state, frame),
+    })
 }
 
 fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
