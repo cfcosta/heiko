@@ -182,7 +182,17 @@ fn heiko_dir(folder: &Path) -> PathBuf {
 /// repository heiko set up, or is setting up: its `default` workspace is
 /// the person's, and heiko's writes import Git's refs first.
 pub(crate) fn is_local(repo_path: &Path) -> bool {
-    repo_path.join(HEIKO_DIR).is_dir()
+    // Managed clones also keep landing receipts under heiko/. Only a
+    // local setup writes state.json, the making mark or the journal
+    // (an existing jj repository gets no making mark during setup).
+    let dir = repo_path.join(HEIKO_DIR);
+    dir.join(STATE_FILE).is_file()
+        || dir.join(MAKING_FILE).is_file()
+        || repo_path.ancestors().nth(2).is_some_and(|folder| {
+            crate::git_store::resolve_git_dir(folder)
+                .join(JOURNAL_FILE)
+                .is_file()
+        })
 }
 
 /// Whether the `.jj` in `folder` is one a setup made and did not

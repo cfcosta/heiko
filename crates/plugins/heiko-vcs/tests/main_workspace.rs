@@ -1041,3 +1041,32 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
     }
     tc.event_value("persons", shared.persons.len() as f64);
 }
+
+/// Landing writes a receipt in .jj/repo/heiko, which must not make
+/// the managed clone look like a local repository on its next commit.
+#[test]
+fn git_head_follows_a_main_commit_after_landing_a_run() {
+    let world = World::new();
+    for name in ["clean", "dirty"] {
+        let mut twin = Twin::new(&world, world.import(name), 1);
+        if name == "dirty" {
+            // The minimized main_workspace model case. The run and main
+            // chat edited the same file before the landing.
+            write(twin.checkout.main_dir(), "a.txt", "");
+        }
+        twin.step(&Step::Land { run: 0 }).unwrap();
+        let main = twin.checkout.main_dir();
+        let landed = git(main, &["rev-parse", "HEAD"]);
+        if name == "clean" {
+            write(main, "a.txt", "after landing\n");
+        }
+        twin.step(&Step::MainCommit).unwrap();
+        let main = twin.checkout.main_dir();
+        assert_ne!(git(main, &["rev-parse", "HEAD"]), landed);
+        if name == "clean" {
+            assert_eq!(git(main, &["show", "HEAD:a.txt"]), "after landing");
+            assert!(git(main, &["status", "--porcelain"]).is_empty());
+        }
+        twin.seen();
+    }
+}
