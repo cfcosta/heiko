@@ -158,13 +158,17 @@ impl ListPage {
         &self.page
     }
 
+    pub fn query_pin(&self) -> &PublicPin {
+        &self.pins[&self.query.alias]
+    }
+
     pub fn query(
         &self,
         host: String,
         principal: String,
         project: String,
     ) -> QueryKey {
-        let pin = &self.pins[&self.query.alias];
+        let pin = self.query_pin();
         QueryKey {
             scope: QueryScope {
                 host,

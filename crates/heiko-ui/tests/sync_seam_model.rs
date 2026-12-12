@@ -556,7 +556,8 @@ impl SyncSeamHarness {
                 DriverCommand::WaitSaveRetry { .. } => {
                     self.phone_save_retry = true;
                 }
-                DriverCommand::WaitClientLookup { .. } => {
+                DriverCommand::WaitClientLookup { .. }
+                | DriverCommand::WaitClientRead { .. } => {
                     panic!(
                         "the legacy sync model never requests client status"
                     );

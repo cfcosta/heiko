@@ -52,7 +52,13 @@ use heiko_ui_client::{
     PackageId,
     contract::OfflinePolicy,
     operation::{Frozen, OperationId, Outcome, Status},
-    remote::{ClientConsumedReply, ClientStatus, ClientStatusReply},
+    read::Page,
+    remote::{
+        ClientConsumedReply,
+        ClientReadReply,
+        ClientStatus,
+        ClientStatusReply,
+    },
 };
 use heiko_ui_plugin::client_services::Origin;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
@@ -61,7 +67,10 @@ pub use self::{
     pairing_flow::{PairingFlow, PairingState},
     session_flow::{SessionFlow, SessionState},
 };
-use super::client_lookup::{Lookups, Work};
+use super::{
+    client_lookup::{Lookups, Work},
+    client_read::{Input as ReadInput, Notice as ReadNotice, Reads},
+};
 use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
@@ -347,6 +356,14 @@ pub enum MachineEvent {
     },
     /// A scoped native read observed a record after or before its answer.
     ClientObserved(Observation),
+    ClientRead {
+        scope: ClientScope,
+        input: ReadInput,
+    },
+    ClientReadExpired {
+        conn_id: u64,
+        token: u64,
+    },
     ClientReply {
         conn_id: u64,
         correlation: u64,
@@ -480,6 +497,10 @@ pub enum RemoteOut {
         notice: Notice,
     },
     ClientScopeChanged(Option<ClientScope>),
+    ClientRead {
+        scope: ClientScope,
+        notice: ReadNotice,
+    },
     ClientOperationDiscarded {
         scope: ClientScope,
         operation: OperationId,
@@ -538,6 +559,11 @@ pub enum DriverCommand {
     /// the outbox again after a failed save.
     WaitSaveRetry { generation: u64, delay: Duration },
     WaitClientLookup {
+        conn_id: u64,
+        token: u64,
+        delay: Duration,
+    },
+    WaitClientRead {
         conn_id: u64,
         token: u64,
         delay: Duration,
@@ -1565,6 +1591,7 @@ pub struct RemoteMachine {
     session: StateMachine<SessionFlow>,
     client_services: Option<(u64, ClientServices)>,
     lookup: Lookups,
+    reads: Reads,
     operations: Operations,
     operations_scope: Option<ClientScope>,
 }
@@ -1607,6 +1634,7 @@ impl RemoteMachine {
             session: SessionFlow::default().state_machine(),
             client_services: None,
             lookup: Lookups::default(),
+            reads: Reads::default(),
             operations: Operations::default(),
             operations_scope: None,
         }
@@ -1944,6 +1972,12 @@ impl RemoteMachine {
             MachineEvent::ClientObserved(observation) => {
                 self.client_observed(&observation, &mut step);
             }
+            MachineEvent::ClientRead { scope, input } => {
+                self.reads.input(&scope, input, &mut step);
+            }
+            MachineEvent::ClientReadExpired { conn_id, token } => {
+                self.reads.expire(conn_id, token, &mut step);
+            }
             MachineEvent::ClientReply {
                 conn_id,
                 correlation,
@@ -1954,7 +1988,20 @@ impl RemoteMachine {
                 {
                     return step;
                 }
-                self.client_reply(conn_id, correlation, body, &mut step);
+                if let Ok(reply) = body.decode::<ClientReadReply>() {
+                    if let Some(((package, pin), page)) = self.reads.answer(
+                        conn_id,
+                        correlation,
+                        reply,
+                        &mut step,
+                    ) {
+                        self.client_page_observed(
+                            package, &pin, &page, &mut step,
+                        );
+                    }
+                } else {
+                    self.client_reply(conn_id, correlation, body, &mut step);
+                }
             }
             MachineEvent::ClientLookupReady { conn_id, token } => {
                 if self.active_connection() != Some(conn_id)
@@ -2069,6 +2116,11 @@ impl RemoteMachine {
         }
         self.flush(&mut step);
         self.advance_client_lookups(&mut step);
+        let connection = self
+            .active_connection()
+            .filter(|_| self.active_client_services().is_some());
+        self.reads.connect(connection, &mut step);
+        self.reads.flush(&mut step);
         step
     }
 
@@ -2077,6 +2129,7 @@ impl RemoteMachine {
         if self.operations_scope != scope {
             self.operations = Operations::default();
             self.lookup.reset();
+            self.reads.set_scope(scope.clone());
             self.durability.retry_generation += 1;
             self.durability.failures = 0;
             self.durability.retry_waiting = false;
@@ -2266,6 +2319,20 @@ impl RemoteMachine {
         if *after == before {
             return;
         }
+        if matches!(
+            after,
+            OperationState::AppliedAwaitingRefresh(_)
+                | OperationState::Complete(_)
+                | OperationState::Conflict(_)
+        ) {
+            let target = &self
+                .operations
+                .get(reply.operation)
+                .expect("answered operation")
+                .submission
+                .target;
+            self.reads.changed_target(target, step);
+        }
         if let Some(record) = self
             .outbox
             .client_operations(scope)
@@ -2312,6 +2379,55 @@ impl RemoteMachine {
         {
             self.lookup.terminal(reply.operation, Work::Consume);
             self.request_save(step);
+        }
+    }
+
+    fn client_page_observed(
+        &mut self,
+        package: PackageId,
+        pin: &str,
+        page: &Page,
+        step: &mut MachineStep,
+    ) {
+        let scope = &page.key().scope;
+        let origin = Origin {
+            host: scope.host.clone(),
+            principal: scope.principal.clone(),
+            package,
+        };
+        let observations: Vec<_> = self
+            .operations
+            .states()
+            .filter_map(|(id, entry)| {
+                let target = &entry.submission.target;
+                if entry.submission.origin != origin
+                    || entry.submission.pin != pin
+                    || target.project != scope.project
+                    || target.provider != scope.provider
+                    || target.service != scope.service
+                {
+                    return None;
+                }
+                let record = page
+                    .rows()
+                    .iter()
+                    .find(|record| record.reference.id == target.record)?;
+                let verified_after = (matches!(
+                    entry.state(),
+                    OperationState::AppliedAwaitingRefresh(_)
+                ) && record.reference.revision
+                    != entry.submission.base)
+                    .then_some(id);
+                Some(Observation {
+                    origin: origin.clone(),
+                    target: target.clone(),
+                    revision: Some(record.reference.revision.clone()),
+                    verified_after,
+                })
+            })
+            .collect();
+        for observation in observations {
+            self.client_observed(&observation, step);
         }
     }
 

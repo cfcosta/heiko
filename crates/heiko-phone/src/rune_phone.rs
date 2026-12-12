@@ -17,7 +17,7 @@ use std::{
 
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
-use heiko_ui_client::operation::OperationId;
+use heiko_ui_client::{binding::MountId, operation::OperationId};
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
@@ -35,6 +35,8 @@ use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
     remote::{
+        ClientReadInput,
+        ClientReadSelection,
         Platform,
         RemoteChannels,
         RemoteEventsTx,
@@ -70,6 +72,7 @@ pub struct PhoneRuneState {
     pub last_scanned_code: Option<String>,
     pub last_alert: Option<(String, String)>,
     pending_ups: Vec<PhoneUp>,
+    client_read: Option<(MountId, ClientReadSelection)>,
     remote: Option<PhoneRemote>,
 }
 
@@ -92,6 +95,7 @@ impl PhoneRuneState {
             last_scanned_code: None,
             last_alert: None,
             pending_ups: Vec::new(),
+            client_read: None,
             remote: None,
         }
     }
@@ -111,6 +115,7 @@ impl PhoneRuneState {
             last_scanned_code: None,
             last_alert: None,
             pending_ups: Vec::new(),
+            client_read: None,
             remote: None,
         }
     }
@@ -346,6 +351,12 @@ impl PhoneRuneState {
             RemoteOut::ClientScopeChanged(scope) => {
                 self.shell.client_scope = scope;
                 self.shell.client_operations.clear();
+                self.client_read = None;
+                self.shell.clear_client_reads();
+            }
+            RemoteOut::ClientRead { scope, notice } => {
+                return self.shell.client_scope.as_ref() == Some(&scope)
+                    && self.shell.apply_client_read(&scope, &notice);
             }
             RemoteOut::ClientOperation { origin, notice } => {
                 if !self.shell.client_scope.as_ref().is_some_and(|scope| {
@@ -383,6 +394,34 @@ impl PhoneRuneState {
             return false;
         };
         let mut forwarded = false;
+        if let Some(scope) = &self.shell.client_scope {
+            let next = self.shell.active_client_read(scope);
+            if self.client_read != next {
+                if let Some((mount, _)) = &self.client_read
+                    && next.as_ref().is_none_or(|(new, _)| new != mount)
+                {
+                    self.shell.clear_client_read(*mount);
+                    remote.events_tx.client_read(
+                        scope.clone(),
+                        ClientReadInput::Select {
+                            mount: *mount,
+                            queries: Vec::new(),
+                        },
+                    );
+                }
+                if let Some((mount, selection)) = &next {
+                    remote.events_tx.client_read(
+                        scope.clone(),
+                        ClientReadInput::Select {
+                            mount: *mount,
+                            queries: vec![selection.clone()],
+                        },
+                    );
+                }
+                self.client_read = next;
+                forwarded = true;
+            }
+        }
         for ev in ws_events {
             remote.events_tx.send(ev);
             forwarded = true;

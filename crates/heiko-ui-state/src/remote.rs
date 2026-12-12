@@ -2,8 +2,15 @@
 //! driver ([`driver`]).
 
 mod client_lookup;
+mod client_read;
 pub mod driver;
 pub mod machine;
+
+pub use client_read::{
+    Input as ClientReadInput,
+    Notice as ClientReadNotice,
+    Selection as ClientReadSelection,
+};
 
 pub use self::{
     driver::{
@@ -362,6 +369,10 @@ mod tests {
         use super::*;
 
         fn frozen(target: &str, queue: bool) -> Frozen {
+            frozen_from(target, queue, "fixture")
+        }
+
+        fn frozen_from(target: &str, queue: bool, provider: &str) -> Frozen {
             let offline = if queue { "queue" } else { "online_only" };
             let literal = r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"queries":{"list":{"returns":"rows","limit":20}},"commands":{"finish":{"target":"row","returns":"row","offline":"@policy"}}}}"#;
             let contract = ServiceContract::parse_json(
@@ -370,8 +381,8 @@ mod tests {
             .unwrap();
             let schema = contract.0["tasks"].clone();
             let service = PublishedService {
-                provider: PackageId::new("fixture"),
-                name: "fixture.tasks".into(),
+                provider: PackageId::new(provider),
+                name: format!("{provider}.tasks"),
                 schema,
             };
             let needs = ServiceImport {
@@ -599,6 +610,504 @@ mod tests {
             let retries = submit(&mut restarted, &first);
             assert!(wire(&retries).is_empty());
             assert_eq!(restarted.outbox().client_operations(&scope).count(), 2);
+        }
+
+        mod subscriptions {
+            use heiko_remote::{Down, Payload};
+            use heiko_ui_client::{
+                ContributionId,
+                binding::{MountId, Owner, Registry},
+                read::{Cursor, QueryKey, RawPage, RawRecord, ReadState},
+                remote::{ClientQuery, ClientReadReply, ClientReadStatus},
+            };
+            use serde_json::json;
+
+            use super::*;
+
+            fn mount(registry: &mut Registry<()>, window: u64) -> MountId {
+                registry
+                    .mount(Owner {
+                        window,
+                        surface: "checklist".into(),
+                        package: PackageId::new("layout"),
+                        contribution: ContributionId::new("page"),
+                        project: None,
+                    })
+                    .unwrap()
+            }
+
+            fn selection(
+                scope: &ClientScope,
+                operation: &Frozen,
+                project: &str,
+            ) -> ClientReadSelection {
+                let pin = operation.request().pin.clone();
+                ClientReadSelection {
+                    package: PackageId::new("layout"),
+                    key: QueryKey {
+                        scope: QueryScope {
+                            host: scope.host.to_string(),
+                            principal: scope.pairing.clone(),
+                            provider: pin.provider.clone(),
+                            service: pin.name.clone(),
+                            project: project.into(),
+                            version: pin.version,
+                            query: "list".into(),
+                            arguments: BTreeMap::new(),
+                        },
+                        cursor: None,
+                    },
+                    pin,
+                }
+            }
+
+            fn select(
+                machine: &mut RemoteMachine,
+                scope: &ClientScope,
+                mount: MountId,
+                queries: Vec<ClientReadSelection>,
+            ) -> MachineStep {
+                machine.handle(MachineEvent::ClientRead {
+                    scope: scope.clone(),
+                    input: ClientReadInput::Select { mount, queries },
+                })
+            }
+
+            fn queries(step: &MachineStep) -> Vec<(u64, u64, ClientQuery)> {
+                step.commands
+                    .iter()
+                    .filter_map(|command| {
+                        let DriverCommand::SendEphemeral {
+                            conn_id,
+                            up: Up::Client { id: None, body },
+                        } = command
+                        else {
+                            return None;
+                        };
+                        let ClientRequest::Read {
+                            correlation, query, ..
+                        } = body.decode().unwrap()
+                        else {
+                            return None;
+                        };
+                        Some((*conn_id, correlation, query))
+                    })
+                    .collect()
+            }
+
+            fn read(
+                machine: &mut RemoteMachine,
+                conn_id: u64,
+                correlation: u64,
+                answer: ClientReadStatus,
+            ) -> MachineStep {
+                machine.handle(MachineEvent::ClientReply {
+                    conn_id,
+                    correlation,
+                    body: Payload::encode_wire(&ClientReadReply { answer })
+                        .unwrap(),
+                })
+            }
+
+            fn ready(
+                snapshot: &str,
+                revision: &str,
+                next: Option<Cursor>,
+            ) -> ClientReadStatus {
+                ClientReadStatus::Ready {
+                    page: RawPage {
+                        snapshot: Revision::new(snapshot),
+                        rows: vec![RawRecord {
+                            id: RecordId::new("task"),
+                            revision: Revision::new(revision),
+                            fields: BTreeMap::from([(
+                                "done".into(),
+                                json!(true),
+                            )]),
+                        }],
+                        next,
+                    },
+                }
+            }
+
+            fn notices(step: &MachineStep) -> Vec<&ClientReadNotice> {
+                step.outs
+                    .iter()
+                    .filter_map(|out| match out {
+                        RemoteOut::ClientRead { notice, .. } => Some(notice),
+                        _ => None,
+                    })
+                    .collect()
+            }
+
+            fn timer(step: &MachineStep) -> MachineEvent {
+                step.commands
+                    .iter()
+                    .find_map(|command| match command {
+                        DriverCommand::WaitClientRead {
+                            conn_id,
+                            token,
+                            delay,
+                        } => {
+                            assert_eq!(*delay, Duration::from_secs(10));
+                            Some(MachineEvent::ClientReadExpired {
+                                conn_id: *conn_id,
+                                token: *token,
+                            })
+                        }
+                        _ => None,
+                    })
+                    .expect("read timeout")
+            }
+
+            #[test]
+            fn client_phone_subscription_rejects_stale_pages_and_replaced_scopes()
+             {
+                let credentials = paired_credentials();
+                let scope = ClientScope::from(&credentials);
+                let replica = ReplicaId::from_bytes([9; 16]);
+                let (mut machine, _) = RemoteMachine::boot(
+                    "phone".into(),
+                    Some(credentials.clone()),
+                    Outbox::with_replica(replica),
+                    None,
+                );
+                let mut registry = Registry::default();
+                let first_mount = mount(&mut registry, 1);
+                let second_mount = mount(&mut registry, 2);
+                let operation = frozen("task", true);
+                let garden = selection(&scope, &operation, "garden");
+                for mount in [first_mount, second_mount] {
+                    let chosen = select(
+                        &mut machine,
+                        &scope,
+                        mount,
+                        vec![garden.clone()],
+                    );
+                    assert!(queries(&chosen).is_empty());
+                    assert_eq!(
+                        notices(&chosen).last().unwrap().state.as_deref(),
+                        Some(&ReadState::Unavailable)
+                    );
+                }
+                session(&mut machine, 7);
+                assert!(queries(&capability(&mut machine, 7, None)).is_empty());
+                let active =
+                    capability(&mut machine, 7, Some(ClientServices::V1));
+                let frames = queries(&active);
+                assert_eq!(frames.len(), 1, "coalesced first page");
+                let (connection, token, _) = &frames[0];
+                assert_eq!(*connection, 7);
+                let cursor = Cursor {
+                    scope: garden.key.scope.clone(),
+                    snapshot: Revision::new("snapshot-1"),
+                    token: "next".into(),
+                };
+                let mut second_page = garden.clone();
+                second_page.key.cursor = Some(cursor.clone());
+                let first = read(
+                    &mut machine,
+                    7,
+                    *token,
+                    ready("snapshot-1", "before", Some(cursor)),
+                );
+                assert_eq!(notices(&first).len(), 2);
+                assert!(notices(&first).iter().all(|notice| matches!(
+                    notice.state.as_deref(),
+                    Some(ReadState::Ready(_))
+                )));
+                let paged = select(
+                    &mut machine,
+                    &scope,
+                    first_mount,
+                    vec![garden.clone(), second_page.clone()],
+                );
+                let pages = queries(&paged);
+                assert_eq!(pages.len(), 1);
+                assert!(pages[0].2.cursor.is_some());
+                let old_token = pages[0].1;
+                let old_timer = timer(&paged);
+                let from = From::Session(machine.session_gen());
+                let dropped =
+                    machine.handle(MachineEvent::SessionDisconnected { from });
+                assert_eq!(
+                    notices(&dropped)
+                        .iter()
+                        .filter(|notice| matches!(
+                            notice.state.as_deref(),
+                            Some(ReadState::Stale(_))
+                        ))
+                        .count(),
+                    2
+                );
+                assert!(notices(&dropped).iter().any(
+                    |notice| notice.selection == second_page
+                        && notice.state.as_deref()
+                            == Some(&ReadState::Unavailable)
+                ));
+                assert!(
+                    read(
+                        &mut machine,
+                        7,
+                        old_token,
+                        ready("snapshot-1", "before", None)
+                    )
+                    .is_empty()
+                );
+                machine.handle(MachineEvent::SessionRetryReady { from });
+                session(&mut machine, 8);
+                assert!(queries(&capability(&mut machine, 8, None)).is_empty());
+                let new_connection =
+                    capability(&mut machine, 8, Some(ClientServices::V1));
+                let fresh = queries(&new_connection);
+                assert!(
+                    matches!(fresh.as_slice(), [(8, _, query)] if query.cursor.is_none())
+                );
+                assert!(machine.handle(old_timer).is_empty());
+                let updated = read(
+                    &mut machine,
+                    8,
+                    fresh[0].1,
+                    ready("snapshot-2", "after", None),
+                );
+                assert_eq!(
+                    notices(&updated)
+                        .iter()
+                        .filter(|notice| matches!(
+                            notice.state.as_deref(),
+                            Some(ReadState::Ready(_))
+                        ))
+                        .count(),
+                    2
+                );
+                assert!(queries(&updated).is_empty());
+
+                let outstanding = machine.handle(MachineEvent::ClientRead {
+                    scope: scope.clone(),
+                    input: ClientReadInput::Refresh {
+                        selection: Box::new(garden.clone()),
+                    },
+                });
+                let old = queries(&outstanding)[0].1;
+                let office = selection(&scope, &operation, "office");
+                let selected = select(
+                    &mut machine,
+                    &scope,
+                    first_mount,
+                    vec![office.clone()],
+                );
+                assert!(
+                    notices(&selected)
+                        .iter()
+                        .any(|notice| notice.selection == garden
+                            && notice.state.is_none())
+                );
+                let removed =
+                    select(&mut machine, &scope, second_mount, Vec::new());
+                assert!(
+                    notices(&removed)
+                        .iter()
+                        .any(|notice| notice.selection == garden
+                            && notice.state.is_none())
+                );
+                assert!(
+                    read(
+                        &mut machine,
+                        8,
+                        old,
+                        ready("snapshot-2", "old-garden", None)
+                    )
+                    .is_empty()
+                );
+                let office_old = queries(&selected)[0].1;
+                let alternate = selection(
+                    &scope,
+                    &frozen_from("task", true, "replacement"),
+                    "office",
+                );
+                let replaced = select(
+                    &mut machine,
+                    &scope,
+                    first_mount,
+                    vec![alternate.clone()],
+                );
+                assert!(
+                    notices(&replaced)
+                        .iter()
+                        .any(|notice| notice.selection == office
+                            && notice.state.is_none())
+                );
+                assert!(
+                    read(
+                        &mut machine,
+                        8,
+                        office_old,
+                        ready("snapshot-2", "old-provider", None)
+                    )
+                    .is_empty()
+                );
+
+                let expired = machine.handle(timer(&replaced));
+                assert_eq!(
+                    notices(&expired).last().unwrap().state.as_deref(),
+                    Some(&ReadState::Unavailable)
+                );
+                let fresh = machine.handle(MachineEvent::ClientRead {
+                    scope: scope.clone(),
+                    input: ClientReadInput::Refresh {
+                        selection: Box::new(alternate.clone()),
+                    },
+                });
+                let token = queries(&fresh)[0].1;
+                let denied =
+                    read(&mut machine, 8, token, ClientReadStatus::Denied);
+                assert_eq!(
+                    notices(&denied).last().unwrap().state.as_deref(),
+                    Some(&ReadState::Denied)
+                );
+                assert!(
+                    read(
+                        &mut machine,
+                        8,
+                        token,
+                        ready("snapshot-3", "late", None)
+                    )
+                    .is_empty()
+                );
+
+                let still_waiting = select(
+                    &mut machine,
+                    &scope,
+                    first_mount,
+                    vec![garden.clone()],
+                );
+                let token = queries(&still_waiting)[0].1;
+                machine.handle(MachineEvent::Forget);
+                assert!(
+                    read(
+                        &mut machine,
+                        8,
+                        token,
+                        ready("old-snapshot", "late-pairing", None)
+                    )
+                    .is_empty()
+                );
+                let replacement = Credentials {
+                    device: "new-pair".into(),
+                    ..credentials
+                };
+                let new_scope = ClientScope::from(&replacement);
+                let (mut reopened, _) = RemoteMachine::boot(
+                    "phone".into(),
+                    Some(replacement),
+                    machine.outbox().clone(),
+                    None,
+                );
+                session(&mut reopened, 9);
+                capability(&mut reopened, 9, Some(ClientServices::V1));
+                assert!(
+                    select(&mut reopened, &scope, first_mount, vec![garden])
+                        .is_empty()
+                );
+                let current = selection(&new_scope, &operation, "garden");
+                let loaded = select(
+                    &mut reopened,
+                    &new_scope,
+                    first_mount,
+                    vec![current.clone()],
+                );
+                assert_eq!(
+                    notices(&loaded).last().unwrap().state.as_deref(),
+                    Some(&ReadState::Loading)
+                );
+                let fresh = queries(&loaded);
+                let empty = read(
+                    &mut reopened,
+                    9,
+                    fresh[0].1,
+                    ClientReadStatus::Ready {
+                        page: RawPage {
+                            snapshot: Revision::new("fresh"),
+                            rows: vec![],
+                            next: None,
+                        },
+                    },
+                );
+                assert!(
+                    notices(&empty)
+                        .last()
+                        .unwrap()
+                        .state
+                        .as_deref()
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+
+            #[test]
+            fn client_phone_subscription_invalidates_first_page_before_showing_an_applied_result()
+             {
+                use crate::client_operations::State;
+
+                let credentials = paired_credentials();
+                let scope = ClientScope::from(&credentials);
+                let (mut machine, _) = RemoteMachine::boot(
+                    "phone".into(),
+                    Some(credentials),
+                    Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+                    None,
+                );
+                let mut registry = Registry::default();
+                let first_mount = mount(&mut registry, 1);
+                session(&mut machine, 7);
+                capability(&mut machine, 7, Some(ClientServices::V1));
+                let operation = frozen("task", true);
+                let id = operation.request().id;
+                let garden = selection(&scope, &operation, "garden");
+                let older =
+                    select(&mut machine, &scope, first_mount, vec![garden]);
+                let before = queries(&older)[0].1;
+                let submitted = submit(&mut machine, &operation);
+                let (save, _) = saves(&submitted).pop().unwrap();
+                let sent = machine.handle(MachineEvent::OutboxSaved {
+                    save,
+                    result: Ok(()),
+                });
+                let (delivery, _) = client_bytes(wire(&sent)[0]);
+                let ack = machine.handle(MachineEvent::SessionDown {
+                    from: From::Session(machine.session_gen()),
+                    cursor: None,
+                    down: Down::Ack { up: delivery },
+                });
+                let lookup = read_requests(&ack)[0].1;
+                let (_, terminal) = result(&operation, &scope);
+                let applied = reply(&mut machine, 7, lookup, id, terminal);
+                let after = queries(&applied)[0].1;
+                assert_ne!(before, after);
+                assert!(matches!(
+                    machine.client_operation_state(id),
+                    Some(State::AppliedAwaitingRefresh(_))
+                ));
+                assert!(
+                    read(
+                        &mut machine,
+                        7,
+                        before,
+                        ready("old", "9007199254740993", None)
+                    )
+                    .is_empty()
+                );
+                let current =
+                    read(&mut machine, 7, after, ready("new", "after", None));
+                assert!(notices(&current).iter().any(|notice| matches!(
+                    notice.state.as_deref(),
+                    Some(ReadState::Ready(_))
+                )));
+                assert!(matches!(
+                    machine.client_operation_state(id),
+                    Some(State::Complete(_))
+                ));
+            }
         }
 
         fn read_requests(step: &MachineStep) -> Vec<(u64, u64, OperationId)> {

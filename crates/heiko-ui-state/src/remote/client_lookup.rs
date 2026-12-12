@@ -14,6 +14,8 @@ use heiko_ui_client::{
 const MAX_PER_ROUND: usize = 8;
 const MAX_ATTEMPTS: u8 = 5;
 
+use super::client_read::READ_CORRELATION_BIT;
+
 #[derive(Clone, Default)]
 pub(super) struct Lookups {
     connection: Option<u64>,
@@ -107,6 +109,7 @@ impl Lookups {
             self.next_token = self
                 .next_token
                 .checked_add(1)
+                .filter(|value| *value < READ_CORRELATION_BIT)
                 .expect("lookup token overflow");
             self.asked.insert(
                 self.next_token,
@@ -140,6 +143,7 @@ impl Lookups {
             self.next_token = self
                 .next_token
                 .checked_add(1)
+                .filter(|value| *value < READ_CORRELATION_BIT)
                 .expect("lookup timer overflow");
             self.timer = Some(self.next_token);
             Some(Retry {

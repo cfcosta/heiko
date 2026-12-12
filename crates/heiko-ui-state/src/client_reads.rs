@@ -44,13 +44,21 @@ pub struct Changes {
     pub notices: Vec<Notice>,
 }
 
+impl Changes {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.requests.extend(other.requests);
+        self.notices.extend(other.notices);
+    }
+}
+
+#[derive(Clone)]
 struct Read {
     consumers: BTreeSet<MountId>,
     active: Option<u64>,
     state: Arc<ReadState>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Subscriptions {
     reads: BTreeMap<QueryKey, Read>,
     by_mount: BTreeMap<MountId, BTreeSet<QueryKey>>,
@@ -58,6 +66,113 @@ pub struct Subscriptions {
 }
 
 impl Subscriptions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.reads.is_empty()
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &QueryKey> {
+        self.reads.keys()
+    }
+
+    pub(crate) fn pause(&mut self) -> Changes {
+        let mut changes = Changes::default();
+        for (key, entry) in &mut self.reads {
+            entry.pause(key, &mut changes, true);
+        }
+        changes
+    }
+
+    pub(crate) fn refresh_first_pages(&mut self) -> Changes {
+        self.refresh_matching(|key| key.cursor.is_none())
+    }
+
+    pub(crate) fn refresh_scope(&mut self, scope: &QueryScope) -> Changes {
+        let mut changes = self.refresh_matching(|key| {
+            key.cursor.is_none() && &key.scope == scope
+        });
+        for (key, entry) in &mut self.reads {
+            if &key.scope == scope && key.cursor.is_some() {
+                entry.pause(key, &mut changes, false);
+            }
+        }
+        changes
+    }
+
+    fn refresh_matching(
+        &mut self,
+        predicate: impl Fn(&QueryKey) -> bool,
+    ) -> Changes {
+        let keys: Vec<_> = self
+            .reads
+            .keys()
+            .filter(|key| predicate(key))
+            .cloned()
+            .collect();
+        let mut changes = Changes::default();
+        for key in keys {
+            changes.merge(self.refresh(&key));
+        }
+        changes
+    }
+
+    pub(crate) fn can_continue(&self, key: &QueryKey) -> bool {
+        let Some(cursor) = &key.cursor else {
+            return false;
+        };
+        let on_current_revision = self.reads.iter().any(|(key, entry)| {
+            key.cursor.is_none() && key.scope == cursor.scope
+                && matches!(&*entry.state, ReadState::Ready(page) if page.snapshot() == &cursor.snapshot)
+        });
+        on_current_revision && self.reads.iter().any(|(key, entry)| {
+            key.scope == cursor.scope
+                && matches!(&*entry.state, ReadState::Ready(page) if page.next() == Some(cursor))
+        })
+    }
+
+    pub(crate) fn discard_obsolete_pages(
+        &mut self,
+        scope: &QueryScope,
+    ) -> Changes {
+        let revision = self.reads.iter().find_map(|(key, entry)| {
+            if &key.scope == scope
+                && key.cursor.is_none()
+                && let ReadState::Ready(page) = &*entry.state
+            {
+                return Some(page.snapshot().clone());
+            }
+            None
+        });
+        let mut changes = Changes::default();
+        for (key, entry) in &mut self.reads {
+            if &key.scope == scope
+                && let Some(cursor) = &key.cursor
+                && revision.as_ref() != Some(&cursor.snapshot)
+            {
+                entry.pause(key, &mut changes, false);
+            }
+        }
+        changes
+    }
+
+    pub(crate) fn refresh_next(&mut self, page: &Page) -> Changes {
+        let Some(cursor) = page.next() else {
+            return Changes::default();
+        };
+        let key = QueryKey {
+            scope: cursor.scope.clone(),
+            cursor: Some(cursor.clone()),
+        };
+        if self.reads.get(&key).is_some_and(|entry| {
+            entry.active.is_none()
+                && matches!(
+                    &*entry.state,
+                    ReadState::Stale(_) | ReadState::Unavailable
+                )
+        }) {
+            return self.refresh(&key);
+        }
+        Changes::default()
+    }
     pub(crate) fn forget_host(&mut self) {
         self.reads.clear();
         self.by_mount.clear();
@@ -210,6 +325,28 @@ impl Subscriptions {
 }
 
 impl Read {
+    fn pause(
+        &mut self,
+        key: &QueryKey,
+        changes: &mut Changes,
+        keep_cached: bool,
+    ) {
+        if let Some(generation) = self.active.take() {
+            changes.requests.push(Request::Cancel(Ticket {
+                key: key.clone(),
+                generation,
+            }));
+        }
+        let state = match &*self.state {
+            ReadState::Ready(page) | ReadState::Stale(page) if keep_cached => {
+                ReadState::Stale(page.clone())
+            }
+            ReadState::Denied => return,
+            _ => ReadState::Unavailable,
+        };
+        changes.notices.extend(self.publish(key, state));
+    }
+
     fn publish(&mut self, key: &QueryKey, state: ReadState) -> Vec<Notice> {
         if *self.state == state {
             return Vec::new();

@@ -24,6 +24,11 @@ use heiko_ui_client_luau::{
 };
 use heiko_ui_data::theme::Palette;
 use heiko_ui_plugin::client_services::Origin;
+use heiko_ui_state::{
+    pairing::ClientScope,
+    remote::{ClientReadNotice, ClientReadSelection},
+    route::Route,
+};
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, text};
 
@@ -119,6 +124,25 @@ impl Mounted {
 
     pub fn query(&self) -> &QueryKey {
         &self.query
+    }
+
+    fn matches_pairing(&self, scope: &ClientScope) -> bool {
+        self.origin.host == scope.host.to_string()
+            && self.origin.principal == scope.pairing
+    }
+
+    fn selection(&self) -> ClientReadSelection {
+        ClientReadSelection {
+            package: self.origin.package.clone(),
+            pin: self.source.query_pin().clone(),
+            key: self.query.clone(),
+        }
+    }
+
+    fn clear_read(&self) {
+        let mut live = self.live.lock().expect("mounted project page");
+        let _ = live.bindings.paint(self.mount, []);
+        live.frame = None;
     }
 
     pub fn publish(&self, read: &ReadState) -> Result<(), String> {
@@ -246,7 +270,13 @@ impl Mounted {
                 && workspace.active_project_id().as_ref().map(|id| id.as_str()) == self.owner.project.as_deref()
         });
         let active = state.client_pages.get(&(address.package, address.page));
-        if !visible || !active.is_some_and(|active| Arc::ptr_eq(self, active)) {
+        if !visible
+            || !active.is_some_and(|active| Arc::ptr_eq(self, active))
+            || state
+                .client_scope
+                .as_ref()
+                .is_some_and(|scope| !self.matches_pairing(scope))
+        {
             return;
         }
         let Ok(event) = Event::capture(handle, Source::Pointer) else {
@@ -287,6 +317,65 @@ impl Mounted {
 }
 
 impl RuneShellState {
+    fn paired_client_page(&self, scope: &ClientScope) -> Option<&Arc<Mounted>> {
+        self.with_workspace(|workspace| {
+            let Route::Plugin { plugin, page, .. } = workspace.route() else {
+                return None;
+            };
+            let mounted = self
+                .client_pages
+                .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
+            (mounted.matches_pairing(scope)
+                && workspace.active_project_id().as_ref().map(|id| id.as_str())
+                    == mounted.owner.project.as_deref())
+            .then_some(mounted)
+        })
+    }
+
+    pub fn active_client_read(
+        &self,
+        scope: &ClientScope,
+    ) -> Option<(MountId, ClientReadSelection)> {
+        let mounted = self.paired_client_page(scope)?;
+        Some((mounted.mount(), mounted.selection()))
+    }
+
+    pub fn apply_client_read(
+        &self,
+        scope: &ClientScope,
+        notice: &ClientReadNotice,
+    ) -> bool {
+        let Some(mounted) = self.paired_client_page(scope) else {
+            return false;
+        };
+        if mounted.mount() != notice.mount
+            || mounted.selection() != notice.selection
+        {
+            return false;
+        }
+        let read = notice.state.as_deref().unwrap_or(&ReadState::Unavailable);
+        if !matches!(read, ReadState::Ready(_) | ReadState::Stale(_)) {
+            mounted.clear_read();
+        }
+        let _ = mounted.publish(read);
+        true
+    }
+
+    pub fn clear_client_reads(&self) {
+        for mounted in self.client_pages.values() {
+            mounted.clear_read();
+        }
+    }
+
+    pub fn clear_client_read(&self, mount: MountId) {
+        if let Some(page) = self
+            .client_pages
+            .values()
+            .find(|page| page.mount() == mount)
+        {
+            page.clear_read();
+        }
+    }
     pub fn mount_client_page(
         &mut self,
         page: Arc<Mounted>,
@@ -330,6 +419,13 @@ impl RuneShellState {
         let mounted = self
             .client_pages
             .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
+        if self
+            .client_scope
+            .as_ref()
+            .is_some_and(|scope| !mounted.matches_pairing(scope))
+        {
+            return None;
+        }
         let project =
             self.with_workspace(|workspace| workspace.active_project_id());
         (project.as_ref().map(|id| id.as_str())

@@ -35,6 +35,7 @@ impl Target {
 pub struct Submission {
     pub origin: Origin,
     pub target: Target,
+    pub pin: String,
     pub base: Revision,
     pub submitted: SubmittedFields,
 }
@@ -190,6 +191,7 @@ impl Operations {
                     project: request.project.clone(),
                     record: request.target.id.clone(),
                 },
+                pin: request.pin.fingerprint.clone(),
                 base: request.target.revision.clone(),
                 submitted: request.submitted.clone(),
             },
