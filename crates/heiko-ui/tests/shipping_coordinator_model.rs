@@ -1300,14 +1300,30 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
                         let target_idx: usize =
                             tc.draw(gs::integers().min_value(0).max_value(1));
                         let (target_name, _) = FORGE_REPOS[target_idx];
-                        let mut rewrote = false;
+                        // Whether a commit the PR already published was
+                        // rewritten: rewriting a tip that was never pushed
+                        // is ordinary new work, which pushes cleanly.
+                        let mut rewrote_published = false;
                         match mode {
                             1 => port.vcs(target_name).set_fail_next_push(Some(
                                 "keep-push failed".into(),
                             )),
                             2 => {
-                                rewrote =
-                                    port.vcs(target_name).rewrite_tip(commit_seq);
+                                let tip = port
+                                    .vcs(target_name)
+                                    .stack()
+                                    .last()
+                                    .map(|c| c.commit_id.clone());
+                                let published = tip.is_some_and(|tip| {
+                                    open_list.iter().any(|p| {
+                                        p.repo_name == target_name
+                                            && p.published_commits.contains(&tip)
+                                    })
+                                });
+                                rewrote_published = port
+                                    .vcs(target_name)
+                                    .rewrite_tip(commit_seq)
+                                    && published;
                                 commit_seq += 1;
                             }
                             _ => {}
@@ -1320,7 +1336,7 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
 
                         port.vcs(target_name).set_fail_next_push(None);
 
-                        if rewrote {
+                        if rewrote_published {
                             // If this repo had a live keep_pushing PR with published
                             // commits, it must have surfaced a push_error.
                             if let Some(pr) = outcome.open_list.iter().find(|p| {
@@ -1781,6 +1797,76 @@ fn stale_draft_and_unshipped_work_are_refused_and_defer_finalization() {
         assert!(matches!(fin, FinalizeOutcome::DeferredUnshipped(_)));
         assert!(!port.latest_durable().unwrap().merged);
         assert_invariants(&port, &run);
+    });
+}
+
+/// Pin: rewriting a run's tip that was never pushed is new work, which
+/// keep-pushing publishes cleanly; rewriting a commit the pull request
+/// already published is refused with a push error (#18). The model once
+/// demanded a push error for any rewrite while commits were published.
+#[test]
+fn rewriting_an_unpublished_tip_pushes_and_a_published_one_is_refused() {
+    let run = RunId("run-rewrite-tip".into());
+    let port = FakeShippingPort::new();
+    let coord = ShippingCoordinator::new(&port);
+
+    heiko_testing::block_on(async {
+        port.vcs("api").add_commit(1);
+        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
+        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
+        let ShipOutcome::Opened { record, .. } = coord
+            .ship_pull_requests(
+                &run,
+                ShipRequest {
+                    draft: &draft,
+                    title: &draft.title,
+                    body: &draft.body,
+                    as_draft: false,
+                    keep_pushing: true,
+                    reviewers: &[],
+                    sibling_edits: &[],
+                },
+                ShipResumeState {
+                    resuming: false,
+                    progress: Vec::new(),
+                    local_bookmarks: Vec::new(),
+                    saved_snapshot: snap,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Opened");
+        };
+
+        // A later commit, rewritten before it was ever pushed.
+        port.vcs("api").add_commit(2);
+        assert!(port.vcs("api").rewrite_tip(1));
+        let pushed = coord
+            .push_later_commits(&run, record.prs, Vec::new())
+            .await
+            .unwrap();
+        let api = pushed
+            .open_list
+            .iter()
+            .find(|p| p.repo_name == "api")
+            .unwrap();
+        assert!(pushed.any_pushed);
+        assert_eq!(api.push_error, None);
+        assert_eq!(api.published_commits.len(), 2);
+
+        // Now the tip is published: rewriting it is refused.
+        assert!(port.vcs("api").rewrite_tip(2));
+        let refused = coord
+            .push_later_commits(&run, pushed.open_list, Vec::new())
+            .await
+            .unwrap();
+        let api = refused
+            .open_list
+            .iter()
+            .find(|p| p.repo_name == "api")
+            .unwrap();
+        assert!(api.push_error.is_some());
     });
 }
 
