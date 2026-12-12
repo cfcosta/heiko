@@ -339,6 +339,63 @@ impl Project {
         Ok(paths)
     }
 
+    pub(crate) fn original_column(
+        &self,
+        path: &str,
+        line: usize,
+        column: usize,
+    ) -> usize {
+        let source = &self.map.sources[path];
+        let line_start = source
+            .text
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1))
+            .map(str::len)
+            .sum::<usize>();
+        let line_end = line_start
+            + source.text[line_start..]
+                .find('\n')
+                .unwrap_or(source.text.len() - line_start);
+        let staged = line_start + column.saturating_sub(1);
+        let mut shift = 0isize;
+        for site in &source.imports {
+            let [start, end] = site.literal;
+            if start < line_start || end > line_end {
+                continue;
+            }
+            let replaced_start = start.saturating_add_signed(shift);
+            let replaced_len = replacement(path, site).len();
+            if staged < replaced_start {
+                break;
+            }
+            if staged < replaced_start + replaced_len {
+                return start - line_start + 1;
+            }
+            shift += replaced_len as isize - (end - start) as isize;
+        }
+        column.saturating_add_signed(-shift)
+    }
+
+    pub(crate) fn weakened_mode(&self) -> Option<(&str, Role, usize)> {
+        self.map.sources.iter().find_map(|(path, source)| {
+            if source.role == Role::Contract {
+                return None;
+            }
+            source
+                .text
+                .lines()
+                .map(str::trim)
+                .enumerate()
+                .take_while(|(_, line)| {
+                    line.is_empty() || line.starts_with("--")
+                })
+                .find(|(_, line)| {
+                    matches!(*line, "--!nocheck" | "--!nonstrict")
+                })
+                .map(|(line, _)| (path.as_str(), source.role, line + 1))
+        })
+    }
+
     fn write_modules(&self, out: &Path) -> Result<(), Error> {
         let shared = client_types::shared();
         for (role, source) in [

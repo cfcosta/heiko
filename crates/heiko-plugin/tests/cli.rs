@@ -776,3 +776,215 @@ fn client_editor_resolver_types_command_preserves_legacy_output() {
     assert!(legacy.status.success(), "{}", text(&legacy));
     assert_eq!(legacy.stdout, heiko_luau_plugins::HEIKO_TYPES.as_bytes());
 }
+
+const CHECK_CLIENT_MANIFEST: &str = r#"
+name = "garden"
+version = "1.0.0"
+description = "Strict fixture"
+contract = "src/contract.luau"
+[client]
+api = 1
+[client.imports.tasks]
+service = "garden.tasks"
+version = 1
+queries = ["list"]
+commands = ["finish"]
+"#;
+
+const CHECK_CLIENT_SCHEMA: &str = r#"
+return {
+    tasks = {
+        version = 1, scope = "project",
+        row = { title = "string", done = "boolean" },
+        queries = { list = { returns = "rows", limit = 50 } },
+        commands = { finish = { target = "row", returns = "row" } },
+    },
+}
+"#;
+
+const CHECK_CLIENT_SRC: &str = r#"
+local h = require("heiko")
+local tasks = h.services.tasks
+return h.ui.project_page {
+    id = "items", title = "Items",
+    body = tasks.list():each(function(task)
+        return h.ui.button(task.title, tasks.finish(task))
+    end),
+}
+"#;
+
+const CHECK_HOST_SRC: &str = r#"
+local h = require("heiko")
+return h.plugin {
+    uses = {store = true},
+    services = {tasks = {
+        records = {prefix = "item/"},
+        queries = {list = h.records.list},
+        commands = {finish = function(task)
+            local done: boolean = task.done
+            return {done = not done}
+        end},
+    }},
+}
+"#;
+
+fn strict_client_fixture(package: &Path) {
+    fs::create_dir_all(package.join("src")).unwrap();
+    for (file, source) in [
+        ("heiko.toml", CHECK_CLIENT_MANIFEST),
+        ("src/contract.luau", CHECK_CLIENT_SCHEMA),
+        ("src/client.luau", CHECK_CLIENT_SRC),
+        ("src/plugin.luau", CHECK_HOST_SRC),
+    ] {
+        fs::write(package.join(file), source).unwrap();
+    }
+}
+
+fn strict_check(package: &Path, json: bool) -> Output {
+    let mut args = vec!["check", package.to_str().unwrap()];
+    if json {
+        args.push("--json");
+    }
+    heiko_plugin(&args, &source())
+}
+
+fn diagnostics(output: &Output) -> Vec<serde_json::Value> {
+    assert_eq!(output.status.code(), Some(1), "{}", text(output));
+    assert!(output.stderr.is_empty(), "{}", text(output));
+    let data: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap();
+    data[0]["diagnostics"]
+        .as_array()
+        .expect("structured diagnostics")
+        .clone()
+}
+
+#[test]
+fn client_check_diagnostics_names_the_original_line_and_the_declared_command() {
+    let dir = tempfile::tempdir().unwrap();
+    strict_client_fixture(dir.path());
+    let valid = strict_check(dir.path(), false);
+    assert!(valid.status.success(), "{}", text(&valid));
+    assert!(text(&valid).contains("garden 1.0.0"));
+    let valid = strict_check(dir.path(), true);
+    assert!(valid.status.success(), "{}", text(&valid));
+    let report: serde_json::Value =
+        serde_json::from_slice(&valid.stdout).unwrap();
+    assert_eq!(report[0]["name"], "garden");
+
+    let edited = CHECK_CLIENT_SRC.replace("tasks.finish", "tasks.finsh");
+    fs::write(dir.path().join("src/client.luau"), edited).unwrap();
+    let text_result = strict_check(dir.path(), false);
+    assert_eq!(text_result.status.code(), Some(1));
+    assert!(text(&text_result).contains("src/client.luau:7:"));
+    assert!(text(&text_result).contains("Use tasks.finish"));
+    assert!(text(&text_result).contains("src/contract.luau:7:"));
+    let result = strict_check(dir.path(), true);
+    let errors = diagnostics(&result);
+    let error = &errors[0];
+    assert_eq!(errors.len(), 1, "{}", text(&result));
+    assert_eq!(error["code"], "client_unknown_member");
+    assert_eq!(error["package"], "garden");
+    assert_eq!(error["role"], "client");
+    assert_eq!(error["span"]["file"], "src/client.luau");
+    assert_eq!(error["span"]["line"], 7);
+    assert_eq!(
+        error["expected_type"],
+        "a declared service field or operation"
+    );
+    assert_eq!(error["related"]["file"], "src/contract.luau");
+    assert!(
+        error["span"]["end_column"].as_u64().unwrap()
+            > error["span"]["column"].as_u64().unwrap()
+    );
+    assert!(!text(&result).contains(dir.path().to_str().unwrap()));
+}
+
+#[test]
+fn client_check_diagnostics_checks_schema_graph_and_analyzer_before_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path();
+    strict_client_fixture(package);
+    let invalid_host =
+        CHECK_HOST_SRC.replace("finish = function", "missed = function");
+    fs::write(package.join("src/plugin.luau"), invalid_host).unwrap();
+    let output = strict_check(package, true);
+    let mismatch = diagnostics(&output);
+    assert!(
+        mismatch.iter().any(|error| {
+            error["code"] == "client_handler_mismatch"
+                && error["role"] == "provider"
+                && error["related"]["file"] == "src/contract.luau"
+        }),
+        "{}",
+        text(&output)
+    );
+
+    strict_client_fixture(package);
+    fs::write(
+        package.join("heiko.toml"),
+        CHECK_CLIENT_MANIFEST.replace("garden.tasks", "missing.tasks"),
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics(&strict_check(package, true))[0]["code"],
+        "client_import_pin"
+    );
+
+    strict_client_fixture(package);
+    fs::write(
+        package.join("src/client.luau"),
+        format!("local _ = require(\"helper\")\n{CHECK_CLIENT_SRC}"),
+    )
+    .unwrap();
+    fs::write(
+        package.join("src/helper.luau"),
+        "return require(\"plugin\")",
+    )
+    .unwrap();
+    let forbidden = diagnostics(&strict_check(package, true));
+    assert_eq!(forbidden[0]["code"], "client_import");
+    assert_eq!(forbidden[0]["span"]["file"], "src/helper.luau");
+    assert_eq!(forbidden[0]["span"]["line"], 1);
+
+    strict_client_fixture(package);
+    fs::write(
+        package.join("src/plugin.luau"),
+        "error(\"PRIVATE_FIXTURE_STARTUP_MARKER\")\n",
+    )
+    .unwrap();
+    fs::write(
+        package.join("src/contract.luau"),
+        "return { tasks = make_contract() }\n",
+    )
+    .unwrap();
+    let refused = strict_check(package, true);
+    assert_eq!(diagnostics(&refused)[0]["code"], "client_contract");
+    assert!(!text(&refused).contains("PRIVATE_FIXTURE_STARTUP_MARKER"));
+    assert!(!text(&refused).contains(package.to_str().unwrap()));
+
+    strict_client_fixture(package);
+    let missing = Command::new(HEIKO_PLUGIN)
+        .args(["check", "--json", package.to_str().unwrap()])
+        .env(
+            "HEIKO_LUAU_ANALYZE",
+            dir.path().join("not-installed-analyzer"),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(
+        diagnostics(&missing)[0]["code"],
+        "client_analyzer_unavailable"
+    );
+    assert!(!text(&missing).contains("not-installed-analyzer"));
+
+    fs::write(
+        package.join("src/client.luau"),
+        format!("--!nocheck\n{CHECK_CLIENT_SRC}"),
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics(&strict_check(package, true))[0]["code"],
+        "client_strict_mode"
+    );
+}

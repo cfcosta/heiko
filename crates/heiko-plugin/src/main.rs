@@ -427,8 +427,45 @@ fn asked_wrongly(error: &str) -> ExitCode {
 async fn check(asked: &Asked, packages: Vec<Package>) -> bool {
     let mut all = true;
     let mut found = Vec::new();
-    for Package { files, .. } in packages {
+    for Package { folder, files } in packages {
         let name = files.manifest.name.clone();
+        let files = if files.manifest.client.is_some() {
+            let checked = tokio::task::spawn_blocking(move || {
+                let diagnostics =
+                    heiko_plugin::client_check::check(&folder, &files);
+                (files, diagnostics)
+            })
+            .await;
+            let (files, diagnostics) = match checked {
+                Ok(checked) => checked,
+                Err(_) => {
+                    all = false;
+                    let message = "strict client check could not finish";
+                    if !asked.json {
+                        eprintln!("{name}: {message}");
+                    }
+                    found.push(json!({ "name": name, "error": message }));
+                    continue;
+                }
+            };
+            if !diagnostics.is_empty() {
+                all = false;
+                if !asked.json {
+                    for diagnostic in &diagnostics {
+                        eprintln!("{diagnostic}");
+                    }
+                }
+                found.push(json!({
+                    "name": name,
+                    "error": "strict client check failed",
+                    "diagnostics": diagnostics,
+                }));
+                continue;
+            }
+            files
+        } else {
+            files
+        };
         match packages::summary(files).await {
             Ok(summary) => {
                 if !asked.json {
