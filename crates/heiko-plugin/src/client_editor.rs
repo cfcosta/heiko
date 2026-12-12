@@ -11,17 +11,12 @@ use std::{
 pub use heiko_luau_plugins_host::client_fixture::PIN_FILE;
 use heiko_luau_plugins_host::{
     client_contract::{self, Span},
+    client_fixture::Package as ClientPackage,
     client_import_graph::{self, ImportSite},
-    client_pins::{Pin, SchemaPins},
     packages,
     runtime::Files,
 };
-use heiko_ui_client::{
-    PackageId,
-    contract::ServiceContract,
-    resolve::{PublishedService, Resolutions, resolve},
-    type_names::string_literal,
-};
+use heiko_ui_client::{contract::ServiceContract, type_names::string_literal};
 use serde::Serialize;
 
 use crate::client_types::{self, Modules};
@@ -414,35 +409,12 @@ fn modules(
     files: &Files,
     contract: &ServiceContract,
 ) -> Result<Modules, Error> {
-    let client = files.manifest.client.as_ref().expect("client declared");
-    let path = root.join(PIN_FILE);
-    if path.try_exists().map_err(|error| io(&path, error))? {
-        let lock =
-            SchemaPins::load(&path, &client.imports).map_err(Error::Pins)?;
-        return Ok(client_types::emit_public(
-            contract,
-            lock.imports().iter().filter_map(|(alias, pin)| match pin {
-                Pin::Available(pin) => Some((alias.as_str(), pin.as_ref())),
-                Pin::OptionalUnavailable(_) => None,
-            }),
-        ));
-    }
-    let package = PackageId::new(files.manifest.name.clone());
-    let exports = contract
-        .0
-        .iter()
-        .map(|(name, schema)| PublishedService {
-            provider: package.clone(),
-            name: format!("{}.{name}", package.as_str()),
-            schema: schema.clone(),
-        })
-        .collect::<Vec<_>>();
-    let resolved = resolve(&package, &exports, &[], &BTreeMap::new(), client.imports.clone(), &Resolutions::new())
-        .map_err(|error| Error::Pins(format!(
-            "{}: {:?} service import. Pin external provider schemas in {PIN_FILE}",
-            error.alias, error.failure
-        )))?;
-    Ok(client_types::emit(contract, &resolved))
+    let pins =
+        ClientPackage::declared_pins(files, root).map_err(Error::Pins)?;
+    Ok(client_types::emit_public(
+        contract,
+        pins.iter().map(|(alias, pin)| (alias.as_str(), pin)),
+    ))
 }
 
 fn source<'a>(files: &'a Files, path: &str) -> Option<&'a str> {
@@ -621,6 +593,40 @@ h.test.case("works", function() h.test.equal(1, 1) end)
             .current_dir(staging.path())
             .output()
             .unwrap()
+    }
+
+    #[test]
+    fn client_export_aliases_check_the_same_code_without_a_self_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        package(root);
+        let explicit = Project::read(root).unwrap();
+        let manifest = root.join("heiko.toml");
+        let (implicit, _) =
+            MANIFEST.split_once("[client.imports.tasks]").unwrap();
+        fs::write(&manifest, implicit).unwrap();
+        let project = Project::read(root).unwrap();
+        assert_eq!(explicit.modules.client, project.modules.client);
+        let result = analyze(&project);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("src/client.luau")).unwrap(),
+            CLIENT
+        );
+
+        fs::write(
+            &manifest,
+            MANIFEST.replace("commands = [\"finish\"]", "commands = []"),
+        )
+        .unwrap();
+        let narrowed = Project::read(root).unwrap();
+        let result = analyze(&narrowed);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("finish"));
     }
 
     #[test]

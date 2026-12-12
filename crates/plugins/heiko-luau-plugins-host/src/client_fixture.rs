@@ -11,7 +11,14 @@ use heiko_ui_client::{
     RecordId,
     Revision,
     read::{Page, QueryKey, RawPage, RawRecord, ReadState, Record},
-    resolve::{PublicPin, PublishedService, Resolution, Resolutions, resolve},
+    resolve::{
+        PublicPin,
+        Resolution,
+        Resolutions,
+        effective_imports,
+        exported_services,
+        resolve,
+    },
 };
 use heiko_ui_client_luau::{Program, list_page::ListPage};
 use heiko_ui_plugin::ProjectCtx;
@@ -103,41 +110,61 @@ impl Package {
             .ok_or("no client declaration")?;
         let package = PackageId::new(files.manifest.name.clone());
         let lock = folder.join(PIN_FILE);
-        let pins = if lock.try_exists().map_err(|error| error.to_string())? {
-            SchemaPins::load(&lock, &client.imports)?
-                .imports()
-                .iter()
-                .filter_map(|(alias, pin)| match pin {
+        let contract =
+            files.public_contract().map_err(|error| error.to_string())?;
+        let exports = contract.as_ref().map_or_else(Vec::new, |contract| {
+            exported_services(&package, &contract.schema)
+        });
+        let locked = lock
+            .try_exists()
+            .map_err(|error| error.to_string())?
+            .then(|| SchemaPins::load(&lock, &client.imports))
+            .transpose()?;
+        let mut imports =
+            effective_imports(&package, &exports, client.imports.clone())
+                .map_err(|error| error.to_string())?;
+        let mut pins = BTreeMap::new();
+        if let Some(locked) = &locked {
+            imports.retain(|_, request| {
+                exports.iter().any(|entry| entry.name == request.service)
+            });
+            pins.extend(locked.imports().iter().filter_map(|(alias, pin)| {
+                match pin {
                     Pin::Available(pin) => {
                         Some((alias.clone(), pin.as_ref().clone()))
                     }
                     Pin::OptionalUnavailable(_) => None,
-                })
-                .collect()
-        } else {
-            let contract =
-                files.public_contract().map_err(|error| error.to_string())?;
-            let exports = contract
-                .iter()
-                .flat_map(|contract| &contract.schema.0)
-                .map(|(name, schema)| PublishedService {
-                    provider: package.clone(),
-                    name: format!("{}.{name}", package.as_str()),
-                    schema: schema.clone(),
-                })
-                .collect::<Vec<_>>();
-            let resolutions = resolve(&package, &exports, &[], &BTreeMap::new(), client.imports.clone(), &Resolutions::new())
-                .map_err(|error| format!("{}: {:?} fixture import. Pin external service schemas in {PIN_FILE}", error.alias, error.failure))?;
-            resolutions
-                .into_iter()
-                .filter_map(|(alias, pin)| match pin {
-                    Resolution::Available(pin) => {
-                        Some((alias, pin.public.clone()))
-                    }
-                    Resolution::OptionalUnavailable(_) => None,
-                })
-                .collect()
-        };
+                }
+            }));
+        }
+        let resolved = resolve(
+            &package,
+            &exports,
+            &[],
+            &BTreeMap::new(),
+            imports,
+            &Resolutions::new(),
+        )
+        .map_err(|error| {
+            format!("{error}. Pin external service schemas in {PIN_FILE}")
+        })?;
+        for (alias, resolution) in resolved {
+            let pin = match resolution {
+                Resolution::Available(pin) => Some(pin.public),
+                Resolution::OptionalUnavailable(_) => None,
+            };
+            if locked.is_some()
+                && client.imports.contains_key(&alias)
+                && pins.get(&alias) != pin.as_ref()
+            {
+                return Err(format!(
+                    "{alias}: local service schema changed since {PIN_FILE} was generated"
+                ));
+            }
+            if let Some(pin) = pin {
+                pins.insert(alias, pin);
+            }
+        }
         Ok(pins)
     }
 

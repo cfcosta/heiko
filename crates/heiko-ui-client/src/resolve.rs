@@ -1,13 +1,21 @@
 //! Pure resolution of explicitly requested operations against a public inventory.
 
-use std::{collections::BTreeMap, num::NonZeroU32, ops::Deref};
+use std::{collections::BTreeMap, fmt, num::NonZeroU32, ops::Deref};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
     PackageId,
-    contract::{Command, FieldType, Query, Scope, Service, unique_names},
+    contract::{
+        Command,
+        FieldType,
+        Query,
+        Scope,
+        Service,
+        ServiceContract,
+        unique_names,
+    },
     imports::{ServiceImport, valid_alias},
 };
 
@@ -16,6 +24,22 @@ pub struct PublishedService {
     pub provider: PackageId,
     pub name: String,
     pub schema: Service,
+}
+
+/// The public names a package declares in its own contract.
+pub fn exported_services(
+    package: &PackageId,
+    contract: &ServiceContract,
+) -> Vec<PublishedService> {
+    contract
+        .0
+        .iter()
+        .map(|(local, schema)| PublishedService {
+            provider: package.clone(),
+            name: format!("{}.{local}", package.as_str()),
+            schema: schema.clone(),
+        })
+        .collect()
 }
 
 /// The exact public operations pinned for this alias. This conveys no grant.
@@ -91,6 +115,7 @@ pub enum Resolution {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     InvalidAlias,
+    InvalidExportAlias { service: String },
     InvalidService,
     AliasCollision,
     Ambiguous,
@@ -105,7 +130,101 @@ pub struct ResolveError {
     pub failure: Failure,
 }
 
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.failure {
+            Failure::InvalidExportAlias { service } => write!(
+                f,
+                "local export {service:?} cannot use client alias {:?}; declare an explicit self-import under a valid Luau alias",
+                self.alias
+            ),
+            failure => write!(f, "{}: {failure:?}", self.alias),
+        }
+    }
+}
+
 pub type Resolutions = BTreeMap<String, Resolution>;
+
+/// A client gets its own exports automatically. Explicit imports of the
+/// same service take their declared alias and operation ceiling.
+pub fn effective_imports(
+    caller: &PackageId,
+    exports: &[PublishedService],
+    imports: impl IntoIterator<Item = (String, ServiceImport)>,
+) -> Result<BTreeMap<String, ServiceImport>, ResolveError> {
+    let problem = |alias: &str, failure| ResolveError {
+        alias: alias.to_owned(),
+        failure,
+    };
+    let mut explicit: Vec<_> = imports.into_iter().collect();
+    explicit.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut bindings = BTreeMap::new();
+    for (alias, request) in explicit {
+        if !valid_alias(&alias) {
+            return Err(problem(&alias, Failure::InvalidAlias));
+        }
+        if !request.valid_service_name() {
+            return Err(problem(&alias, Failure::InvalidService));
+        }
+        if bindings.insert(alias.clone(), request).is_some() {
+            return Err(problem(&alias, Failure::AliasCollision));
+        }
+    }
+    let mut local: Vec<_> = exports
+        .iter()
+        .filter(|entry| &entry.provider == caller)
+        .collect();
+    local.sort_by(|left, right| left.name.cmp(&right.name));
+    let explicit_services: std::collections::BTreeSet<_> = bindings
+        .values()
+        .map(|request| request.service.clone())
+        .collect();
+    let mut reserved: BTreeMap<&str, &PublishedService> = BTreeMap::new();
+    for entry in local {
+        let Some((_, alias)) = entry.name.split_once('.') else {
+            return Err(problem(&entry.name, Failure::InvalidService));
+        };
+        if let Some(other) = reserved.insert(alias, entry) {
+            if other.name != entry.name {
+                return Err(problem(alias, Failure::AliasCollision));
+            }
+            if !explicit_services.contains(&entry.name) {
+                return Err(problem(alias, Failure::Ambiguous));
+            }
+        }
+        if bindings
+            .get(alias)
+            .is_some_and(|request| request.service != entry.name)
+        {
+            return Err(problem(alias, Failure::AliasCollision));
+        }
+    }
+    for (alias, entry) in reserved {
+        if explicit_services.contains(&entry.name) {
+            continue;
+        }
+        if !valid_alias(alias) {
+            return Err(problem(
+                alias,
+                Failure::InvalidExportAlias {
+                    service: entry.name.clone(),
+                },
+            ));
+        }
+        let request = ServiceImport {
+            service: entry.name.clone(),
+            version: entry.schema.version,
+            queries: entry.schema.queries.keys().cloned().collect(),
+            commands: entry.schema.commands.keys().cloned().collect(),
+            optional: false,
+        };
+        if !request.valid_service_name() {
+            return Err(problem(alias, Failure::InvalidService));
+        }
+        bindings.insert(alias.to_owned(), request);
+    }
+    Ok(bindings)
+}
 
 /// Pins imports using only public contracts. A caller's own published export
 /// occupies its local name, and a selection applies only to external providers.
@@ -118,30 +237,11 @@ pub fn resolve(
     previous: &Resolutions,
 ) -> Result<Resolutions, ResolveError> {
     let mut results = BTreeMap::new();
-    for (alias, request) in imports {
+    for (alias, request) in effective_imports(caller, exports, imports)? {
         let problem = |failure| ResolveError {
             alias: alias.clone(),
             failure,
         };
-        if !valid_alias(&alias) {
-            return Err(problem(Failure::InvalidAlias));
-        }
-        if !request.valid_service_name() {
-            return Err(problem(Failure::InvalidService));
-        }
-        if results.contains_key(&alias)
-            || exports.iter().any(|entry| {
-                &entry.provider == caller
-                    && entry
-                        .name
-                        .split_once('.')
-                        .is_some_and(|(_, name)| name == alias)
-                    && entry.name != request.service
-            })
-        {
-            return Err(problem(Failure::AliasCollision));
-        }
-
         let local: Vec<_> = exports
             .iter()
             .filter(|entry| {
@@ -303,6 +403,117 @@ mod tests {
             panic!("service unavailable")
         };
         value
+    }
+
+    #[test]
+    fn client_export_aliases_match_explicit_self_imports_and_preserve_narrowing()
+     {
+        let local = published("checklist");
+        let run =
+            |local: &PublishedService, imports, previous: &Resolutions| {
+                resolve(
+                    &local.provider,
+                    std::slice::from_ref(local),
+                    &[],
+                    &BTreeMap::new(),
+                    imports,
+                    previous,
+                )
+                .unwrap()
+            };
+        let defaults = run(&local, Vec::new(), &Resolutions::new());
+        let explicit = run(
+            &local,
+            vec![("tasks".into(), import(&["finish"]))],
+            &Resolutions::new(),
+        );
+        assert_eq!(defaults, explicit);
+        assert_eq!(available(&defaults).name, "checklist.tasks");
+        assert_eq!(available(&defaults).provider, local.provider);
+        let imports = vec![("tasks".into(), import(&[]))];
+        let narrowed = run(&local, imports.clone(), &Resolutions::new());
+        assert!(available(&narrowed).commands.is_empty());
+        assert_ne!(
+            available(&narrowed).fingerprint,
+            available(&defaults).fingerprint
+        );
+        let mut new = local;
+        new.schema
+            .commands
+            .insert("reopen".into(), new.schema.commands["finish"].clone());
+        let refreshed = run(&new, imports, &narrowed);
+        assert_eq!(available(&refreshed).public, available(&narrowed).public);
+        assert!(
+            resolve(
+                &new.provider,
+                &[],
+                &[new.clone()],
+                &BTreeMap::new(),
+                [],
+                &Resolutions::new(),
+            )
+            .unwrap()
+            .is_empty(),
+            "a provider in the inventory binds nothing without a client export or import"
+        );
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn client_export_aliases_are_order_independent_and_reserve_local_names(
+        tc: TestCase,
+    ) {
+        let caller = PackageId::new("checklist");
+        let suffix = tc.draw(gs::from_regex("[a-z]{1,8}"));
+        let dashed = format!("checklist.due-{suffix}");
+        let local = published("checklist");
+        let mut other = local.clone();
+        other.name = dashed.clone();
+        let mut external = published("external");
+        external.name = "external.board".into();
+        let mut request_board = import(&[]);
+        request_board.service.clone_from(&external.name);
+        let mut request_due = import(&[]);
+        request_due.service.clone_from(&dashed);
+        let mut exports = [local.clone(), other];
+        let mut imports = [
+            ("due_items".to_owned(), request_due),
+            ("elsewhere".to_owned(), request_board.clone()),
+        ];
+        let run = |exports: &[PublishedService], imports: Vec<_>| {
+            resolve(
+                &caller,
+                exports,
+                std::slice::from_ref(&external),
+                &BTreeMap::new(),
+                imports,
+                &Resolutions::new(),
+            )
+        };
+        let expected = run(&exports, imports.to_vec()).unwrap();
+        if tc.draw(gs::booleans()) {
+            exports.reverse();
+        }
+        if tc.draw(gs::booleans()) {
+            imports.reverse();
+        }
+        let actual = run(&exports, imports.to_vec()).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["due_items", "elsewhere", "tasks"]
+        );
+        assert!(
+            matches!(&actual["due_items"], Resolution::Available(pin) if pin.name == dashed && pin.commands.is_empty())
+        );
+        let collision =
+            run(&exports, vec![("tasks".into(), request_board)]).unwrap_err();
+        assert_eq!(collision.failure, Failure::AliasCollision);
+        let diagnostic = run(&exports, Vec::new()).unwrap_err().to_string();
+        assert!(
+            diagnostic.contains(&dashed)
+                && diagnostic.contains("explicit self-import"),
+            "{diagnostic}"
+        );
     }
 
     #[hegel::test(test_cases = 64)]
