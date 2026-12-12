@@ -31,109 +31,26 @@ end
 -- An epic's issues as a map: blockers left of what they block, the
 -- longest way to its last open issue in the accent.
 local function graph_view(all, params)
-	local epics = {}
-	for id, issue in pairs(all) do
-		if issue.type == "epic" then
-			table.insert(epics, id)
-		end
-	end
-	table.sort(epics)
-	if #epics == 0 then
+	local map = graph.presentation(all, params)
+	if not map.epic then
 		return ui.empty("No epics: an epic's children show here as a graph.")
 	end
-	local epic = params.epic or epics[1]
-	if not all[epic] then
-		epic = epics[1]
-	end
 	local picks = {}
-	for _, id in ipairs(epics) do
+	for _, id in ipairs(map.epics) do
 		local to = table.clone(params)
 		to.project, to.page, to.issue = nil, nil, nil
 		to.view = "graph"
 		to.epic = id
-		table.insert(picks, id == epic and ui.rich("**" .. id .. "**") or ui.link(id, "board", { params = to }))
+		table.insert(picks, id == map.epic and ui.rich("**" .. id .. "**") or ui.link(id, "board", { params = to }))
 	end
-	local members = graph.children(all, epic)
-	local member = {}
-	for _, id in ipairs(members) do
-		member[id] = true
-	end
-	-- Each member's depth: the longest way to it through blockers.
-	local depth = {}
-	local function depth_of(id, seen)
-		if depth[id] then
-			return depth[id]
-		end
-		seen = seen or {}
-		if seen[id] then
-			return 0
-		end
-		seen[id] = true
-		local d = 0
-		for _, by in ipairs(graph.links(all[id], "blocks")) do
-			if member[by] then
-				d = math.max(d, depth_of(by, seen) + 1)
-			end
-		end
-		depth[id] = d
-		return d
-	end
-	local deepest = 0
-	for _, id in ipairs(members) do
-		deepest = math.max(deepest, depth_of(id))
-	end
-	local rows = {}
-	for _, id in ipairs(members) do
-		rows[depth[id]] = rows[depth[id]] or {}
-		table.insert(rows[depth[id]], id)
-	end
-	-- The critical way: back from the deepest member not Done.
-	local critical = {}
-	local last
-	for _, id in ipairs(members) do
-		if all[id].column ~= "done" and (last == nil or depth[id] > depth[last]) then
-			last = id
-		end
-	end
-	while last do
-		critical[last] = true
-		local before
-		for _, by in ipairs(graph.links(all[last], "blocks")) do
-			if member[by] and depth[by] == depth[last] - 1 then
-				before = by
-			end
-		end
-		last = before
-	end
-	local nodes, edges = {}, {}
-	for d = 0, deepest do
-		local here = rows[d] or {}
-		for n, id in ipairs(here) do
-			local issue = all[id]
-			table.insert(nodes, {
-				id = id,
-				label = id,
-				x = (d + 0.5) / (deepest + 1),
-				y = n / (#here + 1),
-				tone = issue.column == "done" and "good" or (critical[id] and "warn" or "neutral"),
-				focus = critical[id] == true and issue.column ~= "done",
-			})
-			for _, by in ipairs(graph.links(issue, "blocks")) do
-				if member[by] then
-					table.insert(edges, { by, id })
-				end
-			end
-		end
-	end
-	local done, total = graph.progress(all, epic)
 	return ui.stack({
 		ui.row(picks),
 		ui.row({
-			ui.heading(all[epic].title),
-			ui.bars(done, { total = math.max(total, 1) }),
-			ui.mono(done .. "/" .. total),
+			ui.heading(map.title),
+			ui.bars(map.done, { total = math.max(map.total, 1) }),
+			ui.mono(map.done .. "/" .. map.total),
 		}),
-		ui.graph(nodes, edges, 16),
+		ui.graph(map.nodes, map.edges, 16),
 	})
 end
 
