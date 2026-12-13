@@ -2762,11 +2762,22 @@ fn client_sdk_examples_explain_standalone_pack_boundaries() {
     fs::remove_file(&lock).unwrap();
     fs::write(&manifest_path, format!("{manifest}\noptional = true\n"))
         .unwrap();
+    expect_rejection(&["[client_descriptor]", "src/client.luau:1:1"]);
+    fs::write(
+        starter.join("src/client.luau"),
+        "local ui = require('heiko').ui; return ui.run_status { id='offline', render=function() return ui.status_line('Offline fixture') end }",
+    ).unwrap();
     let output = pack();
     assert_example_ok(&output);
     let bytes = fs::read(starter.join("example.bundle")).unwrap();
     let digest = fs::read_to_string(starter.join("example.sha256")).unwrap();
-    heiko_ui_client::bundle::Verified::verify(&bytes, digest.trim()).unwrap();
+    let archive =
+        heiko_ui_client::bundle::Verified::verify(&bytes, digest.trim())
+            .unwrap();
+    assert!(matches!(
+        archive.pins().get("tasks"),
+        Some(heiko_ui_client::bundle::Pin::OptionalUnavailable(_))
+    ));
 }
 
 #[test]
@@ -3429,4 +3440,91 @@ local status = ui.run_status { id = 'flag', render = function() return ui.status
         assert!(text(&wrong).contains("unknown preview contribution"));
         assert!(!dir.join("unused-data").exists());
     }
+}
+
+#[test]
+fn client_pack_validation_preserves_cached_root_and_validates_exact_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/default"),
+        &folder,
+    );
+    let out = root.path().join("current.bundle");
+    let fresh = root.path().join("fresh.bundle");
+    let pack = |path: &Path| {
+        run_example_cli(
+            &folder,
+            &["pack-client", ".", "--out", path.to_str().unwrap()],
+        )
+    };
+    let boot = || {
+        example_command(&folder, &["check-root"])
+            .env("HEIKO_CLIENT_BUNDLE", &out)
+            .output()
+            .unwrap()
+    };
+    let entry = folder.join("src/client.luau");
+    let helper = folder.join("src/layout.luau");
+    let source = fs::read(&entry).unwrap();
+    let body = fs::read(&helper).unwrap();
+
+    assert_example_ok(&pack(&out));
+    assert_example_ok(&boot());
+    let working = fs::read(&out).unwrap();
+    let digest = fs::read(out.with_extension("sha256")).unwrap();
+
+    for invalid in [
+        "return {placeholder = true}",
+        "return require('heiko').ui.contributions({})",
+        "return { id = 'bad', point = 'root', render = 42 }",
+        "local ui = require('heiko').ui; local r = ui.root { id='same', render=function() return ui.text('valid body') end }; return ui.contributions({r, r})",
+    ] {
+        fs::write(&entry, invalid).unwrap();
+        let check = run_example_cli(&folder, &["check", "."]);
+        assert!(!check.status.success(), "{}", text(&check));
+        for destination in [&out, &fresh] {
+            let rejected = pack(destination);
+            let report = text(&rejected);
+            assert!(!rejected.status.success(), "{report}");
+            assert!(report.contains("[client_descriptor]"), "{report}");
+            assert!(report.contains("src/client.luau:1:1"), "{report}");
+        }
+        assert!(!fresh.exists());
+        assert!(!fresh.with_extension("sha256").exists());
+        assert_eq!(fs::read(&out).unwrap(), working);
+        assert_eq!(fs::read(out.with_extension("sha256")).unwrap(), digest);
+        assert_example_ok(&boot());
+    }
+
+    fs::write(&entry, source).unwrap();
+    fs::write(&helper, "return { render = 1 }").unwrap();
+    let check = run_example_cli(&folder, &["check", "."]);
+    assert!(!check.status.success(), "{}", text(&check));
+    let refused = pack(&out);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(text(&refused).contains("[client_descriptor]"));
+    assert_eq!(fs::read(&out).unwrap(), working);
+    assert_example_ok(&boot());
+
+    fs::write(&helper, body).unwrap();
+    assert_example_ok(&pack(&out));
+    assert_eq!(fs::read(&out).unwrap(), working);
+    assert_eq!(fs::read(out.with_extension("sha256")).unwrap(), digest);
+
+    let status = "local ui = require('heiko').ui; return ui.run_status { id='line', render=function() return ui.status_line('Available offline') end }";
+    fs::write(&entry, status).unwrap();
+    assert_example_ok(&run_example_cli(&folder, &["check", "."]));
+    assert_example_ok(&pack(&fresh));
+    let first = fs::read(&fresh).unwrap();
+    let first_digest = fs::read(fresh.with_extension("sha256")).unwrap();
+    assert_example_ok(&pack(&fresh));
+    assert_eq!(fs::read(&fresh).unwrap(), first);
+    assert_eq!(
+        fs::read(fresh.with_extension("sha256")).unwrap(),
+        first_digest
+    );
+    assert_eq!(fs::read(&out).unwrap(), working);
+    assert_example_ok(&boot());
+    assert!(!folder.join("unused-data").exists());
 }

@@ -29,6 +29,15 @@ pub(super) fn pack(folder: &Path, output: &Path) -> Result<(), String> {
     let contracts = standalone_contracts(&files)
         .map_err(|error| standalone_error(folder, &files, error))?;
     let bundle = pack_from_directory(folder, &files, &contracts, &assets)?;
+    let archive = heiko_ui_client::bundle::Verified::verify(
+        &bundle.bytes,
+        &bundle.digest,
+    )?;
+    if let Some(diagnostic) =
+        heiko_plugin::client_check::archive_descriptor(&archive)
+    {
+        return Err(diagnostic.to_string());
+    }
     std::fs::write(output, &bundle.bytes)
         .map_err(|error| format!("{}: {error}", output.display()))?;
     let digest = output.with_extension("sha256");

@@ -7,7 +7,14 @@ use heiko_luau_plugins_host::{
     client_import_graph::import_sites,
     runtime::Files,
 };
-use heiko_ui_client::type_names::type_symbol;
+use heiko_ui_client::{
+    bundle::{Pin, Verified},
+    type_names::type_symbol,
+};
+use heiko_ui_client_luau::{
+    Cancellation,
+    bundle::{Approval, load_contributions},
+};
 use serde::Serialize;
 
 use crate::{
@@ -76,17 +83,55 @@ pub fn layout_descriptor(folder: &Path, files: &Files) -> Option<Diagnostic> {
     let error = client_fixture::Package::preview(files, folder)
         .and_then(|package| package.validate_descriptors())
         .err()?;
-    Some(diagnostic(
+    Some(descriptor_error(
         &files.manifest.name,
+        &client.entry,
+        &error,
+    ))
+}
+
+/// Checks descriptors from the exact verified bytes a standalone pack will emit.
+pub fn archive_descriptor(archive: &Verified) -> Option<Diagnostic> {
+    let metadata = archive.metadata();
+    let pins = archive
+        .pins()
+        .iter()
+        .filter_map(|(alias, pin)| match pin {
+            Pin::Available(pin) => Some((alias.clone(), pin.as_ref().clone())),
+            Pin::OptionalUnavailable(_) => None,
+        })
+        .collect();
+    let approval = Approval {
+        package: &metadata.package,
+        digest: archive.digest(),
+        pins: &pins,
+    };
+    let descriptor = || {
+        let collection =
+            load_contributions(archive, &approval, &Cancellation::default())
+                .map_err(|error| error.safe_summary())?;
+        if collection.contributions().is_empty() {
+            return Err("the entry declares no public contributions".to_owned());
+        }
+        Ok(())
+    };
+    descriptor().err().map(|error| {
+        descriptor_error(metadata.package.as_str(), &metadata.entry, &error)
+    })
+}
+
+fn descriptor_error(package: &str, entry: &str, error: &str) -> Diagnostic {
+    diagnostic(
+        package,
         Role::Client,
-        Location::start(&client.entry),
+        Location::start(entry),
         "client_descriptor",
         "The client entry did not declare a valid layout",
         "a public contribution or a non-empty ui.contributions collection",
         &format!(
             "Check the entry's contribution constructors and IDs ({error})"
         ),
-    ))
+    )
 }
 
 fn project_failure(files: &Files, error: Error) -> Diagnostic {
