@@ -16,6 +16,7 @@ use heiko_ui_client_luau::{
     bundle::{Approval, load_contributions},
     composer::{Base, Props, Wrapper},
     contributions::Collection,
+    list_page::ListPage,
     status::{RunStatus, StatusSet},
 };
 use heiko_ui_data::theme::Palette;
@@ -39,6 +40,7 @@ struct Package {
     peer: Option<ClientScope>,
     notice: Option<Arc<Notice>>,
     entries: Vec<Entry>,
+    pages: Vec<ListPage>,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,22 @@ impl Package {
         let collection =
             load_contributions(verified, approval, &Cancellation::default())
                 .map_err(|error| error.safe_summary())?;
+        let pages = if notice.is_some() && peer.is_some() {
+            collection
+                .contributions()
+                .iter()
+                .filter(|entry| entry.point == Point::ProjectPage)
+                .map(|entry| {
+                    ListPage::from_collection(
+                        collection.clone(),
+                        Some(entry.id.contribution.as_str()),
+                    )
+                    .map_err(|error| error.safe_summary())
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
         let entries = Self::entries(collection)?;
         Ok(Self {
             id: approval.package.clone(),
@@ -147,6 +165,7 @@ impl Package {
             peer,
             notice,
             entries,
+            pages,
         })
     }
 
@@ -258,6 +277,22 @@ impl Children {
             self.packages.push(package);
         }
         Ok(())
+    }
+
+    pub(super) fn release_pages(
+        &self,
+        notice: &Notice,
+        peer: &ClientScope,
+    ) -> Result<Vec<ListPage>, String> {
+        let package = self
+            .packages
+            .iter()
+            .find(|package| {
+                package.notice.as_deref() == Some(notice)
+                    && package.peer.as_ref() == Some(peer)
+            })
+            .ok_or_else(|| "the staged release lost its owner".to_owned())?;
+        Ok(package.pages.clone())
     }
 
     pub(super) fn unmount_release(&mut self, identity: &Identity) {

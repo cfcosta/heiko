@@ -35,7 +35,7 @@ use super::{
     ContentFrame,
     client_children::{Children, Slot},
     client_fields::{self, Context, Control, Mounted},
-    client_page::PageEntry,
+    client_page::{PageEntry, ReleasePages},
     navigation::KnownPages,
     root::{ActiveRoot, Prepared, Render},
     shortcuts::{Binding as ShortcutBinding, Specification},
@@ -111,6 +111,7 @@ pub(super) fn prepare_verified(
         &approval,
         installation,
         &state.public_children,
+        None,
     )?;
     if declared != *identity {
         return Err(
@@ -126,6 +127,7 @@ pub(super) fn prepare_release(
     approval: &heiko_ui_client_luau::bundle::Approval<'_>,
     installation: u64,
     children: &Children,
+    pages: Option<&ReleasePages>,
 ) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
     let (input, _) = Input::capture_with_children(
         state,
@@ -133,6 +135,7 @@ pub(super) fn prepare_release(
         None,
         &verified.metadata().package,
         children,
+        pages,
     );
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
@@ -175,6 +178,7 @@ impl Input {
             mounting,
             selected,
             &state.public_children,
+            None,
         )
     }
 
@@ -184,6 +188,7 @@ impl Input {
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
         children: &Children,
+        staged_pages: Option<&ReleasePages>,
     ) -> (Self, Option<RunStatus>) {
         let (
             navigation,
@@ -229,8 +234,13 @@ impl Input {
             let selected_run = workspace.selected_client_run();
             let run_header = selected_run
                 .header(state.remote_page_connection().unwrap_or(true));
-            let pages =
-                state.client_page_entries_for(navigation.project.as_deref());
+            let project = navigation.project.as_deref();
+            let pages = match staged_pages {
+                Some(staged) => {
+                    state.staged_release_page_entries(project, staged)
+                }
+                None => state.client_page_entries_for(project),
+            };
             let public_slots = children.selected_for_run(
                 state,
                 selected,

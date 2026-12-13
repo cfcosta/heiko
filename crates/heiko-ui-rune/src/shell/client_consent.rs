@@ -58,8 +58,7 @@ impl RuneShellState {
     }
 
     fn restore_built_in_root(&mut self) {
-        let _ =
-            self.choose_root(&root::Catalog::default(), &root::Choice::Bundled);
+        self.recover_client_release(false);
     }
 }
 

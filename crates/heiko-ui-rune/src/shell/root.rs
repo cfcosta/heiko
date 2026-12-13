@@ -27,7 +27,12 @@ use heiko_ui_state::{
 };
 use rune::{El, KeyEvent};
 
-use super::{ContentFrame, client_children::Children, luau_root::Live};
+use super::{
+    ContentFrame,
+    client_children::Children,
+    client_page::ReleasePages,
+    luau_root::Live,
+};
 use crate::state::{RuneShellState, ShellAction};
 
 pub type Render =
@@ -241,6 +246,7 @@ impl ActiveRoot {
 pub struct StagedRelease {
     root: ActiveRoot,
     children: Option<Children>,
+    pages: Option<ReleasePages>,
 }
 
 impl RuneShellState {
@@ -254,10 +260,23 @@ impl RuneShellState {
             children.unmount_release(&previous);
         }
         children.mount_release(verified, notice, self.client_scope.as_ref())?;
+        let pages = self
+            .client_scope
+            .as_ref()
+            .map(|peer| {
+                let sources = children.release_pages(notice, peer)?;
+                ReleasePages::stage(self, peer.clone(), sources)
+            })
+            .transpose()?;
         let mut staged = self.stage_release_root_with_children(
-            verified, notice, &children, true,
+            verified,
+            notice,
+            &children,
+            pages.as_ref(),
+            true,
         )?;
         staged.children = Some(children);
+        staged.pages = pages;
         Ok(staged)
     }
 
@@ -266,6 +285,7 @@ impl RuneShellState {
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
         children: &Children,
+        pages: Option<&ReleasePages>,
         manages_children: bool,
     ) -> Result<StagedRelease, String> {
         use heiko_ui_client::release::Release;
@@ -288,6 +308,7 @@ impl RuneShellState {
                 &approval,
                 installation,
                 children,
+                pages,
             )?;
         Ok(StagedRelease {
             root: ActiveRoot::Installed {
@@ -304,6 +325,7 @@ impl RuneShellState {
                 installation,
             },
             children: None,
+            pages: None,
         })
     }
 
@@ -315,6 +337,9 @@ impl RuneShellState {
     pub fn publish_staged_root(&mut self, root: StagedRelease) {
         if let Some(children) = root.children {
             self.public_children = children;
+        }
+        if let Some(pages) = root.pages {
+            self.publish_release_project_pages(pages);
         }
         self.window_root = root.root;
         self.packaged_root_recovery = false;
@@ -336,6 +361,7 @@ impl RuneShellState {
 
     /// Returns to the trusted native root and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
+        self.retire_release_project_pages();
         if let Some(owner) = self.release_children_owner() {
             self.public_children.unmount_release(&owner);
         }

@@ -757,6 +757,8 @@ pub struct RuneShellState {
         (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
         std::sync::Arc<crate::shell::client_page::Mounted>,
     >,
+    pub(crate) release_project_pages:
+        Option<crate::shell::client_page::ReleasePages>,
     pub(crate) legacy_children: crate::shell::legacy_child::Children,
     pub(crate) public_children: crate::shell::client_children::Children,
     pub(crate) desktop_layouts:
@@ -920,6 +922,7 @@ impl RuneShellState {
             pending_workspace_events: Vec::new(),
             remote_legacy_pages: None,
             client_pages: BTreeMap::new(),
+            release_project_pages: None,
             legacy_children: Default::default(),
             public_children: Default::default(),
             desktop_layouts: None,
@@ -1434,6 +1437,7 @@ impl RuneShellState {
         drop(ws);
         self.revalidate_desktop_layouts();
         self.refresh_local_project_pages();
+        self.refresh_release_project_pages();
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

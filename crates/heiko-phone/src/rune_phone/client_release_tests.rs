@@ -1478,3 +1478,267 @@ async fn release_download(restart: bool, previous: bool) {
     assert!(Outbox::load(&path).is_empty());
     restarted.stop();
 }
+
+#[tokio::test]
+async fn client_release_activate_registers_a_project_page_and_restores_it_offline()
+ {
+    use heiko_luau_plugins_host::{client_bundle, packages};
+    use heiko_ui_client::{
+        ContributionId,
+        contract::ServiceContract,
+        imports::ServiceImport,
+        read::ReadState,
+        release::required_grants,
+        resolve::{PublishedService, Resolution, Resolutions, resolve},
+        route::PageAddress,
+    };
+    use heiko_ui_rune::shell::client_page::OpenError;
+    use heiko_ui_state::{
+        catalog::Project,
+        remote::ClientReadNotice,
+        route::Route,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let author = directory.path().join("author");
+    fs::create_dir_all(author.join("src")).unwrap();
+    fs::write(
+        author.join("heiko.toml"),
+        r#"
+name = "phone-project-pages"
+version = "0.1.0"
+description = "Two scoped views for this release"
+[client]
+api = 1
+[client.imports.tasks]
+service = "tracker.tasks"
+version = 1
+queries = ["list"]
+"#,
+    )
+    .unwrap();
+    fs::write(author.join("src/client.luau"), r#"
+local h = require("heiko")
+return h.ui.contributions({
+    h.ui.project_page {
+        id = "tasks",
+        title = "Paired project tasks",
+        body = h.services.tasks.list():each(function(row)
+            return h.ui.text(row.title)
+        end)
+    },
+    h.ui.root { id = "window", render = function(window, nav, body, children)
+        local rows = { h.ui.text("Paired layout root") }
+        for _, entry in ipairs(window.project_pages) do
+            table.insert(rows, h.ui.button(entry.title,
+                nav.go({route = "plugin", address = entry.address}), "open-paired-tasks"))
+        end
+        table.insert(rows, children.page or body)
+        return h.ui.stack(rows)
+    end },
+})
+"#).unwrap();
+    let files = packages::read(&author).unwrap();
+    let package = PackageId::new("phone-project-pages");
+    let contract = ServiceContract::parse_json(r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":10}}}}"#).unwrap();
+    let service = PublishedService {
+        name: "tracker.tasks".to_owned(),
+        provider: PackageId::new("tracker"),
+        schema: contract.0["tasks"].clone(),
+    };
+    let imports = BTreeMap::from([(
+        "tasks".to_owned(),
+        ServiceImport {
+            service: service.name.clone(),
+            version: service.schema.version,
+            queries: ["list".to_owned()].into(),
+            commands: Default::default(),
+            optional: false,
+        },
+    )]);
+    let resolutions = resolve(
+        &package,
+        &[],
+        &[service],
+        &BTreeMap::new(),
+        imports,
+        &Resolutions::new(),
+    )
+    .unwrap();
+    let services = resolutions
+        .iter()
+        .filter_map(|(alias, item)| match item {
+            Resolution::Available(item) => {
+                Some((alias.clone(), item.public.clone()))
+            }
+            Resolution::OptionalUnavailable(_) => None,
+        })
+        .collect();
+    let archive = client_bundle::pack(&files, &resolutions, &[], &[]).unwrap();
+
+    let device = directory.path().join("phone");
+    let desk = credentials(7, &"p".repeat(22));
+    let scope = ClientScope::from(&desk);
+    let host = scope.host.to_string();
+    let mut outbox = Outbox::load(&device);
+    outbox.bind_host(desk.host_id);
+    outbox.bind_client_scope(&scope);
+    assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
+    outbox.store(&device).unwrap();
+    follow(&device, &host).await;
+    let notice = Notice {
+        format: FORMAT,
+        host: host.clone(),
+        generation: 1.try_into().unwrap(),
+        package: package.clone(),
+        publisher: "layout-owner".into(),
+        release: Release::Published {
+            digest: archive.digest,
+            bytes: archive.bytes.len() as u64,
+            api: ApiVersion::V1,
+            grants: required_grants(&services),
+            services,
+        },
+    };
+    let cache = Cache::at(&device);
+    let key = cache.begin(host.clone(), notice.clone()).await.unwrap();
+    for request in cache.pending(key.clone()).await.unwrap() {
+        let total = archive.bytes.len() as u64;
+        let range = request.checked_range(total).unwrap();
+        let answer = ChunkAnswer::Ready {
+            chunk: Chunk {
+                total,
+                offset: request.offset,
+                bytes: archive.bytes[range].to_vec(),
+            },
+        };
+        cache
+            .accept(key.clone(), host.clone(), ChunkReply { request, answer })
+            .await
+            .unwrap();
+    }
+    assert!(cache.ready(key).await.unwrap().is_some());
+
+    let mut catalog = Catalog {
+        projects: vec![
+            Project::new("work", "Work", []),
+            Project::new("other", "Other", []),
+        ],
+        ..Default::default()
+    };
+    catalog.set_client_release(&host, Some(notice.clone()));
+    let address = PageAddress {
+        package,
+        page: ContributionId::new("tasks"),
+        params: BTreeMap::new(),
+    };
+    let mut phone = open(&device, &desk);
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(
+        catalog.clone(),
+    )));
+    phone.shell.select_workspace_project(&"work".into());
+    assert_eq!(
+        phone.shell.open_client_page(address.clone()),
+        Err(OpenError::Undeclared)
+    );
+    assert!(phone.shell.active_client_read(&scope).is_none());
+    click(&mut phone, "client-consent-follow");
+    until(&mut phone, |phone| shown(phone, "Paired layout root"));
+    assert_eq!(
+        Store::at(&device)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &notice
+    );
+    let follow_page_link = |phone: &mut PhoneRuneState| {
+        let mut runner =
+            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+        let links = runner
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element.label.as_deref() == Some("Paired project tasks")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(links.len(), 1, "one approved page in Luau navigation");
+        runner.click(links[0].key.as_deref().unwrap()).unwrap();
+        std::mem::swap(runner.state_mut(), &mut phone.shell);
+    };
+    phone.shell.open_client_page(address.clone()).unwrap();
+    phone.shell.navigate_workspace(Route::inbox());
+    follow_page_link(&mut phone);
+    let (first, first_read) = phone.shell.active_client_read(&scope).unwrap();
+    assert_eq!(first_read.key.scope.project, "work");
+    assert!(shown(&phone, "Loading records…"));
+
+    let mut foreign = scope.clone();
+    foreign.pairing = "unrelated-pairing".into();
+    assert!(phone.shell.active_client_read(&foreign).is_none());
+    phone.shell.select_workspace_project(&"other".into());
+    phone.shell.navigate_workspace(Route::inbox());
+    follow_page_link(&mut phone);
+    let (other, read) = phone.shell.active_client_read(&scope).unwrap();
+    assert_ne!(other, first);
+    assert_eq!(read.key.scope.project, "other");
+    assert!(!phone.shell.apply_client_read(
+        &scope,
+        &ClientReadNotice {
+            mount: first,
+            selection: first_read,
+            state: Some(Arc::new(ReadState::Unavailable)),
+        }
+    ));
+    checkpoint(&phone, &device);
+    phone.stop();
+
+    let mut phone = open(&device, &desk);
+    until(&mut phone, |phone| shown(phone, "Paired layout root"));
+    phone.shell.select_workspace_project(&"work".into());
+    phone.shell.open_client_page(address.clone()).unwrap();
+    let (reopened, read) = phone.shell.active_client_read(&scope).unwrap();
+    assert_ne!(reopened, first);
+    assert_eq!(read.key.scope.project, "work");
+    assert!(shown(&phone, "Loading records…"));
+
+    let replacement = Notice {
+        generation: 2.try_into().unwrap(),
+        ..notice.clone()
+    };
+    catalog.set_client_release(&host, Some(replacement.clone()));
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(
+        catalog.clone(),
+    )));
+    until(&mut phone, |phone| {
+        phone
+            .shell
+            .active_client_read(&scope)
+            .is_some_and(|(mount, _)| mount != reopened)
+    });
+    assert_eq!(
+        Store::at(&device)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &replacement
+    );
+
+    let withdrawn = Notice {
+        generation: 3.try_into().unwrap(),
+        release: Release::Withdrawn,
+        ..notice
+    };
+    catalog.set_client_release(&host, Some(withdrawn));
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(catalog)));
+    assert_eq!(
+        phone.shell.open_client_page(address),
+        Err(OpenError::Undeclared)
+    );
+    assert!(phone.shell.active_client_read(&scope).is_none());
+    phone.stop();
+}

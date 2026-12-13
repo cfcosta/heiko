@@ -673,7 +673,7 @@ impl RuneShellState {
                 // A changed slot set must render once before it can replace
                 // the old selection. Its staging VM cannot mutate the live root.
                 let staged = self.stage_release_root_with_children(
-                    &archive, &notice, &children, false,
+                    &archive, &notice, &children, None, false,
                 )?;
                 Ok::<_, String>(changed.then_some(staged))
             })

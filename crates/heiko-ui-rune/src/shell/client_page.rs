@@ -1,6 +1,7 @@
 //! A mounted Luau project page with native action handles.
 
 use std::{
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -1173,6 +1174,166 @@ impl RuneShellState {
             self.with_workspace(|workspace| workspace.active_project_id());
         self.page_eligible(mounted, project.as_ref().map(|id| id.as_str()))
             .then_some(mounted)
+    }
+}
+
+type MountedPages = BTreeMap<(PackageId, ContributionId), Arc<Mounted>>;
+
+#[derive(Clone)]
+pub(crate) struct ReleasePages {
+    sources: Vec<ListPage>,
+    scope: ClientScope,
+    project: Option<String>,
+    pages: MountedPages,
+}
+
+impl ReleasePages {
+    pub(super) fn stage(
+        state: &RuneShellState,
+        scope: ClientScope,
+        sources: Vec<ListPage>,
+    ) -> Result<Self, String> {
+        let project = state.with_workspace(|workspace| {
+            workspace.active_project_id().map(|project| project.0)
+        });
+        let mut staged = Self {
+            sources,
+            scope,
+            project: None,
+            pages: BTreeMap::new(),
+        };
+        staged.mount_for(state, project)?;
+        Ok(staged)
+    }
+
+    fn mount_for(
+        &mut self,
+        state: &RuneShellState,
+        project: Option<String>,
+    ) -> Result<(), String> {
+        let mut pages = BTreeMap::new();
+        if let Some(project) = &project {
+            for source in &self.sources {
+                let address = source.page().address();
+                let key = (address.package.clone(), address.page);
+                if state.client_pages.get(&key).is_some_and(|active| {
+                    state
+                        .release_project_pages
+                        .as_ref()
+                        .and_then(|old| old.pages.get(&key))
+                        .is_none_or(|old| !Arc::ptr_eq(active, old))
+                }) {
+                    return Err(format!(
+                        "project page {}/{} is already mounted",
+                        key.0.as_str(),
+                        key.1.as_str()
+                    ));
+                }
+                let page = Mounted::new(
+                    source.clone(),
+                    Origin {
+                        host: self.scope.host.to_string(),
+                        principal: self.scope.pairing.clone(),
+                        package: address.package,
+                    },
+                    project.clone(),
+                    1,
+                )?;
+                pages.insert(key, page);
+            }
+        }
+        self.project = project;
+        self.pages = pages;
+        Ok(())
+    }
+}
+
+impl RuneShellState {
+    pub(super) fn retire_release_project_pages(&mut self) {
+        if let Some(previous) = self.release_project_pages.take() {
+            for mounted in previous.pages.values() {
+                mounted.disarm();
+                self.unmount_client_page(mounted);
+            }
+        }
+    }
+
+    pub(super) fn publish_release_project_pages(
+        &mut self,
+        mut staged: ReleasePages,
+    ) {
+        if self.client_scope.as_ref() != Some(&staged.scope) {
+            return;
+        }
+        let project = self.with_workspace(|workspace| {
+            workspace.active_project_id().map(|project| project.0)
+        });
+        if project != staged.project && staged.mount_for(self, project).is_err()
+        {
+            staged.pages.clear();
+        }
+        self.replace_release_project_pages(staged);
+    }
+
+    fn replace_release_project_pages(&mut self, mut staged: ReleasePages) {
+        self.retire_release_project_pages();
+        staged.pages.retain(|key, mounted| {
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                self.client_pages.entry(key.clone())
+            {
+                slot.insert(mounted.clone());
+                true
+            } else {
+                false
+            }
+        });
+        self.release_project_pages = Some(staged);
+    }
+
+    pub(crate) fn refresh_release_project_pages(&mut self) {
+        let Some(active) = self.release_project_pages.as_ref() else {
+            return;
+        };
+        if self.client_scope.as_ref() != Some(&active.scope) {
+            self.retire_release_project_pages();
+            return;
+        }
+        let project = self.with_workspace(|workspace| {
+            workspace.active_project_id().map(|project| project.0)
+        });
+        if project == active.project {
+            return;
+        }
+        let mut next = active.clone();
+        if next.mount_for(self, project).is_ok() {
+            self.replace_release_project_pages(next);
+        }
+    }
+
+    pub(super) fn staged_release_page_entries(
+        &self,
+        project: Option<&str>,
+        staged: &ReleasePages,
+    ) -> Vec<PageEntry> {
+        let mut pages: Vec<_> = self
+            .client_pages
+            .iter()
+            .filter(|(key, prior)| {
+                self.release_project_pages
+                    .as_ref()
+                    .and_then(|active| active.pages.get(*key))
+                    .is_none_or(|active| !Arc::ptr_eq(active, prior))
+            })
+            .map(|(_, mounted)| mounted)
+            .chain(staged.pages.values())
+            .filter(|mounted| self.page_eligible(mounted, project))
+            .map(|mounted| mounted.navigation_entry())
+            .collect();
+        pages.sort_by(|a, b| {
+            (&a.address.package, &a.address.page)
+                .cmp(&(&b.address.package, &b.address.page))
+        });
+        pages
     }
 }
 

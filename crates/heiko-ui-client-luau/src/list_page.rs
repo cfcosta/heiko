@@ -100,6 +100,7 @@ impl Page {
     }
 }
 
+#[derive(Clone)]
 pub struct ListPage {
     collection: Collection,
     page: Page,
