@@ -246,7 +246,7 @@ impl ActiveRoot {
 pub struct StagedRelease {
     root: ActiveRoot,
     children: Option<Children>,
-    pages: Option<ReleasePages>,
+    pub(super) pages: Option<ReleasePages>,
 }
 
 impl RuneShellState {
@@ -264,7 +264,8 @@ impl RuneShellState {
             .client_scope
             .as_ref()
             .map(|peer| {
-                let sources = children.release_pages(notice, peer)?;
+                let sources =
+                    children.release_pages(verified, notice, Some(peer))?;
                 ReleasePages::stage(self, peer.clone(), sources)
             })
             .transpose()?;
@@ -338,10 +339,12 @@ impl RuneShellState {
         if let Some(children) = root.children {
             self.public_children = children;
         }
+        self.window_root = root.root;
         if let Some(pages) = root.pages {
             self.publish_release_project_pages(pages);
+        } else {
+            self.retire_release_project_pages();
         }
-        self.window_root = root.root;
         self.packaged_root_recovery = false;
     }
 
@@ -417,7 +420,9 @@ impl RuneShellState {
         catalog: &Catalog,
         choice: &Choice,
     ) -> Result<(), Error> {
-        self.window_root = catalog.resolve(choice, self)?;
+        let root = catalog.resolve(choice, self)?;
+        self.retire_release_project_pages();
+        self.window_root = root;
         Ok(())
     }
 

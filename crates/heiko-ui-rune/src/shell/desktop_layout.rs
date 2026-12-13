@@ -383,6 +383,7 @@ impl RuneShellState {
         layouts.local = local;
         let choice = layouts.chosen.clone();
         self.reconcile_local_project_pages(true);
+        self.refresh_desktop_release_project_pages();
         if first_inventory
             && [choice.root.as_ref(), choice.composer.as_ref()]
                 .into_iter()
@@ -672,9 +673,33 @@ impl RuneShellState {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 // A changed slot set must render once before it can replace
                 // the old selection. Its staging VM cannot mutate the live root.
-                let staged = self.stage_release_root_with_children(
-                    &archive, &notice, &children, None, false,
+                let cached = changed && notice.publisher != LOCAL_PUBLISHER;
+                let pages = if changed {
+                    let sources = if cached {
+                        children.release_pages(
+                            &archive,
+                            &notice,
+                            self.client_scope.as_ref(),
+                        )?
+                    } else {
+                        Vec::new()
+                    };
+                    Some(super::client_page::ReleasePages::desktop(
+                        self, &notice, sources,
+                    )?)
+                } else {
+                    None
+                };
+                let mut staged = self.stage_release_root_with_children(
+                    &archive,
+                    &notice,
+                    &children,
+                    pages.as_ref(),
+                    false,
                 )?;
+                if cached {
+                    staged.pages = pages;
+                }
                 Ok::<_, String>(changed.then_some(staged))
             })
             .transpose()?
@@ -2869,5 +2894,147 @@ end }
                 .is_none()
         );
         assert!(see(&runner, "Approved new_run"));
+    }
+    #[tokio::test]
+    async fn client_desktop_install_reconciles_selected_cached_pages_with_local_owners()
+     {
+        use heiko_ui_client::{ContributionId, route::PageAddress};
+
+        use crate::shell::client_page::{CommandAuthority, OpenError};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let provider = PackageId::new("tracker");
+        let package = PackageId::new("cached-pages");
+        let schema = ServiceContract::parse_json(r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":10}}}}"#).unwrap();
+        let published = PublishedService {
+            provider: provider.clone(),
+            name: "tracker.tasks".into(),
+            schema: schema.0["tasks"].clone(),
+        };
+        let imports = BTreeMap::from([(
+            "tasks".into(),
+            ServiceImport {
+                service: published.name.clone(),
+                version: published.schema.version,
+                queries: ["list".into()].into(),
+                commands: Default::default(),
+                optional: false,
+            },
+        )]);
+        let pins = resolve(
+            &package,
+            &[],
+            &[published],
+            &BTreeMap::new(),
+            imports.clone(),
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let source = r#"
+local h = require("heiko")
+return h.ui.contributions({
+    h.ui.project_page { id="tasks", title="Cached Tasks",
+        body=h.services.tasks.list():each(function(task) return h.ui.text(task.title) end) },
+    h.ui.root { id="window", render=function(window, nav, body, children)
+        local layout = {h.ui.text("Cached package root")}
+        for _, entry in ipairs(window.project_pages) do
+            table.insert(layout, h.ui.button(entry.title, nav.go({route = "plugin", address = entry.address})))
+        end
+        table.insert(layout, children.page or body)
+        return h.ui.stack(layout)
+    end },
+})
+"#;
+        let (notice, bytes) =
+            archive(package.as_str(), 1, source, imports.clone(), &pins);
+        let identity = install(
+            root,
+            (notice.clone(), bytes.clone()),
+            Some(ConsentChoice::Follow),
+        )
+        .await;
+        let Release::Published {
+            digest, services, ..
+        } = &notice.release
+        else {
+            unreachable!()
+        };
+        let local = InstalledPresentation {
+            archive: Verified::verify(&bytes, digest).unwrap(),
+            byte_len: bytes.len() as u64,
+            pins: services.clone(),
+        };
+        let unseen = archive("other-cached-pages", 2, source, imports, &pins);
+        install(root, unseen, Some(ConsentChoice::Follow)).await;
+        let address = PageAddress {
+            package: package.clone(),
+            page: ContributionId::new("tasks"),
+            params: BTreeMap::new(),
+        };
+        let mut state = workspace(root, Route::inbox());
+        assert_eq!(
+            state.open_client_page(address.clone()),
+            Err(OpenError::Undeclared)
+        );
+        state.select_desktop_layout(Role::Root, Some(identity));
+        let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
+        assert!(see(&runner, "Cached package root"));
+        assert!(see(&runner, "Cached Tasks"));
+        assert_eq!(runner.state().client_page_entries().len(), 1);
+        runner
+            .state_mut()
+            .open_client_page(address.clone())
+            .unwrap();
+        let (authority, (cached_mount, origin, call)) =
+            runner.state().active_desktop_client_read().unwrap();
+        assert_eq!(authority, CommandAuthority::HostPolicy);
+        assert_eq!(origin.host, notice.host);
+        assert_eq!(origin.principal, notice.publisher);
+        assert_eq!(origin.package, package);
+        assert_eq!(call.project, "work");
+        assert_eq!(call.pin.provider, provider);
+
+        let mut other_window = workspace(root, Route::inbox());
+        other_window.open_client_page(address.clone()).unwrap();
+        let (authority, (restored, _, _)) =
+            other_window.active_desktop_client_read().unwrap();
+        assert_eq!(authority, CommandAuthority::HostPolicy);
+        assert_ne!(restored, cached_mount);
+        assert!(
+            runner
+                .state_mut()
+                .update_installed_presentations(vec![local.clone()])
+        );
+        let (local_mount, local_origin, _) =
+            runner.state().active_installed_client_read().unwrap();
+        assert_ne!(cached_mount, local_mount);
+        assert_eq!(local_origin.principal, LOCAL_PUBLISHER);
+        assert_eq!(runner.state().client_page_entries().len(), 1);
+        assert!(!runner.state().apply_desktop_client_read(
+            cached_mount,
+            &heiko_ui_client::read::ReadState::Unavailable
+        ));
+        assert!(
+            runner
+                .state_mut()
+                .update_installed_presentations(Vec::new())
+        );
+        let (authority, (restored_cached, _, _)) =
+            runner.state().active_desktop_client_read().unwrap();
+        assert_eq!(authority, CommandAuthority::HostPolicy);
+        assert_ne!(restored_cached, cached_mount);
+        assert_eq!(
+            other_window.active_desktop_client_read().unwrap().1.0,
+            restored
+        );
+
+        runner.state_mut().select_desktop_layout(Role::Root, None);
+        assert!(runner.state().active_desktop_client_read().is_none());
+        assert!(runner.state().client_page_entries().is_empty());
+        assert_eq!(
+            other_window.active_desktop_client_read().unwrap().1.0,
+            restored
+        );
     }
 }

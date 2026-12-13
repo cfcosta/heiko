@@ -62,6 +62,25 @@ impl ClientServices for Provider {
         ))
     }
 
+    fn watch_read(
+        &self,
+        origin: &Origin,
+        read: &Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        let registry = self.0.upgrade()?;
+        let call = record_read_call(read.clone()).ok()?;
+        let prefix = registry
+            .reserve_client_service(origin.clone(), call)
+            .ok()?
+            .start(|authorized| authorized.service.prefix.clone())
+            .ok()?;
+        Some(registry.stores().watch_prefix(
+            read.pin.provider.as_str(),
+            &read.project,
+            prefix,
+        ))
+    }
+
     fn read_installed(
         &self,
         origin: Origin,
@@ -211,21 +230,9 @@ impl ClientServices for Provider {
     ) -> HostFuture<'a, Result<Page, Error>> {
         Box::pin(async move {
             let host = self.0.upgrade().ok_or(Error::Unavailable)?;
-            if call.cursor.is_some() {
-                return Err(Error::Invalid);
-            }
-            host.query_client_records(
-                origin,
-                Call {
-                    project: call.project,
-                    pin: call.pin,
-                    operation: Operation::Query(call.method),
-                    arguments: serde_json::to_value(call.arguments)
-                        .expect("typed arguments"),
-                },
-            )
-            .await
-            .map_err(read_error)
+            host.query_client_records(origin, record_read_call(call)?)
+                .await
+                .map_err(read_error)
         })
     }
 
@@ -298,6 +305,19 @@ impl Provider {
             })))
         })
     }
+}
+
+fn record_read_call(read: Read) -> Result<Call, Error> {
+    if read.cursor.is_some() {
+        return Err(Error::Invalid);
+    }
+    Ok(Call {
+        project: read.project,
+        pin: read.pin,
+        operation: Operation::Query(read.method),
+        arguments: serde_json::to_value(read.arguments)
+            .expect("typed arguments"),
+    })
 }
 
 fn read_error(error: client_records::Error) -> Error {

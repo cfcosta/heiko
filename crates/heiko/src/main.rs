@@ -56,7 +56,7 @@ use heiko_ui_rune::{
         CommandAuthority,
         CommandKey,
         CommandReport,
-        InstalledRead,
+        DesktopRead,
         InstalledReadReply,
     },
     view,
@@ -313,7 +313,7 @@ struct LiveBridge {
     updates_rx: std_mpsc::Receiver<HostOut>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
-    installed_read: Option<InstalledRead>,
+    installed_read: Option<DesktopRead>,
     installed_read_changes: Option<InstalledReadChanges>,
     installed_read_generation: u64,
     installed_reads_tx: std_mpsc::Sender<InstalledReadReply>,
@@ -512,7 +512,7 @@ impl LiveBridge {
             self.installed_read_changes = None;
             return false;
         }
-        let selection = state.active_installed_client_read();
+        let selection = state.active_desktop_client_read();
         let selected = self.installed_read != selection;
         let watch_changed = (selected || catalog_changed)
             && self.update_installed_read_watch(selection.as_ref());
@@ -528,12 +528,19 @@ impl LiveBridge {
             self.installed_read = selection.clone();
             self.installed_read_generation =
                 self.installed_read_generation.wrapping_add(1);
-            if let Some((mount, origin, call)) = selection {
+            if let Some((authority, (mount, origin, call))) = selection {
                 let number = self.installed_read_generation;
                 let completions = self.installed_reads_tx.clone();
                 let waker = self.waker_slot.clone();
                 self.host.spawn(move |host| async move {
-                    let result = host.read_installed_client(origin, call).await;
+                    let result = match authority {
+                        CommandAuthority::Installed => {
+                            host.read_installed_client(origin, call).await
+                        }
+                        CommandAuthority::HostPolicy => {
+                            host.read_cached_client(origin, call).await
+                        }
+                    };
                     if completions.send((number, mount, result)).is_ok()
                         && let Ok(slot) = waker.lock()
                         && let Some(wake) = slot.as_ref()
@@ -549,7 +556,7 @@ impl LiveBridge {
         {
             if number == self.installed_read_generation {
                 changed |=
-                    state.apply_installed_client_read(mount, &state_of_read);
+                    state.apply_desktop_client_read(mount, &state_of_read);
             }
         }
         changed
@@ -557,11 +564,19 @@ impl LiveBridge {
 
     fn update_installed_read_watch(
         &mut self,
-        selection: Option<&InstalledRead>,
+        selection: Option<&DesktopRead>,
     ) -> bool {
-        let next = selection.and_then(|(_, origin, read)| {
-            self.host.watch_installed_client_read(origin, read)
-        });
+        let next =
+            selection.and_then(
+                |(authority, (_, origin, read))| match authority {
+                    CommandAuthority::Installed => {
+                        self.host.watch_installed_client_read(origin, read)
+                    }
+                    CommandAuthority::HostPolicy => {
+                        self.host.watch_cached_client_read(origin, read)
+                    }
+                },
+            );
         match (&self.installed_read_changes, &next) {
             (None, None) => return false,
             (Some(current), Some(next))

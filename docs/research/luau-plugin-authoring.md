@@ -505,6 +505,12 @@ entry.address})`. The address carries the active project and any string
 route parameters. Navigation rechecks scope and availability when the
 person activates a link.
 
+A desktop window can register pages from its selected, approved cached layout.
+If an installed package already owns the same page address, the installed page
+keeps its mount and authority. Removing it lets the selected cached layout
+supply the address under its publisher's grant. Switching layouts retires the
+cached release's own mounts.
+
 ## Read the selected run header
 
 A root receives `window.run_header` when the current route names a run in

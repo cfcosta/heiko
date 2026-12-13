@@ -48,6 +48,7 @@ use rune::{El, col, text};
 use crate::{RuneShellState, ShellAction};
 
 pub type InstalledRead = (MountId, Origin, ClientRead);
+pub type DesktopRead = (CommandAuthority, InstalledRead);
 pub type InstalledReadReply = (u64, MountId, ReadState);
 
 #[derive(Clone)]
@@ -822,27 +823,52 @@ impl RuneShellState {
         mounted.matches_pairing(scope).then_some(mounted)
     }
 
-    /// The selected project page supplied by the desktop host's installed registry.
+    /// The selected project page supplied by the installed registry.
     pub fn active_installed_client_read(&self) -> Option<InstalledRead> {
+        let (authority, read) = self.active_desktop_client_read()?;
+        (authority == CommandAuthority::Installed).then_some(read)
+    }
+
+    /// The desktop uses the original source's authority for this page read.
+    pub fn active_desktop_client_read(&self) -> Option<DesktopRead> {
         let route = self.with_workspace(|workspace| workspace.route().clone());
         let Route::Plugin { plugin, page, .. } = route else {
             return None;
         };
         let mounted = self.mounted_client_page(&plugin, &page)?;
-        if mounted.authority != CommandAuthority::Installed {
-            return None;
+        if mounted.authority == CommandAuthority::HostPolicy {
+            let release = self.release_project_pages.as_ref()?;
+            if !release.owner.is_desktop()
+                || !release.owner.accepts(self)
+                || !release
+                    .pages
+                    .values()
+                    .any(|page| Arc::ptr_eq(page, mounted))
+            {
+                return None;
+            }
+            if self.plugins.iter().any(|plugin| {
+                plugin.name == mounted.source.query_pin().provider.as_str()
+                    && !plugin.enabled
+            }) {
+                let _ = mounted.publish(&ReadState::Unavailable);
+                return None;
+            }
         }
         let scope = &mounted.query.scope;
         Some((
-            mounted.mount,
-            mounted.origin.clone(),
-            ClientRead {
-                project: scope.project.clone(),
-                pin: mounted.source.query_pin().clone(),
-                method: scope.query.clone(),
-                arguments: scope.arguments.clone(),
-                cursor: mounted.query.cursor.clone(),
-            },
+            mounted.authority,
+            (
+                mounted.mount,
+                mounted.origin.clone(),
+                ClientRead {
+                    project: scope.project.clone(),
+                    pin: mounted.source.query_pin().clone(),
+                    method: scope.query.clone(),
+                    arguments: scope.arguments.clone(),
+                    cursor: mounted.query.cursor.clone(),
+                },
+            ),
         ))
     }
 
@@ -854,6 +880,20 @@ impl RuneShellState {
         if self
             .active_installed_client_read()
             .is_none_or(|(current, _, _)| current != mount)
+        {
+            return false;
+        }
+        self.apply_desktop_client_read(mount, read)
+    }
+
+    pub fn apply_desktop_client_read(
+        &self,
+        mount: MountId,
+        read: &ReadState,
+    ) -> bool {
+        if self
+            .active_desktop_client_read()
+            .is_none_or(|(_, (current, _, _))| current != mount)
         {
             return false;
         }
@@ -918,6 +958,16 @@ impl RuneShellState {
     ) -> Result<(), String> {
         let address = page.address();
         let (package, contribution) = (address.package, address.page);
+        if page.authority == CommandAuthority::Installed
+            && let Some(release) = self.release_project_pages.as_mut()
+            && release.owner.is_desktop()
+            && let Some(cached) = release
+                .pages
+                .remove(&(package.clone(), contribution.clone()))
+        {
+            cached.disarm();
+            self.unmount_client_page(&cached);
+        }
         match self.client_pages.entry((package, contribution)) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(page);
@@ -1180,9 +1230,57 @@ impl RuneShellState {
 type MountedPages = BTreeMap<(PackageId, ContributionId), Arc<Mounted>>;
 
 #[derive(Clone)]
+enum ReleasePageOwner {
+    Paired(ClientScope),
+    Desktop(Arc<heiko_ui_client::release::Notice>),
+}
+
+impl ReleasePageOwner {
+    fn is_desktop(&self) -> bool {
+        matches!(self, Self::Desktop(_))
+    }
+
+    fn accepts(&self, state: &RuneShellState) -> bool {
+        use crate::client_consent::Approval;
+        match self {
+            Self::Paired(scope) => state.client_scope.as_ref() == Some(scope),
+            Self::Desktop(notice) => {
+                state.client_scope.is_none()
+                    && state.window_root.release_owner().is_some_and(|active| {
+                        active.peer.is_none() && active.notice == **notice
+                    })
+                    && state.with_workspace(|workspace| {
+                        workspace.client_release_history().permits(notice)
+                    })
+                    && matches!(
+                        state.client_release_approval_for(notice),
+                        Approval::AllowedOnce | Approval::AllowedFollow
+                    )
+            }
+        }
+    }
+
+    fn origin(&self, package: PackageId) -> Origin {
+        let (host, principal) = match self {
+            Self::Paired(scope) => {
+                (scope.host.to_string(), scope.pairing.clone())
+            }
+            Self::Desktop(notice) => {
+                (notice.host.clone(), notice.publisher.clone())
+            }
+        };
+        Origin {
+            host,
+            principal,
+            package,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct ReleasePages {
     sources: Vec<ListPage>,
-    scope: ClientScope,
+    owner: ReleasePageOwner,
     project: Option<String>,
     pages: MountedPages,
 }
@@ -1193,12 +1291,32 @@ impl ReleasePages {
         scope: ClientScope,
         sources: Vec<ListPage>,
     ) -> Result<Self, String> {
+        Self::prepare(state, ReleasePageOwner::Paired(scope), sources)
+    }
+
+    pub(super) fn desktop(
+        state: &RuneShellState,
+        notice: &heiko_ui_client::release::Notice,
+        sources: Vec<ListPage>,
+    ) -> Result<Self, String> {
+        Self::prepare(
+            state,
+            ReleasePageOwner::Desktop(Arc::new(notice.clone())),
+            sources,
+        )
+    }
+
+    fn prepare(
+        state: &RuneShellState,
+        owner: ReleasePageOwner,
+        sources: Vec<ListPage>,
+    ) -> Result<Self, String> {
         let project = state.with_workspace(|workspace| {
             workspace.active_project_id().map(|project| project.0)
         });
         let mut staged = Self {
             sources,
-            scope,
+            owner,
             project: None,
             pages: BTreeMap::new(),
         };
@@ -1216,26 +1334,37 @@ impl ReleasePages {
             for source in &self.sources {
                 let address = source.page().address();
                 let key = (address.package.clone(), address.page);
-                if state.client_pages.get(&key).is_some_and(|active| {
-                    state
+                if let Some(active) = state.client_pages.get(&key) {
+                    let old = state
                         .release_project_pages
                         .as_ref()
-                        .and_then(|old| old.pages.get(&key))
-                        .is_none_or(|old| !Arc::ptr_eq(active, old))
-                }) {
-                    return Err(format!(
-                        "project page {}/{} is already mounted",
-                        key.0.as_str(),
-                        key.1.as_str()
-                    ));
+                        .and_then(|owner| owner.pages.get(&key));
+                    if old.is_none_or(|old| !Arc::ptr_eq(active, old)) {
+                        // The independently installed page keeps its own authority.
+                        if self.owner.is_desktop()
+                            && active.authority == CommandAuthority::Installed
+                        {
+                            continue;
+                        }
+                        return Err(format!(
+                            "project page {}/{} is already mounted",
+                            key.0.as_str(),
+                            key.1.as_str()
+                        ));
+                    }
+                    if self.project.as_ref() == Some(project)
+                        && self
+                            .pages
+                            .get(&key)
+                            .is_some_and(|old| Arc::ptr_eq(active, old))
+                    {
+                        pages.insert(key, active.clone());
+                        continue;
+                    }
                 }
                 let page = Mounted::new(
                     source.clone(),
-                    Origin {
-                        host: self.scope.host.to_string(),
-                        principal: self.scope.pairing.clone(),
-                        package: address.package,
-                    },
+                    self.owner.origin(address.package),
                     project.clone(),
                     1,
                 )?;
@@ -1262,7 +1391,7 @@ impl RuneShellState {
         &mut self,
         mut staged: ReleasePages,
     ) {
-        if self.client_scope.as_ref() != Some(&staged.scope) {
+        if !staged.owner.accepts(self) {
             return;
         }
         let project = self.with_workspace(|workspace| {
@@ -1276,7 +1405,18 @@ impl RuneShellState {
     }
 
     fn replace_release_project_pages(&mut self, mut staged: ReleasePages) {
-        self.retire_release_project_pages();
+        if let Some(old) = self.release_project_pages.take() {
+            for (key, mounted) in old.pages {
+                if staged
+                    .pages
+                    .get(&key)
+                    .is_none_or(|keep| !Arc::ptr_eq(keep, &mounted))
+                {
+                    mounted.disarm();
+                    self.unmount_client_page(&mounted);
+                }
+            }
+        }
         staged.pages.retain(|key, mounted| {
             if let std::collections::btree_map::Entry::Vacant(slot) =
                 self.client_pages.entry(key.clone())
@@ -1284,24 +1424,36 @@ impl RuneShellState {
                 slot.insert(mounted.clone());
                 true
             } else {
-                false
+                self.client_pages
+                    .get(key)
+                    .is_some_and(|current| Arc::ptr_eq(current, mounted))
             }
         });
         self.release_project_pages = Some(staged);
     }
 
     pub(crate) fn refresh_release_project_pages(&mut self) {
+        self.reconcile_release_project_pages(false);
+    }
+
+    pub(super) fn refresh_desktop_release_project_pages(&mut self) {
+        self.reconcile_release_project_pages(true);
+    }
+
+    fn reconcile_release_project_pages(&mut self, local_changed: bool) {
         let Some(active) = self.release_project_pages.as_ref() else {
             return;
         };
-        if self.client_scope.as_ref() != Some(&active.scope) {
+        if !active.owner.accepts(self) {
             self.retire_release_project_pages();
             return;
         }
         let project = self.with_workspace(|workspace| {
             workspace.active_project_id().map(|project| project.0)
         });
-        if project == active.project {
+        if project == active.project
+            && !(local_changed && active.owner.is_desktop())
+        {
             return;
         }
         let mut next = active.clone();

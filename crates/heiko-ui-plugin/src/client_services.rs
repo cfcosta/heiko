@@ -76,6 +76,15 @@ pub trait ClientServices: Send + Sync {
         None
     }
 
+    /// Observes changes under the published client's regular host grants.
+    fn watch_read(
+        &self,
+        _origin: &Origin,
+        _read: &Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        None
+    }
+
     /// Reads for a selected installed desktop package through the trusted host.
     fn read_installed(
         &self,

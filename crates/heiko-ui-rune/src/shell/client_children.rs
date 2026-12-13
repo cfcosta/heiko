@@ -212,19 +212,11 @@ impl Package {
         let collection =
             load_contributions(verified, approval, &Cancellation::default())
                 .map_err(|error| error.safe_summary())?;
-        let pages = if notice.is_some() && peer.is_some() {
-            collection
-                .contributions()
-                .iter()
-                .filter(|entry| entry.point == Point::ProjectPage)
-                .map(|entry| {
-                    ListPage::from_collection(
-                        collection.clone(),
-                        Some(entry.id.contribution.as_str()),
-                    )
-                    .map_err(|error| error.safe_summary())
-                })
-                .collect::<Result<Vec<_>, _>>()?
+        let pages = if notice.as_deref().is_some_and(|notice| {
+            peer.is_some()
+                || notice.publisher != super::desktop_layout::LOCAL_PUBLISHER
+        }) {
+            project_pages(&collection)?
         } else {
             Vec::new()
         };
@@ -279,6 +271,35 @@ impl Package {
     }
 }
 
+fn project_pages(collection: &Collection) -> Result<Vec<ListPage>, String> {
+    collection
+        .contributions()
+        .iter()
+        .filter(|entry| entry.point == Point::ProjectPage)
+        .map(|entry| {
+            ListPage::from_collection(
+                collection.clone(),
+                Some(entry.id.contribution.as_str()),
+            )
+            .map_err(|error| error.safe_summary())
+        })
+        .collect()
+}
+
+fn release_approval(notice: &Notice) -> Result<Approval<'_>, String> {
+    let Release::Published {
+        digest, services, ..
+    } = &notice.release
+    else {
+        return Err("The installed layout has been withdrawn".into());
+    };
+    Ok(Approval {
+        package: &notice.package,
+        digest,
+        pins: services,
+    })
+}
+
 impl Children {
     pub(super) fn mount_release(
         &mut self,
@@ -286,19 +307,9 @@ impl Children {
         notice: &Notice,
         peer: Option<&ClientScope>,
     ) -> Result<(), String> {
-        let Release::Published {
-            digest, services, ..
-        } = &notice.release
-        else {
-            return Err("The installed layout has been withdrawn".into());
-        };
         self.mount_child_package(
             verified,
-            &Approval {
-                package: &notice.package,
-                digest,
-                pins: services,
-            },
+            &release_approval(notice)?,
             Some(notice),
             peer,
         )
@@ -351,18 +362,25 @@ impl Children {
 
     pub(super) fn release_pages(
         &self,
+        verified: &Verified,
         notice: &Notice,
-        peer: &ClientScope,
+        peer: Option<&ClientScope>,
     ) -> Result<Vec<ListPage>, String> {
-        let package = self
-            .packages
-            .iter()
-            .find(|package| {
-                package.notice.as_deref() == Some(notice)
-                    && package.peer.as_ref() == Some(peer)
-            })
-            .ok_or_else(|| "the staged release lost its owner".to_owned())?;
-        Ok(package.pages.clone())
+        if let Some(package) = self.packages.iter().find(|package| {
+            package.notice.as_deref() == Some(notice)
+                && package.peer.as_ref() == peer
+        }) {
+            return Ok(package.pages.clone());
+        }
+        // A separate owner may supply the selected composer for equal archive
+        // bytes. Prepare the root's page recipes under its own approval.
+        let collection = load_contributions(
+            verified,
+            &release_approval(notice)?,
+            &Cancellation::default(),
+        )
+        .map_err(|error| error.safe_summary())?;
+        project_pages(&collection)
     }
 
     pub(super) fn unmount_release(&mut self, identity: &Identity) {

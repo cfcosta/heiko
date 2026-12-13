@@ -815,3 +815,127 @@ fn desktop_client_read_matches_selected_generation_and_coalesced_writes(
         assert!(!sees(&runner, "Private elsewhere"));
     }
 }
+
+#[test]
+fn desktop_client_cached_read_uses_the_published_owners_live_grant() {
+    use heiko_luau_plugins_host::registry::client_authority::{
+        Grant,
+        Operation,
+        Policy,
+    };
+    use heiko_ui_client::read::ReadState;
+    use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL;
+
+    let fixture = InstalledChecklist::with_port(
+        heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+        |port| port,
+    );
+    let host = fixture.host.replica_id().to_string();
+    let layout = fixture
+        .host
+        .installed_client_presentations()
+        .into_iter()
+        .find(|package| package.archive.metadata().package.as_str() == LAYOUT)
+        .unwrap();
+    let pin = layout.pins["tasks"].clone();
+    let origin = Origin {
+        host: host.clone(),
+        principal: "published-layout-owner".into(),
+        package: PackageId::new(LAYOUT),
+    };
+    let read = Read {
+        project: PROJECT.into(),
+        method: "list".into(),
+        pin: pin.clone(),
+        arguments: Default::default(),
+        cursor: None,
+    };
+    let policy = |granted: bool| {
+        let grant = Grant {
+            principal: origin.principal.clone(),
+            caller: origin.package.clone(),
+            project: PROJECT.into(),
+            provider: pin.provider.clone(),
+            service: pin.name.clone(),
+            operation: Operation::Query("list".into()),
+        };
+        Policy {
+            host: host.clone(),
+            projects: [(origin.principal.clone(), [PROJECT.into()].into())]
+                .into(),
+            approved_clients: [(
+                origin.principal.clone(),
+                origin.package.clone(),
+            )]
+            .into(),
+            selected_providers: [(pin.name.clone(), pin.provider.clone())]
+                .into(),
+            grants: granted.then_some(grant).into_iter().collect(),
+        }
+    };
+    let execute = |origin: &Origin| {
+        fixture.io.block_on(
+            fixture
+                .host
+                .read_cached_client(origin.clone(), read.clone()),
+        )
+    };
+
+    fixture.registry.set_client_service_policy(policy(false));
+    assert!(
+        fixture
+            .host
+            .watch_cached_client_read(&origin, &read)
+            .is_none()
+    );
+    assert_eq!(execute(&origin), ReadState::Denied);
+    fixture.registry.set_client_service_policy(policy(true));
+    let mut watch = fixture
+        .host
+        .watch_cached_client_read(&origin, &read)
+        .unwrap();
+    let initial = execute(&origin);
+    let ReadState::Ready(initial) = initial else {
+        panic!("expected an approved cached read")
+    };
+    assert_eq!(initial.key().scope.principal, origin.principal);
+    assert_eq!(initial.rows()[0].reference.id.as_str(), INVOICE);
+
+    store_record(
+        &fixture,
+        PROJECT,
+        "test-record/second",
+        row("second", "Published page record", false, "new"),
+    );
+    assert!(watch.has_changed().unwrap());
+    let _ = watch.borrow_and_update();
+    let ReadState::Ready(updated) = execute(&origin) else {
+        panic!("expected refreshed rows")
+    };
+    assert!(
+        updated
+            .rows()
+            .iter()
+            .any(|row| row.reference.id.as_str() == "second")
+    );
+
+    let local = Origin {
+        principal: INSTALLED_PRINCIPAL.to_owned(),
+        ..origin.clone()
+    };
+    assert!(
+        fixture
+            .host
+            .watch_cached_client_read(&local, &read)
+            .is_none()
+    );
+    assert_eq!(execute(&local), ReadState::Denied);
+    fixture.registry.set_client_service_policy(policy(false));
+    assert!(
+        fixture
+            .host
+            .watch_cached_client_read(&origin, &read)
+            .is_none()
+    );
+    assert_eq!(execute(&origin), ReadState::Denied);
+}

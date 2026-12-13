@@ -2297,10 +2297,41 @@ impl Host {
             .watch_installed_read(origin, read)
     }
 
+    pub fn watch_cached_client_read(
+        &self,
+        origin: &heiko_ui_plugin::client_services::Origin,
+        read: &heiko_ui_plugin::client_services::Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        if origin.host != self.replica_id().to_string() {
+            return None;
+        }
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        heiko_ui_plugin::client_services::port(&services)
+            .ok()?
+            .watch_read(origin, read)
+    }
+
+    pub async fn read_cached_client(
+        &self,
+        origin: heiko_ui_plugin::client_services::Origin,
+        call: heiko_ui_plugin::client_services::Read,
+    ) -> heiko_ui_client::read::ReadState {
+        self.read_desktop_client(origin, call, false).await
+    }
+
     pub async fn read_installed_client(
         &self,
         origin: heiko_ui_plugin::client_services::Origin,
         call: heiko_ui_plugin::client_services::Read,
+    ) -> heiko_ui_client::read::ReadState {
+        self.read_desktop_client(origin, call, true).await
+    }
+
+    async fn read_desktop_client(
+        &self,
+        origin: heiko_ui_plugin::client_services::Origin,
+        call: heiko_ui_plugin::client_services::Read,
+        installed: bool,
     ) -> heiko_ui_client::read::ReadState {
         use heiko_ui_client::read::{Failure, ReadState};
         use heiko_ui_plugin::client_services::{self, Error};
@@ -2311,7 +2342,12 @@ impl Host {
         let Ok(port) = client_services::port(&services) else {
             return ReadState::Unavailable;
         };
-        match port.read_installed(origin, call).await {
+        let result = if installed {
+            port.read_installed(origin, call).await
+        } else {
+            port.read(origin, call).await
+        };
+        match result {
             Ok(page) => ReadState::Ready(page),
             Err(Error::Denied) => ReadState::Denied,
             Err(Error::Overflow { limit }) => {
