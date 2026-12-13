@@ -3,6 +3,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local page = require("page")
+local H = require("test_helpers")
 
 local function gen_rule(draw, i)
 	local texts = {
@@ -73,21 +74,17 @@ end, { cases = 20 })
 -- caught, on a desktop and a phone.
 t.screen("the board's page lays out cleanly on the desktop and a phone", function(app)
 	local function rule(id, on, review, block)
-		return { id = id, text = "The rule " .. id .. " says what it holds.", on = on, review = review, block = block }
+		return H.rule(id, "The rule " .. id .. " says what it holds.", on, review, block)
 	end
 	local tree = page.tree({
 		name = "heiko-agent",
 		decide = true,
-		constitution = {
-			rules = {
-				rule("R1", { "exec_command.cmd" }, 0.3, 0.6),
-				rule("R2", { "edit.newText", "write.content" }, 0.3, 0.8),
-				rule("R3", { "edit.newText", "write.content" }, 0.4, 0.85),
-				rule("R6", { "final answer" }, 0.4, 0.75),
-			},
-			max_holds = 3,
-			on_error = "allow",
-		},
+		constitution = H.constitution({
+			rule("R1", { "exec_command.cmd" }, 0.3, 0.6),
+			rule("R2", { "edit.newText", "write.content" }, 0.3, 0.8),
+			rule("R3", { "edit.newText", "write.content" }, 0.4, 0.85),
+			rule("R6", { "final answer" }, 0.4, 0.75),
+		}),
 		totals = {
 			runs = 1,
 			checked = 5,

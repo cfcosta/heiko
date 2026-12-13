@@ -4,6 +4,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local H = require("test_helpers")
 
 -- Ids where one starts with another, so a prefix is not mistaken for a
 -- project.
@@ -63,16 +64,10 @@ local function run_in(w, project, home, id, score)
 		project_repos = all,
 		stores = w.stores,
 		store = w.stores[project],
-		decide = {
-			ask = function(request)
-				table.insert(w.asked, { project = project, request = request })
-				local answers = {}
-				for question in pairs(request.questions) do
-					answers[question] = { probability = score or 0.1 }
-				end
-				return answers, 0
-			end,
-		},
+		decide = (H.decide(function(request)
+			table.insert(w.asked, { project = project, request = request })
+			return score or 0.1
+		end, 0)),
 	})
 end
 
@@ -103,13 +98,7 @@ local function own_only(w, project)
 	t.equal(data.rules, #w.rules[project])
 	-- Its row in the sidebar says nothing: what waits is in the inbox.
 	t.equal(data.nav, nil)
-	local waiting = 0
-	for key in pairs(kept) do
-		if string.sub(key, 1, 7) == "review/" then
-			waiting += 1
-		end
-	end
-	t.equal(data.waiting, waiting, "what waits in " .. project)
+	t.equal(data.waiting, #H.review_items(kept), "what waits in " .. project)
 	only(data.inbox, project, "the inbox of " .. project)
 end
 
@@ -123,12 +112,18 @@ local function write_rule(w, project, home)
 	w.n += 1
 	local text = "Never run tag:" .. project .. ":" .. w.n .. "."
 	local r = run_in(w, project, home)
-	r:action("open", {})
-	r:action("write", { text = text })
-	r:action("place", { place = "exec_command.cmd" })
+	H.draft_rule(r, text, "exec_command.cmd")
 	r:action("save", {})
 	table.insert(w.rules[project], text)
 	return text
+end
+
+local function check_links(tree, project)
+	t.ui.walk(tree, function(node)
+		if node.piece == "link" then
+			t.equal(node.to.params.project, project)
+		end
+	end)
 end
 
 -- A run of `project` calls a command and answers: the decider is asked
@@ -143,26 +138,13 @@ local function check_run(w, project, home, id, score)
 	t.equal(#w.asked, #w.rules[project] > 0 and 1 or 0, "asked once of the rules of " .. project)
 	for _, asked in ipairs(w.asked) do
 		only(asked.request, project, "what the decider is asked in " .. project)
-		local questions = 0
-		for _ in pairs(asked.request.questions) do
-			questions += 1
-		end
-		t.equal(questions, #w.rules[project])
+		t.equal(heiko.values.count(asked.request.questions), #w.rules[project])
 	end
 	-- Its links to a rule open the page of its own project.
-	t.ui.walk(r:view().inspector, function(node)
-		if node.piece == "link" then
-			t.equal(node.to.params.project, project)
-		end
-	end)
+	check_links(r:view().inspector, project)
 	for _, call in pairs(r:view().calls) do
-		for _, part in ipairs({ call.badge, call.body }) do
-			t.ui.walk(part, function(node)
-				if node.piece == "link" then
-					t.equal(node.to.params.project, project)
-				end
-			end)
-		end
+		check_links(call.badge, project)
+		check_links(call.body, project)
 	end
 	r:run_end({ stop = "Stop", text = "" })
 	return r
@@ -196,10 +178,8 @@ t.machine("a project's rules check and show only its own runs", {
 			-- so in another it names its own or nothing.
 			local waiting = {}
 			for _, project in ipairs(PROJECTS) do
-				for key in pairs(w.stores[project]) do
-					if string.sub(key, 1, 7) == "review/" then
-						table.insert(waiting, key)
-					end
+				for _, item in ipairs(H.review_items(w.stores[project])) do
+					table.insert(waiting, item.id)
 				end
 			end
 			table.sort(waiting)
@@ -293,8 +273,7 @@ end)
 
 t.case("rules that cannot be read are said by the project's name", function()
 	local w = world()
-	w.stores.beta.constitution =
-		{ on_error = "allow", max_holds = 3, rules = { { id = "R1", text = "x", on = { "final answer" }, review = 0.9, block = 0.2 } } }
+	w.stores.beta.constitution = H.constitution({ H.rule("R1", "x", { "final answer" }, 0.9, 0.2) })
 	local r = run_in(w, "beta", 2)
 	t.equal(r:start({ input = "x" }), heiko.fail("The constitution stored for The beta is not valid: Rule R1: review (0.9) is above block (0.2)"))
 	t.equal(t.ui.has_text(r:page("rules", {}), "The rules for The beta can't be read, so runs in The beta fail at start"), true)

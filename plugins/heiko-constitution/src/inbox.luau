@@ -6,6 +6,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 local rules = require("rules")
+local checks = require("checks")
 
 local inbox = {}
 
@@ -47,13 +48,7 @@ end
 
 -- What the model reads when the person sends an answer back for the
 -- rule `id`, whose words are `text` (nil once the rule is gone).
-function inbox.reason(id, text)
-	local rule = "rule " .. id
-	if text ~= nil then
-		rule ..= ' ("' .. text .. '")'
-	end
-	return "Your answer breaks " .. rule .. ". Revise it so it follows the rule, then answer again."
-end
+inbox.reason = checks.answer_reason
 
 -- What an item shows beside the list: each rule that holds the answer,
 -- its name and its words, on a card; then the answer's words.

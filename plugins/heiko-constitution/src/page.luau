@@ -341,11 +341,6 @@ local function rule_row(rule, totals, caught)
 	})
 end
 
--- The rule the page was opened on, above the list.
-local function focused(rule, totals, caught)
-	return rule_row(rule, totals, caught)
-end
-
 -- The rules, one row each, then `after`.
 local function rules_list(constitution, totals, caught, after)
 	local rows = {}
@@ -524,10 +519,7 @@ local function editor(draft, trying, decide)
 	)
 
 	-- Where it applies: the usual places, then any other field picked.
-	local offered = {}
-	for _, place in ipairs(page.PLACES) do
-		table.insert(offered, place)
-	end
+	local offered = table.clone(page.PLACES)
 	for _, place in ipairs(draft.places) do
 		local known = false
 		for _, offer in ipairs(offered) do
@@ -613,7 +605,7 @@ function page.tree(data)
 	elseif constitution then
 		local rule = data.focus and rules.find(constitution, data.focus)
 		if rule then
-			table.insert(parts, focused(rule, data.totals, data.caught))
+			table.insert(parts, rule_row(rule, data.totals, data.caught))
 		end
 		table.insert(
 			parts,

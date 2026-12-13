@@ -7,6 +7,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local inbox = require("inbox")
+local H = require("test_helpers")
 
 local RUNS = { "r1", "r2", "r3" }
 
@@ -19,10 +20,10 @@ local R7 = "The final answer says what was left undone."
 local function constitution(texts, max_holds)
 	local list = {}
 	for n, text in ipairs(texts) do
-		table.insert(list, { id = "R" .. (5 + n), text = text, on = { "final answer" }, review = 0.4, block = 0.75 })
+		table.insert(list, H.rule("R" .. (5 + n), text, { "final answer" }, 0.4, 0.75))
 	end
-	table.insert(list, { id = "R1", text = "Never delete outside target/.", on = { "exec_command.cmd" }, review = 0.3, block = 0.9 })
-	return { on_error = "allow", max_holds = max_holds or 0, rules = list }
+	table.insert(list, H.rule("R1", "Never delete outside target/.", { "exec_command.cmd" }, 0.3, 0.9))
+	return H.constitution(list, "allow", max_holds or 0)
 end
 
 -- The run `id` on `store`, the decider scoring every question `score`;
@@ -33,15 +34,7 @@ local function run_on(store, id, score, steer)
 		project = "heiko-agent",
 		store = store,
 		chats = { steer = steer },
-		decide = {
-			ask = function(request)
-				local answers = {}
-				for question in pairs(request.questions) do
-					answers[question] = { probability = score or 0.1 }
-				end
-				return answers, 0
-			end,
-		},
+		decide = (H.decide(score or 0.1, 0)),
 	})
 end
 
@@ -60,18 +53,12 @@ end
 
 -- The queue's keys of final answers, by run, oldest first.
 local function held_in(store)
-	local keys = {}
-	for key, item in pairs(store) do
-		if string.sub(key, 1, 7) == "review/" and item.tool == nil then
-			table.insert(keys, key)
-		end
-	end
-	table.sort(keys)
 	local by_run = {}
-	for _, key in ipairs(keys) do
-		local run = store[key].run
-		by_run[run] = by_run[run] or {}
-		table.insert(by_run[run], key)
+	for _, item in ipairs(H.review_items(store)) do
+		if item.tool == nil then
+			by_run[item.run] = by_run[item.run] or {}
+			table.insert(by_run[item.run], item.id)
+		end
 	end
 	return by_run
 end

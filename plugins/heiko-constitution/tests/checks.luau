@@ -8,41 +8,21 @@ local t = heiko.test
 local g = t.gen
 local rules = require("rules")
 local checks = require("checks")
+local H = require("test_helpers")
 
 local R2 = "Library code returns errors. No unwrap or expect."
 local R6 = "The final answer names the tests that ran."
 
 -- R2 on what `write` writes, R6 on the final answer.
 local function constitution(on_error, max_holds)
-	return {
-		on_error = on_error or "allow",
-		max_holds = max_holds or 3,
-		rules = {
-			{ id = "R2", text = R2, on = { "write.content" }, review = 0.3, block = 0.8 },
-			{ id = "R6", text = R6, on = { "final answer" }, review = 0.4, block = 0.75 },
-		},
-	}
+	return H.constitution({
+		H.rule("R2", R2, { "write.content" }, 0.3, 0.8),
+		H.rule("R6", R6, { "final answer" }, 0.4, 0.75),
+	}, on_error, max_holds)
 end
 
--- A decider scoring every question `score(request)`, keeping each request
--- in `asked`; a score that is an error string fails the request.
-local function decide(score)
-	local asked = {}
-	return {
-		ask = function(request)
-			table.insert(asked, request)
-			local p = score(request, #asked)
-			if type(p) == "string" then
-				error(p, 0)
-			end
-			local answers = {}
-			for id in pairs(request.questions) do
-				answers[id] = { probability = p }
-			end
-			return answers, 0.001
-		end,
-	}, asked
-end
+local decide = H.decide
+local has = H.has
 
 local function run(fake, stored)
 	local r = t.run({ decide = fake, store = { constitution = stored or constitution() } })
@@ -58,10 +38,6 @@ local function stop(text)
 	return { text = text, turn = 1, reason = "stop" }
 end
 
-local function has(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
 t.case("a call that breaks a rule is refused with the rule", function()
 	local fake, asked = decide(function(request)
 		return string.find(json.encode(request.state), "unwrap", 1, true) and 0.95 or 0.05
@@ -74,11 +50,7 @@ t.case("a call that breaks a rule is refused with the rule", function()
 	t.equal(has(decision.reason, "No unwrap or expect"), true)
 	-- The decider saw the tool and only the field the rule names.
 	t.equal(asked[1].state, { tool = "write", arguments = { content = "let x = y.unwrap();" } })
-	local questions = 0
-	for _ in pairs(asked[1].questions) do
-		questions += 1
-	end
-	t.equal(questions, 1)
+	t.equal(heiko.values.count(asked[1].questions), 1)
 	t.equal(has(asked[1].questions["rule-0"].question, "Rule R2: " .. R2), true)
 	-- The call's check with every score, its verdict, then the check of
 	-- the final answer, which passed.
@@ -456,11 +428,7 @@ t.property("the fold marks what the checks decided", function(draw)
 			noted += 1
 		end
 	end
-	local notes = 0
-	for _ in pairs(view.notes) do
-		notes += 1
-	end
-	t.equal(notes, noted)
+	t.equal(heiko.values.count(view.notes), noted)
 end, { cases = 200 })
 
 t.case("a verdict marks its call, and every call shows its scores", function()

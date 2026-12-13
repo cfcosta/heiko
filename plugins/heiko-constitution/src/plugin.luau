@@ -59,6 +59,14 @@ local function newest(list, entry, most)
 	return kept
 end
 
+local function record_sample(field, entry, limit)
+	store.transact(function(tx)
+		local samples = heiko.values.copy(tx.get("samples") or {})
+		samples[field] = newest(samples[field], entry, limit)
+		tx.put("samples", samples)
+	end)
+end
+
 -- Keeps a call for Try it, when a rule, or a place the editor offers,
 -- reads its tool.
 local function sample_call(constitution, call)
@@ -72,22 +80,14 @@ local function sample_call(constitution, call)
 	if not tools[call.name] or #json.encode(call.args) > SAMPLE_BYTES then
 		return
 	end
-	store.transact(function(tx)
-		local samples = heiko.values.copy(tx.get("samples") or {})
-		samples.calls = newest(samples.calls, { tool = call.name, args = call.args }, SAMPLE_CALLS)
-		tx.put("samples", samples)
-	end)
+	record_sample("calls", { tool = call.name, args = call.args }, SAMPLE_CALLS)
 end
 
 local function sample_answer(answer)
 	if answer == "" then
 		return
 	end
-	store.transact(function(tx)
-		local samples = heiko.values.copy(tx.get("samples") or {})
-		samples.answers = newest(samples.answers, answer, SAMPLE_ANSWERS)
-		tx.put("samples", samples)
-	end)
+	record_sample("answers", answer, SAMPLE_ANSWERS)
 end
 
 -- Something the rules handled, for the page's list.
@@ -324,6 +324,14 @@ local function inspector(state)
 	return ui.stack(section)
 end
 
+local function waiting_list()
+	local items = {}
+	for _, entry in ipairs(store.list("review/")) do
+		table.insert(items, entry.value)
+	end
+	return items
+end
+
 -- The project's page: its rules, the editor, and what waits for
 -- review, from its store.
 local function rules_page(params, _, env)
@@ -336,7 +344,7 @@ local function rules_page(params, _, env)
 		resetting = store.get("resetting") == true,
 		handled = store.get("handled") or {},
 		caught = store.get("caught") or {},
-		waiting = {},
+		waiting = waiting_list(),
 	}
 	local constitution, why = constitution_of()
 	if constitution then
@@ -349,9 +357,6 @@ local function rules_page(params, _, env)
 		table.insert(runs, entry.value.stats)
 	end
 	data.totals = checks.totals(runs)
-	for _, entry in ipairs(store.list("review/")) do
-		table.insert(data.waiting, entry.value)
-	end
 	return page.tree(data)
 end
 
@@ -440,6 +445,22 @@ local function settle(ids, what)
 	end)
 end
 
+-- Returns the editor draft when ready to save or try; if it has a problem,
+-- marks `tried_to_save` and returns nil.
+local function ready_draft()
+	local draft = store.get("editor")
+	if draft == nil then
+		return nil
+	end
+	if page.problem(draft) then
+		drafting(false, function(current)
+			current.tried_to_save = true
+		end)
+		return nil
+	end
+	return draft
+end
+
 local actions = {
 	-- Opens the editor on a new rule, or on `rule`.
 	open = function(args, _, env)
@@ -493,20 +514,8 @@ local actions = {
 	-- Adds or saves the rule; with something missing, the editor says
 	-- what.
 	save = function(_, _, env)
-		local draft = store.get("editor")
+		local draft = ready_draft()
 		if draft == nil then
-			return
-		end
-		if page.problem(draft) then
-			store.transact(function(tx)
-				local current = tx.get("editor")
-				if current == nil then
-					return
-				end
-				current.tried_to_save = true
-				tx.put("editor", current)
-				tx.bump()
-			end)
 			return
 		end
 		local text = heiko.text.trim(draft.text)
@@ -527,20 +536,8 @@ local actions = {
 	-- Tries the rule being written on the latest calls and answers it
 	-- reads, with the decider.
 	try = function(_, _, env)
-		local draft = store.get("editor")
+		local draft = ready_draft()
 		if draft == nil then
-			return
-		end
-		if page.problem(draft) then
-			store.transact(function(tx)
-				local current = tx.get("editor")
-				if current == nil then
-					return
-				end
-				current.tried_to_save = true
-				tx.put("editor", current)
-				tx.bump()
-			end)
 			return
 		end
 		if not env.run.decide then
@@ -789,10 +786,7 @@ return heiko.plugin({
 	-- mark: what needs the person is in the inbox (ADR 0075).
 	project_data = function()
 		local constitution = constitution_of()
-		local waiting = {}
-		for _, entry in ipairs(store.list("review/")) do
-			table.insert(waiting, entry.value)
-		end
+		local waiting = waiting_list()
 		return {
 			rev = store.get("rev") or 0,
 			rules = constitution and #constitution.rules or 0,

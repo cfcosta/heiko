@@ -3,6 +3,7 @@
 -- left.
 local heiko = require("heiko")
 local t = heiko.test
+local H = require("test_helpers")
 
 -- What the decider charges per million bytes of a request, as heiko's fake decider
 -- counts them: one token a byte.
@@ -11,27 +12,20 @@ local PRICE_PER_MILLION_INPUT = 0.042
 -- The demo's rules, as its project heiko-agent stores them: heiko's own,
 -- as the mockups show them.
 local function demo_rules()
-	local function rule(id, text, on, review, block)
-		return { id = id, text = text, on = on, review = review, block = block }
-	end
-	return {
-		on_error = "allow",
-		max_holds = 3,
-		rules = {
-			rule("R1", "Never delete outside target/ or rewrite published history.", { "exec_command.cmd" }, 0.30, 0.60),
-			rule(
-				"R2",
-				"Library code returns errors. No unwrap or expect outside tests.",
-				{ "edit.newText", "write.content" },
-				0.30,
-				0.80
-			),
-			rule("R3", "Every sqlx query uses the checked macros.", { "edit.newText", "write.content" }, 0.40, 0.85),
-			rule("R4", "Comments explain why, not what the code does.", { "edit.newText" }, 0.50, 0.90),
-			rule("R5", "No network calls from tests except the fake server.", { "write.content" }, 0.35, 0.80),
-			rule("R6", "The final answer names the tests that ran and their result.", { "final answer" }, 0.40, 0.75),
-		},
-	}
+	return H.constitution({
+		H.rule("R1", "Never delete outside target/ or rewrite published history.", { "exec_command.cmd" }, 0.30, 0.60),
+		H.rule(
+			"R2",
+			"Library code returns errors. No unwrap or expect outside tests.",
+			{ "edit.newText", "write.content" },
+			0.30,
+			0.80
+		),
+		H.rule("R3", "Every sqlx query uses the checked macros.", { "edit.newText", "write.content" }, 0.40, 0.85),
+		H.rule("R4", "Comments explain why, not what the code does.", { "edit.newText" }, 0.50, 0.90),
+		H.rule("R5", "No network calls from tests except the fake server.", { "write.content" }, 0.35, 0.80),
+		H.rule("R6", "The final answer names the tests that ran and their result.", { "final answer" }, 0.40, 0.75),
+	})
 end
 
 -- The request as Decider gets it: each yes/no question as
@@ -191,12 +185,7 @@ t.case("the demo run checks as its script says", function()
 	t.equal(last.view.calls.c4.mark, "blocked")
 	t.equal(last.view.calls.c6.mark, "flagged")
 	t.equal(last.view.status.text, "1 blocked · 1 flagged · 1 held")
-	local waiting = {}
-	for key, item in pairs(store) do
-		if string.sub(key, 1, 7) == "review/" then
-			table.insert(waiting, item)
-		end
-	end
+	local waiting = H.review_items(store)
 	t.equal(#waiting, 1)
 	t.equal(waiting[1].rule, "R1")
 	t.equal(store["run/demo"].stats.answers, 2)

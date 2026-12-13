@@ -6,14 +6,10 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local rules = require("rules")
+local H = require("test_helpers")
 
-local function rule(id, text, on, review, block)
-	return { id = id, text = text, on = on, review = review, block = block }
-end
-
-local function stored(list, on_error)
-	return { on_error = on_error or "allow", max_holds = 3, rules = list }
-end
+local rule = H.rule
+local stored = H.constitution
 
 t.case("bad constitutions say what is wrong", function()
 	local function bad(list, on_error)

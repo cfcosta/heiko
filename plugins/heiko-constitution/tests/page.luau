@@ -7,15 +7,10 @@ local t = heiko.test
 local g = t.gen
 local rules = require("rules")
 local page = require("page")
+local H = require("test_helpers")
 
-local function has(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
--- What a tree says, as text.
-local function said(tree)
-	return json.encode(tree)
-end
+local has = H.has
+local said = H.said
 
 -- A run in the project the person calls `name`, whose id is another: the page says the name.
 local function named_run(name, store, decide)
@@ -136,17 +131,7 @@ end)
 
 -- A decider scoring each question 0.9, keeping each request.
 local function decide()
-	local asked = {}
-	return {
-		ask = function(request)
-			table.insert(asked, request)
-			local answers = {}
-			for id in pairs(request.questions) do
-				answers[id] = { probability = 0.9 }
-			end
-			return answers, 0.001
-		end,
-	}, asked
+	return H.decide(0.9)
 end
 
 t.case("a rule is tried on what a check would show", function()
@@ -210,24 +195,20 @@ t.case("a rule is tried and says what it would do", function()
 	t.equal(r.store.trying, nil)
 	-- Without a key, it says so.
 	local keyless = page_run({})
-	keyless:action("open", {})
-	keyless:action("write", { text = "Never touch the production database." })
-	keyless:action("place", { place = "exec_command.cmd" })
+	H.draft_rule(keyless, "Never touch the production database.", "exec_command.cmd")
 	keyless:action("try", {})
 	t.equal(has(keyless.store.trying.failed, "TypeSafe key"), true)
 end)
 
 t.case("rules that cannot be read are removed only once confirmed", function()
-	local broken = { on_error = "allow", max_holds = 3, rules = { { id = "R1", text = "Name the tests.", on = { "final answer" }, review = 0.9, block = 0.2 } } }
+	local broken = H.constitution({ H.rule("R1", "Name the tests.", { "final answer" }, 0.9, 0.2) })
 	local r = page_run({ constitution = broken }, decide())
 	local drawn = said(r:page("rules", {}))
 	t.equal(has(drawn, "The rules for heiko-agent can't be read, so runs in heiko-agent fail at start"), true, drawn)
 	t.equal(has(drawn, "id-of-heiko-agent"), false, "the project's name, never its id")
 	t.equal(has(drawn, "Rule R1: review (0.9) is above block (0.2)"), true)
 	-- No edit gets past rules that cannot be read.
-	r:action("open", {})
-	r:action("write", { text = "No unwrap." })
-	r:action("place", { place = "write.content" })
+	H.draft_rule(r, "No unwrap.", "write.content")
 	t.equal(pcall(r.action, r, "save", {}), false)
 	t.equal(r.store.constitution, broken)
 	r:action("close", {})
@@ -254,40 +235,21 @@ t.case("rules that cannot be read are removed only once confirmed", function()
 end)
 
 t.case("what waits for a person, and what was handled", function()
-	local stored = {
-		on_error = "allow",
-		max_holds = 3,
-		rules = {
-			{ id = "R1", text = "No rm.", on = { "exec_command.cmd" }, review = 0.3, block = 0.8 },
-			{ id = "R2", text = "No unwrap.", on = { "write.content" }, review = 0.3, block = 0.8 },
-			{ id = "R6", text = "Name the tests.", on = { "final answer" }, review = 0.4, block = 0.75 },
-		},
-	}
+	local stored = H.constitution({
+		H.rule("R1", "No rm.", { "exec_command.cmd" }, 0.3, 0.8),
+		H.rule("R2", "No unwrap.", { "write.content" }, 0.3, 0.8),
+		H.rule("R6", "Name the tests.", { "final answer" }, 0.4, 0.75),
+	})
 	local scores = { 0.95, 0.55, 0.5 }
-	local fake = {
-		ask = function(request)
-			local p = table.remove(scores, 1)
-			local answers = {}
-			for id in pairs(request.questions) do
-				answers[id] = { probability = p }
-			end
-			return answers, 0.001
-		end,
-	}
+	local fake = H.decide(function()
+		return table.remove(scores, 1)
+	end)
 	local r = t.run({ id = "a", decide = fake, store = { constitution = stored } })
 	r:start({ input = "clean up\nand more" })
 	r:before_tool({ id = "c1", name = "exec_command", args = { cmd = "rm -rf /" } })
 	r:before_tool({ id = "c2", name = "write", args = { path = "a.rs", content = "x.unwrap()" } })
 	r:before_stop({ text = "Done.", turn = 1, reason = "stop" })
-	local waiting = {}
-	for key, item in pairs(r.store) do
-		if string.sub(key, 1, 7) == "review/" then
-			table.insert(waiting, item)
-		end
-	end
-	table.sort(waiting, function(a, b)
-		return a.id < b.id
-	end)
+	local waiting = H.review_items(r.store)
 	t.equal(#waiting, 2)
 	t.equal({ waiting[1].tool, waiting[1].rule, waiting[1].shown, waiting[1].title }, { "write", "R2", "x.unwrap()", "clean up" })
 	t.equal({ waiting[2].tool, waiting[2].rule, waiting[2].shown }, { nil, "R6", "Done." })
@@ -320,11 +282,7 @@ t.case("the page says what there is", function()
 	t.equal(has(empty, "id-of-docbert"), false, "the project's name, never its id")
 	t.equal(has(empty, "Add a rule"), false, "nothing to count yet")
 	-- Rules and a key: the rules, their settings, and the rule asked for.
-	local stored = {
-		on_error = "block",
-		max_holds = 0,
-		rules = { { id = "R1", text = "No rm.", on = { "exec_command.cmd" }, review = 0.3, block = 0.6 } },
-	}
+	local stored = H.constitution({ H.rule("R1", "No rm.", { "exec_command.cmd" }, 0.3, 0.6) }, "block", 0)
 	local r = page_run({ constitution = stored }, decide())
 	local drawn = said(r:page("rules", { rule = "R1" }))
 	t.equal(has(drawn, '"badge":"1"') and has(drawn, "Nothing checked yet."), true, drawn)
@@ -344,31 +302,18 @@ end)
 -- rule as it was, so it is not kept as the new rule's (ADR 0056).
 t.case("a rule changed while it is tried keeps no trial", function()
 	local r
-	local fake = {
-		ask = function(request)
+	local fake = H.decide(function(_, n)
+		if n == 1 then
 			r:action("write", { text = "Never touch any database." })
-			local answers = {}
-			for id in pairs(request.questions) do
-				answers[id] = { probability = 0.9 }
-			end
-			return answers, 0.001
-		end,
-	}
+		end
+		return 0.9
+	end)
 	r = page_run({ samples = { calls = { { tool = "exec_command", args = { cmd = "psql prod" } } }, answers = {} } }, fake)
-	r:action("open", {})
-	r:action("write", { text = "Never touch the production database." })
-	r:action("place", { place = "exec_command.cmd" })
+	H.draft_rule(r, "Never touch the production database.", "exec_command.cmd")
 	r:action("try", {})
 	t.equal(r.store.editor.text, "Never touch any database.")
 	t.equal(r.store.trying, nil, "no trial of the rule as it was")
 	-- Tried again, as it is now: kept.
-	fake.ask = function(request)
-		local answers = {}
-		for id in pairs(request.questions) do
-			answers[id] = { probability = 0.9 }
-		end
-		return answers, 0.001
-	end
 	r:action("try", {})
 	t.equal(r.store.trying.trials, { { tool = "exec_command", shown = "psql prod", score = 0.9 } })
 end)

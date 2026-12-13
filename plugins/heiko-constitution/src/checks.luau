@@ -159,6 +159,16 @@ function checks.call_failed(call, why, on_error)
 	return record, nil
 end
 
+-- What the model reads when a final answer is sent back for `id` (`text` is nil
+-- when the rule was removed).
+function checks.answer_reason(id, text)
+	local rule = "rule " .. id
+	if text ~= nil then
+		rule ..= ' ("' .. text .. '")'
+	end
+	return "Your answer breaks " .. rule .. ". Revise it so it follows the rule, then answer again."
+end
+
 -- The records of a check of the final answer, its rules `found` scored
 -- `scores`, `holds` of `max_holds` already sent back: the check, then a
 -- verdict per rule past its review mark; and the message that sends
@@ -185,11 +195,7 @@ function checks.of_answer(found, scores, cost, holds, max_holds)
 				block = rule.block,
 			}
 			if kind == "held" then
-				record.reason = "Your answer breaks rule "
-					.. rule.id
-					.. ' ("'
-					.. rule.text
-					.. '"). Revise it so it follows the rule, then answer again.'
+				record.reason = checks.answer_reason(rule.id, rule.text)
 				record.hold = holds + 1
 				record.max_holds = max_holds
 				table.insert(held, record.reason)
@@ -312,11 +318,7 @@ end
 -- A note of the run's: `held`, when it is of an answer's verdict, says
 -- which rule, and which of how many times the answer went back.
 local function note(state, text, detail, tone, held)
-	local n = 0
-	for _ in pairs(state.notes) do
-		n += 1
-	end
-	state.notes["c" .. n] = { text = text, detail = detail, tone = tone, held = held }
+	state.notes["c" .. heiko.values.count(state.notes)] = { text = text, detail = detail, tone = tone, held = held }
 end
 
 -- How grave a call's verdict is: a block refused it.
