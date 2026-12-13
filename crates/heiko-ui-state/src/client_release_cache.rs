@@ -90,7 +90,7 @@ impl Cache {
     pub async fn pending(&self, key: Key) -> io::Result<Vec<ChunkRequest>> {
         self.locked(move |cache| {
             let entry = cache.entry(&key)?;
-            if entry.verified()?.is_some() {
+            if cache.open_for_transfer(&entry)?.is_some() {
                 return Ok(Vec::new());
             }
             let missing = entry.missing(cache.chunk_bytes)?;
@@ -350,6 +350,31 @@ impl Cache {
         Ok(entry)
     }
 
+    /// Only transfer operations can replace a damaged promoted file. An
+    /// incompatible notice for bytes that still match the digest stays an error.
+    fn open_for_transfer(&self, entry: &Entry) -> io::Result<Option<Verified>> {
+        let problem = match entry.verified() {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => error,
+            result => return result,
+        };
+        let path = entry.dir.join("release.bundle");
+        match bounded_read(&path, MAX_BUNDLE_BYTES) {
+            Ok(bytes) if bundle_digest(&bytes) == entry.key.digest => {
+                return Err(problem);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+        // The entry becomes incomplete again and consumes one staging slot.
+        self.make_room(0)?;
+        fs::remove_file(path)?;
+        Ok(None)
+    }
+
     fn store_chunk(
         &self,
         key: &Key,
@@ -380,7 +405,7 @@ impl Cache {
                 "release range does not match the staged request",
             ));
         }
-        if let Some(verified) = entry.verified()? {
+        if let Some(verified) = self.open_for_transfer(&entry)? {
             let range = request
                 .checked_range(total)
                 .map_err(|_| invalid("invalid release range"))?;
@@ -770,6 +795,200 @@ mod tests {
             .unwrap();
         let source = completed.file("src/client.luau").unwrap();
         assert!(!replica.windows(source.len()).any(|part| part == source));
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn client_release_cache_redownloads_a_damaged_promoted_archive(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let position =
+            tc.draw(gs::integers::<usize>().max_value(ARCHIVE.len() - 1));
+        let truncate = tc.draw(gs::booleans());
+        let resume_by_accepting = tc.draw(gs::booleans());
+        let reverse = tc.draw(gs::booleans());
+        let duplicate = tc.draw(gs::booleans());
+        let fail_promotion = tc.draw(gs::booleans());
+        let invalid_transfer = tc.draw(gs::booleans());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let root = tempfile::tempdir().unwrap();
+                let started = cache(root.path());
+                let active = notice("publisher");
+                let main =
+                    started.begin(HOST.into(), active.clone()).await.unwrap();
+                let adjacent = started
+                    .begin(HOST.into(), notice("another"))
+                    .await
+                    .unwrap();
+                let original = started.pending(main.clone()).await.unwrap();
+                finish(&started, &main).await;
+                finish(&started, &adjacent).await;
+
+                let path =
+                    started.dir.join(main.file_name()).join("release.bundle");
+                let mut damaged = ARCHIVE.to_vec();
+                if truncate {
+                    damaged.truncate(position);
+                } else {
+                    damaged[position] ^= 1;
+                }
+                fs::write(&path, &damaged).unwrap();
+                let restored = cache(root.path());
+                assert!(restored.ready(main.clone()).await.is_err());
+                assert_eq!(
+                    restored.begin(HOST.into(), active).await.unwrap(),
+                    main
+                );
+                assert!(
+                    restored
+                        .accept(
+                            main.clone(),
+                            "foreign".into(),
+                            reply(&original[0])
+                        )
+                        .await
+                        .is_err()
+                );
+                let mut stale = reply(&original[0]);
+                stale.request.generation = 2.try_into().unwrap();
+                assert!(
+                    restored
+                        .accept(main.clone(), HOST.into(), stale)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(fs::read(&path).unwrap(), damaged);
+
+                if resume_by_accepting {
+                    assert!(
+                        restored
+                            .accept(
+                                main.clone(),
+                                HOST.into(),
+                                reply(&original[0])
+                            )
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+                if invalid_transfer {
+                    for request in &original[..original.len() - 1] {
+                        assert!(
+                            restored
+                                .accept(
+                                    main.clone(),
+                                    HOST.into(),
+                                    reply(request)
+                                )
+                                .await
+                                .unwrap()
+                                .is_none()
+                        );
+                    }
+                    let mut invalid = reply(original.last().unwrap());
+                    let ChunkAnswer::Ready { chunk } = &mut invalid.answer
+                    else {
+                        unreachable!()
+                    };
+                    chunk.bytes[0] ^= 1;
+                    assert_eq!(
+                        restored
+                            .accept(main.clone(), HOST.into(), invalid)
+                            .await
+                            .unwrap_err()
+                            .kind(),
+                        io::ErrorKind::InvalidData
+                    );
+                    assert!(
+                        restored.ready(main.clone()).await.unwrap().is_none()
+                    );
+                }
+                let mut requests =
+                    restored.pending(main.clone()).await.unwrap();
+                assert_eq!(
+                    requests.as_slice(),
+                    if resume_by_accepting && !invalid_transfer {
+                        &original[1..]
+                    } else {
+                        &original
+                    }
+                );
+                if reverse {
+                    requests.reverse();
+                }
+                let final_request = requests.pop().unwrap();
+                for request in &requests {
+                    assert!(
+                        restored
+                            .accept(main.clone(), HOST.into(), reply(request))
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        restored.ready(main.clone()).await.unwrap().is_none()
+                    );
+                    if duplicate {
+                        assert!(
+                            restored
+                                .accept(
+                                    main.clone(),
+                                    HOST.into(),
+                                    reply(request)
+                                )
+                                .await
+                                .unwrap()
+                                .is_none()
+                        );
+                    }
+                }
+                if fail_promotion {
+                    let key = main.clone();
+                    let last = reply(&final_request);
+                    let error = restored
+                        .locked(move |cache| {
+                            cache.store_chunk(
+                                &key,
+                                HOST,
+                                last,
+                                |path, bytes| {
+                                    if path.ends_with("release.bundle") {
+                                        Err(io::Error::from_raw_os_error(28))
+                                    } else {
+                                        write_private(path, bytes)
+                                    }
+                                },
+                            )
+                        })
+                        .await
+                        .unwrap_err();
+                    assert_eq!(error.raw_os_error(), Some(28));
+                    assert!(
+                        restored.ready(main.clone()).await.unwrap().is_none()
+                    );
+                }
+                let reopened = cache(root.path());
+                let complete = reopened
+                    .accept(main.clone(), HOST.into(), reply(&final_request))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(complete.as_bytes(), ARCHIVE);
+                assert_eq!(
+                    reopened.ready(main).await.unwrap().unwrap().as_bytes(),
+                    ARCHIVE
+                );
+                assert_eq!(
+                    reopened.ready(adjacent).await.unwrap().unwrap().as_bytes(),
+                    ARCHIVE
+                );
+            });
     }
 
     #[hegel::test(test_cases = 32)]
