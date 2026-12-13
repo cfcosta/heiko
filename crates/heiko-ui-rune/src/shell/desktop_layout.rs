@@ -78,6 +78,7 @@ pub(crate) struct DesktopLayouts {
     chosen: Choice,
     open: bool,
     error: Option<String>,
+    cache_error: Option<String>,
 }
 
 pub(super) use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL as LOCAL_PUBLISHER;
@@ -120,7 +121,6 @@ impl DesktopLayouts {
     fn load(dir: &Path, host: String) -> io::Result<Self> {
         let path = dir.join("client-desktop-layout.json");
         let cache = Cache::at(dir);
-        let notices = cache.installed_notices(&host)?;
         let loaded = Self::read_choice(&path);
         let (chosen, error) = match loaded {
             Ok(choice) => (choice, None),
@@ -129,6 +129,7 @@ impl DesktopLayouts {
                 Some("The saved desktop layout could not be read".into()),
             ),
         };
+        let (notices, cache_error) = Self::read_cache(&cache, &host, &chosen);
         Ok(Self {
             host,
             path,
@@ -143,9 +144,31 @@ impl DesktopLayouts {
             #[cfg(test)]
             root_preparations: Arc::default(),
             chosen,
-            open: error.is_some(),
+            open: error.is_some() || cache_error.is_some(),
             error,
+            cache_error,
         })
+    }
+
+    fn read_cache(
+        cache: &Cache,
+        host: &str,
+        choice: &Choice,
+    ) -> (Vec<Notice>, Option<String>) {
+        let selected = [choice.root.as_ref(), choice.composer.as_ref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        match cache.installed_notices_for(host, &selected) {
+            Ok(notices) => (notices, None),
+            Err(error) => (
+                Vec::new(),
+                Some(format!(
+                    "Cached desktop layouts could not be read ({})",
+                    error.kind()
+                )),
+            ),
+        }
     }
 
     fn read_choice(path: &Path) -> io::Result<Choice> {
@@ -316,6 +339,24 @@ impl RuneShellState {
         }
         self.refresh_desktop_layout_roles();
         Ok(())
+    }
+
+    fn retry_desktop_cache(&mut self) {
+        let Some(layouts) = &mut self.desktop_layouts else {
+            return;
+        };
+        let (notices, error) = DesktopLayouts::read_cache(
+            &layouts.cache,
+            &layouts.host,
+            &layouts.chosen,
+        );
+        layouts.cache_error = error;
+        if layouts.cache_error.is_none() {
+            layouts.notices = notices;
+            let choice = layouts.chosen.clone();
+            self.apply_desktop_layout(choice, false, false);
+            self.refresh_desktop_layout_roles();
+        }
     }
 
     /// Applies the local host registry's installed presentation inventory.
@@ -705,6 +746,10 @@ impl RuneShellState {
             if choice.publisher == LOCAL_PUBLISHER {
                 return layouts.exact_local(choice).is_none();
             }
+            if layouts.cache_error.is_some() {
+                // Preserve dormant choices when the cache cannot supply its inventory.
+                return false;
+            }
             layouts
                 .notices
                 .iter()
@@ -842,6 +887,7 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
     let layouts = state.desktop_layouts.as_ref()?;
     if layouts.all_notices().next().is_none()
         && layouts.error.is_none()
+        && layouts.cache_error.is_none()
         && layouts.chosen == Choice::default()
     {
         return None;
@@ -974,6 +1020,18 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
                 "desktop-layout-revert-composer",
             )),
     );
+    if let Some(error) = &layouts.cache_error {
+        pane = pane.child(text(error.clone()).wrap_anywhere()).child(
+            pieces::btn(
+                "Retry cached layouts",
+                BtnKind::Secondary,
+                BtnSize::Medium,
+                theme,
+            )
+            .key("desktop-layout-cache-retry")
+            .on_press(RuneShellState::retry_desktop_cache),
+        );
+    }
     if let Some(error) = &layouts.error {
         pane = pane
             .child(text(error.clone()).color(theme.red).wrap())
@@ -2643,5 +2701,173 @@ end }
             panic!("layout changed the root installation")
         };
         assert!(Arc::ptr_eq(&owner, live));
+    }
+    #[tokio::test]
+    async fn client_desktop_install_bounds_cache_inventory_and_preserves_older_choices()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let host = HOST.to_string();
+        let other = ReplicaId([8; 16]).to_string();
+        let cache = Cache::at(dir);
+        let mut first = None;
+        let mut total = 0;
+        for generation in 1u64..=180 {
+            let package = if generation.is_multiple_of(3) {
+                "theme-b"
+            } else {
+                "theme-a"
+            };
+            let (notice, bytes) = archive(
+                package,
+                generation,
+                &format!("{ROOT}\n-- generation {generation}"),
+                BTreeMap::new(),
+                &Resolutions::new(),
+            );
+            total += bytes.len();
+            let identity = install(
+                dir,
+                (notice, bytes),
+                (generation == 1).then_some(ConsentChoice::Once),
+            )
+            .await;
+            if generation == 1 {
+                first = Some(identity);
+            }
+            if [127, 128, 129, 180].contains(&generation) {
+                let visible = cache.installed_notices(&host).unwrap();
+                assert_eq!(visible.len(), (generation as usize).min(128));
+                assert!(visible.iter().all(|notice| notice.host == host));
+                let mut expected =
+                    (1..=generation).rev().take(128).collect::<Vec<_>>();
+                let mut actual = visible
+                    .iter()
+                    .map(|notice| notice.generation.get())
+                    .collect::<Vec<_>>();
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+                let mut state = RuneShellState::new_workspace(1280.0);
+                state.configure_desktop_layouts(dir, host.clone()).unwrap();
+                assert!(state.desktop_layouts.is_some());
+            }
+        }
+        assert!(total < 180 * 2048, "small archives reserve by bytes");
+        let first = first.unwrap();
+        let chosen = Choice {
+            root: Some(first.clone()),
+            composer: None,
+        };
+        let before = cache.installed_notices_for(&host, &[&first]).unwrap();
+        assert_eq!(before.len(), 128);
+        assert!(before.iter().any(|notice| {
+            Identity::from_notice(notice).as_ref() == Some(&first)
+        }));
+
+        let (mut foreign, bytes) = archive(
+            "theme-other",
+            500,
+            ROOT,
+            BTreeMap::new(),
+            &Resolutions::new(),
+        );
+        foreign.host = other.clone();
+        let foreign_key =
+            cache.begin(other.clone(), foreign.clone()).await.unwrap();
+        for request in cache.pending(foreign_key.clone()).await.unwrap() {
+            let range = request.checked_range(bytes.len() as u64).unwrap();
+            let reply = ChunkReply {
+                answer: ChunkAnswer::Ready {
+                    chunk: Chunk {
+                        total: bytes.len() as u64,
+                        offset: request.offset,
+                        bytes: bytes[range].to_vec(),
+                    },
+                },
+                request,
+            };
+            cache
+                .accept(foreign_key.clone(), other.clone(), reply)
+                .await
+                .unwrap();
+        }
+        assert_eq!(cache.installed_notices(&other).unwrap(), [foreign]);
+        assert_eq!(
+            cache.installed_notices_for(&host, &[&first]).unwrap(),
+            before
+        );
+        std::fs::write(
+            dir.join("client-desktop-layout.json"),
+            serde_json::to_vec(&chosen).unwrap(),
+        )
+        .unwrap();
+        let restored = RuneScreenRunner::new(
+            workspace(dir, Route::NewRun),
+            (1280.0, 900.0),
+        );
+        assert!(see(&restored, "Approved new_run"));
+        assert_eq!(
+            restored.state().desktop_layouts.as_ref().unwrap().chosen,
+            chosen
+        );
+
+        let damaged = tempfile::tempdir().unwrap();
+        std::fs::write(
+            damaged.path().join("client-releases"),
+            "not a directory",
+        )
+        .unwrap();
+        std::fs::write(
+            damaged.path().join("client-desktop-layout.json"),
+            serde_json::to_vec(&chosen).unwrap(),
+        )
+        .unwrap();
+        let mut state = workspace(damaged.path(), Route::NewRun);
+        assert_eq!(state.desktop_layouts.as_ref().unwrap().chosen, chosen);
+        let (notice, bytes) = archive(
+            "local-theme",
+            1,
+            ROOT,
+            BTreeMap::new(),
+            &Resolutions::new(),
+        );
+        let Release::Published {
+            digest, services, ..
+        } = notice.release
+        else {
+            unreachable!()
+        };
+        assert!(state.update_installed_presentations(vec![
+            InstalledPresentation {
+                archive: Verified::verify(&bytes, &digest).unwrap(),
+                byte_len: bytes.len() as u64,
+                pins: services,
+            }
+        ]));
+        let local = Identity::from_notice(
+            &state.desktop_layouts.as_ref().unwrap().local[0].notice,
+        )
+        .unwrap();
+        let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
+        assert!(runner.elements().iter().any(|el| {
+            el.text.as_ref().is_some_and(|t| {
+                t.contains("Cached desktop layouts could not be read")
+            })
+        }));
+        pick(&mut runner, "root", &local);
+        assert!(see(&runner, "Approved new_run"));
+        std::fs::remove_file(damaged.path().join("client-releases")).unwrap();
+        runner.click("desktop-layout-cache-retry").unwrap();
+        assert!(
+            runner
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .cache_error
+                .is_none()
+        );
+        assert!(see(&runner, "Approved new_run"));
     }
 }

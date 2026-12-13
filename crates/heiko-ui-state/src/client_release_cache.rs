@@ -1,7 +1,8 @@
 //! Device-local release staging. Only the catalog notice enters the replica.
 
 use std::{
-    collections::BTreeSet,
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -21,6 +22,7 @@ use heiko_ui_client::{
 use serde::{Deserialize, Serialize};
 
 const MAX_PROTECTED_BYTES: usize = 64 * 1024;
+const MAX_INSTALLED_NOTICES: usize = 128;
 const MAX_STAGING: usize = 4;
 const MAX_RESERVED_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -141,6 +143,16 @@ impl Cache {
     /// Device-local candidates from this host. Approval and component staging
     /// are separate from finding an archive in the cache.
     pub fn installed_notices(&self, host: &str) -> io::Result<Vec<Notice>> {
+        self.installed_notices_for(host, &[])
+    }
+
+    /// Keeps exact desktop preferences first, then persisted protections,
+    /// then the newest remaining offers for this host.
+    pub fn installed_notices_for(
+        &self,
+        host: &str,
+        selected: &[&crate::client_release_selection::Identity],
+    ) -> io::Result<Vec<Notice>> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -148,29 +160,63 @@ impl Cache {
             }
             Err(error) => return Err(error),
         };
-        let mut notices = Vec::new();
-        for path in entries {
-            let path = path?;
-            if !path.file_type()?.is_dir()
-                || !path.path().join("release.bundle").is_file()
+        let active = self.protected("activation-protected.json")?;
+        let pinned = self.protected("protected.json")?;
+        let mut latest = BTreeMap::new();
+        for item in entries {
+            let item = item?;
+            if !item.file_type()?.is_dir()
+                || !regular_file(&item.path().join("release.bundle"))?
             {
                 continue;
             }
-            let Ok(entry) = Entry::load(path.path()) else {
-                continue;
+            let entry = match Entry::load(item.path()) {
+                Ok(entry) if entry.notice.host == host => entry,
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
-            if entry.notice.host == host {
-                notices.push(entry.notice);
-            }
-            if notices.len() > 128 {
-                return Err(invalid("too many installed client releases"));
+            let identity =
+                crate::client_release_selection::Identity::from_notice(
+                    &entry.notice,
+                )
+                .expect("cache stores published notices");
+            let priority = if selected.contains(&&identity) {
+                0
+            } else if active.contains(&entry.key) {
+                1
+            } else if pinned.contains(&entry.key) {
+                2
+            } else {
+                3
+            };
+            latest.insert(
+                (
+                    priority,
+                    Reverse(identity.generation),
+                    identity.package,
+                    identity.publisher,
+                    identity.digest,
+                ),
+                entry.notice,
+            );
+            if latest.len() > MAX_INSTALLED_NOTICES {
+                latest.pop_last();
             }
         }
+        let mut notices: Vec<_> = latest.into_values().collect();
         notices.sort_by(|a, b| {
-            (&a.package, &a.publisher, b.generation).cmp(&(
+            (&a.package, &a.publisher, Reverse(a.generation)).cmp(&(
                 &b.package,
                 &b.publisher,
-                a.generation,
+                Reverse(b.generation),
             ))
         });
         Ok(notices)
@@ -1500,5 +1546,94 @@ mod tests {
             ARCHIVE
         );
         assert!(!reopened.pending(incoming).await.unwrap().is_empty());
+    }
+    #[hegel::test(test_cases = 12)]
+    fn client_release_cache_inventory_matches_bounded_protection_order(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        const COUNT: u64 = 136;
+        let offset = tc.draw(gs::integers::<u64>().max_value(COUNT - 1));
+        let descending = tc.draw(gs::booleans());
+        let active = tc.draw(gs::integers::<u64>().min_value(1).max_value(3));
+        let pinned = tc.draw(gs::integers::<u64>().min_value(4).max_value(6));
+        let selected = 7;
+        let retain_pin = tc.draw(gs::booleans());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let root = tempfile::tempdir().unwrap();
+                let cache = Cache::at(root.path());
+                let notices = (1..=COUNT)
+                    .map(|generation| {
+                        let mut release =
+                            notice(&format!("publisher-{generation}"));
+                        release.generation = generation.try_into().unwrap();
+                        release
+                    })
+                    .collect::<Vec<_>>();
+                for index in 0..COUNT {
+                    let index =
+                        if descending { COUNT - 1 - index } else { index };
+                    let notice = &notices[((index + offset) % COUNT) as usize];
+                    let key = cache
+                        .begin(HOST.to_owned(), notice.clone())
+                        .await
+                        .unwrap();
+                    finish(&cache, &key).await;
+                }
+                let notice_at =
+                    |generation| &notices[(generation - 1) as usize];
+                cache
+                    .protect_activation(BTreeSet::from([Key::for_notice(
+                        notice_at(active),
+                    )
+                    .unwrap()]))
+                    .await
+                    .unwrap();
+                cache
+                    .protect(BTreeSet::from([Key::for_notice(notice_at(
+                        pinned,
+                    ))
+                    .unwrap()]))
+                    .await
+                    .unwrap();
+                if !retain_pin {
+                    cache.protect(BTreeSet::new()).await.unwrap();
+                }
+                let choice =
+                    crate::client_release_selection::Identity::from_notice(
+                        notice_at(selected),
+                    )
+                    .unwrap();
+                let reopened = Cache::at(root.path());
+                let existing =
+                    reopened.installed_notices_for(HOST, &[&choice]).unwrap();
+                let expected = [selected, active]
+                    .into_iter()
+                    .chain(retain_pin.then_some(pinned))
+                    .chain((8..=COUNT).rev())
+                    .take(MAX_INSTALLED_NOTICES)
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(existing.len(), MAX_INSTALLED_NOTICES);
+                assert_eq!(
+                    existing
+                        .iter()
+                        .map(|notice| notice.generation.get())
+                        .collect::<BTreeSet<_>>(),
+                    expected
+                );
+                assert!(existing.iter().all(|notice| notice.host == HOST));
+                assert_eq!(
+                    reopened
+                        .installed_archive(HOST, notice_at(selected))
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    ARCHIVE
+                );
+            });
     }
 }
