@@ -1,0 +1,4 @@
+name = "external-checklist-provider"
+version = "0.1.0"
+description = "Public project checklist service provider for the external client sample"
+contract = "src/contract.luau"

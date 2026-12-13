@@ -53,6 +53,7 @@ use rune::{
 use serde_json::{Value, json};
 
 mod agent_form;
+mod external_package;
 mod issue_form;
 mod mcp_summary;
 mod phone_lists;
@@ -430,6 +431,7 @@ struct RuneSession {
     pairing_events_seen: usize,
     typed_pairing: Option<Address>,
     agent_form: agent_form::Fixture,
+    external_package: Option<external_package::Harness>,
     issue_form: Option<issue_form::Fixture>,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
@@ -496,6 +498,7 @@ impl RuneSession {
             pairing_events_seen: 0,
             typed_pairing: None,
             agent_form: agent_form::Fixture::default(),
+            external_package: None,
             issue_form: None,
             tree: None,
             in_tree: false,
@@ -785,6 +788,7 @@ impl RuneSession {
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
         match op {
             "agent_form" => self.handle_agent_form(&args),
+            "external_package" => self.handle_external_package(&args),
             "issue_form" => self.handle_issue_form(&args),
             "screens" => {
                 let names: Vec<&str> =
@@ -1191,7 +1195,36 @@ impl RuneSession {
                     .as_str()
                     .ok_or_else(|| "key requires `keystrokes`".to_owned())?;
                 if !self.in_tree {
-                    let key = match keystrokes.to_ascii_lowercase().as_str() {
+                    let mut mods = Mods::default();
+                    let lower = keystrokes.to_ascii_lowercase();
+                    let parts: Vec<&str> =
+                        if lower.contains('+') && lower.len() > 1 {
+                            lower.split('+').collect()
+                        } else {
+                            vec![lower.as_str()]
+                        };
+                    let key_part = if parts.len() > 1 {
+                        for modifier in &parts[..parts.len() - 1] {
+                            match *modifier {
+                                "ctrl" | "control" => mods.ctrl = true,
+                                "cmd" | "meta" | "super" => mods.cmd = true,
+                                "mod" | "primary" => {
+                                    if cfg!(target_os = "macos") {
+                                        mods.cmd = true;
+                                    } else {
+                                        mods.ctrl = true;
+                                    }
+                                }
+                                "alt" | "option" => mods.alt = true,
+                                "shift" => mods.shift = true,
+                                _ => {}
+                            }
+                        }
+                        parts[parts.len() - 1]
+                    } else {
+                        lower.as_str()
+                    };
+                    let key = match key_part {
                         "escape" | "esc" => Key::Escape,
                         "enter" | "return" => Key::Enter,
                         "tab" => Key::Tab,
@@ -1202,10 +1235,7 @@ impl RuneSession {
                         "down" => Key::Down,
                         other => Key::Text(other.to_owned()),
                     };
-                    self.runner.send_key(KeyEvent {
-                        key,
-                        mods: Mods::default(),
-                    });
+                    self.runner.send_key(KeyEvent { key, mods });
                 }
                 self.settle();
                 Ok(Value::Null)

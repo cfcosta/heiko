@@ -642,6 +642,7 @@ export type ScreenApp = {
 	seed_catalog: (self: ScreenApp, spec: { [string]: any }) -> (),
 	seed_run: (self: ScreenApp, spec: { [string]: any }) -> (),
 	agent_form: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
+	external_package: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
 	issue_form: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
 	elements: (self: ScreenApp) -> { ProbedElement },
 	route: (self: ScreenApp) -> string,

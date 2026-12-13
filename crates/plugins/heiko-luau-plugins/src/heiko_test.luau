@@ -1962,6 +1962,12 @@ local function make_app()
 		return call("issue_form", args)
 	end
 
+	function app:external_package(action, options)
+		local args = table.clone(options or {})
+		args.action = tostring(action)
+		return call("external_package", args)
+	end
+
 	function app:elements()
 		return call("elements")
 	end
