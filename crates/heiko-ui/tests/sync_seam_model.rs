@@ -20,6 +20,7 @@
 //! (heiko-ui-state) for the outbox file, and heiko-remote's server tests
 //! for the socket.
 
+mod client_releases;
 mod legacy_pages;
 
 use std::{
@@ -146,6 +147,7 @@ struct PendingHostUp {
 /// `HeadlessWorkspace` to production `ServerCore` + `MirrorReactor` with an
 /// independent oracle.
 struct SyncSeamHarness {
+    client_protocol: bool,
     clock: VirtualClock,
     hlc_now: u64,
 
@@ -211,6 +213,10 @@ impl Drop for SyncSeamHarness {
 
 impl SyncSeamHarness {
     fn new() -> Self {
+        Self::with_client_protocol(false)
+    }
+
+    fn with_client_protocol(client_protocol: bool) -> Self {
         let clock = VirtualClock::new();
         let devices = Devices::in_memory(Arc::new(clock.clone()));
         let persisted_devices_cbor = devices.encode().expect("encode devices");
@@ -262,6 +268,7 @@ impl SyncSeamHarness {
 
         let persisted_host_synced = host_synced.clone();
         let mut harness = Self {
+            client_protocol,
             clock,
             hlc_now: 2_000,
             phone_machine,
@@ -395,6 +402,28 @@ impl SyncSeamHarness {
         id
     }
 
+    fn capabilities(&self) -> heiko_remote::wire::Capabilities {
+        heiko_remote::wire::Capabilities {
+            client_services: if self.client_protocol {
+                vec![1]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn learn_client_capabilities(&mut self, conn: ConnId) {
+        if self.client_protocol {
+            let step =
+                self.phone_machine
+                    .handle(MachineEvent::SessionCapabilities {
+                        conn_id: conn.0,
+                        services: self.server.client_services(conn),
+                    });
+            self.process_machine_step(step);
+        }
+    }
+
     fn test_address() -> Address {
         Address {
             host: "127.0.0.1".into(),
@@ -411,7 +440,7 @@ impl SyncSeamHarness {
         let replica = self.phone_machine.outbox().replica();
         let hello = Hello::Pair {
             version: VERSION,
-            capabilities: Default::default(),
+            capabilities: self.capabilities(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
@@ -523,6 +552,7 @@ impl SyncSeamHarness {
             }
         }
         self.process_machine_step(step4);
+        self.learn_client_capabilities(conn);
         self.dispatch_server_actions(remaining);
         true
     }
@@ -1025,7 +1055,7 @@ impl SyncSeamHarness {
         let conn = self.alloc_conn();
         let hello = Hello::Resume {
             version: VERSION,
-            capabilities: Default::default(),
+            capabilities: self.capabilities(),
             replica,
             token: credentials.token,
             last: last_seq,
@@ -1113,6 +1143,7 @@ impl SyncSeamHarness {
             executed,
         });
         self.process_machine_step(step);
+        self.learn_client_capabilities(conn);
         self.dispatch_server_actions(remaining);
         true
     }
