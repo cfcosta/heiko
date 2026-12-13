@@ -19,7 +19,6 @@ use crate::{
     Failure,
     FailureKind,
     Phase,
-    Program,
     component::{output, snapshot},
     contributions::Collection,
 };
@@ -51,16 +50,6 @@ struct Seal;
 impl UserData for Seal {}
 
 impl Wrapper {
-    pub fn load(
-        program: Program,
-        module: String,
-        cancel: &Cancellation,
-    ) -> Result<Self, Failure> {
-        let collection =
-            Collection::load(program, module, Default::default(), cancel)?;
-        Self::from_collection(collection, None)
-    }
-
     pub fn from_collection(
         collection: Collection,
         id: Option<&str>,
@@ -357,6 +346,19 @@ mod tests {
     };
 
     use super::*;
+    use crate::Program;
+
+    fn declarations(source: &str) -> Result<Collection, Failure> {
+        Collection::load(
+            Program::v1(
+                PackageId::new("layout"),
+                BTreeMap::from([("client".to_owned(), source.to_owned())]),
+            ),
+            "client".to_owned(),
+            Default::default(),
+            &Cancellation::default(),
+        )
+    }
 
     fn fixture(render: &str) -> Wrapper {
         let source = format!(
@@ -367,15 +369,7 @@ return ui.replace.composer {{ id="review-hint", render=function(props, base)
 end }}
 "#
         );
-        Wrapper::load(
-            Program::v1(
-                PackageId::new("layout"),
-                BTreeMap::from([("client".to_owned(), source)]),
-            ),
-            "client".to_owned(),
-            &Cancellation::default(),
-        )
-        .unwrap()
+        Wrapper::from_collection(declarations(&source).unwrap(), None).unwrap()
     }
 
     fn base() -> Base {
@@ -409,15 +403,9 @@ end }}
                 .unwrap()
                 .0;
         let cancel = Cancellation::default();
-        let wrapper = Wrapper::load(
-            Program::v1(
-                PackageId::new("example"),
-                BTreeMap::from([("client".into(), source.to_owned())]),
-            ),
-            "client".into(),
-            &cancel,
-        )
-        .unwrap();
+        let wrapper =
+            Wrapper::from_collection(declarations(source).unwrap(), None)
+                .unwrap();
         let base = base();
         for compact in [true, false] {
             let frame = wrapper
@@ -447,6 +435,78 @@ end }}
                     ]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn client_composer_collection_selects_exact_sibling_and_retains_native_owner()
+     {
+        use crate::status::{RunStatus, StatusLine, StatusSet};
+
+        let valid = r#"ui.replace.composer {
+            id = "selected",
+            render = function(_, base) return base end,
+        }"#;
+        let failing = r#"ui.replace.composer {
+            id = "faulty",
+            render = function() error("fixture failure") end,
+        }"#;
+        let status = r#"ui.run_status {
+            id = "status",
+            render = function(run) return ui.status_line("Issue", run.issue) end,
+        }"#;
+        for (reversed, compact) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let items = if reversed {
+                [failing, status, valid]
+            } else {
+                [valid, status, failing]
+            };
+            let source = format!(
+                "local ui = require('heiko').ui; return ui.contributions({{{}}})",
+                items.join(", ")
+            );
+            let collection = declarations(&source).unwrap();
+            let cancel = Cancellation::default();
+            let base = base();
+            assert!(
+                Wrapper::from_collection(collection.clone(), None).is_err()
+            );
+            assert!(
+                Wrapper::from_collection(collection.clone(), Some("status"))
+                    .is_err()
+            );
+            let wrapper =
+                Wrapper::from_collection(collection.clone(), Some("selected"))
+                    .unwrap();
+            assert_eq!(wrapper.identity().contribution.as_str(), "selected");
+            let result = wrapper
+                .compose(Props { compact }, &base, &[], &cancel)
+                .unwrap();
+            assert!(std::ptr::eq(result.mounted.unwrap().1, &base));
+            assert!(
+                Wrapper::from_collection(collection.clone(), Some("faulty"))
+                    .unwrap()
+                    .compose(Props { compact }, &base, &[], &cancel)
+                    .is_err()
+            );
+            let status = StatusSet::from_collection(collection);
+            let output = status.render(
+                &RunStatus {
+                    issue: Some("ISS-71".into()),
+                },
+                &cancel,
+            );
+            assert_eq!(output.len(), 1);
+            assert_eq!(output[0].0.contribution.as_str(), "status");
+            assert_eq!(
+                output[0].1.as_ref().unwrap(),
+                &Some(StatusLine {
+                    text: "Issue".into(),
+                    detail: Some("ISS-71".into())
+                })
+            );
         }
     }
 

@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Cancellation,
     Failure,
-    Program,
     component::{output, snapshot},
     contributions::Collection,
 };
@@ -27,35 +26,11 @@ pub struct StatusLine {
 
 pub struct StatusSet {
     collection: Collection,
-    contributions: Vec<ClientContribution>,
 }
 
 impl StatusSet {
-    pub fn load(
-        program: Program,
-        module: String,
-        cancel: &Cancellation,
-    ) -> Result<Self, Failure> {
-        let collection =
-            Collection::load(program, module, Default::default(), cancel)?;
-        Ok(Self::from_collection(collection))
-    }
-
     pub fn from_collection(collection: Collection) -> Self {
-        let contributions = collection
-            .contributions()
-            .iter()
-            .filter(|entry| entry.point == Point::RunStatus)
-            .map(|entry| entry.id.clone())
-            .collect();
-        Self {
-            collection,
-            contributions,
-        }
-    }
-
-    pub fn contributions(&self) -> &[ClientContribution] {
-        &self.contributions
+        Self { collection }
     }
 
     /// Each contribution gets the same immutable input and its own failure boundary.
@@ -64,12 +39,17 @@ impl StatusSet {
         props: &RunStatus,
         cancel: &Cancellation,
     ) -> Vec<(&ClientContribution, Result<Option<StatusLine>, Failure>)> {
-        self.contributions
+        self.collection
+            .contributions()
             .iter()
-            .map(|id| {
-                let result =
-                    self.render_one(id.contribution.as_str(), props, cancel);
-                (id, result)
+            .filter(|entry| entry.point == Point::RunStatus)
+            .map(|entry| {
+                let result = self.render_one(
+                    entry.id.contribution.as_str(),
+                    props,
+                    cancel,
+                );
+                (&entry.id, result)
             })
             .collect()
     }
@@ -80,9 +60,15 @@ impl StatusSet {
         props: &RunStatus,
         cancel: &Cancellation,
     ) -> Option<Result<Option<StatusLine>, Failure>> {
-        self.contributions.contains(identity).then(|| {
-            self.render_one(identity.contribution.as_str(), props, cancel)
-        })
+        self.collection
+            .contributions()
+            .iter()
+            .any(|entry| {
+                entry.point == Point::RunStatus && &entry.id == identity
+            })
+            .then(|| {
+                self.render_one(identity.contribution.as_str(), props, cancel)
+            })
     }
 
     fn render_one(
@@ -112,7 +98,7 @@ mod tests {
     use heiko_ui_client::PackageId;
 
     use super::*;
-    use crate::Phase;
+    use crate::{Phase, Program};
 
     const FIXTURE: &str = r#"
 local ui = require("heiko").ui
@@ -123,14 +109,16 @@ end }
 "#;
 
     fn load(source: &str) -> Result<StatusSet, Failure> {
-        StatusSet::load(
+        Collection::load(
             Program::v1(
                 PackageId::new("status"),
                 BTreeMap::from([("client".to_owned(), source.to_owned())]),
             ),
             "client".to_owned(),
+            Default::default(),
             &Cancellation::default(),
         )
+        .map(StatusSet::from_collection)
     }
 
     #[test]
@@ -170,16 +158,13 @@ end }
     fn client_run_status_uses_only_the_current_issue() {
         let statuses = load(FIXTURE).unwrap();
         let cancel = Cancellation::default();
-        assert_eq!(
-            statuses.contributions()[0].contribution.as_str(),
-            "linked-issue"
-        );
         for issue in [None, Some("ISS-71"), Some("ISS-204")] {
             let run = RunStatus {
                 issue: issue.map(str::to_owned),
             };
             let result = statuses.render(&run, &cancel);
             assert_eq!(result.len(), 1);
+            assert_eq!(result[0].0.contribution.as_str(), "linked-issue");
             let expected = issue.map(|id| StatusLine {
                 text: "Issue".to_owned(),
                 detail: Some(id.to_owned()),
