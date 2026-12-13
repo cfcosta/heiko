@@ -80,6 +80,18 @@ heiko-plugin types .
 heiko-plugin test . --filter 'finish one checklist record'
 heiko-plugin preview .
 ```
+
+This layout imports the `tasks` service from another package. To install the
+layout, install and approve the matching provider in Heiko, then from this folder run:
+
+```sh
+heiko-plugin pin-client . --provider <provider-folder>
+heiko-plugin install .
+```
+
+The public lock describes the provider schema for offline authoring. Heiko
+checks the approved provider again during installation. `heiko-plugin pack-client`
+builds standalone layouts whose required imports come from their own exports.
 "#
     );
     scaffold::write_files(

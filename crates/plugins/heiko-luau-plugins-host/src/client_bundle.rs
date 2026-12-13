@@ -391,6 +391,87 @@ commands = ["finish"]"#,
     }
 
     #[test]
+    fn client_bundle_standalone_and_installed_share_the_local_contract() {
+        let manifest = |service: &str, version, query: &str, optional| {
+            format!(
+                r#"name = "layout"
+version = "1.0.0"
+description = "A layout with local and external service choices"
+contract = "src/contract.luau"
+[client]
+api = 1
+[client.imports.selected]
+service = "{service}"
+version = {version}
+queries = ["{query}"]
+optional = {optional}
+"#
+            )
+        };
+        for service in ["layout.tasks", "provider.tasks"] {
+            for version in [1, 2] {
+                for query in ["list", "private"] {
+                    for optional in [false, true] {
+                        let files = Files::from_paths(
+                            &[
+                                ("heiko.toml".into(), manifest(service, version, query, optional).into_bytes()),
+                                ("src/contract.luau".into(), br#"return {
+                                    tasks = { version = 1, scope = "project",
+                                        row = { title = "string" },
+                                        queries = { list = { returns = "rows", limit = 20 } },
+                                    },
+                                }"#.to_vec()),
+                                ("src/client.luau".into(), b"return {}".to_vec()),
+                                ("src/plugin.luau".into(), b"return {}".to_vec()),
+                            ],
+                            PLUGIN,
+                        )
+                        .unwrap();
+                        let (package, exports) =
+                            public_exports(&files).unwrap();
+                        let provider = PublishedService {
+                            provider: PackageId::new("provider"),
+                            name: "provider.tasks".into(),
+                            schema: exports[0].schema.clone(),
+                        };
+                        let imports =
+                            &files.manifest.client.as_ref().unwrap().imports;
+                        let standalone = standalone_contracts(&files);
+                        let installed = resolve(
+                            &package,
+                            &exports,
+                            &[provider],
+                            &BTreeMap::new(),
+                            imports.clone(),
+                            &Resolutions::new(),
+                        )
+                        .map_err(|error| error.to_string());
+                        let available =
+                            |result: &Result<Resolutions, String>| {
+                                result.as_ref().is_ok_and(|resolutions| {
+                                    matches!(
+                                        resolutions.get("selected"),
+                                        Some(Resolution::Available(_))
+                                    )
+                                })
+                            };
+                        assert_eq!(
+                            available(&installed),
+                            version == 1 && query == "list"
+                        );
+                        if service == "layout.tasks" {
+                            assert_eq!(standalone, installed);
+                        } else {
+                            assert!(!available(&standalone));
+                            assert_eq!(standalone.is_ok(), optional);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn client_issue_service_read_only_pin_round_trips_archive_release_and_lock()
     {
         use heiko_ui_client::{

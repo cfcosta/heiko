@@ -73,6 +73,9 @@ commands:
   check-root   render the configured packaged Luau root headlessly
   examples     list or print the SDK sources used by the guide
 
+Layouts with required external imports use `pin-client . --provider <provider-folder>`
+and `install .` with an approved matching provider.
+
 options:
   -h, --help          show this help message and exit
   -V, --version       print version and exit

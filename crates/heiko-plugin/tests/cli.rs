@@ -2465,6 +2465,86 @@ fn create_example_provider(dir: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn client_sdk_examples_explain_standalone_pack_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(root.path());
+    let manifest_path = starter.join("heiko.toml");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    let lock = starter.join("heiko.client.lock.json");
+    let original_lock = fs::read(&lock).unwrap();
+    let pack = || {
+        run_example_cli(
+            &starter,
+            &["pack-client", ".", "--out", "example.bundle"],
+        )
+    };
+    let expect_rejection = |expected: &[&str]| {
+        let output = pack();
+        let message = text(&output);
+        assert!(!output.status.success(), "{message}");
+        for phrase in expected {
+            assert!(message.contains(phrase), "{message}");
+        }
+        assert!(!starter.join("example.bundle").exists());
+        assert!(!starter.join("example.sha256").exists());
+    };
+
+    for args in [
+        &["check", "."][..],
+        &["types", "."][..],
+        &["test", ".", "--jobs", "1"][..],
+        &["preview", ".", "--headless"][..],
+    ] {
+        assert_example_ok(&run_example_cli(&starter, args));
+    }
+    expect_rejection(&[
+        "tasks (fixture-tasks.tasks)",
+        "offline schema information",
+        "heiko-plugin install .",
+    ]);
+
+    fs::remove_file(&lock).unwrap();
+    expect_rejection(&[
+        "Missing heiko.client.lock.json",
+        "heiko-plugin pin-client . --provider <provider-folder>",
+    ]);
+
+    fs::write(&lock, &original_lock).unwrap();
+    fs::write(
+        &manifest_path,
+        manifest.replace("version = 1", "version = 2"),
+    )
+    .unwrap();
+    expect_rejection(&[
+        "invalid or stale",
+        "heiko-plugin pin-client . --provider <provider-folder> --update",
+    ]);
+    let provider = create_example_provider(root.path());
+    let pin = run_example_cli(
+        &starter,
+        &[
+            "pin-client",
+            ".",
+            "--provider",
+            provider.to_str().unwrap(),
+            "--update",
+        ],
+    );
+    assert!(!pin.status.success(), "{}", text(&pin));
+    assert!(text(&pin).contains("Incompatible"), "{}", text(&pin));
+    assert_eq!(fs::read(&lock).unwrap(), original_lock);
+
+    fs::remove_file(&lock).unwrap();
+    fs::write(&manifest_path, format!("{manifest}\noptional = true\n"))
+        .unwrap();
+    let output = pack();
+    assert_example_ok(&output);
+    let bytes = fs::read(starter.join("example.bundle")).unwrap();
+    let digest = fs::read_to_string(starter.join("example.sha256")).unwrap();
+    heiko_ui_client::bundle::Verified::verify(&bytes, digest.trim()).unwrap();
+}
+
+#[test]
 fn client_sdk_examples_runs_the_packaged_starter_and_refuses_broken_examples() {
     use serde_json::Value;
 
