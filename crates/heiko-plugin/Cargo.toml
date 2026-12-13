@@ -43,3 +43,7 @@ path = "tests/client_semantic_trace.rs"
 [[test]]
 name = "client_suite_matrix"
 path = "tests/client_suite_matrix.rs"
+
+[[test]]
+name = "client_fault_matrix"
+path = "tests/client_fault_matrix.rs"
