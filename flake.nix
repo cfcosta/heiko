@@ -268,7 +268,11 @@
                     ./LICENSE
                     ./THIRD_PARTY_NOTICES.md
                     ./crates
-                  ]) (fileset.unions ([ ./crates/heiko-phone/android ] ++ developmentFiles));
+                  ]) (
+                    fileset.difference
+                      (fileset.unions ([ ./crates/heiko-phone/android ] ++ developmentFiles))
+                      ./crates/heiko-plugin/examples/client-sdk
+                  );
                 };
 
               heikoBin = rdt.buildRustPackage {

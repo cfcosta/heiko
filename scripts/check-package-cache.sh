@@ -35,58 +35,164 @@ test "$(nix eval --no-write-lock-file --raw "$bundle" \
 test -f "$plugin_path/built-in.toml"
 test ! -d "$plugin_path/heiko-todo/tests"
 
-printf '\n-- cache regression probe\n' >> "$work/source/plugins/heiko-todo/src/plugin.luau"
-snapshot > "$work/after.json"
-if ! jq -e -s '
-  .[0] as $before | .[1] as $after |
-    ($before.rustUnits | length > 0) and
-    ($before.rustUnits == $after.rustUnits) and
-    ($before.bin == $after.bin) and
-    ($before.plugins != $after.plugins) and
-    ($before.client == $after.client) and
-    ($before.joined != $after.joined)
-' "$work/before.json" "$work/after.json" > /dev/null; then
-  printf '%s\n' 'Unexpected package changes after a Luau edit:' >&2
-  diff -u "$work/before.json" "$work/after.json" >&2 || true
-  exit 1
+stage=before
+build() {
+  nix build --out-link "$work/$stage-$1" --print-out-paths "$flake#$1"
+}
+
+sdk=crates/heiko-plugin/examples/client-sdk
+sample="$work/source/$sdk/commands.txt"
+root="$work/source/client/default"
+fixture=crates/heiko-demo/tests/fixtures/client-checklist/provider/src/plugin.luau
+
+# Realize the four baseline packages before changing any sources.
+bin=$(build heiko-bin)
+client=$(build heiko-client-bundle)
+joined=$(build heiko)
+if [[ "$system" == x86_64-linux ]]; then
+  apk="$(build heiko-phone-apk)/heiko-phone-debug.apk"
+  python3 - "$apk" "$client" <<'PYAPK'
+import sys
+from hashlib import sha256
+from pathlib import Path
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as package:
+    for name in ("default.bundle", "default.sha256"):
+        entry = f"assets/client/{name}"
+        assert package.namelist().count(entry) == 1, entry
+        assert package.read(entry) == (Path(sys.argv[2]) / name).read_bytes(), entry
+    digest = sha256(package.read("assets/client/default.bundle")).hexdigest()
+    assert package.read("assets/client/default.sha256").decode().strip() == digest
+    print(f"APK and desktop client archive SHA-256 {digest}")
+PYAPK
 fi
 
-root="$work/source/client/default"
-cp "$root/src/layout.luau" "$work/layout.luau"
-printf '\n-- client helper cache regression probe\n' >> "$root/src/layout.luau"
-snapshot > "$work/client.json"
-if ! jq -e -s '
-  .[0] as $before | .[1] as $after |
+mkdir "$work/empty"
+show_commands() (
+  cd "$work/empty"
+  "$1/bin/heiko-plugin" examples commands
+)
+
+check_examples() (
+  cd "$work/empty"
+  "$bin/bin/heiko-plugin" examples > "$work/published-sdk.txt"
+  while read -r cli subcommand id; do
+    test "$cli $subcommand" = "heiko-plugin examples"
+    case "$id" in
+      provider-manifest) path=provider.toml ;;
+      preview-fixture) path=preview.json ;;
+      row-editor-preview) path=row-editor-preview.json ;;
+      commands) path=commands.txt ;;
+      *) path="$id.luau" ;;
+    esac
+    "$bin/bin/heiko-plugin" examples "$id" > "$work/sdk-example"
+    cmp "$work/source/$sdk/$path" "$work/sdk-example"
+    printf '%s\n' "$path"
+  done < "$work/published-sdk.txt" | sort > "$work/checked-sdk.txt"
+  find "$work/source/$sdk" -maxdepth 1 -type f -printf '%f\n' | sort > "$work/source-sdk.txt"
+  diff -u "$work/source-sdk.txt" "$work/checked-sdk.txt"
+  printf 'Compared %s SDK samples from the packaged CLI.\n' "$(wc -l < "$work/checked-sdk.txt")"
+)
+check_examples
+cli_drv=$(jq -er '.rustUnits[] | select(test("-crate-heiko-plugin-bin-heiko-plugin-[0-9].*[.]drv$"))' "$work/before.json")
+staged=$(nix derivation show "$cli_drv" |
+  jq -er '(.derivations // .)[].env.buildPhase | capture("cp -Rf (?<source>/nix/store/[^/ ]+)/[.]").source')
+diff -ru "$work/source/$sdk" "$staged/$sdk"
+show_commands "$bin" > "$work/commands-before"
+cmp "$sample" "$work/commands-before"
+
+# Each probe starts with the baseline. The Rust unit identities must be the
+# same throughout, even when a compile input changes a unit's derivation.
+while read -r probe path prefix changed; do
+  input="$work/source/$path"
+  cp "$input" "$work/input-before"
+  printf '\n%s package cache probe\n' "$prefix" >> "$input"
+  snapshot > "$work/$probe.json"
+  if ! jq -e -s --arg changes "$changed" '
+    .[0] as $before | .[1] as $after |
     ($before.rustUnits | length > 0) and
-    ($before.rustUnits == $after.rustUnits) and
-    ($before.bin == $after.bin) and
-    ($before.plugins == $after.plugins) and
-    ($before.client != $after.client) and
-    ($before.joined != $after.joined)
-' "$work/after.json" "$work/client.json" > /dev/null; then
-  printf '%s\n' 'Unexpected package changes after a client helper edit:' >&2
-  diff -u "$work/after.json" "$work/client.json" >&2 || true
-  exit 1
+    (($before.rustUnits | keys) == ($after.rustUnits | keys)) and
+    ([($before | keys[]) as $key | select($before[$key] != $after[$key]) | $key]
+      == ($changes | split(",") | map(select(length > 0))))
+  ' "$work/before.json" "$work/$probe.json" > /dev/null; then
+    printf 'Unexpected dependency changes for %s\n' "$probe" >&2
+    diff -u "$work/before.json" "$work/$probe.json" >&2 || true
+    exit 1
+  fi
+  stage="$probe"
+  probe_bin=$(build heiko-bin)
+  probe_client=$(build heiko-client-bundle)
+  show_commands "$probe_bin" > "$work/commands-$probe"
+  cmp "$sample" "$work/commands-$probe"
+  if [[ "$probe" == sdk ]]; then
+    if cmp -s "$work/commands-before" "$work/commands-$probe"; then
+      echo 'Embedded SDK edit left the printed sample unchanged' >&2
+      exit 1
+    fi
+    # Prove the byte oracle rejects the old CLI against the changed source.
+    if cmp -s "$sample" "$work/commands-before"; then
+      echo 'Stale CLI control unexpectedly matched the changed SDK sample' >&2
+      exit 1
+    fi
+  else
+    cmp "$work/commands-before" "$work/commands-$probe"
+  fi
+  if [[ "$probe" == layout ]]; then
+    if cmp -s "$client/default.sha256" "$probe_client/default.sha256"; then
+      echo 'Layout edit left the packaged digest unchanged' >&2
+      exit 1
+    fi
+  else
+    cmp "$client/default.sha256" "$probe_client/default.sha256"
+  fi
+  printf '%s SDK and client identities\n' "$probe"
+  sha256sum "$work/commands-$probe" "$probe_client/default.bundle"
+  mv "$work/input-before" "$input"
+done <<MATRIX
+sdk $sdk/commands.txt # bin,client,joined,rustUnits
+plugin plugins/heiko-todo/src/plugin.luau -- joined,plugins
+layout client/default/src/layout.luau -- client,joined
+fixture $fixture -- ,
+MATRIX
+
+if [[ -e "$root/README.md" ]]; then
+  cp "$root/README.md" "$work/readme-before"
 fi
 printf '\nClient documentation probe\n' >> "$root/README.md"
 mkdir -p "$root/tests"
-printf 'error("test code cannot ship")\n' > "$root/tests/only.luau"
+probe_file=$(mktemp "$root/tests/cache-probe.XXXXXX.luau")
+printf 'error("test code cannot ship")\n' > "$probe_file"
 snapshot > "$work/client-docs.json"
-diff -u "$work/client.json" "$work/client-docs.json"
-cp "$work/layout.luau" "$root/src/layout.luau"
+diff -u "$work/before.json" "$work/client-docs.json"
+if [[ -e "$work/readme-before" ]]; then
+  mv "$work/readme-before" "$root/README.md"
+else
+  rm "$root/README.md"
+fi
+rm "$probe_file"
 
-cp "$work/source/crates/heiko/src/main.rs" "$work/main.rs"
-printf '\n// cache regression probe\n' >> "$work/source/crates/heiko/src/main.rs"
-test "$(nix eval --no-write-lock-file --raw "$bundle")" = "$(jq -r .plugins "$work/after.json")"
-cp "$work/main.rs" "$work/source/crates/heiko/src/main.rs"
-# Restore the shipped plugin so the smoke test builds the baseline outputs.
-cp plugins/heiko-todo/src/plugin.luau "$work/source/plugins/heiko-todo/src/plugin.luau"
+main="$work/source/crates/heiko/src/main.rs"
+cp "$main" "$work/main.rs"
+printf '\n// cache regression probe\n' >> "$main"
+test "$(nix eval --no-write-lock-file --raw "$bundle")" = "$plugin_path"
+mv "$work/main.rs" "$main"
 
-joined=$(nix build --no-link --print-out-paths "$flake#heiko")
-mkdir "$work/empty"
 unset HEIKO_PLUGINS_DIR HEIKO_CLIENT_BUNDLE
 (
   cd "$work/empty"
+  nix develop "$flake" -c bash -s "$joined/bin/heiko-plugin" <<'STARTERS'
+set -euo pipefail
+unset HEIKO_PLUGINS_DIR HEIKO_CLIENT_BUNDLE
+cli=$1
+"$cli" new checklist --ui
+"$cli" new row-editor --ui --row-editor
+for starter in checklist row-editor; do
+  "$cli" check "$starter"
+  "$cli" types "$starter"
+  "$cli" test "$starter" --jobs 1
+done
+STARTERS
   "$joined/bin/heiko-plugin" check-root
   "$joined/bin/heiko" --demo --luau-root --snap "$work/root.png" > "$work/start.log" 2>&1
   test -s "$work/root.png"
