@@ -16,7 +16,7 @@ use super::{
 
 /// The log: every change, newest first, a row each, with the detail of
 /// the change picked in a card under its row.
-pub fn body(card: &Card, log: &ChangeLog, picked: Option<&str>) -> Node {
+pub(crate) fn body(card: &Card, log: &ChangeLog, picked: Option<&str>) -> Node {
     let mut column: Vec<Node> = log
         .changes()
         .flat_map(|change| pickable(card, change, picked))
@@ -53,7 +53,7 @@ fn pickable(card: &Card, change: &Change, picked: Option<&str>) -> Vec<Node> {
 }
 
 /// The picked change: its whole description, ids and state.
-pub fn detail(change: &Change) -> Node {
+fn detail(change: &Change) -> Node {
     let info = &change.info;
     let description = info.description.trim();
     let field = |key: &str, value: String| KeyValue {
@@ -82,7 +82,7 @@ pub fn detail(change: &Change) -> Node {
 /// landing's preview and its card in the parent's chat, as a list of
 /// changes. The newest, the tip that lands, has the icon of what is
 /// ready to land.
-pub fn stack(changes: &[Change]) -> Node {
+pub(crate) fn stack(changes: &[Change]) -> Node {
     Node::Card {
         children: changes
             .iter()

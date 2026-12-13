@@ -20,12 +20,12 @@ use super::{
 };
 
 /// A diff's header: which change, and how many files.
-pub fn files_summary(diff: &ChangeDiff) -> String {
+pub(crate) fn files_summary(diff: &ChangeDiff) -> String {
     format!("{} · {}", diff.change.short_id(), diff.file_count())
 }
 
 /// A show's header: the change's short id and first line.
-pub fn commit_summary(diff: &ChangeDiff) -> String {
+pub(crate) fn commit_summary(diff: &ChangeDiff) -> String {
     let change = &diff.change;
     format!("{} {}", change.short_id(), first_line(change))
 }
@@ -58,7 +58,7 @@ pub(super) fn message(change: &Change) -> Vec<Node> {
 
 /// A show, in a card: the ids and state on a line, the message, the
 /// author and parents, then the files.
-pub fn commit_body(diff: &ChangeDiff) -> Node {
+pub(crate) fn commit_body(diff: &ChangeDiff) -> Node {
     let change = &diff.change;
     let info = &change.info;
     let mut ids = vec![
@@ -135,7 +135,7 @@ fn hunks(file: &FileDiff) -> Node {
 /// Each file on a row, its path a button that shows its hunks under it
 /// or hides them (`open` says which show), then a note when the diff
 /// was cut.
-pub fn file_list(
+fn file_list(
     card: &Card,
     files: &[FileDiff],
     truncated: bool,

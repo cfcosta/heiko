@@ -13,7 +13,7 @@ use super::{change_status::ChangeStatus, conflict, file_rows};
 
 /// A stamp on the line: bad while a file holds conflict markers, a
 /// warning while a file is left out, else none.
-pub fn warning(status: &ChangeStatus) -> Option<Receipt> {
+pub(crate) fn warning(status: &ChangeStatus) -> Option<Receipt> {
     if !status.conflicts.is_empty() {
         Some(Receipt::stamp("conflicts", Tone::Bad))
     } else if !status.too_large.is_empty() {
@@ -25,7 +25,7 @@ pub fn warning(status: &ChangeStatus) -> Option<Receipt> {
 
 /// What `@` holds: the conflicts its files do not list, the files left
 /// out, then the files it changes. None when it holds nothing.
-pub fn body(status: &ChangeStatus) -> Option<Node> {
+pub(crate) fn body(status: &ChangeStatus) -> Option<Node> {
     let mut rows: Vec<Node> = status
         .conflicts
         .iter()

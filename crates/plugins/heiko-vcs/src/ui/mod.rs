@@ -13,11 +13,12 @@
 pub mod change_diff;
 pub mod change_log;
 pub mod change_status;
+pub mod commit;
 pub mod commit_card;
 pub mod diff_card;
-pub mod landed;
-pub mod log_card;
-pub mod status_card;
+pub(crate) mod landed;
+pub(crate) mod log_card;
+pub(crate) mod status_card;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
@@ -330,7 +331,7 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
             })
         }
         details::COMMIT => {
-            let commit = details(data).and_then(commit_card::Commit::parse)?;
+            let commit = details(data).and_then(commit::Commit::parse)?;
             Some(Step {
                 subject: Some(commit_card::summary(&commit)),
                 receipt: said(commit.label()),

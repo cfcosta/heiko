@@ -7,89 +7,13 @@
 
 use heiko_ui_data::format::counted;
 use heiko_ui_plugin::tree::{Node, State};
-use serde::Deserialize;
 use serde_json::Value;
 
-use super::{
-    change_diff::{FileDiff, files_of},
-    change_log::Change,
-    change_row,
-    diff_card::message,
-    file_rows,
-    first_line,
-};
-use crate::{ChangeInfo, FileChange};
-
-/// What a `vcs_commit` result shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Commit {
-    /// The change the commit made.
-    pub change: Change,
-    /// The change it sits on, when it has one.
-    pub parent: Option<Change>,
-    /// The new `@` on top of it.
-    pub working_copy: Change,
-    /// What the change holds against its parent.
-    pub files: Vec<FileDiff>,
-    pub truncated: bool,
-    /// What stays in `@`, uncommitted.
-    pub left: Vec<FileDiff>,
-    pub left_truncated: bool,
-}
-
-#[derive(Deserialize)]
-struct Details {
-    committed: ChangeInfo,
-    working_copy: ChangeInfo,
-    parent: Option<ChangeInfo>,
-    files: Vec<FileChange>,
-    diff: String,
-    truncated: bool,
-    #[serde(default)]
-    left_files: Vec<FileChange>,
-    #[serde(default)]
-    left_diff: String,
-    #[serde(default)]
-    left_truncated: bool,
-}
-
-impl Commit {
-    /// Reads a `vcs_commit` result's details. `None` when they are not
-    /// that shape.
-    pub fn parse(details: &Value) -> Option<Self> {
-        let details = Details::deserialize(details).ok()?;
-        Some(Self {
-            change: Change::new(details.committed),
-            parent: details.parent.map(Change::new),
-            working_copy: Change::new(details.working_copy),
-            files: files_of(&details.diff, &details.files, details.truncated),
-            truncated: details.truncated,
-            left: files_of(
-                &details.left_diff,
-                &details.left_files,
-                details.left_truncated,
-            ),
-            left_truncated: details.left_truncated,
-        })
-    }
-
-    /// The closed card's count: `2 files`, or `1 of 3 files committed`
-    /// when some stayed in `@`.
-    pub fn label(&self) -> String {
-        if self.left.is_empty() {
-            counted(self.files.len(), "file")
-        } else {
-            format!(
-                "{} of {} committed",
-                self.files.len(),
-                counted(self.files.len() + self.left.len(), "file")
-            )
-        }
-    }
-}
+pub use super::commit::Commit;
+use super::{change_row, diff_card::message, file_rows, first_line};
 
 /// The card's head: the change's first line.
-pub fn summary(commit: &Commit) -> String {
+pub(crate) fn summary(commit: &Commit) -> String {
     first_line(&commit.change)
 }
 
@@ -106,7 +30,7 @@ fn step(row: Node, under: Vec<Node>) -> Vec<Node> {
 /// The stack the commit made, a row each: `@` on top with what stayed
 /// in it, the new change (the one with the icon of what is done) with
 /// its message and files, and the parent below.
-pub fn body(commit: &Commit) -> Node {
+pub(crate) fn body(commit: &Commit) -> Node {
     let change = &commit.change;
     let working_copy = Node::Change {
         id: (!commit.left.is_empty())
