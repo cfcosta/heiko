@@ -49,6 +49,7 @@ use super::{
 use crate::RuneShellState;
 
 mod inbox_list;
+mod inbox_preview;
 mod models_page;
 mod native_diff;
 mod overlays;
@@ -121,6 +122,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
     if !key.starts_with(settings::FETCH_PREFIX)
         && !key.starts_with(setup::FETCH_PREFIX)
         && !key.starts_with(models_page::FETCH_PREFIX)
+        && !key.starts_with(inbox_preview::FETCH_PREFIX)
     {
         return true;
     }
@@ -135,6 +137,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .iter()
             .chain(&live.setup_provider)
             .chain(live.model_accounts.values())
+            .chain(&live.inbox_preview_plugin)
             .any(|mounted| mounted.accepts(state, plugin, key))
     })
 }
@@ -169,6 +172,7 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         let mut live = live.lock().expect("client root");
         live.suspend_overlays();
         live.setup_provider = None;
+        live.inbox_preview_plugin = None;
     }
 }
 
@@ -303,7 +307,8 @@ struct NativeMounts {
     setup_task: MountId,
     pairing: MountId,
     models: MountId,
-    inbox_preview: MountId,
+    inbox_preview_body: MountId,
+    inbox_preview_reply: MountId,
     inbox_plugins: MountId,
     repository_add: MountId,
 }
@@ -326,8 +331,10 @@ impl NativeMounts {
             pairing: MountId::allocate()
                 .expect("pairing native controls mount"),
             models: MountId::allocate().expect("model account panels mount"),
-            inbox_preview: MountId::allocate()
-                .expect("Inbox native preview mount"),
+            inbox_preview_body: MountId::allocate()
+                .expect("Inbox preview body mount"),
+            inbox_preview_reply: MountId::allocate()
+                .expect("Inbox preview reply mount"),
             inbox_plugins: MountId::allocate()
                 .expect("Inbox plugin rows mount"),
             repository_add: MountId::allocate()
@@ -354,6 +361,7 @@ struct Input {
     settings: Option<settings::Page>,
     models_page: Option<heiko_ui_client::models_page::View>,
     inbox: Option<inbox_list::Page>,
+    inbox_preview: Option<inbox_preview::Preview>,
     model_accounts: Option<models_page::Accounts>,
     repository_rows: Option<heiko_ui_client::repository_rows::View>,
     repository_add: Option<heiko_ui_client::repository_add::View>,
@@ -522,6 +530,7 @@ impl Input {
                 })
         };
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
+        let inbox_preview = inbox_preview::Preview::capture(state, compact);
         let key = if compact {
             sidebar::DRAWER_KEY
         } else {
@@ -626,6 +635,7 @@ impl Input {
                 settings,
                 models_page,
                 inbox,
+                inbox_preview,
                 model_accounts,
                 repository_rows,
                 repository_add,
@@ -712,8 +722,15 @@ impl Input {
         {
             mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
         }
-        if self.inbox.as_ref().is_some_and(|page| page.view.preview) {
-            mounts.insert(inbox_list::PREVIEW.into(), sidebar.inbox_preview);
+        if let Some(preview) = &self.inbox_preview {
+            mounts
+                .insert(inbox_preview::BODY.into(), sidebar.inbox_preview_body);
+            if preview.view.has_reply {
+                mounts.insert(
+                    inbox_preview::REPLY.into(),
+                    sidebar.inbox_preview_reply,
+                );
+            }
         }
         if self
             .inbox
@@ -781,6 +798,10 @@ impl Input {
         if let Some(inbox) = &self.inbox {
             props["inbox"] =
                 serde_json::to_value(&inbox.view).expect("Inbox summary");
+        }
+        if let Some(preview) = &self.inbox_preview {
+            props["inbox_preview"] =
+                serde_json::to_value(&preview.view).expect("Inbox preview");
         }
         if let Some(models) = &self.models_page {
             props["models_page"] =
@@ -863,6 +884,7 @@ pub(crate) struct Live {
     search_selected: Option<String>,
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
+    inbox_preview_plugin: Option<scoped_plugin::Mounted>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
 }
 
@@ -908,6 +930,7 @@ impl Live {
             search_selected: None,
             settings: None,
             setup_provider: None,
+            inbox_preview_plugin: None,
             model_accounts: BTreeMap::new(),
         }
     }
@@ -1014,6 +1037,7 @@ impl Live {
     fn expire_frame(&mut self) {
         self.settings = None;
         self.setup_provider = None;
+        self.inbox_preview_plugin = None;
         self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
@@ -1071,6 +1095,36 @@ impl Live {
                 self.setup_provider = setup.mount(state, self.installation);
             }
             None => self.setup_provider = None,
+            Some(_) => {}
+        }
+        let preview_plugin = self
+            .input
+            .as_ref()
+            .and_then(|input| input.inbox_preview.as_ref())
+            .and_then(|preview| preview.plugin())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    rendered.frame.children.values().any(|mount| {
+                        *mount == self.native_mounts.inbox_preview_body
+                    })
+                })
+            });
+        match preview_plugin {
+            Some((owner, scope))
+                if self
+                    .inbox_preview_plugin
+                    .as_ref()
+                    .is_none_or(|mounted| !mounted.matches(scope, owner)) =>
+            {
+                self.inbox_preview_plugin = scoped_plugin::Mounted::new(
+                    state,
+                    scope.clone(),
+                    owner,
+                    self.installation,
+                    inbox_preview::FETCH_PREFIX,
+                );
+            }
+            None => self.inbox_preview_plugin = None,
             Some(_) => {}
         }
     }
@@ -1155,7 +1209,8 @@ impl Live {
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
         if frame.body.is_some()
             && frame.children.values().any(|mount| {
-                *mount == self.native_mounts.inbox_preview
+                *mount == self.native_mounts.inbox_preview_body
+                    || *mount == self.native_mounts.inbox_preview_reply
                     || *mount == self.native_mounts.inbox_plugins
             })
         {
@@ -1577,16 +1632,49 @@ impl Live {
                             state, frame.layout, frame.theme,
                         ));
                     }
-                    if *mount == self.native_mounts.inbox_preview {
-                        let inbox = self.input.as_ref()?.inbox.as_ref()?;
-                        return inbox.view.preview.then(|| {
-                            crate::screens::render_inbox_preview(
+                    if *mount == self.native_mounts.inbox_preview_body {
+                        return self
+                            .input
+                            .as_ref()?
+                            .inbox_preview
+                            .as_ref()?
+                            .draw_body(
                                 state,
-                                frame.layout,
-                                inbox.view.showing_done,
-                                frame.theme,
-                            )
-                        });
+                                &child_frame,
+                                self.inbox_preview_plugin.as_ref(),
+                            );
+                    }
+                    if *mount == self.native_mounts.inbox_preview_reply {
+                        let preview =
+                            self.input.as_ref()?.inbox_preview.as_ref()?;
+                        let permits =
+                            preview.reply_authority(self.installation)?;
+                        let revision = preview.view.revision.clone();
+                        let submit: crate::screens::ComposerSubmit = Rc::new(
+                            move |state| {
+                                let binding =
+                                    heiko_ui_client::inbox_preview::Binding {
+                                        action: heiko_ui_client::inbox_preview::Action::Send {},
+                                        revision: revision.clone(),
+                                    };
+                                if let Some(live) =
+                                    inbox_preview::Preview::capture(
+                                        state,
+                                        state.is_compact(),
+                                    )
+                                    && live.admits(&binding)
+                                {
+                                    live.apply(state, &binding);
+                                }
+                            },
+                        );
+                        return Some(crate::screens::draw_inbox_reply(
+                            state,
+                            frame.layout,
+                            frame.theme,
+                            permits,
+                            submit,
+                        ));
                     }
                     if *mount == self.native_mounts.inbox_plugins {
                         return self.input.as_ref()?.inbox.as_ref().map(
@@ -2410,6 +2498,26 @@ impl Live {
                     .is_ok()
             {
                 inbox.apply(state, binding);
+            }
+            return;
+        }
+        if let Effect::InboxPreview(binding) = effect {
+            let preview =
+                inbox_preview::Preview::capture(state, state.is_compact());
+            if let Some(preview) = preview
+                && preview.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("Inbox preview uses direct bindings"),
+                    )
+                    .is_ok()
+            {
+                preview.apply(state, binding);
             }
             return;
         }

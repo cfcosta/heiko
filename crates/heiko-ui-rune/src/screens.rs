@@ -589,6 +589,31 @@ pub(crate) fn inbox_plugin_row(
     } else {
         format!("inbox-plugin-{}", pitem.id)
     };
+    let label = if let Some(installation) = installation {
+        let bound_project = project.to_owned();
+        let id = pitem.id.clone();
+        let selected = crate::state::inbox_plugin_resolution_id(plugin, &id);
+        pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
+            .key(format!("inbox-plugin-preview-{plugin}-{id}"))
+            .on_press(move |state: &mut RuneShellState| {
+                if inbox_plugin_row_current(
+                    state,
+                    &bound_project,
+                    Some(installation),
+                ) && state
+                    .plugin_inbox_items()
+                    .iter()
+                    .any(|(owner, item)| *owner == plugin && item.id == id)
+                {
+                    state.apply(ShellAction::SelectInboxItem(selected.clone()));
+                }
+            })
+    } else {
+        text(&pitem.title)
+            .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
+            .color(t.text)
+            .truncate()
+    };
     let mut card = col()
         .key(key)
         .w_full()
@@ -597,12 +622,7 @@ pub(crate) fn inbox_plugin_row(
         .py(sp(2.5))
         .gap(sp(1.5))
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-        .child(
-            text(&pitem.title)
-                .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
-                .color(t.text)
-                .truncate(),
-        );
+        .child(label);
     if !pitem.line.is_empty() {
         card = card.child(
             text(&pitem.line)
@@ -616,22 +636,8 @@ pub(crate) fn inbox_plugin_row(
         for (aidx, act) in pitem.actions.iter().enumerate() {
             let expected_action = act.clone();
             let expected_id = pitem.id.clone();
-            let action_name = act.action.clone();
-            let action_args = act.args.clone();
             let proj_param = project.to_owned();
             let run_param = pitem.run.clone();
-            let resolved_item = crate::state::ResolvedInboxItem {
-                id: crate::state::inbox_plugin_resolution_id(plugin, &pitem.id),
-                project_id: project.to_owned(),
-                run_id: pitem.run.as_ref().map(|r| r.0.to_string()),
-                title: pitem.title.clone(),
-                summary: pitem.line.clone(),
-                resolution: if act.said.trim().is_empty() {
-                    act.label.clone()
-                } else {
-                    act.said.clone()
-                },
-            };
             btns = btns.child(
                 pieces::btn(
                     &act.label,
@@ -645,47 +651,86 @@ pub(crate) fn inbox_plugin_row(
                 )
                 .key(format!("inbox-plugin-act-{}-{aidx}", pitem.id))
                 .focusable(true)
-                .on_press(
-                    move |state: &mut RuneShellState| {
-                        let current_project = state.active_workspace_project_id();
-                    if installation.is_some_and(|expected| !matches!(
-                        &state.window_root, crate::shell::root::ActiveRoot::Installed { installation, .. } if *installation == expected
-                    ))
-                        || state.is_inbox_done_tab()
-                        || !state.with_workspace(|ws| matches!(ws.route(), Route::Inbox { done: false, .. }))
-                        || current_project.as_ref().is_none_or(|project| project.as_str() != proj_param)
-                        || !state.plugin_inbox_items().iter().any(|(owner, item)| {
-                            *owner == plugin && item.id == expected_id && item.run == run_param
-                                && item.actions.get(aidx) == Some(&expected_action)
-                        })
-                    {
+                .on_press(move |state: &mut RuneShellState| {
+                    if !inbox_plugin_row_current(
+                        state,
+                        &proj_param,
+                        installation,
+                    ) {
                         return;
                     }
-                    state.record_resolved_inbox(resolved_item.clone());
-                        let mut origin = Origin {
-                            run: run_param.clone(),
-                            params: Default::default(),
-                        };
-                        if !proj_param.is_empty() {
-                            origin.params.insert(
-                                "project".to_owned(),
-                                proj_param.clone(),
-                            );
-                        }
-                        crate::plugins::dispatch_plugin_action(
+                    let current = state.plugin_inbox_items().into_iter().find(
+                        |(owner, item)| {
+                            *owner == plugin
+                                && item.id == expected_id
+                                && item.run == run_param
+                                && item.actions.get(aidx)
+                                    == Some(&expected_action)
+                        },
+                    );
+                    if let Some((owner, item)) = current {
+                        apply_inbox_plugin_answer(
                             state,
-                            plugin,
-                            &action_name,
-                            &action_args,
-                            &origin,
+                            owner,
+                            &proj_param,
+                            &item,
+                            &expected_action,
                         );
-                    },
-                ),
+                    }
+                }),
             );
         }
         card = card.child(btns);
     }
     card
+}
+
+fn inbox_plugin_row_current(
+    state: &RuneShellState,
+    project: &str,
+    installation: Option<u64>,
+) -> bool {
+    installation.is_none_or(|expected| matches!(
+        &state.window_root, crate::shell::root::ActiveRoot::Installed { installation, .. } if *installation == expected
+    )) && state.with_workspace(|workspace| matches!(workspace.route(), Route::Inbox { done: false, .. }))
+        && state.active_workspace_project_id().as_ref().is_some_and(|active| active.as_str() == project)
+}
+
+pub(crate) fn apply_inbox_plugin_answer(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    project: &str,
+    item: &heiko_ui_plugin::points::InboxItem,
+    action: &heiko_ui_plugin::points::InboxAction,
+) {
+    state.record_resolved_inbox(crate::state::ResolvedInboxItem {
+        id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
+        project_id: project.to_owned(),
+        run_id: item.run.as_ref().map(|run| run.0.to_string()),
+        title: item.title.clone(),
+        summary: item.line.clone(),
+        resolution: if action.said.trim().is_empty() {
+            action.label.clone()
+        } else {
+            action.said.clone()
+        },
+    });
+    let mut origin = Origin {
+        run: item.run.clone(),
+        params: Default::default(),
+    };
+    if !project.is_empty() {
+        origin
+            .params
+            .insert("project".to_owned(), project.to_owned());
+    }
+    crate::plugins::dispatch_plugin_action(
+        state,
+        plugin,
+        &action.action,
+        &action.args,
+        &origin,
+    );
 }
 
 fn inbox_row(
@@ -777,10 +822,6 @@ pub(crate) fn render_inbox_preview(
                     .color(t.dim),
             );
         };
-        let run = entry
-            .run_id
-            .as_deref()
-            .and_then(|id| s.runs.iter().find(|r| r.id == id));
         let mut preview_header = row()
             .w_full()
             .h(size::TOP_BAR)
@@ -838,46 +879,7 @@ pub(crate) fn render_inbox_preview(
             );
         }
 
-        let mut detail =
-            col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
-        if !entry.resolution.is_empty() {
-            detail = detail.child(
-                text(&entry.resolution)
-                    .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-                    .color(t.text)
-                    .wrap(),
-            );
-        }
-        if !entry.summary.is_empty() {
-            detail = detail.child(
-                text(&entry.summary)
-                    .font(text_style(Type::BODY))
-                    .color(t.text_soft)
-                    .wrap(),
-            );
-        }
-        if let Some(run) = run {
-            for item in &run.transcript {
-                detail = detail.child(render_transcript_item(
-                    item,
-                    layout.is_phone(),
-                    t,
-                ));
-            }
-        }
-
-        let preview_body = col()
-            .w_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .items_center()
-            .px(sp(6.0))
-            .py(sp(5.0))
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(detail);
+        let preview_body = inbox_done_body(s, &entry, layout, t);
 
         return col()
             .grow(1.0)
@@ -959,6 +961,95 @@ pub(crate) fn render_inbox_preview(
                 .child(pieces::kbd("↵", t)),
         );
 
+    let preview_body = inbox_waiting_body(s, item, layout, t);
+
+    let composer_wrap = col()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .px(sp(6.0))
+        .pb(sp(4.0))
+        .child(col().w_full().max_w(size::THREAD).min_w(0.0).child(
+            composer_bar(
+                s,
+                layout,
+                "Send",
+                "Or answer in your own words",
+                ComposerLook::Run,
+                t,
+            ),
+        ));
+
+    col()
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(preview_header)
+        .child(preview_body)
+        .child(composer_wrap)
+}
+
+pub(crate) fn inbox_done_body(
+    s: &RuneShellState,
+    entry: &crate::state::ResolvedInboxItem,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let run = entry
+        .run_id
+        .as_deref()
+        .and_then(|id| s.runs.iter().find(|r| r.id == id));
+    let mut detail = col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
+    if !entry.resolution.is_empty() {
+        detail = detail.child(
+            text(&entry.resolution)
+                .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                .color(t.text)
+                .wrap(),
+        );
+    }
+    if !entry.summary.is_empty() {
+        detail = detail.child(
+            text(&entry.summary)
+                .font(text_style(Type::BODY))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    }
+    if let Some(run) = run {
+        for item in &run.transcript {
+            detail = detail.child(render_transcript_item(
+                item,
+                layout.is_phone(),
+                t,
+            ));
+        }
+    }
+
+    let preview_body = col()
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .items_center()
+        .px(sp(6.0))
+        .py(sp(5.0))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(detail);
+
+    preview_body
+}
+
+pub(crate) fn inbox_waiting_body(
+    s: &RuneShellState,
+    item: &InboxItem,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let run = s.runs.iter().find(|run| run.id == item.run_id);
     let mut feed_items: Vec<El> = Vec::new();
     if let Some(run) = run {
         for entry in &run.transcript {
@@ -991,31 +1082,7 @@ pub(crate) fn render_inbox_preview(
                 .children(feed_items),
         );
 
-    let composer_wrap = col()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .px(sp(6.0))
-        .pb(sp(4.0))
-        .child(col().w_full().max_w(size::THREAD).min_w(0.0).child(
-            composer_bar(
-                s,
-                layout,
-                "Send",
-                "Or answer in your own words",
-                ComposerLook::Run,
-                t,
-            ),
-        ));
-
-    col()
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(preview_header)
-        .child(preview_body)
-        .child(composer_wrap)
+    preview_body
 }
 
 // ── New run screen ────────────────────────────────────────────────────────────
@@ -1514,6 +1581,33 @@ fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
 // ── Composer ──────────────────────────────────────────────────────────────────
 
 pub(crate) type ComposerAuthority = Rc<dyn Fn(&RuneShellState) -> bool>;
+pub(crate) type ComposerSubmit = Rc<dyn Fn(&mut RuneShellState)>;
+
+pub(crate) fn draw_inbox_reply(
+    state: &RuneShellState,
+    layout: ShellLayout,
+    theme: &Theme,
+    permits: ComposerAuthority,
+    submit: ComposerSubmit,
+) -> El {
+    state.wrap_legacy_composer(layout, |authority| {
+        let permits = Rc::clone(&permits);
+        let guarded: ComposerAuthority = Rc::new(move |state| {
+            permits(state)
+                && authority.as_ref().is_none_or(|check| check(state))
+        });
+        draw_composer(
+            state,
+            layout,
+            "Send",
+            "Or answer in your own words",
+            ComposerLook::Run,
+            theme,
+            Some(guarded),
+            Some(Rc::clone(&submit)),
+        )
+    })
+}
 
 pub(crate) fn draw_scoped_composer(
     state: &RuneShellState,
@@ -1543,6 +1637,7 @@ pub(crate) fn draw_scoped_composer(
         look,
         theme,
         Some(permits),
+        None,
     ))
 }
 
@@ -1555,7 +1650,16 @@ fn composer_bar(
     theme: &Theme,
 ) -> El {
     state.wrap_legacy_composer(layout, |authority| {
-        draw_composer(state, layout, verb, placeholder, look, theme, authority)
+        draw_composer(
+            state,
+            layout,
+            verb,
+            placeholder,
+            look,
+            theme,
+            authority,
+            None,
+        )
     })
 }
 
@@ -1567,6 +1671,7 @@ fn draw_composer(
     look: ComposerLook,
     t: &Theme,
     permits: Option<ComposerAuthority>,
+    submit: Option<ComposerSubmit>,
 ) -> El {
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
@@ -1989,6 +2094,7 @@ fn draw_composer(
     let may_notify = permits.clone();
     let may_paste = permits.clone();
     let may_enter = permits.clone();
+    let submit_from_field = submit.clone();
     let field = text_input(&s.composer, field_style)
         .key("composer-input")
         .label("Prompt")
@@ -2019,7 +2125,11 @@ fn draw_composer(
         })
         .on_submit(move |state: &mut RuneShellState, _tx| {
             if may_enter.as_ref().is_none_or(|allows| allows(state)) {
-                state.apply(ShellAction::SubmitPrompt);
+                if let Some(submit) = &submit_from_field {
+                    submit(state);
+                } else {
+                    state.apply(ShellAction::SubmitPrompt);
+                }
             }
         });
 
@@ -2237,7 +2347,9 @@ fn draw_composer(
         };
         actions.push(save_button.key("composer-save-later"));
     }
-    actions.push(submit_btn);
+    if submit.is_none() {
+        actions.push(submit_btn);
+    }
 
     let shell =
         pieces::composer_shell(input_area, sentence, hints, actions, look, t)

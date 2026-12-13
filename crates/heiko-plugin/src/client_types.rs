@@ -141,7 +141,7 @@ export type RepositoryRows = {
 }
 export type InboxListAction = {
     read kind: "tab", read done: boolean,
-} | { read kind: "select", read row: string } | { read kind: "new_run" }
+} | { read kind: "select", read row: string } | { read kind: "preview", read row: string } | { read kind: "new_run" }
 export type InboxList = {
     read revision: string, read controls_revision: string, read waiting: number, read done: number,
     read showing_done: boolean, read loaded: boolean, read preview: boolean, read has_plugin_rows: boolean,
@@ -150,6 +150,15 @@ export type InboxList = {
         read id: string, read revision: string, read title: string, read caption: string,
         read selected: boolean, read selectable: boolean,
     } },
+}
+export type InboxPreviewAction = {
+    read kind: "back",
+} | { read kind: "open_run" } | { read kind: "send" } | { read kind: "answer", read id: string }
+export type InboxPreviewAnswer = { read id: string, read label: string, read primary: boolean }
+export type InboxPreview = {
+    read revision: string, read title: string, read caption: string,
+    read can_open_run: boolean, read has_reply: boolean, read can_send: boolean,
+    read answers: { read [number]: InboxPreviewAnswer },
 }
 export type ModelsPageAction = { read kind: "select", read row: string } | { read kind: "refresh" }
 export type ModelsPageRow = {
@@ -353,6 +362,7 @@ export type Window = {
     read agent_form: AgentForm?,
     read models_page: ModelsPage?,
     read inbox: InboxList?,
+    read inbox_preview: InboxPreview?,
     read repository_rows: RepositoryRows?,
     read repository_add: RepositoryAdd?,
     read pair_flow: PairFlow?,
@@ -389,6 +399,7 @@ export type Navigation = {
     read agent_form: (AgentFormAction) -> Action,
     read models_page: (ModelsPageAction) -> Action,
     read inbox: (InboxListAction) -> Action,
+    read inbox_preview: (InboxPreviewAction) -> Action,
     read repository_rows: (RepositoryRowsAction) -> Action,
     read repository_add: (RepositoryAddAction) -> Action,
     read pair_flow: (PairAction) -> Action,

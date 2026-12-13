@@ -38,7 +38,7 @@ impl Scope {
         self
     }
 
-    fn active(&self, state: &RuneShellState) -> bool {
+    pub(super) fn active(&self, state: &RuneShellState) -> bool {
         self.setup_revision
             .is_none_or(|revision| revision == state.setup_revision)
             && self.peer == state.client_scope

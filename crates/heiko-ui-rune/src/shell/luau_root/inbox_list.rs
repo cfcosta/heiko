@@ -13,7 +13,6 @@ use crate::{RuneShellState, ShellAction, ShellRoute};
 
 pub(super) const WAITING: &str = "inbox-waiting";
 pub(super) const DONE: &str = "inbox-done";
-pub(super) const PREVIEW: &str = "native/inbox-preview";
 pub(super) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 
 #[derive(PartialEq)]
@@ -68,7 +67,7 @@ impl Page {
             .collect::<Vec<_>>();
         let showing = if done { DONE } else { WAITING };
         let viewport = viewport(showing);
-        let selected = if compact {
+        let selected = if compact && item.is_none() {
             None
         } else if done {
             match item.as_ref() {
@@ -208,6 +207,13 @@ impl Page {
             }
             Action::NewRun {} => {
                 state.apply(ShellAction::Navigate(ShellRoute::NewRun))
+            }
+            Action::Preview { row } => {
+                if let Some(target) = self.run_rows.get(row) {
+                    state.apply(ShellAction::SelectInboxItem(
+                        target.item.clone(),
+                    ));
+                }
             }
             Action::Select { row } => {
                 if let Some(target) = self.run_rows.get(row) {

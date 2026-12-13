@@ -249,3 +249,236 @@ t.screen("client_inbox_list keeps offscreen preview bodies out of the list", fun
 	t.equal(pcall(function() app:assert_text("preview payload [1]") end), false)
 	t.equal(#app:take_events(), 0)
 end)
+
+local function say_events(events)
+	local out = {}
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.Say ~= nil then
+			table.insert(out, ev.Say)
+		end
+	end
+	return out
+end
+
+local function has_new_run(events)
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function plugin_act_events(events)
+	local out = {}
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.PluginAct ~= nil then
+			table.insert(out, ev.PluginAct)
+		end
+	end
+	return out
+end
+
+t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, and opens B", function(app)
+	app:desktop()
+	inbox_catalog(app)
+	app:host_update({History = json.decode("[]")})
+	app:open("client-inbox")
+	t.equal(app:root().owner.package, "heiko-default-root")
+
+	seed(app, "run-a", "Run A active", "waiting", "run A question")
+	seed(app, "run-b", "Run B target", "waiting", "run B question")
+	seed(app, "run-c", "Run C other", "waiting", "run C question")
+
+	-- Open run A first so last_open_run is A, distinct from previewed B.
+	click_row(app, "Run A active", true)
+	click(app, "Open the run")
+	app:assert_route('Run(RunId("run-a"))')
+
+	-- Return to Inbox, preview B, and type B's draft.
+	app:open("client-inbox")
+	click_row(app, "Run B target", true)
+	app:assert_route('Inbox { done: false, item: Some("inbox-run-b") }')
+	app:assert_text("run B question")
+	app:click("composer-input")
+	app:type("reply for B")
+
+	-- Switch to C: independent draft, type C's draft.
+	click_row(app, "Run C other", true)
+	app:assert_route('Inbox { done: false, item: Some("inbox-run-c") }')
+	app:assert_text("run C question")
+	app:click("composer-input")
+	app:type("draft for C")
+
+	-- Return to B and send via Send button: only B receives Say, never A or NewRun.
+	click_row(app, "Run B target", true)
+	app:assert_route('Inbox { done: false, item: Some("inbox-run-b") }')
+	app:take_events()
+	click(app, "Send")
+	local sent = app:take_events()
+	local says = say_events(sent)
+	t.equal(#says, 1, "only one Say event emitted")
+	t.equal(says[1].run, "run-b", "only previewed run B receives the reply")
+	t.equal(says[1].text, "reply for B", "B receives its own draft text")
+	t.equal(has_new_run(sent), false, "Inbox preview send never emits NewRun")
+
+	-- Redraws after send must not repeat a send.
+	app:resize(720, 900)
+	app:resize(1440, 900)
+	t.equal(#say_events(app:take_events()), 0, "redraws must not repeat a send")
+
+	-- C's draft is preserved independently.
+	click_row(app, "Run C other", true)
+	app:assert_route('Inbox { done: false, item: Some("inbox-run-c") }')
+	app:take_events()
+	click(app, "Send")
+	local c_says = say_events(app:take_events())
+	t.equal(#c_says, 1, "C still has its independent draft ready to send")
+	t.equal(c_says[1].run, "run-c")
+	t.equal(c_says[1].text, "draft for C")
+
+	-- Open the run from B selects B (not A).
+	click_row(app, "Run B target", true)
+	click(app, "Open the run")
+	app:assert_route('Run(RunId("run-b"))')
+	app:assert_layout_clean()
+end)
+
+t.screen("client_inbox_preview guards removed items, disabled Enter, and preserves C draft", function(app)
+	app:desktop()
+	inbox_catalog(app)
+	app:host_update({History = json.decode("[]")})
+	app:open("client-inbox")
+	t.equal(app:root().owner.package, "heiko-default-root")
+
+	seed(app, "run-a", "Run A active", "waiting", "run A question")
+	seed(app, "run-b", "Run B target", "waiting", "run B question")
+	seed(app, "run-c", "Run C other", "waiting", "run C question")
+
+	-- Open run A so last_open_run is A.
+	click_row(app, "Run A active", true)
+	click(app, "Open the run")
+	app:assert_route('Run(RunId("run-a"))')
+
+	app:open("client-inbox")
+	-- Empty/disabled answer cannot fire through Enter.
+	click_row(app, "Run B target", true)
+	app:click("composer-input")
+	app:take_events()
+	app:key("enter")
+	local empty_enter = app:take_events()
+	t.equal(#say_events(empty_enter), 0, "disabled Send cannot fire through Enter")
+	t.equal(has_new_run(empty_enter), false, "disabled Send Enter never emits NewRun")
+
+	-- Save draft for C, then start typing in B and remove B mid-typing.
+	click_row(app, "Run C other", true)
+	app:click("composer-input")
+	app:type("preserve C")
+
+	click_row(app, "Run B target", true)
+	app:click("composer-input")
+	app:type("unsent B")
+	app:take_events()
+
+	inbox_catalog(app, {"run-b"})
+	app:assert_text("Select an item to preview.")
+	t.equal(pcall(function() app:assert_hittable("Send") end), false)
+	app:key("enter")
+	local after_remove = app:take_events()
+	t.equal(#say_events(after_remove), 0, "removed B cannot emit Say to A or C")
+	t.equal(has_new_run(after_remove), false, "removed B cannot emit NewRun")
+
+	-- Switching to C confirms C's draft is untouched.
+	click_row(app, "Run C other", true)
+	app:take_events()
+	click(app, "Send")
+	local c_says = say_events(app:take_events())
+	t.equal(#c_says, 1)
+	t.equal(c_says[1].run, "run-c")
+	t.equal(c_says[1].text, "preserve C")
+end)
+
+t.screen("client_inbox_preview dispatches plugin preview actions without redraw repeats", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	if app:root().platform == "phone" then
+		return
+	end
+	app:open("inbox-rule")
+	t.equal(app:root().owner.package, "heiko-default-root")
+	local preview_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 21) == "inbox-plugin-preview-" then
+			preview_btn = el
+			break
+		end
+	end
+	assert(preview_btn, "plugin row exposes a preview button")
+	click(app, preview_btn.id)
+	app:take_events()
+	app:resize(720, 900)
+	app:resize(1440, 900)
+	t.equal(#plugin_act_events(app:take_events()), 0, "redraws must not fire plugin actions")
+
+	local row_act = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 17) == "inbox-plugin-act-" then
+			row_act = el
+			break
+		end
+	end
+	assert(row_act, "plugin row exposes an action label")
+
+	local answer_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 7) == "client-" and el.text == row_act.text and el.x >= 560 then
+			answer_btn = el
+			break
+		end
+	end
+	assert(answer_btn, "Luau Inbox preview renders plugin answer button")
+	click(app, answer_btn.id)
+	local acts = plugin_act_events(app:take_events())
+	t.equal(#acts, 1, "clicking plugin preview answer emits one PluginAct")
+	t.equal(acts[1].plugin, "heiko-luau-plugins")
+	app:assert_layout_clean()
+end)
+
+for _, width in ipairs({390, 719}) do
+	t.screen("client_inbox_preview supports single-column phone detail and Back at " .. width .. " px", function(app)
+		app:resize(width, 900)
+		inbox_catalog(app)
+		app:host_update({History = json.decode("[]")})
+		app:open("client-inbox")
+		t.equal(app:root().owner.package, "heiko-default-root")
+		seed(app, "phone-done", "Phone resolved", "done")
+		seed(app, "phone-b", "Phone waiting B", "waiting", "phone B preview payload")
+
+		click(app, "Preview")
+		app:assert_route('Inbox { done: false, item: Some("inbox-phone-b") }')
+		app:assert_text("phone B preview payload")
+		app:assert_hittable("Back")
+		app:assert_hittable("Open the run")
+
+		app:click("composer-input")
+		app:type("phone reply B")
+		app:take_events()
+		click(app, "Send")
+		local says = say_events(app:take_events())
+		t.equal(#says, 1)
+		t.equal(says[1].run, "phone-b")
+		t.equal(says[1].text, "phone reply B")
+
+		click(app, "Back")
+		app:assert_route("Inbox { done: false, item: None }")
+
+		-- Verify Done tab single-column preview Back preserves done=true.
+		click(app, "Done (1)")
+		app:assert_route("Inbox { done: true, item: None }")
+		click(app, "Preview")
+		app:assert_route('Inbox { done: true, item: Some("inbox-done-phone-done") }')
+		click(app, "Back")
+		app:assert_route("Inbox { done: true, item: None }")
+		app:assert_layout_clean()
+	end)
+end

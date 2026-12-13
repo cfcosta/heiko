@@ -36,6 +36,7 @@ pub struct Row {
 pub enum Action {
     Tab { done: bool },
     Select { row: String },
+    Preview { row: String },
     NewRun {},
 }
 
@@ -49,6 +50,9 @@ impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let revision = match &action {
             Action::Tab { .. } | Action::NewRun {} => &self.controls_revision,
+            Action::Preview { row } => {
+                &self.rows.iter().find(|entry| entry.id == *row)?.revision
+            }
             Action::Select { row } => {
                 &self
                     .rows
