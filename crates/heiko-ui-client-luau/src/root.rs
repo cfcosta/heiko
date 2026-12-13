@@ -21,6 +21,7 @@ use heiko_ui_client::{
     },
     points::Point,
     route::{Route, Tab},
+    secret_entry,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde_json::Value as Data;
@@ -213,14 +214,15 @@ impl Root {
         view: &Data,
         children: &BTreeMap<String, MountId>,
     ) -> Result<Frame, Failure> {
-        self.render_with_viewports(view, children, &BTreeMap::new())
+        self.render_window(view, children, &BTreeMap::new(), None)
     }
 
-    pub fn render_with_viewports(
+    pub fn render_window(
         &self,
         view: &Data,
         children: &BTreeMap<String, MountId>,
         viewports: &BTreeMap<NodeKey, VirtualViewport>,
+        secret: Option<&secret_entry::Offer>,
     ) -> Result<Frame, Failure> {
         let id = self.identity.contribution.as_str();
         self.collection.render(id, Cancellation::default(), |lua| {
@@ -270,6 +272,14 @@ impl Root {
                     "virtual_lists".into(),
                     serde_json::to_value(viewports).map_err(Error::external)?,
                 );
+                props.remove("secret_entry");
+                if let Some(secret) = secret {
+                    props.insert(
+                        "secret_entry".into(),
+                        serde_json::to_value(&secret.view)
+                            .map_err(Error::external)?,
+                    );
+                }
             }
             let value = render.call((
                 snapshot(lua, &props)?,
@@ -280,6 +290,7 @@ impl Root {
                     workspace_terminal,
                     agent_form,
                     issue_form,
+                    secret.cloned(),
                 )?,
                 sealed,
                 slots,
@@ -599,6 +610,7 @@ fn navigation(
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
+    secret: Option<secret_entry::Offer>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -775,6 +787,34 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("issue-form:{:?}", binding.action),
                 effect: Effect::IssueForm(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "secret_entry",
+        lua.create_function(move |lua, action: String| {
+            let action = match action.as_str() {
+                "request" => secret_entry::Action::Request,
+                "cancel" => secret_entry::Action::Cancel,
+                _ => {
+                    return Err(Error::runtime(
+                        "unknown credential prompt action",
+                    ));
+                }
+            };
+            let binding = secret
+                .as_ref()
+                .and_then(|offer| offer.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "this credential prompt action is unavailable",
+                    )
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("secret-entry:{action:?}"),
+                effect: Effect::SecretEntry(binding),
             })
         })?,
     )?;

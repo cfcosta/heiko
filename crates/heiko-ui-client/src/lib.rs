@@ -20,6 +20,7 @@ pub mod remote;
 pub mod resolve;
 pub mod route;
 pub mod run_header;
+pub mod secret_entry;
 pub mod type_names;
 pub mod workspace_filter;
 pub mod workspace_terminal;

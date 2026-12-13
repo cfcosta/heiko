@@ -135,6 +135,10 @@ export type VirtualViewport = {
     read start: number, read end_exclusive: number, read anchor: string?, read revision: string,
 }
 export type VirtualRow = { id: string, content: Piece }
+export type SecretEntry = {
+    read target: string,
+    read phase: "offered" | "editing" | "retry" | "saved" | "rejected" | "cancelled",
+}
 export type VirtualSource = {
     key: string, count: number, row_height: number?, revision: string,
     locate: (string) -> number?,
@@ -143,6 +147,7 @@ export type VirtualSource = {
 export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
+    read secret_entry: SecretEntry?,
     read navigation: {
         read route: Route,
         read project: string?,
@@ -180,6 +185,7 @@ export type Navigation = {
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
     read issue_form: (IssueFormAction) -> Action,
+    read secret_entry: ("request" | "cancel") -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {

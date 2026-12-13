@@ -59,6 +59,7 @@ impl RuneShellState {
             state.pending.clear();
             state.decided.clear();
             state.window = window;
+            self.revoke_secret_entry();
         }
     }
 

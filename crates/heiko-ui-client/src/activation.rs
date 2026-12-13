@@ -76,6 +76,7 @@ pub enum Effect {
     DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
     AgentForm(crate::agent_form::Binding),
     IssueForm(crate::issue_form::Binding),
+    SecretEntry(crate::secret_entry::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -820,6 +820,7 @@ pub struct RuneShellState {
     pub(crate) client_consent: crate::client_consent::Consent,
     pub(crate) agent_form: crate::shell::agent_form::Form,
     pub(crate) issue_form: crate::shell::issue_form::Form,
+    pub(crate) secret_entry: crate::shell::secret_entry::Entry,
     pub(crate) effect_confirmations:
         crate::shell::create_confirmation::Confirmations,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
@@ -965,6 +966,7 @@ impl RuneShellState {
             agent_form: Default::default(),
             issue_form: Default::default(),
             effect_confirmations: Default::default(),
+            secret_entry: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
@@ -1456,6 +1458,7 @@ impl RuneShellState {
         self.refresh_release_project_pages();
         self.sync_issue_form();
         self.sync_agent_form();
+        self.reconcile_secret_entry();
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

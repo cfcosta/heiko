@@ -66,9 +66,10 @@ pub use release_controls::{PublishId, PublishRelease};
 #[cfg(test)]
 mod point_inventory_tests;
 pub mod root;
+pub(crate) mod secret_entry;
 mod shortcuts;
-
 pub use frame::ContentFrame;
+pub use secret_entry::Submission as SecretEntrySubmission;
 
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
@@ -116,6 +117,14 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 
 /// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.secret_entry_active() {
+        if ev.key == Key::Escape {
+            s.cancel_secret_entry();
+            tx.instant();
+            return true;
+        }
+        return false;
+    }
     if s.client_consent.offer.is_some() || s.effect_confirmations.is_active() {
         return false;
     }

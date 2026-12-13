@@ -275,6 +275,13 @@ the collection changes. Results from another revision cannot supply live row
 controls. Read from the source inside `read_rows`, so opening or scrolling
 the list only reads the requested slice.
 
+When the native window authorizes credential entry, `window.secret_entry`
+reports its display target and phase. A root can use
+`navigation.secret_entry("request")` to open the trusted prompt or
+`navigation.secret_entry("cancel")` to cancel an offer. The native prompt
+owns the editor and confirms the displayed target. Luau receives the status
+after the prompt closes.
+
 ## Provide a service
 
 If the plugin owns the checklist, use `name = "fixture-tasks"`, keep

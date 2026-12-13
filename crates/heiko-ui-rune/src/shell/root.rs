@@ -339,6 +339,7 @@ impl RuneShellState {
         if let Some(children) = root.children {
             self.public_children = children;
         }
+        self.revoke_secret_entry();
         self.window_root = root.root;
         if let Some(pages) = root.pages {
             self.publish_release_project_pages(pages);
@@ -368,6 +369,7 @@ impl RuneShellState {
         if let Some(owner) = self.release_children_owner() {
             self.public_children.unmount_release(&owner);
         }
+        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
     }
@@ -385,6 +387,7 @@ impl RuneShellState {
             &id,
             installation,
         )?;
+        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
             digest: Some(verified.digest().to_owned()),
@@ -403,6 +406,7 @@ impl RuneShellState {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let Prepared { render, client } =
             super::luau_root::prepare(self, root, installation)?;
+        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
             digest: None,
@@ -422,6 +426,7 @@ impl RuneShellState {
     ) -> Result<(), Error> {
         let root = catalog.resolve(choice, self)?;
         self.retire_release_project_pages();
+        self.revoke_secret_entry();
         self.window_root = root;
         Ok(())
     }

@@ -1007,6 +1007,7 @@ fn poll_live_bridge(
     tx: &mut Tx,
 ) -> bool {
     let mut changed = state.poll_client_consent();
+    changed |= state.poll_secret_entry(tx);
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
         && bridge.poll(state)

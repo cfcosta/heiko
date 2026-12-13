@@ -177,6 +177,7 @@ struct Input {
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
+    secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
@@ -318,6 +319,10 @@ impl Input {
                 workspace_terminal,
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
+                secret_entry: mounting.and_then(|(id, installation)| {
+                    matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
+                        .then(|| state.secret_entry_offer().cloned()).flatten()
+                }),
                 native_diff,
                 project_pages,
                 legacy_slots,
@@ -538,10 +543,11 @@ impl Live {
             .and_then(|view| native_diff::Mounted::select(view, previous));
         let frame = self
             .root
-            .render_with_viewports(
+            .render_window(
                 &input.props(),
                 &input.mounts(self.native_diff.as_ref()),
                 &self.viewports,
+                input.secret_entry.as_ref(),
             )
             .map_err(|error| error.safe_summary())?;
         if let Some(native) = &self.native_diff
@@ -1087,6 +1093,27 @@ impl Live {
             }
             return;
         }
+        if let Effect::SecretEntry(binding) = effect {
+            if state.allows_secret_entry(*binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!(
+                                "credential prompts use direct bindings"
+                            )
+                        },
+                    )
+                    .is_ok()
+            {
+                state.apply_secret_entry(*binding);
+            }
+            return;
+        }
         let overlay_effect = match effect {
             Effect::OpenOverlay(id) => Some(
                 current.overlays.can_open(&current.frame, id)
@@ -1151,6 +1178,7 @@ impl Live {
                 .release_owner()
                 .is_none_or(|owner| owner.peer == state.client_scope)
             && state.client_consent.offer.is_none()
+            && !state.secret_entry_active()
             && !super::uses_native_route(state)
             && !super::shortcuts::has_overlay(state)
             && self.input.as_ref().is_some_and(|input| {
