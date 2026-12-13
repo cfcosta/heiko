@@ -348,6 +348,9 @@ impl Root {
             let issues_board = view.get("issues_board")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let inspector = view.get("inspector")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -391,6 +394,7 @@ impl Root {
                     run_chrome,
                     transcript_page,
                     issues_board,
+                    inspector,
                 )?,
                 sealed,
                 slots,
@@ -489,14 +493,24 @@ impl Root {
                 let (_, mut overlay_lower) = Lower::seal(lua)?;
                 let create =
                     spec.id.0 == heiko_ui_client::project_picker::OVERLAY;
-                // The create dialog can place its sealed name editor. The
-                // base body and other named native children remain unavailable.
+                let inspector_drawer =
+                    spec.id.0 == heiko_ui_client::inspector::DRAWER;
+                let inspector_slot = heiko_ui_client::inspector::PANEL_SLOT;
+                // The create dialog can place its sealed name editor, and the
+                // inspector drawer can place its scoped panel slot. The base
+                // body and other named native children remain unavailable.
                 if create {
                     lower.lend_editor(&mut overlay_lower, editor);
+                }
+                if inspector_drawer {
+                    lower.lend_editor(&mut overlay_lower, inspector_slot);
                 }
                 let overlay_plan = decode(&mut overlay_lower, content)?;
                 if create {
                     lower.record_editor(&overlay_lower, editor);
+                }
+                if inspector_drawer {
+                    lower.record_editor(&overlay_lower, inspector_slot);
                 }
                 let lists = overlay_plan.virtual_lists();
                 if !lists.is_empty() && spec.kind != OverlayKind::Drawer {
@@ -820,6 +834,7 @@ fn navigation(
     run_chrome: Option<heiko_ui_client::run_header::Chrome>,
     transcript_page: Option<heiko_ui_client::transcript_page::Page>,
     issues_board: Option<heiko_ui_client::issues_board::View>,
+    inspector: Option<heiko_ui_client::inspector::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1091,6 +1106,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("issues-board:{:?}", binding.action),
                 effect: Effect::IssuesBoard(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "inspector",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = inspector
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this inspector action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("inspector:{:?}", binding.action),
+                effect: Effect::Inspector(binding),
             })
         })?,
     )?;

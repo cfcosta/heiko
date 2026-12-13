@@ -18,6 +18,7 @@ local repository_add = require("repository-add")
 local pair_flow = require("pair-flow")
 local run_header = require("run-header")
 local transcript_page = require("transcript-page")
+local inspector = require("inspector")
 
 local layout = {}
 
@@ -90,7 +91,15 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 		local run_body = if window.transcript_page and window.run_chrome.available
 			then transcript_page.render(window.transcript_page, window, navigation, children)
 			else body
-		return run_header.render(window.run_chrome, window, navigation, run_body, children)
+		local insp = window.inspector
+		local details_toggle = if insp and window.phone_navigation == nil
+			then inspector.render_toggle(insp, navigation)
+			else nil
+		local run_view = run_header.render(window.run_chrome, window, navigation, run_body, children, details_toggle)
+		if insp and insp.placement == "pane" and insp.open then
+			return heiko.ui.split(inspector.render_panel(insp, window, navigation, children), run_view, 280)
+		end
+		return run_view
 	end
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end
@@ -115,11 +124,20 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 		picker, project_overlay = project_picker.render(window, navigation, name_field, window.phone_navigation ~= nil)
 		table.insert(overlays, project_overlay)
 	end
+	local insp = window.inspector
+	local inspector_drawer_id: string? = nil
+	if insp and insp.placement == "drawer" then
+		local anchor = if window.phone_navigation then "phone-details" else "inspector-toggle"
+		table.insert(overlays, inspector.render_drawer(insp, window, navigation, children, anchor))
+		if window.phone_navigation then
+			inspector_drawer_id = inspector.DRAWER
+		end
+	end
 	if window.sidebar then
 		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker), content)
 	elseif window.phone_navigation and window.phone_drawer then
 		local drawer: heiko.Overlay
-		content, drawer = phone_navigation.render(window, navigation, content, picker)
+		content, drawer = phone_navigation.render(window, navigation, content, picker, inspector_drawer_id)
 		table.insert(overlays, drawer)
 	elseif picker then
 		content = heiko.ui.with_header(picker, content)

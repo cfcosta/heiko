@@ -95,6 +95,7 @@ pub enum Effect {
     RunHeader(crate::run_header::Binding),
     TranscriptPage(crate::transcript_page::Binding),
     IssuesBoard(crate::issues_board::Binding),
+    Inspector(crate::inspector::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

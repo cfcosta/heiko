@@ -316,8 +316,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::run",
-        compat("run transcript rendered through legacy-root-body adapter"),
-        compat("run transcript rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(
@@ -421,8 +421,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::issues",
-        compat("issues board rendered through legacy-root-body adapter"),
-        compat("issues board rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(

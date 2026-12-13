@@ -50,6 +50,7 @@ use crate::RuneShellState;
 
 mod inbox_list;
 mod inbox_preview;
+mod inspector;
 mod issues_board;
 
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
@@ -181,6 +182,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         && !key.starts_with(setup::FETCH_PREFIX)
         && !key.starts_with(models_page::FETCH_PREFIX)
         && !key.starts_with(inbox_preview::FETCH_PREFIX)
+        && !key.starts_with(inspector::FETCH_PREFIX)
     {
         return true;
     }
@@ -196,6 +198,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .chain(&live.setup_provider)
             .chain(live.model_accounts.values())
             .chain(&live.inbox_preview_plugin)
+            .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
     })
 }
@@ -231,6 +234,7 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         live.suspend_overlays();
         live.setup_provider = None;
         live.inbox_preview_plugin = None;
+        live.inspector_panel = None;
     }
 }
 
@@ -372,6 +376,7 @@ struct NativeMounts {
     issues_moves: MountId,
     repository_add: MountId,
     run_footer: MountId,
+    inspector_panel: MountId,
 }
 
 impl NativeMounts {
@@ -403,6 +408,8 @@ impl NativeMounts {
             repository_add: MountId::allocate()
                 .expect("repository add actions mount"),
             run_footer: MountId::allocate().expect("run footer mount"),
+            inspector_panel: MountId::allocate()
+                .expect("inspector panel mount"),
         }
     }
 }
@@ -415,6 +422,7 @@ struct Input {
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
     transcript_page: Option<transcript_page::TranscriptPage>,
+    inspector: Option<inspector::Inspector>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -470,6 +478,8 @@ impl Input {
             navigation_viewports,
             true,
             None,
+            false,
+            None,
         )
     }
 
@@ -496,6 +506,8 @@ impl Input {
             navigation_viewports,
             true,
             None,
+            false,
+            None,
         )
     }
 
@@ -513,7 +525,17 @@ impl Input {
         )>,
         transcript_follow_tail: bool,
         transcript_selected: Option<(&heiko_agent::tool::RunId, &str)>,
+        inspector_drawer_open: bool,
+        inspector_selected: Option<(&heiko_agent::tool::RunId, &str)>,
     ) -> (Self, Option<StatusInput>) {
+        let effective_viewport = if state.phone_preview {
+            (390.0, 844.0)
+        } else {
+            viewport
+        };
+        let allows_inspector =
+            crate::ShellLayout::from_width(effective_viewport.0)
+                .allows_inspector();
         let transcript_viewport =
             navigation_viewports.and_then(|(_, viewports)| {
                 viewports.get(&NodeKey(transcript_page::LIST.to_owned()))
@@ -525,6 +547,7 @@ impl Input {
             run_header,
             run_chrome,
             transcript_page,
+            selected_run_id,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
@@ -582,6 +605,7 @@ impl Input {
                 transcript_follow_tail,
                 selected_item_for_run,
             );
+            let selected_run_id = selected_run.run().map(|run| run.id.clone());
             let project = navigation.project.as_deref();
             let pages = match staged_pages {
                 Some(staged) => {
@@ -621,6 +645,7 @@ impl Input {
                 run_header,
                 run_chrome,
                 transcript_page,
+                selected_run_id,
                 workspace.client_repository_filter(),
                 state
                     .supports_client_workspace_terminal()
@@ -652,6 +677,15 @@ impl Input {
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let inbox_preview = inbox_preview::Preview::capture(state, compact);
         let issues_board = issues_board::IssuesBoard::capture(state);
+        let selected_inspector_section = inspector_selected
+            .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
+            .map(|(_, section)| section);
+        let inspector = inspector::Inspector::capture(
+            state,
+            allows_inspector,
+            inspector_drawer_open,
+            selected_inspector_section,
+        );
         let key = if compact {
             sidebar::DRAWER_KEY
         } else {
@@ -748,6 +782,7 @@ impl Input {
                 run_header,
                 run_chrome,
                 transcript_page,
+                inspector,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -881,6 +916,14 @@ impl Input {
         if self.transcript_page.is_some() {
             mounts.insert(transcript_page::FOOTER.into(), sidebar.run_footer);
         }
+        if self
+            .inspector
+            .as_ref()
+            .is_some_and(|inspector| inspector.view.has_panel_body)
+        {
+            mounts
+                .insert(inspector::PANEL_SLOT.into(), sidebar.inspector_panel);
+        }
         mounts
     }
 
@@ -912,6 +955,10 @@ impl Input {
         if let Some(transcript) = &self.transcript_page {
             props["transcript_page"] = serde_json::to_value(&transcript.page)
                 .expect("native transcript page");
+        }
+        if let Some(inspector) = &self.inspector {
+            props["inspector"] = serde_json::to_value(&inspector.view)
+                .expect("native inspector");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -1019,6 +1066,7 @@ pub(crate) struct Live {
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
+    inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -1034,6 +1082,7 @@ pub(crate) struct Live {
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
     inbox_preview_plugin: Option<scoped_plugin::Mounted>,
+    inspector_panel: Option<(String, scoped_plugin::Mounted)>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
 }
 
@@ -1069,6 +1118,7 @@ impl Live {
                 transcript_page::ScrollState::default(),
             )),
             transcript_selected: None,
+            inspector_selected: None,
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -1084,6 +1134,7 @@ impl Live {
             settings: None,
             setup_provider: None,
             inbox_preview_plugin: None,
+            inspector_panel: None,
             model_accounts: BTreeMap::new(),
         }
     }
@@ -1133,11 +1184,26 @@ impl Live {
                 {
                     current.transcript_selected = None;
                 }
+                if current_run.as_deref()
+                    != current
+                        .inspector_selected
+                        .as_ref()
+                        .map(|(id, _)| id.0.as_ref())
+                {
+                    current.inspector_selected = None;
+                    current.inspector_panel = None;
+                }
             }
             let selected_item = current
                 .transcript_selected
                 .as_ref()
                 .map(|(run, item)| (run, item.as_str()));
+            let inspector_drawer_open =
+                current.overlays.contains(inspector::DRAWER);
+            let selected_inspector = current
+                .inspector_selected
+                .as_ref()
+                .map(|(run, section)| (run, section.as_str()));
             let (input, status_input) = Input::capture_with_transcript(
                 state,
                 frame.viewport,
@@ -1150,6 +1216,8 @@ impl Live {
                 }),
                 follow_tail,
                 selected_item,
+                inspector_drawer_open,
+                selected_inspector,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1231,6 +1299,7 @@ impl Live {
         self.settings = None;
         self.setup_provider = None;
         self.inbox_preview_plugin = None;
+        self.inspector_panel = None;
         self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
@@ -1318,6 +1387,44 @@ impl Live {
                 );
             }
             None => self.inbox_preview_plugin = None,
+            Some(_) => {}
+        }
+        let inspector_spec = self
+            .input
+            .as_ref()
+            .and_then(|input| input.inspector.as_ref())
+            .filter(|inspector| {
+                inspector.view.open
+                    && (inspector.view.placement
+                        == heiko_ui_client::inspector::Placement::Pane
+                        || self.overlays.contains(inspector::DRAWER))
+            })
+            .and_then(|inspector| inspector.panel_mount_spec())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    rendered.frame.children.values().any(|mount| {
+                        *mount == self.native_mounts.inspector_panel
+                    })
+                })
+            });
+        match inspector_spec {
+            Some((panel_id, owner, scope))
+                if self.inspector_panel.as_ref().is_none_or(
+                    |(mounted_id, mounted)| {
+                        mounted_id != panel_id || !mounted.matches(scope, owner)
+                    },
+                ) =>
+            {
+                self.inspector_panel = scoped_plugin::Mounted::new(
+                    state,
+                    scope.clone(),
+                    owner,
+                    self.installation,
+                    inspector::FETCH_PREFIX,
+                )
+                .map(|mounted| (panel_id.to_owned(), mounted));
+            }
+            None => self.inspector_panel = None,
             Some(_) => {}
         }
     }
@@ -1894,6 +2001,16 @@ impl Live {
                             run_id,
                             frame.layout,
                             frame.theme,
+                        );
+                    }
+                    if *mount == self.native_mounts.inspector_panel {
+                        let inspector =
+                            self.input.as_ref()?.inspector.as_ref()?;
+                        let (_, mounted) = self.inspector_panel.as_ref()?;
+                        return inspector.draw_panel(
+                            state,
+                            &child_frame,
+                            mounted,
                         );
                     }
                     if *mount == self.native_mounts.inbox_preview_body {
@@ -2669,6 +2786,40 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     board.apply(state, binding);
+                }
+                return;
+            }
+            Effect::Inspector(binding) => {
+                let viewport = self
+                    .input
+                    .as_ref()
+                    .map(|input| input.viewport)
+                    .unwrap_or(state.window_size);
+                let allows_inspector = !state.phone_preview
+                    && crate::ShellLayout::from_width(viewport.0)
+                        .allows_inspector();
+                let drawer_open = self.overlays.contains(inspector::DRAWER);
+                let selected_section = self
+                    .inspector_selected
+                    .as_ref()
+                    .filter(|(run_id, _)| run_id.0.as_ref() == binding.run)
+                    .map(|(_, section)| section.as_str());
+                let inspector = inspector::Inspector::capture(
+                    state,
+                    allows_inspector,
+                    drawer_open,
+                    selected_section,
+                );
+                if let Some(inspector) = inspector
+                    && inspector.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    inspector.apply(
+                        state,
+                        binding,
+                        &mut self.inspector_selected,
+                    );
+                    self.viewport_changed = true;
                 }
                 return;
             }
@@ -4308,6 +4459,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod inspector;
     mod issues_board;
     mod mcp_summary;
     mod native_surfaces;

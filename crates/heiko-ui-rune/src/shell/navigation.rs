@@ -261,6 +261,7 @@ fn destination(
         | Effect::RunHeader(_)
         | Effect::TranscriptPage(_)
         | Effect::IssuesBoard(_)
+        | Effect::Inspector(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

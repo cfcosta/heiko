@@ -119,7 +119,7 @@ pub(crate) fn status_to_state(status: RunStatus) -> State {
     }
 }
 
-fn status_display_label(status: RunStatus) -> &'static str {
+pub(crate) fn status_display_label(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Running => "Working",
         RunStatus::Waiting => "Waiting",

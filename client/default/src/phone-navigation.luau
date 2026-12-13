@@ -9,7 +9,7 @@ local function labeled(title: string, name: string, action: heiko.Action, key: s
 	return ui.style(ui.button(title, action, key), {accessible_name = name})
 end
 
-local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, picker: heiko.Piece?): (heiko.Piece, heiko.Overlay)
+local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, picker: heiko.Piece?, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local phone = assert(window.phone_navigation)
 	local header: {heiko.Piece} = {
 		if phone.back
@@ -17,7 +17,10 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			else labeled(phone.project or "Projects", "Menu", nav.open_overlay(DRAWER), "phone-menu"),
 	}
 	if phone.details then
-		table.insert(header, ui.button("Details", nav.phone("details"), "phone-details"))
+		local details_action = if inspector_drawer ~= nil
+			then nav.open_overlay(inspector_drawer)
+			else nav.phone("details")
+		table.insert(header, ui.button("Details", details_action, "phone-details"))
 	end
 	if phone.cancellation == "available" then
 		table.insert(header, ui.button("Cancel", nav.phone("cancel_run"), "phone-cancel-run"))

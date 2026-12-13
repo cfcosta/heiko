@@ -146,13 +146,23 @@ pub(super) fn surface(
             .anchored_in(boundary)
             .anchored_margin(inset),
         OverlayKind::Drawer => {
-            let drawer = (width * 0.82).clamp(200., 280.).min(width);
-            panel.w(drawer).h_full().max_h(height).pin(
-                Some(0.),
-                Some(0.),
-                None,
-                Some(0.),
-            )
+            if id.0 == heiko_ui_client::inspector::DRAWER {
+                let drawer = (width * 0.88).clamp(260., 340.).min(width);
+                panel.w(drawer).h_full().max_h(height).pin(
+                    None,
+                    Some(0.),
+                    Some(0.),
+                    Some(0.),
+                )
+            } else {
+                let drawer = (width * 0.82).clamp(200., 280.).min(width);
+                panel.w(drawer).h_full().max_h(height).pin(
+                    Some(0.),
+                    Some(0.),
+                    None,
+                    Some(0.),
+                )
+            }
         }
         OverlayKind::Sheet => {
             let left = ((width - sp(136.0)) * 0.5).max(inset);

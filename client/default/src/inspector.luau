@@ -1,0 +1,193 @@
+--!strict
+
+local heiko = require("heiko")
+local ui = heiko.ui
+
+local DRAWER = "inspector-drawer"
+local DETAILS_LIST_KEY = "inspector-details"
+local ROW_HEIGHT = 44
+
+local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heiko.VirtualRow }
+	local rows: { heiko.VirtualRow } = {}
+	local details = insp.details
+	if details ~= nil then
+		table.insert(rows, { id = "status", content = ui.text("Status · " .. details.status) })
+		table.insert(rows, { id = "turn", content = ui.text("Turn · " .. tostring(details.turns)) })
+		table.insert(rows, { id = "model", content = ui.text("Model · " .. details.model) })
+		table.insert(rows, { id = "mode", content = ui.text("Mode · " .. details.mode) })
+		table.insert(rows, { id = "agent", content = ui.text("Agent · " .. details.agent) })
+		if details.error ~= nil then
+			table.insert(rows, {
+				id = "error",
+				content = ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" }),
+			})
+		end
+		if #details.repositories == 0 then
+			table.insert(rows, {
+				id = "repos-empty",
+				content = ui.style(ui.text("Repositories · None"), { text = "caption" }),
+			})
+		else
+			for idx, repo in details.repositories do
+				table.insert(rows, {
+					id = "repo-" .. tostring(idx),
+					content = ui.text("Repo · " .. repo),
+				})
+			end
+		end
+		table.insert(rows, { id = "context", content = ui.text("Context · " .. details.tokens .. " tokens") })
+	end
+
+	table.insert(rows, {
+		id = "events-toggle",
+		content = ui.style(
+			ui.button(
+				string.format("Events (%d)", insp.event_count),
+				nav.inspector({ kind = "toggle_events" }),
+				"inspector-events-toggle"
+			),
+			{ selected = insp.events_open }
+		),
+	})
+
+	if insp.events_open then
+		if #insp.events == 0 then
+			table.insert(rows, {
+				id = "events-empty",
+				content = ui.style(ui.text("No events yet."), { text = "caption" }),
+			})
+		else
+			for _, ev in insp.events do
+				table.insert(rows, {
+					id = ev.id,
+					content = ui.style(ui.text(ev.text), { text = "caption" }),
+				})
+			end
+		end
+	end
+
+	return rows
+end
+
+local function render_panel(
+	insp: heiko.Inspector,
+	window: heiko.Window,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren
+): heiko.Piece
+	if not insp.open then
+		return ui.style(ui.text("Details"), { text = "caption" })
+	end
+
+	local header_controls: { heiko.Piece } = {
+		ui.style(ui.text("Details"), { text = "heading" }),
+	}
+	if insp.placement == "drawer" then
+		table.insert(
+			header_controls,
+			ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn")
+		)
+	else
+		table.insert(
+			header_controls,
+			ui.button("Hide", nav.inspector({ kind = "toggle" }), "inspector-hide-btn")
+		)
+	end
+
+	local tab_buttons: { heiko.Piece } = {
+		ui.style(
+			ui.button(
+				"Details",
+				nav.inspector({ kind = "select", section = "details" }),
+				"inspector-tab-details"
+			),
+			{ selected = insp.selected == "details", accessible_name = "Details" }
+		),
+	}
+	for _, tab in insp.tabs do
+		table.insert(
+			tab_buttons,
+			ui.style(
+				ui.button(
+					tab.title,
+					nav.inspector({ kind = "select", section = tab.id }),
+					"inspector-tab-" .. tab.id
+				),
+				{ selected = insp.selected == tab.id, accessible_name = tab.title }
+			)
+		)
+	end
+
+	local header = ui.style(
+		ui.stack({
+			ui.style(ui.row(header_controls), { spacing = "small" }),
+			ui.style(ui.row(tab_buttons), { spacing = "small" }),
+		}),
+		{ spacing = "small" }
+	)
+
+	local body: heiko.Piece
+	if insp.selected == "details" then
+		local rows = detail_rows(insp, nav)
+		local source: heiko.VirtualSource = {
+			key = DETAILS_LIST_KEY,
+			count = #rows,
+			revision = insp.revision,
+			row_height = ROW_HEIGHT,
+			locate = function(_)
+				return nil
+			end,
+			read_rows = function(start, length)
+				local slice: { heiko.VirtualRow } = {}
+				for index = start, start + length - 1 do
+					local entry = rows[index + 1]
+					if entry ~= nil then
+						table.insert(slice, entry)
+					end
+				end
+				return { revision = insp.revision, rows = slice }
+			end,
+		}
+		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
+	elseif insp.has_panel_body then
+		body = children["native/inspector-panel"]
+			or ui.style(ui.text("Panel unavailable."), { text = "caption" })
+	else
+		body = ui.style(ui.text("Panel unavailable."), { text = "caption" })
+	end
+
+	return ui.with_header(header, body)
+end
+
+local function render_drawer(
+	insp: heiko.Inspector,
+	window: heiko.Window,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren,
+	anchor: string
+): heiko.Overlay
+	return ui.overlay({
+		id = DRAWER,
+		anchor = anchor,
+		label = "Run details",
+		kind = "drawer",
+		content = render_panel(insp, window, nav, children),
+	})
+end
+
+local function render_toggle(insp: heiko.Inspector, nav: heiko.Navigation): heiko.Piece
+	local action = if insp.placement == "drawer"
+		then nav.open_overlay(DRAWER)
+		else nav.inspector({ kind = "toggle" })
+	return ui.style(ui.button("Details", action, "inspector-toggle"), {
+		selected = insp.open,
+		accessible_name = "Details",
+	})
+end
+
+return table.freeze({
+	DRAWER = DRAWER,
+	render_panel = render_panel,
+	render_drawer = render_drawer,
+	render_toggle = render_toggle,
+})

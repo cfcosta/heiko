@@ -6,7 +6,8 @@ local function render(
 	window: heiko.Window,
 	navigation: heiko.Navigation,
 	body: heiko.Piece,
-	children: heiko.RootChildren
+	children: heiko.RootChildren,
+	details_toggle: heiko.Piece?
 ): heiko.Piece
 	if not chrome.available then
 		return {
@@ -20,9 +21,15 @@ local function render(
 		}
 	end
 
+	local title_row: { heiko.Piece } = {
+		ui.style(ui.text(chrome.title), { text = "heading" }),
+	}
+	if details_toggle ~= nil then
+		table.insert(title_row, details_toggle)
+	end
 	local items: { heiko.Piece } = {
 		ui.style(ui.text(chrome.branch), { text = "caption" }),
-		ui.style(ui.text(chrome.title), { text = "heading" }),
+		ui.style(ui.row(title_row), { spacing = "small" }),
 	}
 
 	if chrome.fork_origin ~= nil then

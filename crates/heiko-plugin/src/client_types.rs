@@ -376,6 +376,7 @@ export type Window = {
     read run_header: RunHeaderRead?,
     read run_chrome: RunChrome?,
     read transcript_page: TranscriptPage?,
+    read inspector: Inspector?,
     read workspace_terminal: {
         read project: string, read revision: string,
         read repositories: { read [number]: string }, read picker_open: boolean,
@@ -421,6 +422,7 @@ export type Navigation = {
     read run_header: (RunHeaderAction) -> Action,
     read transcript_page: (TranscriptPageAction) -> Action,
     read issues_board: (IssuesBoardAction) -> Action,
+    read inspector: (InspectorAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -549,6 +551,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
     source.push_str(heiko_ui_client::transcript_page::LUAU_TYPES);
     source.push_str(heiko_ui_client::issues_board::LUAU_TYPES);
+    source.push_str(heiko_ui_client::inspector::LUAU_TYPES);
     if pins.values().any(|pin| {
         pin.commands
             .values()
