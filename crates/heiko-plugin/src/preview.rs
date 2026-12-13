@@ -52,7 +52,14 @@ pub fn open(
         );
         Ok(())
     } else {
-        preview.window(state, viewport)
+        let data = packages::data_dir();
+        preview
+            .with_release_observer(&package, move |identity| {
+                if let Err(error) = identity.store(&data) {
+                    eprintln!("heiko-plugin: could not record the previewed release: {error}");
+                }
+            })
+            .window(state, viewport)
     }
 }
 
@@ -555,5 +562,62 @@ return { verb = "Redacted " }"#,
         assert!(preview.diagnostic().is_some());
         old_press(&mut runtime.state);
         assert!(runtime.state.pending_client_submissions().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod release_preview_tests {
+    use heiko_demo::screen_harness::preview::Connection;
+    use heiko_luau_plugins_host::client_fixture::PreviewedRelease;
+
+    use super::*;
+
+    #[test]
+    fn client_release_controls_records_only_successfully_rendered_preview_revisions()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let folder =
+            crate::ui_starter::write(directory.path(), "release-preview")
+                .unwrap();
+        let store = directory.path().join("preview-state");
+        let fixture = folder.join("preview/default.json");
+        let entry = folder.join("src/client.luau");
+        let helper = folder.join("src/marker.luau");
+        fs::write(&entry, "local ui = require('heiko').ui; local marker = require('marker'); return ui.root { id = 'window', render = function() return ui.text(marker) end }").unwrap();
+        fs::write(&helper, "return 'First preview'").unwrap();
+        let files = packages::read(&folder).unwrap();
+        let package = prepare(&folder, &files).unwrap();
+        let spec = read_fixture(&fixture).unwrap();
+        let approval = Approval {
+            package: package.origin().package,
+            project: spec.project.clone(),
+            pins: package.pins().clone(),
+        };
+        let mut watch = FolderWatch::new(folder.clone(), fixture, &files);
+        let (preview, mut state) =
+            Preview::open(&package, spec, Connection::Online, (390.0, 820.0))
+                .unwrap();
+        let output = store.clone();
+        let mut preview = preview
+            .with_release_observer(&package, move |identity| {
+                identity.store(&output).unwrap()
+            });
+        let read = || PreviewedRelease::load(&store).unwrap().unwrap();
+        assert_eq!(read().source_digest, files.digest());
+
+        fs::write(&helper, "return 'Second preview'").unwrap();
+        preview.reload(&mut state, watch.change(&approval).unwrap());
+        let current = read();
+        assert_ne!(current.source_digest, files.digest());
+        assert_eq!(
+            current.source_digest,
+            packages::read(&folder).unwrap().digest()
+        );
+        assert!(preview.diagnostic().is_none());
+
+        fs::write(&helper, "return (").unwrap();
+        preview.reload(&mut state, watch.change(&approval).unwrap());
+        assert_eq!(read(), current);
+        assert!(preview.diagnostic().is_some());
     }
 }

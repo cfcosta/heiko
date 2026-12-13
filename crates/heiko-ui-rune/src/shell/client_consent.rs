@@ -7,13 +7,25 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
 };
+use heiko_ui_state::{
+    client_release_selection::{Choice as DeviceChoice, Identity},
+    pairing::ClientScope,
+};
 use rune::{Cx, El, ScrollSpec, col, row, text};
 use uuid::Uuid;
 
 use super::root;
 use crate::{
     RuneShellState,
-    client_consent::{Approval, Choice, DownloadRetry, Offer, Store},
+    client_consent::{
+        Approval,
+        Choice,
+        DownloadRetry,
+        Offer,
+        PhoneReleaseSelection,
+        PhoneReleases,
+        Store,
+    },
 };
 
 impl RuneShellState {
@@ -82,11 +94,75 @@ impl RuneShellState {
         None
     }
 
+    /// Applies the phone owner's current local choice and exact verified choices.
+    pub fn update_phone_release_options(
+        &mut self,
+        scope: Option<ClientScope>,
+        choice: DeviceChoice,
+        active: Option<Notice>,
+        rollback: Option<Notice>,
+        writing: bool,
+        error: Option<&'static str>,
+    ) -> bool {
+        let options = scope.map(|scope| PhoneReleases {
+            scope,
+            choice,
+            active,
+            rollback,
+            writing,
+            error,
+        });
+        if self.client_consent.phone_releases == options {
+            return false;
+        }
+        self.client_consent.phone_releases = options;
+        true
+    }
+
+    pub fn take_phone_release_selection(
+        &mut self,
+    ) -> Option<PhoneReleaseSelection> {
+        self.client_consent.take_phone_selection()
+    }
+
     fn respond_to_client_offer(&mut self, shown: Uuid, choice: Choice) {
-        if self.client_consent.respond(shown, choice)
-            && matches!(choice, Choice::Deny | Choice::Revoke)
-        {
+        let offer = self
+            .client_consent
+            .offer
+            .as_ref()
+            .filter(|offer| offer.id == shown)
+            .map(|offer| offer.notice.clone());
+        if !self.client_consent.respond(shown, choice) {
+            return;
+        }
+        if matches!(choice, Choice::Deny | Choice::Revoke) {
             self.restore_built_in_root();
+        } else if let Some(offer) = offer
+            && let Some(scope) = self.client_scope.clone()
+            && scope.host.to_string() == offer.host
+        {
+            let selection = match choice {
+                Choice::Follow => Some((
+                    DeviceChoice::Follow {
+                        host: offer.host.clone(),
+                    },
+                    Approval::AllowedFollow,
+                )),
+                Choice::Once => Identity::from_notice(&offer).map(|release| {
+                    (DeviceChoice::Pinned { release }, Approval::AllowedOnce)
+                }),
+                Choice::Deny | Choice::Revoke => None,
+            };
+            if let Some((choice, approval)) = selection {
+                self.client_consent.phone_selection = Some((
+                    PhoneReleaseSelection {
+                        scope,
+                        notice: Some(offer),
+                        choice,
+                    },
+                    Some(approval),
+                ));
+            }
         }
     }
 
@@ -277,16 +353,117 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
         controls = controls
             .child(text(error).font(text_style(Type::BODY)).color(theme.text));
     }
-    Some(if retry.is_some() {
-        col().w_full().child(controls).child(
+    let mut panel = col().w_full().child(controls);
+    if retry.is_some() {
+        panel = panel.child(
             text("Could not download the client release")
                 .font(text_style(Type::BODY))
                 .color(theme.text)
                 .px(sp(2.0)),
-        )
-    } else {
-        controls
-    })
+        );
+    }
+    if let Some(options) = state.client_consent.phone_releases.as_ref()
+        && state.client_scope.as_ref() == Some(&options.scope)
+    {
+        panel = panel.child(phone_release_options(state, options, theme));
+    }
+    Some(panel)
+}
+
+fn phone_release_options(
+    state: &RuneShellState,
+    options: &PhoneReleases,
+    theme: &Theme,
+) -> El {
+    let button = |label: &str, key, choice, notice: Option<Notice>| {
+        let expected = options.clone();
+        let selection = PhoneReleaseSelection {
+            scope: options.scope.clone(),
+            choice,
+            notice,
+        };
+        pieces::btn(label, BtnKind::Secondary, BtnSize::Small, theme)
+            .key(key)
+            .on_press(move |state: &mut RuneShellState| {
+                if state.client_consent.phone_releases.as_ref()
+                    == Some(&expected)
+                    && state.client_consent.offer.is_none()
+                    && state.client_scope.as_ref() == Some(&selection.scope)
+                    && !expected.writing
+                {
+                    state.client_consent.phone_selection =
+                        Some((selection.clone(), None));
+                }
+            })
+    };
+    let mut actions = row().gap(sp(1.0)).flex_wrap();
+    let follow = DeviceChoice::Follow {
+        host: options.scope.host.to_string(),
+    };
+    if !options.writing {
+        if options.choice != follow
+            && let Some(offer) = state.client_consent.notice.as_ref()
+            && state.client_release_approval_for(offer)
+                == Approval::AllowedFollow
+        {
+            actions = actions.child(button(
+                "Follow releases",
+                "phone-release-follow",
+                follow,
+                Some(offer.clone()),
+            ));
+        }
+        if let Some(active) = &options.active
+            && let Some(release) = Identity::from_notice(active)
+        {
+            let choice = DeviceChoice::Pinned { release };
+            if options.choice != choice {
+                actions = actions.child(button(
+                    "Pin this release",
+                    "phone-release-pin",
+                    choice,
+                    Some(active.clone()),
+                ));
+            }
+        }
+        if let Some(rollback) = &options.rollback
+            && let Some(release) = Identity::from_notice(rollback)
+        {
+            actions = actions.child(button(
+                "Use previous release",
+                "phone-release-rollback",
+                DeviceChoice::Pinned { release },
+                Some(rollback.clone()),
+            ));
+        }
+        if options.choice != DeviceChoice::Bundled {
+            actions = actions.child(button(
+                "Use built-in interface",
+                "phone-release-revert",
+                DeviceChoice::Bundled,
+                None,
+            ));
+        }
+    }
+    let label = match options.choice {
+        DeviceChoice::Bundled => "Built-in interface",
+        DeviceChoice::Follow { .. } => "Following releases",
+        DeviceChoice::Pinned { .. } => "Pinned release",
+    };
+    let active = options
+        .active
+        .as_ref()
+        .map(|active| format!(" · active release {}", active.generation))
+        .unwrap_or_default();
+    let mut panel = col()
+        .gap(sp(1.0))
+        .px(sp(2.0))
+        .child(text(format!("{label}{active}")))
+        .child(actions);
+    if let Some(error) = options.error {
+        panel = panel.child(text(error));
+    }
+    panel.into()
 }
 
 #[cfg(test)]

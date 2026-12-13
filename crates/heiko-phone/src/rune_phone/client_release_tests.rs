@@ -1862,3 +1862,108 @@ return h.ui.contributions({
     assert!(phone.shell.active_client_read(&scope).is_none());
     phone.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_release_controls_follow_pin_and_revert_two_phones_independently()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let follow_dir = dir.path().join("follower");
+    let pin_dir = dir.path().join("pinned");
+    let desk = credentials(48, &"f".repeat(22));
+    let peer = credentials(48, &"p".repeat(22));
+    let host = desk.host_id.to_string();
+    let first =
+        cached(&follow_dir, &host, 1, &format!("return {FIRST:?}")).await;
+    assert_eq!(
+        first,
+        cached(&pin_dir, &host, 1, &format!("return {FIRST:?}")).await
+    );
+    let mut follower = open(&follow_dir, &desk);
+    let mut pinned = open(&pin_dir, &peer);
+    for phone in [&mut follower, &mut pinned] {
+        announce(phone, first.clone());
+        click(phone, "client-consent-follow");
+        until(phone, |phone| shown(phone, FIRST));
+    }
+    assert_eq!(
+        Preference::load(&follow_dir).await.unwrap().choice,
+        Choice::Follow { host: host.clone() }
+    );
+    click(&mut pinned, "phone-release-pin");
+    until(&mut pinned, |phone| {
+        shown(phone, "Pinned release · active release 1")
+    });
+
+    let second =
+        cached(&follow_dir, &host, 2, &format!("return {SECOND:?}")).await;
+    assert_eq!(
+        second,
+        cached(&pin_dir, &host, 2, &format!("return {SECOND:?}")).await
+    );
+    announce(&mut follower, second.clone());
+    announce(&mut pinned, second.clone());
+    until(&mut follower, |phone| shown(phone, SECOND));
+    for _ in 0..20 {
+        pinned.poll();
+        assert!(shown(&pinned, FIRST));
+    }
+    click(&mut follower, "phone-release-rollback");
+    until(&mut follower, |phone| shown(phone, FIRST));
+    assert_eq!(
+        Store::at(&follow_dir)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &first
+    );
+
+    click(&mut follower, "phone-release-follow");
+    until(&mut follower, |phone| shown(phone, SECOND));
+    let newer_rollback =
+        cached(&follow_dir, &host, 3, &format!("return {FIRST:?}")).await;
+    assert_eq!(
+        newer_rollback,
+        cached(&pin_dir, &host, 3, &format!("return {FIRST:?}")).await
+    );
+    announce(&mut follower, newer_rollback.clone());
+    announce(&mut pinned, newer_rollback.clone());
+    until(&mut follower, |phone| shown(phone, FIRST));
+    assert_eq!(
+        Store::at(&follow_dir)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &newer_rollback
+    );
+    assert_eq!(
+        Store::at(&pin_dir)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &first
+    );
+
+    click(&mut pinned, "phone-release-revert");
+    until(&mut pinned, |phone| {
+        !shown(phone, FIRST) && shown(phone, "Built-in interface")
+    });
+    assert_eq!(
+        Preference::load(&pin_dir).await.unwrap().choice,
+        Choice::Bundled
+    );
+    assert_eq!(
+        pinned
+            .shell
+            .with_workspace(|workspace| workspace.client_release().cloned()),
+        Some(newer_rollback)
+    );
+    assert!(shown(&follower, FIRST));
+    pinned.stop();
+    follower.stop();
+}

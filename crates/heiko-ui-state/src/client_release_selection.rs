@@ -120,6 +120,38 @@ impl Preference {
         )
         .await
     }
+
+    /// Commits the device choice only while the initiating peer and offer remain current.
+    pub async fn store_choice(
+        dir: &Path,
+        choice: Choice,
+        ticket: crate::client_release_activation::Ticket,
+    ) -> io::Result<bool> {
+        let lock = heiko_ai::files::AccountLock::acquire(
+            &dir.join("client-choice.lock"),
+        )
+        .await?;
+        let mut preference = Self::load(dir).await?;
+        let previous =
+            serde_json::to_vec(&preference).map_err(io::Error::other)?;
+        preference.choice = choice;
+        let next = serde_json::to_vec(&preference).map_err(io::Error::other)?;
+        let path = dir.join("client-choice.json");
+        tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            if !ticket.is_current() {
+                return Ok(false);
+            }
+            heiko_ai::files::write_private(&path, &next)?;
+            if ticket.is_current() {
+                return Ok(true);
+            }
+            heiko_ai::files::write_private(&path, &previous)?;
+            Ok(false)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

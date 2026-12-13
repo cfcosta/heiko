@@ -148,6 +148,26 @@ impl ClientServices for Provider {
         })
     }
 
+    fn release_builds(
+        &self,
+    ) -> Vec<heiko_ui_plugin::client_services::ReleaseBuild> {
+        self.0
+            .upgrade()
+            .map(|registry| registry.release_builds())
+            .unwrap_or_default()
+    }
+
+    fn publish_installed_release(
+        &self,
+        host: String,
+        reviewed: heiko_ui_plugin::client_services::ReleaseBuild,
+    ) -> HostFuture<'_, Result<Notice, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry.publish_installed_release(host, reviewed).await
+        })
+    }
+
     fn release_notice(
         &self,
         host: String,

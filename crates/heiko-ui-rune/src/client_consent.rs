@@ -13,6 +13,10 @@ use heiko_ui_client::{
     release::{Notice, Release},
     resolve::PublicPin,
 };
+use heiko_ui_state::{
+    client_release_selection::Choice as DeviceChoice,
+    pairing::ClientScope,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -226,12 +230,31 @@ pub(crate) struct DownloadRetry {
     pub requested: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneReleaseSelection {
+    pub scope: ClientScope,
+    pub notice: Option<Notice>,
+    pub choice: DeviceChoice,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PhoneReleases {
+    pub scope: ClientScope,
+    pub choice: DeviceChoice,
+    pub active: Option<Notice>,
+    pub rollback: Option<Notice>,
+    pub writing: bool,
+    pub error: Option<&'static str>,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Consent {
     store: Option<Arc<dyn Store>>,
     decisions: Decisions,
     pub notice: Option<Notice>,
     pub offer: Option<Offer>,
+    pub phone_releases: Option<PhoneReleases>,
+    pub phone_selection: Option<(PhoneReleaseSelection, Option<Approval>)>,
     pub download_retry: Option<DownloadRetry>,
     save: Option<Arc<std::sync::Mutex<mpsc::Receiver<SaveResult>>>>,
     pending_denial: Option<Key>,
@@ -257,6 +280,25 @@ impl Consent {
         }) {
             self.review();
         }
+    }
+
+    pub(crate) fn take_phone_selection(
+        &mut self,
+    ) -> Option<PhoneReleaseSelection> {
+        let (_, approved) = self.phone_selection.as_ref()?;
+        if approved.is_some() && self.save.is_some() {
+            return None;
+        }
+        let (selection, approved) = self.phone_selection.take()?;
+        if let Some(approved) = approved
+            && !selection
+                .notice
+                .as_ref()
+                .is_some_and(|notice| self.approval_for(notice) == approved)
+        {
+            return None;
+        }
+        Some(selection)
     }
 
     pub fn approval(&self) -> Option<Approval> {

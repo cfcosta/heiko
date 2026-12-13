@@ -90,6 +90,9 @@ impl Connection {
     }
 }
 
+type ReleaseObserver =
+    Box<dyn Fn(&heiko_ui_plugin::client_services::PreviewedRelease) + Send>;
+
 pub struct Preview {
     content: Content,
     selection: Selection,
@@ -99,6 +102,7 @@ pub struct Preview {
     approved: bool,
     generation: u64,
     window_key: u64,
+    release_observer: Option<ReleaseObserver>,
     watch: Option<Watch>,
     checked: Option<f64>,
     inspector: bool,
@@ -317,6 +321,7 @@ impl Preview {
             approved: true,
             generation: 1,
             window_key: 1,
+            release_observer: None,
             watch: None,
             checked: None,
             inspector: false,
@@ -344,6 +349,24 @@ impl Preview {
     pub fn with_watch(mut self, watch: Watch) -> Self {
         self.watch = Some(watch);
         self
+    }
+
+    pub fn with_release_observer(
+        mut self,
+        initial: &Package,
+        observe: impl Fn(&heiko_ui_plugin::client_services::PreviewedRelease)
+        + Send
+        + 'static,
+    ) -> Self {
+        observe(initial.previewed_release());
+        self.release_observer = Some(Box::new(observe));
+        self
+    }
+
+    fn note_previewed_release(&self, package: &Package) {
+        if let Some(observe) = &self.release_observer {
+            observe(package.previewed_release());
+        }
     }
 
     pub fn with_inspector(mut self, enabled: bool) -> Self {
@@ -411,6 +434,7 @@ impl Preview {
             self.approval = Approval::of(package, &spec);
             self.spec = spec;
             self.approved = true;
+            self.note_previewed_release(package);
             return Ok(());
         };
         let source = ListPage::from_collection(
@@ -472,6 +496,7 @@ impl Preview {
         self.spec = spec;
         *current = mounted;
         self.approved = true;
+        self.note_previewed_release(package);
         Ok(())
     }
 

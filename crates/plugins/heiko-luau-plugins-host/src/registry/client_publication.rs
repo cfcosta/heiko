@@ -3,7 +3,7 @@
 mod download;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, Read},
     num::NonZeroU64,
@@ -18,6 +18,11 @@ use heiko_ui_client::{
     bundle::{MAX_BUNDLE_BYTES, Pin, Verified, bundle_digest},
     release::{FORMAT, Notice, Release, required_grants},
     resolve::{PublishedService, Resolutions, resolve},
+};
+use heiko_ui_plugin::client_services::{
+    self,
+    Error as ClientError,
+    ReleaseBuild,
 };
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +107,98 @@ impl Registry {
         .await??;
         (self.0.refresh)();
         Ok(publication)
+    }
+
+    pub(super) fn release_builds(&self) -> Vec<ReleaseBuild> {
+        let policy = self.0.client_service_policy.read().expect("not poisoned");
+        let state = self.0.state.read().expect("not poisoned");
+        let providers = super::client_installed::inventory(
+            &state,
+            &policy.selected_providers,
+        );
+        let packages: BTreeSet<_> = state
+            .presentations
+            .keys()
+            .map(String::as_str)
+            .chain(state.active.iter().filter_map(|active| {
+                active
+                    .loaded
+                    .files
+                    .manifest
+                    .client
+                    .as_ref()
+                    .map(|_| active.loaded.declaration.name.as_str())
+            }))
+            .collect();
+        packages
+            .into_iter()
+            .filter_map(|package| {
+                native_release_archive(
+                    &PackageId::new(package),
+                    &state,
+                    &policy,
+                    &providers,
+                )
+                .ok()
+                .map(|archive| ReleaseBuild::from_archive(&archive))
+            })
+            .collect()
+    }
+
+    /// Publishes from the local installed-presentation inventory. The desktop
+    /// supplies the reviewed identity and the host supplies the local principal.
+    pub(super) async fn publish_installed_release(
+        &self,
+        host: String,
+        reviewed: ReleaseBuild,
+    ) -> Result<Notice, ClientError> {
+        let dir = self.publication_dir();
+        let lock = AccountLock::acquire(&dir.join("publish.lock"))
+            .await
+            .map_err(|_| ClientError::Storage)?;
+        let registry = self.clone();
+        let notice = tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            let _mutation = registry.0.allowing.blocking_lock();
+            let policy = registry
+                .0
+                .client_service_policy
+                .read()
+                .expect("not poisoned");
+            let state = registry.0.state.read().expect("not poisoned");
+            let providers = super::client_installed::inventory(
+                &state,
+                &policy.selected_providers,
+            );
+            let archive = native_release_archive(
+                &reviewed.package,
+                &state,
+                &policy,
+                &providers,
+            )?;
+            if ReleaseBuild::from_archive(&archive) != reviewed {
+                return Err(ClientError::ChangedPayload);
+            }
+            keep_verified(&dir, &archive).map_err(|_| ClientError::Storage)?;
+            let caller = Caller {
+                host,
+                principal: client_services::INSTALLED_PRINCIPAL.to_owned(),
+                package: reviewed.package,
+            };
+            write_publication(
+                &dir,
+                &caller,
+                &archive,
+                archive.as_bytes().len(),
+                write_private,
+            )
+            .map(|(_, notice)| notice)
+            .map_err(|_| ClientError::Storage)
+        })
+        .await
+        .map_err(|_| ClientError::Storage)??;
+        (self.0.refresh)();
+        Ok(notice)
     }
 
     /// The last fully committed publication for this host, including after a
@@ -223,28 +320,118 @@ impl Registry {
                 && latest.pins == selected.pins,
             "publication selection changed"
         );
-        let dir = self.publication_dir();
-        let generation =
-            next_generation(read_head(&dir, &caller.host)?.as_ref())?;
-        let publication = ClientPublication {
-            host: caller.host.clone(),
-            publisher: caller.principal.clone(),
-            generation,
-            package: archive.metadata().package.clone(),
-            digest: archive.digest().to_owned(),
-            bytes: bytes as u64,
-            api: archive.metadata().api,
-        };
-        notice(&publication, archive)?;
-        let data = serde_json::to_vec(&publication)?;
-        ensure!(
-            data.len() <= MAX_HEAD_BYTES,
-            "publication metadata is too large"
-        );
-        persist(&head_path(&dir, &caller.host), &data)
-            .context("could not commit client publication")?;
-        Ok(publication)
+        write_publication(
+            &self.publication_dir(),
+            caller,
+            archive,
+            bytes,
+            persist,
+        )
+        .map(|(publication, _)| publication)
     }
+}
+
+fn native_release_archive(
+    package: &PackageId,
+    state: &State,
+    policy: &Policy,
+    providers: &[PublishedService],
+) -> Result<Verified, ClientError> {
+    if state.disabled.contains(package.as_str()) {
+        return Err(ClientError::Denied);
+    }
+    let (archive, pins) = if let Some(installed) =
+        state.presentations.get(package.as_str())
+    {
+        if !installed.pins.values().all(|pin| {
+            super::client_installed::matches_provider(pin, providers)
+        }) {
+            return Err(ClientError::Denied);
+        }
+        (installed.archive.clone(), installed.pins.clone())
+    } else {
+        let loaded = &state
+            .active
+            .iter()
+            .find(|active| active.loaded.declaration.name == package.as_str())
+            .ok_or(ClientError::Denied)?
+            .loaded;
+        let client = loaded
+            .files
+            .manifest
+            .client
+            .as_ref()
+            .ok_or(ClientError::Denied)?;
+        let (_, exports) = client_bundle::public_exports(&loaded.files)
+            .map_err(|_| ClientError::Invalid)?;
+        let resolutions = resolve(
+            package,
+            &exports,
+            providers,
+            &policy.selected_providers,
+            client.imports.clone(),
+            &Resolutions::new(),
+        )
+        .map_err(|_| ClientError::Denied)?;
+        let bundle = client_bundle::pack(&loaded.files, &resolutions, &[], &[])
+            .map_err(|_| ClientError::Invalid)?;
+        let archive = Verified::verify(&bundle.bytes, &bundle.digest)
+            .map_err(|_| ClientError::Invalid)?;
+        let pins = resolutions
+            .into_iter()
+            .filter_map(|(alias, pin)| match pin {
+                heiko_ui_client::resolve::Resolution::Available(pin) => {
+                    Some((alias, pin.public))
+                }
+                heiko_ui_client::resolve::Resolution::OptionalUnavailable(
+                    _,
+                ) => None,
+            })
+            .collect();
+        (archive, pins)
+    };
+    let approval = heiko_ui_client_luau::bundle::Approval {
+        package,
+        digest: archive.digest(),
+        pins: &pins,
+    };
+    let collection = heiko_ui_client_luau::bundle::load_contributions(
+        &archive,
+        &approval,
+        &heiko_ui_client_luau::Cancellation::default(),
+    )
+    .map_err(|_| ClientError::Invalid)?;
+    heiko_ui_client_luau::root::Root::from_collection(collection, None)
+        .map_err(|_| ClientError::Invalid)?;
+    Ok(archive)
+}
+
+fn write_publication(
+    dir: &Path,
+    caller: &Caller,
+    archive: &Verified,
+    bytes: usize,
+    persist: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+) -> anyhow::Result<(ClientPublication, Notice)> {
+    let generation = next_generation(read_head(dir, &caller.host)?.as_ref())?;
+    let publication = ClientPublication {
+        host: caller.host.clone(),
+        publisher: caller.principal.clone(),
+        generation,
+        package: archive.metadata().package.clone(),
+        digest: archive.digest().to_owned(),
+        bytes: bytes as u64,
+        api: archive.metadata().api,
+    };
+    let offer = notice(&publication, archive)?;
+    let data = serde_json::to_vec(&publication)?;
+    ensure!(
+        data.len() <= MAX_HEAD_BYTES,
+        "publication metadata is too large"
+    );
+    persist(&head_path(dir, &caller.host), &data)
+        .context("could not commit client publication")?;
+    Ok((publication, offer))
 }
 
 fn authorize(caller: &Caller, policy: &Policy) -> anyhow::Result<()> {
@@ -252,6 +439,7 @@ fn authorize(caller: &Caller, policy: &Policy) -> anyhow::Result<()> {
         !caller.host.is_empty()
             && caller.host == policy.host
             && !caller.principal.is_empty()
+            && caller.principal != client_services::INSTALLED_PRINCIPAL
             && policy
                 .approved_clients
                 .contains(&(caller.principal.clone(), caller.package.clone())),
@@ -334,13 +522,21 @@ fn head_path(dir: &Path, host: &str) -> PathBuf {
 }
 
 fn keep_archive(dir: &Path, bundle: &Bundle) -> anyhow::Result<()> {
-    let path = archive_path(dir, &bundle.digest);
+    keep_bytes(dir, &bundle.digest, &bundle.bytes)
+}
+
+fn keep_verified(dir: &Path, archive: &Verified) -> anyhow::Result<()> {
+    keep_bytes(dir, archive.digest(), archive.as_bytes())
+}
+
+fn keep_bytes(dir: &Path, digest: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let path = archive_path(dir, digest);
     match bounded_read(&path, MAX_BUNDLE_BYTES) {
         Ok(data) => {
-            ensure!(data == bundle.bytes, "immutable client archive changed")
+            ensure!(data == bytes, "immutable client archive changed")
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            write_private(&path, &bundle.bytes)
+            write_private(&path, bytes)
                 .context("could not stage client archive")?;
         }
         Err(error) => {

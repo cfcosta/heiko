@@ -15,7 +15,7 @@ use heiko_ui_client::release::{
 };
 use heiko_ui_rune::{
     RuneShellState,
-    client_consent::Approval,
+    client_consent::{Approval, PhoneReleaseSelection},
     shell::root::StagedRelease,
 };
 use heiko_ui_state::{
@@ -79,6 +79,7 @@ impl Input {
 
 struct Loaded {
     selection: Selection,
+    rollback: Option<Notice>,
     previous: io::Result<Option<Candidate>>,
     next: io::Result<Option<Candidate>>,
     fetch: Option<Notice>,
@@ -111,6 +112,7 @@ enum Update {
     Loaded(Box<io::Result<Loaded>>),
     Committed(io::Result<bool>),
     Recovered(io::Result<bool>),
+    Chosen(Choice, io::Result<bool>),
     ClearedDownload(io::Result<()>),
     Downloaded(Notice, Arc<()>, Result<(), DownloadFailure>),
 }
@@ -132,6 +134,10 @@ pub(super) struct Activation {
     active: Option<Notice>,
     staged: Option<(Notice, StagedRelease)>,
     native_requested: bool,
+    choice: Option<Choice>,
+    rollback: Option<Notice>,
+    selecting: bool,
+    selection_error: Option<&'static str>,
 }
 
 impl Activation {
@@ -159,6 +165,10 @@ impl Activation {
             active: None,
             staged: None,
             native_requested: false,
+            choice: None,
+            rollback: None,
+            selecting: false,
+            selection_error: None,
         }
     }
 
@@ -197,6 +207,9 @@ impl Activation {
     pub(super) fn observe(&mut self, shell: &mut RuneShellState) -> bool {
         if shell.take_phone_native_request() {
             self.native_requested = true;
+            self.choice = Some(Choice::Bundled);
+            self.selecting = false;
+            self.rollback = None;
             self.cancel_download();
             shell.clear_client_release_download_failure();
             self.active = None;
@@ -237,7 +250,12 @@ impl Activation {
             self.active.as_ref(),
             self.connection.as_ref(),
         );
-        if self.native_requested || self.input.as_ref() == Some(&input) {
+        if self.input.as_ref() == Some(&input) {
+            return false;
+        }
+        self.selecting = false;
+        if self.native_requested {
+            self.input = Some(input);
             return false;
         }
         self.cancel_download();
@@ -302,6 +320,9 @@ impl Activation {
 
     pub(super) fn poll(&mut self, shell: &mut RuneShellState) -> bool {
         let mut changed = self.observe(shell);
+        if let Some(selection) = shell.take_phone_release_selection() {
+            changed |= self.select(shell, selection);
+        }
         if let Some(token) = shell.take_client_release_download_retry() {
             if self
                 .failed_download
@@ -369,6 +390,41 @@ impl Activation {
                         _ => {}
                     }
                 }
+                Update::Chosen(choice, result) => {
+                    self.selecting = false;
+                    match result {
+                        Ok(true) => {
+                            self.choice = Some(choice.clone());
+                            self.native_requested = choice == Choice::Bundled;
+                            if self.native_requested {
+                                self.active = None;
+                                self.rollback = None;
+                                shell.recover_client_release(false);
+                                let store = self.store.clone();
+                                let fence = ticket.clone();
+                                self.spawn(ticket, async move {
+                                    Update::Recovered(
+                                        store.recover(fence).await,
+                                    )
+                                });
+                            } else {
+                                self.input = None;
+                                self.observe(shell);
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            eprintln!(
+                                "heiko-phone: could not save the local client choice: {error}"
+                            );
+                            self.selection_error =
+                                Some("Could not save the local release choice");
+                            self.input = None;
+                            self.observe(shell);
+                        }
+                    }
+                    changed = true;
+                }
                 Update::ClearedDownload(result) => {
                     if let Err(error) = result {
                         eprintln!(
@@ -382,7 +438,74 @@ impl Activation {
                 Update::Recovered(Ok(_)) => {}
             }
         }
+        let scope = self.input.as_ref().and_then(|input| input.scope.clone());
+        let rollback = self
+            .rollback
+            .as_ref()
+            .filter(|notice| self.permits(shell, notice))
+            .cloned();
+        changed |= shell.update_phone_release_options(
+            scope,
+            self.choice.clone().unwrap_or_default(),
+            self.active.clone(),
+            rollback,
+            self.selecting,
+            self.selection_error,
+        );
         changed
+    }
+
+    fn select(
+        &mut self,
+        shell: &mut RuneShellState,
+        request: PhoneReleaseSelection,
+    ) -> bool {
+        let Some(input) = &self.input else {
+            return false;
+        };
+        if self.selecting
+            || shell.client_scope.as_ref() != Some(&request.scope)
+            || input.scope.as_ref() != Some(&request.scope)
+            || self.choice.as_ref() == Some(&request.choice)
+        {
+            return false;
+        }
+        let allowed = match (&request.choice, request.notice.as_ref()) {
+            (Choice::Bundled, None) => true,
+            (Choice::Follow { host }, Some(notice)) => {
+                host == &notice.host
+                    && input.history.latest() == Some(notice)
+                    && shell.client_release_approval_for(notice)
+                        == Approval::AllowedFollow
+                    && self.permits(shell, notice)
+            }
+            (Choice::Pinned { release }, Some(notice)) => {
+                Identity::from_notice(notice).as_ref() == Some(release)
+                    && (input.history.latest() == Some(notice)
+                        || self.active.as_ref() == Some(notice)
+                        || self.rollback.as_ref() == Some(notice))
+                    && self.permits(shell, notice)
+            }
+            _ => false,
+        };
+        if !allowed {
+            return false;
+        }
+        self.selecting = true;
+        self.selection_error = None;
+        self.cancel_download();
+        shell.clear_client_release_download_failure();
+        self.staged = None;
+        let ticket = self.epoch.advance();
+        let fence = ticket.clone();
+        let dir = self.dir.clone();
+        self.spawn(ticket, async move {
+            let result =
+                Preference::store_choice(&dir, request.choice.clone(), fence)
+                    .await;
+            Update::Chosen(request.choice, result)
+        });
+        true
     }
 
     fn can_download(
@@ -471,6 +594,8 @@ impl Activation {
         loaded: Loaded,
         ticket: Ticket,
     ) -> bool {
+        self.choice = Some(loaded.selection.preference().choice.clone());
+        self.rollback = loaded.rollback;
         let mut changed = false;
         match loaded.previous {
             Ok(Some(previous))
@@ -534,6 +659,11 @@ impl Activation {
         if let Some(input) = &mut self.input {
             input.active_approval =
                 Some(shell.client_release_approval_for(&notice));
+        }
+        if let Some(previous) =
+            self.active.as_ref().filter(|prior| *prior != &notice)
+        {
+            self.rollback = Some(previous.clone());
         }
         self.active = Some(notice);
         shell.publish_staged_release(frame);
@@ -661,6 +791,15 @@ async fn load(
             };
         }
     }
+    let rollback = store.previous_notice(&host).await.ok().flatten();
+    if matches!(&next, Ok(None))
+        && let Choice::Pinned { release } = &selection.preference().choice
+        && let Some(previous) = rollback.as_ref().filter(|notice| {
+            Identity::from_notice(notice).as_ref() == Some(release)
+        })
+    {
+        next = store.candidate(&host, previous.clone()).await.map(Some);
+    }
     if let Err(error) = Cache::at(dir)
         .reconcile_phone_download(download_choice, ticket.clone())
         .await
@@ -678,6 +817,7 @@ async fn load(
         };
     Ok(Loaded {
         selection,
+        rollback,
         previous,
         next,
         fetch,

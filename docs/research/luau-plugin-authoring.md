@@ -756,6 +756,22 @@ keys outside Luau. Editor integration, role isolation, installation, hot
 reload, persistent queues, a real phone and end-to-end authorization
 remain untested here.
 
+## Publish an approved layout to paired devices
+
+Open **Client releases** on the desktop Plugins page. **Last preview** tracks
+the source revision that rendered in the authoring window. **Active** shows
+the approved archive available for publication, and **Published** shows the
+generation and archive digest paired devices can request. Choose **Review
+publication** and confirm the displayed digest. Heiko checks the same build
+and provider approvals again when it commits the publication.
+
+On a paired phone, **Follow within these permissions** selects releases from
+the host under the reviewed grants. **Pin this release** keeps the current
+verified layout. **Use previous release** selects the previous approved
+archive available on that phone. **Use built-in interface** changes the local
+choice. Publishing an approved older build assigns a new generation so
+followers can take the rollback.
+
 ## Pack a standalone client layout
 
 Run `heiko-plugin pack-client . --out current.bundle` to produce the archive

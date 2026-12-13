@@ -1,10 +1,11 @@
 use heiko_ui_client::release::chunks::{Chunk, ChunkAnswer, ChunkRequest};
+use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL;
 
 use super::{Caller, Head, Registry, read_head, verify_archive};
 
 impl Registry {
-    /// Reads bytes only for the published generation and the authenticated
-    /// principal approved to obtain this package.
+    /// Reads the exact published archive for the authenticated pairing. A
+    /// native publication shares its public archive with paired devices.
     pub async fn read_client_chunk(
         &self,
         caller: Caller,
@@ -25,7 +26,8 @@ impl Registry {
     ) -> ChunkAnswer {
         let policy = self.0.client_service_policy.read().expect("not poisoned");
         if caller.package != request.package
-            || super::authorize(caller, &policy).is_err()
+            || caller.principal.is_empty()
+            || caller.principal == INSTALLED_PRINCIPAL
         {
             return ChunkAnswer::Denied;
         }
@@ -35,10 +37,18 @@ impl Registry {
         }
 
         let dir = self.publication_dir();
+        let approved = super::authorize(caller, &policy).is_ok();
         let Ok(Some(Head::Published(head))) = read_head(&dir, &caller.host)
         else {
-            return ChunkAnswer::Unavailable;
+            return if approved {
+                ChunkAnswer::Unavailable
+            } else {
+                ChunkAnswer::Denied
+            };
         };
+        if !approved && head.publisher != INSTALLED_PRINCIPAL {
+            return ChunkAnswer::Denied;
+        }
         if request.generation != head.generation
             || request.package != head.package
             || request.digest != head.digest

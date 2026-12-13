@@ -3617,3 +3617,110 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         assert!(port.read_installed(origin, read).await.is_err());
     });
 }
+
+#[test]
+fn client_release_controls_publishes_only_the_exact_approved_archive() {
+    use heiko_ui_client::release::{
+        Release,
+        chunks::{ChunkAnswer, ChunkRequest},
+    };
+    use heiko_ui_plugin::client_services::{Error, Origin};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let registry =
+        Registry::at(dir.join("registry"), dir.join("allowed.json"), || {});
+    let checkout = |name: &str, label: &str, tests: &str| {
+        let mut paths = publication_files("marker", TOOL_ONLY);
+        for (path, source) in &mut paths {
+            if path.ends_with("/client.luau") {
+                *source = source.replace("\"marker\"", "require('marker')");
+            }
+            if path.ends_with("/release.luau") {
+                *source = tests.to_owned();
+            }
+        }
+        paths.push((
+            "layout/src/marker.luau".into(),
+            format!("return {label:?}"),
+        ));
+        let repo =
+            CheckoutRepo::init(&dir.join(name), Identity::default(), &paths)
+                .unwrap();
+        let commit = repo.trunk().unwrap();
+        (
+            JjRepository::new(Checkout::from(repo), Identity::default()),
+            commit,
+        )
+    };
+    let (original, one) = checkout("first", "First release", PASSING);
+    let (newer, two) = checkout("second", "Second release", PASSING);
+    let (failed, bad) = checkout("failed", "Failed tests", FAILING);
+    let port = registry.client_service_port();
+    let host = "desktop";
+    let current = || port.release_builds().remove(0);
+    let publish = |build| {
+        block_on_io(port.publish_installed_release(host.to_owned(), build))
+    };
+    let published =
+        || block_on_io(registry.client_release_notice(host)).unwrap();
+
+    block_on_io(registry.reload(&original, &one));
+    let first_build = current();
+    assert!(published().is_none());
+    let first = publish(first_build.clone()).unwrap();
+    assert_eq!(first.generation.get(), 1);
+    assert!(
+        matches!(&first.release, Release::Published { digest, .. } if digest == &first_build.digest)
+    );
+    let peer = Origin {
+        host: host.to_owned(),
+        package: first_build.package.clone(),
+        principal: "authenticated-phone".into(),
+    };
+    let chunk = ChunkRequest {
+        package: first_build.package.clone(),
+        digest: first_build.digest.clone(),
+        generation: first.generation,
+        offset: 0,
+        length: first_build.bytes.try_into().unwrap(),
+    };
+    let answer = block_on_io(port.release_chunk(peer.clone(), chunk.clone()));
+    assert!(matches!(answer, ChunkAnswer::Ready { chunk } if
+        heiko_ui_client::bundle::bundle_digest(&chunk.bytes) == first_build.digest));
+    let wrong_host = Origin {
+        host: "another-host".to_owned(),
+        ..peer
+    };
+    assert_eq!(
+        block_on_io(port.release_chunk(wrong_host, chunk)),
+        ChunkAnswer::Denied
+    );
+    block_on_io(registry.reload(&failed, &bad));
+    assert_eq!(published(), Some(first.clone()));
+    assert!(
+        port.release_builds()
+            .iter()
+            .all(|candidate| candidate == &first_build)
+    );
+
+    block_on_io(registry.reload(&newer, &two));
+    let current_build = current();
+    assert_ne!(current_build.digest, first_build.digest);
+    assert_eq!(published(), Some(first.clone()));
+    assert_eq!(publish(first_build.clone()), Err(Error::ChangedPayload));
+    assert_eq!(published(), Some(first.clone()));
+    let second = publish(current_build.clone()).unwrap();
+    assert_eq!(second.generation.get(), 2);
+    assert_ne!(first.release, second.release);
+    block_on_io(registry.set_enabled("layout", false)).unwrap();
+    assert_eq!(publish(current_build), Err(Error::Denied));
+    assert_eq!(published(), Some(second));
+
+    block_on_io(registry.set_enabled("layout", true)).unwrap();
+    block_on_io(registry.reload(&original, &one));
+    let rollback = publish(first_build).unwrap();
+    assert_eq!(rollback.generation.get(), 3);
+    assert_eq!(rollback.release, first.release);
+    assert_eq!(published(), Some(rollback));
+}

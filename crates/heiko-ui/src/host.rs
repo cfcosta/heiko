@@ -2280,6 +2280,28 @@ impl Host {
             .unwrap_or_default()
     }
 
+    pub fn approved_client_release_builds(
+        &self,
+    ) -> Vec<heiko_ui_plugin::client_services::ReleaseBuild> {
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        heiko_ui_plugin::client_services::port(&services)
+            .map(|port| port.release_builds())
+            .unwrap_or_default()
+    }
+
+    pub async fn publish_installed_client_release(
+        &self,
+        reviewed: heiko_ui_plugin::client_services::ReleaseBuild,
+    ) -> Result<
+        heiko_ui_client::release::Notice,
+        heiko_ui_plugin::client_services::Error,
+    > {
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        heiko_ui_plugin::client_services::port(&services)?
+            .publish_installed_release(self.replica_id().to_string(), reviewed)
+            .await
+    }
+
     pub fn watch_installed_client_read(
         &self,
         origin: &heiko_ui_plugin::client_services::Origin,

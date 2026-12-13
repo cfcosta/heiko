@@ -141,6 +141,9 @@ fn client_release_download_rejects_retired_attempts_and_retry_controls(
     };
     let mut owner = make_owner();
     owner.set_connection(Some((1, scope.clone())));
+    owner.choice = Some(Choice::Follow {
+        host: scope.host.to_string(),
+    });
     owner.observe(&mut shell);
     // Drive the activation owner directly, while the transport remains parked.
     // The real-wire tests exercise the matching pending byte ranges.

@@ -62,9 +62,110 @@ pub struct InstalledPresentation {
     pub pins: BTreeMap<String, PublicPin>,
 }
 
+/// Exact installed archive reviewed for publication at the native window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseBuild {
+    pub package: PackageId,
+    pub version: String,
+    pub digest: String,
+    pub bytes: u64,
+}
+
+impl ReleaseBuild {
+    pub fn from_archive(archive: &Verified) -> Self {
+        Self {
+            package: archive.metadata().package.clone(),
+            version: archive.metadata().version.clone(),
+            digest: archive.digest().to_owned(),
+            bytes: archive.as_bytes().len() as u64,
+        }
+    }
+}
+
+/// Identity of the last source revision rendered by the local authoring window.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewedRelease {
+    pub package: PackageId,
+    pub version: String,
+    pub source_digest: String,
+}
+
+impl PreviewedRelease {
+    const FILE: &str = "client-preview.json";
+    const MAX_BYTES: usize = 4096;
+
+    pub fn load(dir: &std::path::Path) -> std::io::Result<Option<Self>> {
+        use std::io::{self, Read as _};
+
+        let file = match std::fs::File::open(dir.join(Self::FILE)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > Self::MAX_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid preview identity size",
+            ));
+        }
+        let preview: Self = serde_json::from_slice(&bytes)?;
+        if preview.source_digest.len() != 64
+            || !preview
+                .source_digest
+                .bytes()
+                .all(|ch| ch.is_ascii_hexdigit())
+            || preview.version.is_empty()
+            || preview.version.len() > 128
+            || preview.version.chars().any(char::is_control)
+            || !heiko_ui_client::bundle::normalized_path(
+                preview.package.as_str(),
+            )
+            || preview.package.as_str().starts_with('.')
+            || preview.package.as_str().contains('/')
+            || preview.package.as_str().chars().any(char::is_control)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid preview identity",
+            ));
+        }
+        Ok(Some(preview))
+    }
+
+    pub fn store(&self, dir: &std::path::Path) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() > Self::MAX_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid preview identity size",
+            ));
+        }
+        heiko_ai::files::write_private(&dir.join(Self::FILE), &bytes)
+    }
+}
+
 pub trait ClientServices: Send + Sync {
     fn installed_presentations(&self) -> Vec<InstalledPresentation> {
         Vec::new()
+    }
+
+    fn release_builds(&self) -> Vec<ReleaseBuild> {
+        Vec::new()
+    }
+
+    /// Commits an exact archive reviewed in the trusted desktop window.
+    fn publish_installed_release(
+        &self,
+        _host: String,
+        _reviewed: ReleaseBuild,
+    ) -> HostFuture<'_, Result<Notice, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
     }
 
     /// Observes committed changes to the authorized installed query's records.

@@ -816,6 +816,7 @@ pub struct RuneShellState {
         heiko_ui_state::client_operations::Notice,
     >,
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
+    pub(crate) desktop_releases: crate::shell::release_controls::Controls,
     pub(crate) client_consent: crate::client_consent::Consent,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
@@ -955,6 +956,7 @@ impl RuneShellState {
             run_alert: None,
             client_operations: BTreeMap::new(),
             client_scope: None,
+            desktop_releases: Default::default(),
             client_consent: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
@@ -1353,6 +1355,9 @@ impl RuneShellState {
             });
         }
         crate::bridge::project_workspace_into_shell(&ws, self);
+        if self.route != ShellRoute::Plugins {
+            self.close_release_review();
+        }
         self.cancelling_runs.retain(|run_id| {
             ws.synced
                 .runs

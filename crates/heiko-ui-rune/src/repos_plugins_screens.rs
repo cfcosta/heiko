@@ -296,6 +296,8 @@ pub(crate) fn plugins_screen(
 
     rows = rows.children(title_policy);
 
+    rows = rows.children(crate::shell::release_controls::panel(s, t));
+
     let has_rust = s.plugins.iter().any(|plugin| !plugin.is_luau);
     let has_luau = s.plugins.iter().any(|plugin| plugin.is_luau);
 

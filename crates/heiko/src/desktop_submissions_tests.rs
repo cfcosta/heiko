@@ -1030,3 +1030,125 @@ fn desktop_client_cached_read_uses_the_published_owners_live_grant() {
     );
     assert_eq!(execute(&origin), ReadState::Denied);
 }
+
+#[test]
+fn client_release_controls_native_confirmation_reaches_the_host_catalog() {
+    use heiko_luau_plugins_host::{packages, registry::Registry};
+    use heiko_testing::scripted::ScriptedModel;
+    use heiko_ui_client::release::{CATALOG_KEY, Release};
+    use heiko_ui_plugin::vcs::{Open, Vcs};
+    use heiko_vcs::{Identity, JjVcs};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let folder = path.join("publication");
+    let data = path.join("data");
+    for (file, source) in [
+        (
+            "heiko.toml",
+            "name = \"publication\"\nversion = \"1.2.0\"\ndescription = \"Native publication fixture\"\n[client]\napi = 1\n",
+        ),
+        (
+            "src/client.luau",
+            "local h = require('heiko'); local marker = require('marker'); return h.ui.root { id = 'window', render = function() return h.ui.text(marker) end }",
+        ),
+        ("src/marker.luau", "return 'Native published root'"),
+        (
+            "tests/layout.luau",
+            "local t = require('heiko').test; t.case('layout fixture', function() t.equal('ready', 'ready') end)",
+        ),
+    ] {
+        let file = folder.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (registry, runs) = runtime.block_on(async {
+        let vcs = JjVcs {
+            identity: Identity::default(),
+        };
+        let installed = packages::install(&folder, &data, &vcs).await.unwrap();
+        let repo = vcs
+            .open(&installed.repository, Open::Existing)
+            .await
+            .unwrap();
+        let registry = Registry::at(
+            installed.repository,
+            data.join("allowed.json"),
+            || {},
+        );
+        registry.reload(&*repo, &installed.commit).await;
+        (registry, heiko_store_sqlite::memory().await.unwrap())
+    });
+    let available = registry.client_service_port().release_builds();
+    let [build] = available.as_slice() else {
+        panic!("one approved root presentation")
+    };
+    let io = runtime.handle().clone();
+    let config = HostConfig {
+        credentials: Credentials::new(path.join("config")),
+        model: Some("fixture".to_owned()),
+        store: path.join("runs.db"),
+        repos: path.join("repos"),
+        settings: path.join("models.json"),
+        project_list: path.join("projects.json"),
+        home: Some(path.join("home")),
+        services: heiko_ui_plugin::Services::default(),
+    };
+    let (host, events) = Host::with_agent_no_jobs(
+        runtime,
+        heiko_agent::agent::Agent::new(ScriptedModel::new()),
+        runs,
+        config,
+    );
+    let (host, channels) = host
+        .with_service(registry.client_service_port())
+        .drive(events);
+    let mut bridge = LiveBridge::start(host.clone(), channels, None);
+    let (wakes, notifications) = std_mpsc::channel();
+    bridge.attach_waker(Arc::new(move || {
+        let _ = wakes.send(());
+    }));
+    let host_id = host.replica_id().to_string();
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state
+        .configure_desktop_layouts(path, host_id.clone())
+        .unwrap();
+    state.apply(ShellAction::Navigate(heiko_ui_rune::ShellRoute::Plugins));
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 960.0));
+    let active = format!("Active · publication 1.2.0 · {}", build.digest);
+    pump(&mut bridge, &mut runner, &notifications, |runner| {
+        sees(runner, &active)
+    });
+    runner.click("client-release-review-publication").unwrap();
+    bridge.poll(runner.state_mut());
+    assert!(
+        io.block_on(registry.client_release_notice(&host_id))
+            .unwrap()
+            .is_none()
+    );
+    runner.click("client-release-publish").unwrap();
+    pump(&mut bridge, &mut runner, &notifications, |runner| {
+        sees(runner, "Published release 1")
+    });
+    let verified = io
+        .block_on(registry.client_release_notice(&host_id))
+        .unwrap()
+        .unwrap();
+    let projected = io.block_on(host.catalog());
+    let value = projected.plugin_data[CATALOG_KEY].json();
+    assert_eq!(
+        heiko_ui_client::release::Notice::decode(value.as_str().unwrap())
+            .unwrap(),
+        verified,
+    );
+    assert_eq!(verified.generation.get(), 1);
+    assert!(
+        matches!(verified.release, Release::Published { digest, .. } if digest == build.digest)
+    );
+    bridge.shutdown();
+}

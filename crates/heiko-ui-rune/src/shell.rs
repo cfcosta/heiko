@@ -52,6 +52,8 @@ mod luau_root;
 pub mod navigation;
 pub mod packaged_root;
 mod phone_client;
+pub(crate) mod release_controls;
+pub use release_controls::{PublishId, PublishRelease};
 #[cfg(test)]
 mod point_inventory_tests;
 pub mod root;

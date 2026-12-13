@@ -143,6 +143,23 @@ impl Store {
         self.candidate(host, stored.notice).await.map(Some)
     }
 
+    pub async fn previous_notice(
+        &self,
+        host: &str,
+    ) -> io::Result<Option<Notice>> {
+        let Some(pointer) = self.read_active().await? else {
+            return Ok(None);
+        };
+        if pointer.format != FORMAT {
+            return Err(invalid("unsupported active client pointer"));
+        }
+        pointer.notice.validate(host).map_err(invalid)?;
+        if let Some(previous) = &pointer.previous {
+            previous.validate(host).map_err(invalid)?;
+        }
+        Ok(pointer.previous)
+    }
+
     async fn read_active(&self) -> io::Result<Option<Pointer>> {
         let dir = self.dir.clone();
         tokio::task::spawn_blocking(move || read_pointer(&dir))

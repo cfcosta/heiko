@@ -39,10 +39,12 @@ use crate::{
 mod execution;
 
 pub use execution::Committed;
+pub use heiko_ui_plugin::client_services::PreviewedRelease;
 
 pub const PIN_FILE: &str = "heiko.client.lock.json";
 
 pub struct Package {
+    previewed_release: PreviewedRelease,
     loaded: Option<Loaded>,
     program: Program,
     module: String,
@@ -91,6 +93,12 @@ impl Package {
             }
         }
         Ok(Self {
+            previewed_release:
+                heiko_ui_plugin::client_services::PreviewedRelease {
+                    package: package.clone(),
+                    version: files.manifest.version.clone(),
+                    source_digest: files.digest(),
+                },
             loaded: loaded.cloned(),
             program: Program::v1(package, modules),
             module: entry,
@@ -166,6 +174,10 @@ impl Package {
             }
         }
         Ok(pins)
+    }
+
+    pub fn previewed_release(&self) -> &PreviewedRelease {
+        &self.previewed_release
     }
 
     pub fn pins(&self) -> &BTreeMap<String, PublicPin> {
