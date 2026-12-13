@@ -76,3 +76,8 @@ sqlx.workspace = true
 name = "client_checklist"
 path = "tests/client_checklist.rs"
 required-features = ["test-harness"]
+
+[[test]]
+name = "client_surface_inventory"
+path = "tests/client_surface_inventory.rs"
+required-features = ["test-harness"]
