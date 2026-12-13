@@ -75,6 +75,24 @@ jobs:
       - name: Tests
         run: nix develop -c cargo nextest run --cargo-profile release-tests --workspace --no-fail-fast --profile ci
 
+      # Short deterministic dual-root smoke (issue #403): verifies both
+      # native and packaged Luau roots on the same revision and seed, and
+      # stores sanitized replay artifacts.
+      - name: Dual-root UI smoke
+        run: >-
+          scripts/dual-root-check.sh --mode ci --nix
+          --out "$RUNNER_TEMP/dual-root-ci"
+          --revision "$GITHUB_SHA"
+          --seed 403
+
+      - name: Save dual-root CI replay artifacts
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dual-root-ci
+          path: ${{ runner.temp }}/dual-root-ci
+          if-no-files-found: ignore
+
       - name: sqlx offline metadata is current
         working-directory: crates/heiko-store-sqlite
         run: |

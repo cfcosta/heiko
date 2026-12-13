@@ -47,23 +47,20 @@ jobs:
         run: >-
           nix develop -c cargo nextest run --cargo-profile release-tests --workspace
           --run-ignored only --no-fail-fast -E 'not test(/^the_real_decide_/)'
-      - name: Headless UI workflows
+      # Full dual-root UI suite, generated client fault matrix, and
+      # transition coverage reports for both native and packaged roots
+      # (issue #403), verified and packaged as sanitized replay artifacts.
+      - name: Dual-root UI suite, fault matrix, and transition coverage
         if: ${{ !cancelled() }}
-        run: |
-          echo "Rune workflow seed $GITHUB_RUN_ID"
-          export HEIKO_PLUGINS_DIR="$PWD/plugins"
-          nix develop -c cargo run --profile release-tests -p heiko-plugin -- \
-            test tests/ui --filter workflow --cases 100 --timeout 600 --seed "$GITHUB_RUN_ID"
-      - name: Check transition expectations
-        if: ${{ !cancelled() }}
-        run: |
-          export HEIKO_PLUGINS_DIR="$PWD/plugins"
-          nix develop -c cargo test --profile release-tests -p heiko-plugin --example ui_transitions
-          nix develop -c cargo run --profile release-tests -p heiko-plugin \
-            --example ui_transitions > ui-transitions.json
-      - name: Save UI transition coverage
-        if: ${{ !cancelled() }}
+        run: >-
+          scripts/dual-root-check.sh --mode nightly --nix
+          --out dual-root-nightly
+          --revision "$GITHUB_SHA"
+          --seed "$GITHUB_RUN_ID"
+      - name: Save dual-root nightly replay artifacts
+        if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: ui-transitions
-          path: ui-transitions.json
+          name: dual-root-nightly
+          path: dual-root-nightly
+          if-no-files-found: ignore

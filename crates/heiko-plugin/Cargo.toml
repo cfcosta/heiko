@@ -47,3 +47,7 @@ path = "tests/client_suite_matrix.rs"
 [[test]]
 name = "client_fault_matrix"
 path = "tests/client_fault_matrix.rs"
+
+[[test]]
+name = "client_dual_root_ci"
+path = "tests/client_dual_root_ci.rs"
