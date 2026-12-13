@@ -15,7 +15,10 @@ use heiko_ui_client::{
     plan::NodeKey,
     points::Point,
 };
-use heiko_ui_client_luau::root::{Frame, Root};
+use heiko_ui_client_luau::{
+    root::{Frame, Root},
+    status::RunStatus,
+};
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -81,7 +84,7 @@ pub(super) fn prepare(
     installation: u64,
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
-    let input = Input::capture(
+    let (input, _) = Input::capture(
         state,
         state.window_size,
         Some((live.root.identity(), installation)),
@@ -124,7 +127,7 @@ pub(super) fn prepare_release(
     installation: u64,
     children: &Children,
 ) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
-    let input = Input::capture_with_children(
+    let (input, _) = Input::capture_with_children(
         state,
         state.window_size,
         None,
@@ -165,7 +168,7 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
-    ) -> Self {
+    ) -> (Self, Option<RunStatus>) {
         Self::capture_with_children(
             state,
             viewport,
@@ -181,7 +184,7 @@ impl Input {
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
         children: &Children,
-    ) -> Self {
+    ) -> (Self, Option<RunStatus>) {
         let (
             navigation,
             issues_graph,
@@ -192,6 +195,7 @@ impl Input {
             legacy_slots,
             public_slots,
             fields,
+            status_input,
         ) = state.with_workspace(|workspace| {
             let navigation = workspace
                 .client_navigation(
@@ -222,13 +226,28 @@ impl Input {
                     })
                     .cloned()
             });
-            let run_header = workspace.client_run_header(
-                state.remote_page_connection().unwrap_or(true),
-            );
+            let selected_run = workspace.selected_client_run();
+            let run_header = selected_run
+                .header(state.remote_page_connection().unwrap_or(true));
             let pages =
                 state.client_page_entries_for(navigation.project.as_deref());
-            let public_slots =
-                children.selected(state, selected, workspace, &pages);
+            let public_slots = children.selected_for_run(
+                state,
+                selected,
+                workspace,
+                selected_run.run(),
+                &pages,
+            );
+            let status_input = selected_run
+                .run()
+                .filter(|_| {
+                    public_slots
+                        .iter()
+                        .any(|slot| slot.point == Point::RunStatus)
+                })
+                .map(|run| RunStatus {
+                    issue: run.issue.clone(),
+                });
             let slots = state.legacy_child_slots(
                 workspace.route(),
                 navigation.project.as_deref(),
@@ -246,6 +265,7 @@ impl Input {
                 slots,
                 public_slots,
                 fields,
+                status_input,
             )
         });
         let viewport = if state.phone_preview {
@@ -253,18 +273,21 @@ impl Input {
         } else {
             viewport
         };
-        Self {
-            navigation,
-            issues_graph,
-            run_header,
-            workspace_repositories,
-            workspace_terminal,
-            project_pages,
-            legacy_slots,
-            public_slots,
-            viewport,
-            fields,
-        }
+        (
+            Self {
+                navigation,
+                issues_graph,
+                run_header,
+                workspace_repositories,
+                workspace_terminal,
+                project_pages,
+                legacy_slots,
+                public_slots,
+                viewport,
+                fields,
+            },
+            status_input,
+        )
     }
 
     fn mounts(&self) -> BTreeMap<String, MountId> {
@@ -366,14 +389,14 @@ impl Live {
             if super::shortcuts::has_overlay(state) {
                 current.suspend_overlays();
             }
-            let input = Input::capture(
+            let (input, status_input) = Input::capture(
                 state,
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
                 &current.root.identity().package,
             );
             let _ = current.refresh(input);
-            current.draw(state, frame, &live)
+            current.draw(state, frame, &live, status_input.as_ref())
         })
     }
 
@@ -551,6 +574,7 @@ impl Live {
         state: &RuneShellState,
         frame: ContentFrame<'_>,
         live: &Arc<Mutex<Self>>,
+        status_input: Option<&RunStatus>,
     ) -> El {
         let Some(current) = &self.rendered else {
             return self.draw_recovery(state, frame.theme, live);
@@ -590,6 +614,7 @@ impl Live {
                             self.installation,
                             placement,
                             &child_frame,
+                            status_input,
                         ));
                     }
                     Some(state.draw_legacy_child(
@@ -1483,8 +1508,10 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(Input::capture(&state, (390.0, 844.0), None, &id.package))
-            .unwrap();
+        old.refresh(
+            Input::capture(&state, (390.0, 844.0), None, &id.package).0,
+        )
+        .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
         let key = rendered.frame.bindings.values().next().unwrap();

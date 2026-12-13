@@ -297,13 +297,24 @@ impl Children {
         workspace: &HeadlessWorkspace,
         project_pages: &[PageEntry],
     ) -> Vec<Slot> {
+        self.selected_for_run(
+            state,
+            selected,
+            workspace,
+            workspace.selected_client_run().run(),
+            project_pages,
+        )
+    }
+
+    pub(super) fn selected_for_run(
+        &self,
+        state: &RuneShellState,
+        selected: &PackageId,
+        workspace: &HeadlessWorkspace,
+        run: Option<&heiko_ui_state::view::RunView>,
+        project_pages: &[PageEntry],
+    ) -> Vec<Slot> {
         let route = workspace.route();
-        let run = match route {
-            Route::Run(id) => workspace.synced.runs.iter().find(|run| {
-                &run.id == id && workspace.run_in_active_project(run)
-            }),
-            _ => None,
-        };
         let has_composer = matches!(route, Route::NewRun)
             && workspace.active_project_id().is_some()
             || run.is_some_and(|run| run.ending.is_none());
@@ -522,6 +533,7 @@ impl RuneShellState {
         installation: u64,
         placement: &Arc<()>,
         frame: &ContentFrame<'_>,
+        status_input: Option<&RunStatus>,
     ) -> El {
         let unavailable = |reason: String| {
             col()
@@ -581,23 +593,7 @@ impl RuneShellState {
         };
         match &entry.view {
             View::Status(status) => {
-                let run = self.with_workspace(|workspace| {
-                    let Route::Run(id) = workspace.route() else {
-                        return None;
-                    };
-                    workspace
-                        .synced
-                        .runs
-                        .iter()
-                        .find(|run| {
-                            &run.id == id
-                                && workspace.run_in_active_project(run)
-                        })
-                        .map(|run| RunStatus {
-                            issue: run.issue.clone(),
-                        })
-                });
-                let result = run.as_ref().and_then(|run| {
+                let result = status_input.and_then(|run| {
                     status.render_contribution(
                         &slot.owner,
                         run,
@@ -1285,5 +1281,130 @@ return ui.replace.composer { id = "recursive", wraps = "recursive", render = fun
         );
         assert_eq!(runner.state().composer_text(), "retain this draft");
         assert!(runner.state_mut().take_client_submissions().is_empty());
+    }
+    #[test]
+    fn client_child_slots_share_a_scoped_lookup_on_unchanged_frames() {
+        for count in [1, 256, 1024] {
+            let mut state = fixture();
+            let mut catalog = root::Catalog::default();
+            let selected = root(
+                &mut catalog,
+                "lookup-layout",
+                r#"
+local read = window.run_header
+if not read or read.state ~= "ready" then
+    return ui.text("No scoped run")
+end
+assert(read.header.issue == nil)
+local children_used = { ui.text(read.header.title) }
+for _, slot in window.slots do
+    if slot.point == "run_status" or slot.point == "composer" then
+        local child = children[slot.name]
+        if child then table.insert(children_used, child) end
+    end
+end
+return ui.stack(children_used)
+"#,
+            );
+            state.update_workspace(|workspace| {
+                let active = workspace.synced.runs.remove(0);
+                workspace.synced.runs.extend((1..count).map(|n| {
+                    RunView::new(
+                        RunId(format!("distractor-{n}").into()),
+                        "Unrelated run",
+                        "coder",
+                        "model",
+                    )
+                    .in_project("work", "work")
+                }));
+                workspace.synced.runs.push(active);
+                ((), vec![])
+            });
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                (1440.0, 900.0),
+                &catalog,
+                &selected,
+            )
+            .unwrap();
+            place(&runner, "Working run");
+            place(&runner, "Alpha status");
+            place(&runner, "Beta status");
+            place(&runner, "Beta composer");
+            let work = |runner: &RuneScreenRunner| {
+                runner
+                    .state()
+                    .with_workspace(|workspace| workspace.selected_run_work())
+            };
+            let warmed = work(&runner);
+            assert_eq!(warmed.source_visits, count);
+            assert_eq!(warmed.builds, 1);
+            for _ in 0..8 {
+                runner.invalidate();
+                runner.settle();
+            }
+            assert_eq!(work(&runner), warmed);
+
+            let mut active = runner.state().with_workspace(|workspace| {
+                workspace.synced.runs.last().unwrap().clone()
+            });
+            active.issue = Some("fail-status".into());
+            runner
+                .state_mut()
+                .apply_host_update(&HostUpdate::Run(Box::new(active)), 2);
+            runner.invalidate();
+            runner.settle();
+            assert!(runner.elements().iter().any(|element| {
+                element.text.as_deref().is_some_and(|message| {
+                    message.contains("child-alpha")
+                        && message.contains("(View)")
+                })
+            }));
+            place(&runner, "Working run");
+            place(&runner, "Beta status");
+            let after_update = work(&runner);
+            // HostUpdate::Run puts the replacement at the front when it
+            // moves. The selected location is revalidated with one visit.
+            assert_eq!(
+                after_update.source_visits,
+                warmed.source_visits + usize::from(count > 1)
+            );
+            runner.state_mut().update_workspace(|workspace| {
+                let active = workspace.synced.runs.remove(0);
+                assert_eq!(active.id.0.as_ref(), "active");
+                workspace.synced.runs.push(active);
+                ((), vec![])
+            });
+            runner.invalidate();
+            runner.settle();
+            let moved_to_end = work(&runner);
+            assert_eq!(
+                moved_to_end.source_visits,
+                after_update.source_visits + count
+            );
+
+            runner.state_mut().update_workspace(|workspace| {
+                let active = workspace.synced.runs.pop().unwrap();
+                workspace.synced.runs.insert(0, active);
+                ((), vec![])
+            });
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(
+                work(&runner).source_visits,
+                moved_to_end.source_visits + 1
+            );
+            runner.state_mut().update_workspace(|workspace| {
+                workspace.synced.runs.remove(0);
+                ((), vec![])
+            });
+            runner.invalidate();
+            runner.settle();
+            place(&runner, "No scoped run");
+            assert!(runner.elements().iter().all(|element| {
+                element.text.as_deref() != Some("Beta status")
+                    || element.exiting
+            }));
+        }
     }
 }

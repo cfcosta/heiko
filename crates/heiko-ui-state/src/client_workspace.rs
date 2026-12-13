@@ -8,49 +8,75 @@ use heiko_ui_client::{
 
 use crate::{
     client_navigation::public_status,
+    view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 
 const MAX_TITLE_BYTES: usize = 8192;
 
-impl HeadlessWorkspace {
-    fn run_header_target(&self) -> Option<(String, &heiko_agent::tool::RunId)> {
-        let run = self.route().run()?;
-        let project = self.active_project_id()?.0;
-        (!project.is_empty()).then_some((project, run))
+/// An exact selected run borrowed from the canonical replica under the shell lock.
+pub struct SelectedRun<'a> {
+    project: Option<heiko_ui_plugin::ProjectId>,
+    selected: bool,
+    run: Option<&'a RunView>,
+}
+
+impl<'a> SelectedRun<'a> {
+    pub fn run(&self) -> Option<&'a RunView> {
+        self.run
     }
 
-    fn project_run_header(&self) -> Option<Header> {
-        let (project, id) = self.run_header_target()?;
-        let run = self.synced.runs.iter().find(|run| &run.id == id)?;
-        if self.project_of(run).as_str() != project
-            || run.title.len() > MAX_TITLE_BYTES
-        {
+    pub fn header(&self, fresh: bool) -> Option<Read> {
+        let project = self.project.as_ref()?.as_str();
+        if !self.selected || project.is_empty() {
             return None;
         }
+        let Some(run) =
+            self.run.filter(|run| run.title.len() <= MAX_TITLE_BYTES)
+        else {
+            return Some(Read::Unavailable);
+        };
+        let id = run.id.0.as_ref();
         let status = public_status(run);
-        let id = id.0.as_ref();
         let revision =
-            hash_value(&(VERSION.get(), &project, id, &run.title, status))
+            hash_value(&(VERSION.get(), project, id, &run.title, status))
                 .expect("run header is serializable");
-        Some(Header {
-            project,
+        let header = Header {
+            project: project.to_owned(),
             id: id.to_owned(),
             title: run.title.clone(),
             status,
             revision: Revision::new(hex_encode(&revision)),
+        };
+        Some(if fresh {
+            Read::Ready { header }
+        } else {
+            Read::Stale { header }
         })
     }
+}
 
-    /// Captures only selected header fields under the workspace lock.
-    /// The result can be passed to a view after releasing the lock.
+impl HeadlessWorkspace {
+    pub fn selected_client_run(&self) -> SelectedRun<'_> {
+        let id = self.route().run();
+        let project = self.active_project_id();
+        let run =
+            id.and_then(|id| self.indexed_selected_run(id))
+                .filter(|run| {
+                    project
+                        .as_ref()
+                        .is_none_or(|project| self.project_of(run) == *project)
+                });
+        SelectedRun {
+            project,
+            selected: id.is_some(),
+            run,
+        }
+    }
+
+    /// Captures selected header fields for use after releasing the lock.
     pub fn client_run_header(&self, fresh: bool) -> Option<Read> {
-        self.run_header_target()?;
-        Some(match self.project_run_header() {
-            Some(header) if fresh => Read::Ready { header },
-            Some(header) => Read::Stale { header },
-            None => Read::Unavailable,
-        })
+        self.selected_client_run().header(fresh)
     }
 }
 

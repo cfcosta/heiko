@@ -7,6 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use heiko_agent::tool::RunId;
 use heiko_crdt::canonical::{hash_value_with_size, hex_encode};
 use heiko_ui_client::{Revision, route::Route};
 use serde::{Deserialize, Serialize};
@@ -166,6 +167,20 @@ pub struct NavigationWork {
 pub(crate) struct Cache {
     view: Option<View>,
     work: NavigationWork,
+    selected: Option<SelectedPosition>,
+    selected_work: SelectedRunWork,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SelectedRunWork {
+    pub builds: usize,
+    pub source_visits: usize,
+}
+
+struct SelectedPosition {
+    version: u64,
+    id: RunId,
+    index: Option<usize>,
 }
 
 struct View {
@@ -298,6 +313,41 @@ impl HeadlessWorkspace {
             .page(limit, cursor)?;
         cache.work.rows += page.runs.len();
         Ok(page)
+    }
+
+    pub(crate) fn indexed_selected_run(&self, id: &RunId) -> Option<&RunView> {
+        let runs = &self.synced.runs;
+        let mut cache = self.navigation.lock().expect("navigation cache");
+        if cache.selected.as_ref().is_none_or(|cached| {
+            cached.version != self.synced.version
+                || &cached.id != id
+                || cached.index.is_some_and(|index| {
+                    runs.get(index).is_none_or(|run| &run.id != id)
+                })
+        }) {
+            let index = runs.iter().position(|run| &run.id == id);
+            cache.selected_work.builds += 1;
+            cache.selected_work.source_visits +=
+                index.map_or(runs.len(), |index| index + 1);
+            cache.selected = Some(SelectedPosition {
+                version: self.synced.version,
+                id: id.clone(),
+                index,
+            });
+        }
+        cache
+            .selected
+            .as_ref()?
+            .index
+            .and_then(|index| runs.get(index))
+    }
+
+    /// Native projection work counters for the selected run.
+    pub fn selected_run_work(&self) -> SelectedRunWork {
+        self.navigation
+            .lock()
+            .expect("navigation cache")
+            .selected_work
     }
 
     /// Work counters for profiling the native projection. These values never
