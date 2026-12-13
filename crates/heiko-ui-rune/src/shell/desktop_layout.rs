@@ -12,11 +12,13 @@ use std::{
 use heiko_ui_client::{
     PackageId,
     bundle::{Verified, bundle_digest},
+    points::Point,
     release::{FORMAT, Notice, Release, required_grants},
 };
 use heiko_ui_client_luau::{
     Cancellation,
     bundle::{Approval as ArchiveApproval, load_contributions},
+    contributions::Collection,
     list_page::ListPage,
 };
 use heiko_ui_kit_rune::{
@@ -61,6 +63,7 @@ pub(crate) struct DesktopLayouts {
     local: Vec<Local>,
     local_pages: BTreeMap<PackageId, MountedLocal>,
     local_project: Option<String>,
+    roles: BTreeMap<String, Result<Roles, ()>>,
     #[cfg(test)]
     local_loads: usize,
     chosen: Choice,
@@ -74,6 +77,7 @@ pub(super) use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL as LOCAL_PU
 struct MountedLocal {
     notice: Notice,
     pages: Vec<Arc<super::client_page::Mounted>>,
+    roles: Result<Roles, ()>,
 }
 
 #[derive(Clone)]
@@ -124,6 +128,7 @@ impl DesktopLayouts {
             local: Vec::new(),
             local_pages: BTreeMap::new(),
             local_project: None,
+            roles: BTreeMap::new(),
             #[cfg(test)]
             local_loads: 0,
             chosen,
@@ -289,6 +294,7 @@ impl RuneShellState {
         if choice != Choice::default() {
             self.apply_desktop_layout(choice, false, false);
         }
+        self.refresh_desktop_layout_roles();
         Ok(())
     }
 
@@ -326,6 +332,7 @@ impl RuneShellState {
         } else {
             self.revalidate_desktop_layouts();
         }
+        self.refresh_desktop_layout_roles();
         true
     }
 
@@ -381,6 +388,7 @@ impl RuneShellState {
                     .local_loads += 1;
             }
             let mut pages = Vec::new();
+            let mut roles = Err(());
             let artifact = &entry.artifact;
             let approval = ArchiveApproval {
                 package,
@@ -392,6 +400,7 @@ impl RuneShellState {
                 &approval,
                 &Cancellation::default(),
             ) {
+                roles = Ok(Roles::from_collection(&collection));
                 for declaration in
                     collection.contributions().iter().filter(|entry| {
                         entry.point
@@ -425,6 +434,7 @@ impl RuneShellState {
                 MountedLocal {
                     notice: entry.notice,
                     pages,
+                    roles,
                 },
             );
         }
@@ -552,7 +562,69 @@ impl RuneShellState {
         Ok(candidate)
     }
 
+    fn refresh_desktop_layout_roles(&mut self) -> bool {
+        let Some(layouts) =
+            self.desktop_layouts.as_ref().filter(|layouts| layouts.open)
+        else {
+            return false;
+        };
+        let available = layouts
+            .all_notices()
+            .filter_map(|notice| {
+                let identity = Identity::from_notice(notice)?;
+                let local = layouts.exact_local(&identity);
+                if local.is_none() && unavailable_reason(self, notice).is_some()
+                {
+                    return None;
+                }
+                let key = layout_control_key(Role::Root, &identity);
+                let found = layouts
+                    .roles
+                    .get(&key)
+                    .copied()
+                    .or_else(|| {
+                        let mounted =
+                            layouts.local_pages.get(&identity.package)?;
+                        (Identity::from_notice(&mounted.notice).as_ref()
+                            == Some(&identity))
+                        .then_some(mounted.roles)
+                    })
+                    .unwrap_or_else(|| {
+                        let (notice, archive) =
+                            layouts.archive(self, &identity).map_err(|_| ())?;
+                        let Release::Published {
+                            digest, services, ..
+                        } = &notice.release
+                        else {
+                            return Err(());
+                        };
+                        let result = load_contributions(
+                            &archive,
+                            &ArchiveApproval {
+                                package: &notice.package,
+                                digest,
+                                pins: services,
+                            },
+                            &Cancellation::default(),
+                        )
+                        .map_err(|_| ())?;
+                        Ok(Roles::from_collection(&result))
+                    });
+                Some((key, found))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if layouts.roles == available {
+            return false;
+        }
+        self.desktop_layouts
+            .as_mut()
+            .expect("open desktop settings")
+            .roles = available;
+        true
+    }
+
     pub(crate) fn revalidate_desktop_layouts(&mut self) -> bool {
+        let roles_changed = self.refresh_desktop_layout_roles();
         let Some(layouts) = &self.desktop_layouts else {
             return false;
         };
@@ -584,7 +656,7 @@ impl RuneShellState {
             })
             .cloned();
         if root.is_none() && composer.is_none() {
-            return false;
+            return roles_changed;
         }
         if let Some(root) = &root {
             if self.root_archive_digest() == Some(root.digest.as_str()) {
@@ -606,6 +678,7 @@ impl RuneShellState {
         layouts.error =
             Some("An active desktop layout lost its local approval".into());
         layouts.open = true;
+        self.refresh_desktop_layout_roles();
         true
     }
 
@@ -631,6 +704,26 @@ impl RuneShellState {
 enum Role {
     Root,
     Composer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Roles {
+    root: bool,
+    composer: bool,
+}
+
+impl Roles {
+    fn from_collection(collection: &Collection) -> Self {
+        let roots = collection
+            .contributions()
+            .iter()
+            .filter(|item| item.point == Point::Root)
+            .count();
+        Self {
+            root: roots == 1,
+            composer: collection.composer_heads().len() == 1,
+        }
+    }
 }
 
 fn layout_control_key(role: Role, identity: &Identity) -> String {
@@ -689,6 +782,7 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
         if let Some(layouts) = &mut state.desktop_layouts {
             layouts.open = !layouts.open;
         }
+        state.refresh_desktop_layout_roles();
     });
     let mut pane = col()
         .w_full()
@@ -712,11 +806,22 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
         if !seen.insert(root_key.clone()) {
             continue;
         }
-        let unavailable = if layouts.exact_local(&identity).is_some() {
+        let mut unavailable = if layouts.exact_local(&identity).is_some() {
             None
         } else {
             unavailable_reason(state, notice)
         };
+        let roles = match layouts.roles.get(&root_key) {
+            Some(Ok(roles)) => *roles,
+            Some(Err(())) => {
+                unavailable.get_or_insert("Layout could not be loaded");
+                Roles::default()
+            }
+            None => Roles::default(),
+        };
+        if unavailable.is_none() && roles == Roles::default() {
+            continue;
+        }
         let selector = |name, role, selected, key| {
             let title = if selected { "Selected" } else { name };
             let select = if unavailable.is_none() && !selected {
@@ -736,11 +841,8 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
             };
             select.key(key)
         };
-        let mut release = row()
-            .w_full()
-            .gap(sp(1.5))
-            .flex_wrap()
-            .child(text(if layouts.exact_local(&identity).is_some() {
+        let mut release = row().w_full().gap(sp(1.5)).flex_wrap().child(text(
+            if layouts.exact_local(&identity).is_some() {
                 format!("{} · Installed locally", identity.package.as_str())
             } else {
                 format!(
@@ -748,19 +850,24 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
                     identity.package.as_str(),
                     identity.generation
                 )
-            }))
-            .child(selector(
+            },
+        ));
+        if roles.root {
+            release = release.child(selector(
                 "Use root",
                 Role::Root,
                 layouts.chosen.root.as_ref() == Some(&identity),
                 root_key,
-            ))
-            .child(selector(
+            ));
+        }
+        if roles.composer {
+            release = release.child(selector(
                 "Use composer",
                 Role::Composer,
                 layouts.chosen.composer.as_ref() == Some(&identity),
                 layout_control_key(Role::Composer, &identity),
             ));
+        }
         if let Some(reason) = unavailable {
             release = release.child(text(reason));
         }
@@ -1858,5 +1965,292 @@ end) }
             );
             previous = Some((project, version, page));
         }
+    }
+    #[tokio::test]
+    async fn client_desktop_selection_offer_roles_from_approved_contributions()
+    {
+        const ROOT_ONLY: &str = "local h = require('heiko'); return h.ui.root { id = 'window', render = function(_, _, base) return h.ui.stack { h.ui.text('Root only'), base } end }";
+        const PAGE_ONLY: &str = "local h = require('heiko'); return h.ui.project_page { id = 'tasks', title = 'Page only', body = h.services.tasks.list():each(function(row) return h.ui.text(row.title) end) }";
+        for local in [false, true] {
+            for (name, source, supports) in [
+                (
+                    "wrapper-only",
+                    OVERRIDE,
+                    Roles {
+                        root: false,
+                        composer: true,
+                    },
+                ),
+                (
+                    "root-only",
+                    ROOT_ONLY,
+                    Roles {
+                        root: true,
+                        composer: false,
+                    },
+                ),
+                (
+                    "both-roles",
+                    ROOT,
+                    Roles {
+                        root: true,
+                        composer: true,
+                    },
+                ),
+                ("page-only", PAGE_ONLY, Roles::default()),
+                ("malformed", "return 3", Roles::default()),
+            ] {
+                let directory = tempfile::tempdir().unwrap();
+                let root = directory.path();
+                let (imports, pins) = if name == "page-only" {
+                    let contract = ServiceContract::parse_json(r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":10}}}}"#).unwrap();
+                    let published = PublishedService {
+                        provider: PackageId::new("tracker"),
+                        name: "tracker.tasks".to_owned(),
+                        schema: contract.0["tasks"].clone(),
+                    };
+                    let imports = BTreeMap::from([(
+                        "tasks".to_owned(),
+                        ServiceImport {
+                            service: published.name.clone(),
+                            version: published.schema.version,
+                            queries: ["list".to_owned()].into(),
+                            commands: Default::default(),
+                            optional: false,
+                        },
+                    )]);
+                    let pins = resolve(
+                        &PackageId::new(name),
+                        &[],
+                        &[published],
+                        &BTreeMap::new(),
+                        imports.clone(),
+                        &Resolutions::new(),
+                    )
+                    .unwrap();
+                    (imports, pins)
+                } else {
+                    (BTreeMap::new(), Resolutions::new())
+                };
+                let (notice, bytes) = archive(name, 1, source, imports, &pins);
+                let (state, identity) = if local {
+                    let mut state = workspace(root, Route::NewRun);
+                    let Release::Published {
+                        digest, services, ..
+                    } = notice.release
+                    else {
+                        unreachable!()
+                    };
+                    state.update_installed_presentations(vec![
+                        InstalledPresentation {
+                            archive: Verified::verify(&bytes, &digest).unwrap(),
+                            byte_len: bytes.len() as u64,
+                            pins: services,
+                        },
+                    ]);
+                    let identity = Identity::from_notice(
+                        &state.desktop_layouts.as_ref().unwrap().local[0]
+                            .notice,
+                    )
+                    .unwrap();
+                    (state, identity)
+                } else {
+                    let identity = install(
+                        root,
+                        (notice, bytes),
+                        Some(ConsentChoice::Follow),
+                    )
+                    .await;
+                    (workspace(root, Route::NewRun), identity)
+                };
+                let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
+                runner.click("desktop-layout-settings").unwrap();
+                for (role, expected) in [
+                    (Role::Root, supports.root),
+                    (Role::Composer, supports.composer),
+                ] {
+                    let key = layout_control_key(role, &identity);
+                    let actual = runner.elements().into_iter().any(|el| {
+                        el.key.as_deref() == Some(&key) && !el.exiting
+                    });
+                    assert_eq!(actual, expected, "{name} local={local}");
+                    if expected {
+                        runner.click(&key).unwrap();
+                        let choice = &runner
+                            .state()
+                            .desktop_layouts
+                            .as_ref()
+                            .unwrap()
+                            .chosen;
+                        assert_eq!(
+                            match role {
+                                Role::Root => choice.root.as_ref(),
+                                Role::Composer => choice.composer.as_ref(),
+                            },
+                            Some(&identity)
+                        );
+                    }
+                }
+                if local && name == "page-only" {
+                    assert!(runner.elements().iter().any(
+                        |el| el.key.as_deref()
+                            == Some("nav-client-page-page-only/tasks")
+                            && !el.exiting
+                    ));
+                }
+                if name == "malformed" {
+                    assert!(see(&runner, "Layout could not be loaded"));
+                    assert!(!root.join("client-desktop-layout.json").exists());
+                }
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 32)]
+    fn client_desktop_selection_descriptors_use_exact_roles_and_ignore_other_points(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let raw =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(2)).max_size(6));
+        let declarations: Vec<_> = raw
+            .iter()
+            .enumerate()
+            .map(|(index, point)| {
+                let entry = match point {
+                    0 => "ui.run_status",
+                    1 => "ui.root",
+                    _ => "ui.replace.composer",
+                };
+                format!("{entry} {{ id = 'entry{index}', render = function() return ui.text('view') end }}")
+            })
+            .collect();
+        let roles = |entries: Vec<&str>| {
+            let source = format!(
+                "local ui = require('heiko').ui; return ui.contributions {{ {} }}",
+                entries.join(", ")
+            );
+            let (notice, bytes) = archive(
+                "descriptor-property",
+                1,
+                &source,
+                BTreeMap::new(),
+                &Resolutions::new(),
+            );
+            let Release::Published {
+                digest, services, ..
+            } = notice.release
+            else {
+                unreachable!()
+            };
+            let verified = Verified::verify(&bytes, &digest).unwrap();
+            let collection = load_contributions(
+                &verified,
+                &ArchiveApproval {
+                    package: &notice.package,
+                    digest: &digest,
+                    pins: &services,
+                },
+                &Cancellation::default(),
+            )
+            .unwrap();
+            Roles::from_collection(&collection)
+        };
+        let forward = roles(declarations.iter().map(String::as_str).collect());
+        assert_eq!(
+            forward.root,
+            raw.iter().filter(|point| **point == 1).count() == 1
+        );
+        assert_eq!(
+            forward.composer,
+            raw.iter().filter(|point| **point == 2).count() == 1
+        );
+        assert_eq!(
+            forward,
+            roles(declarations.iter().rev().map(String::as_str).collect())
+        );
+    }
+
+    #[tokio::test]
+    async fn client_desktop_selection_revalidates_cached_roles_after_approval_and_withdrawal()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let (notice, bytes) = archive(
+            "wrapper-with-consent",
+            1,
+            OVERRIDE,
+            BTreeMap::new(),
+            &Resolutions::new(),
+        );
+        let identity = install(dir, (notice.clone(), bytes), None).await;
+        let mut runner = RuneScreenRunner::new(
+            workspace(dir, Route::NewRun),
+            (1280.0, 900.0),
+        );
+        runner.click("desktop-layout-settings").unwrap();
+        let key = layout_control_key(Role::Composer, &identity);
+        assert!(runner.click(&key).is_err());
+        assert!(see(&runner, "Approval required"));
+        assert!(
+            runner
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .roles
+                .is_empty()
+        );
+
+        let store = DiskStore::at(dir);
+        let mut decisions = store.load().unwrap();
+        assert!(decisions.record(&notice, ConsentChoice::Follow));
+        store.persist(&decisions).unwrap();
+        runner
+            .state_mut()
+            .configure_client_consent(Arc::new(store))
+            .unwrap();
+        runner.state_mut().revalidate_desktop_layouts();
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some(&key) && !el.exiting)
+        );
+        assert!(
+            runner
+                .click(&layout_control_key(Role::Root, &identity))
+                .is_err()
+        );
+
+        let mut catalog = Catalog {
+            projects: vec![Project::new("work", "Work", [])],
+            ..Default::default()
+        };
+        catalog.set_client_release(
+            &notice.host,
+            Some(Notice {
+                generation: NonZeroU64::new(2).unwrap(),
+                release: Release::Withdrawn,
+                ..notice.clone()
+            }),
+        );
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::catalog(catalog), 2);
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.click(&key).is_err());
+        assert!(see(&runner, "Withdrawn"));
+        runner
+            .state_mut()
+            .select_desktop_layout(Role::Composer, Some(identity));
+        runner.invalidate();
+        runner.settle();
+        assert!(!dir.join("client-desktop-layout.json").exists());
+        assert_eq!(runner.root(), root::Choice::Bundled);
+        assert!(!see(&runner, "From override package"));
     }
 }
