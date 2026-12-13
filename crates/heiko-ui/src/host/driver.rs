@@ -728,11 +728,34 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host,
                 out,
                 async move |host| {
-                    host.make_repo(&kind, &name).await?;
+                    let repo = host.make_repo(&kind, &name).await?;
+                    let project = host.record_for_repository(&repo.id)?.project;
                     host.catalog_changed();
-                    Ok(())
+                    Ok(heiko_ui_plugin::CreatedRepo {
+                        id: repo.id,
+                        name: repo.name,
+                        project,
+                    })
                 },
-                move |(), _| done.send(Ok(())),
+                move |created, _| done.send(Ok(created)),
+                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
+            );
+        }
+        conversations::Ask::ChatIn { repo, done } => {
+            let done = Answer::new(done);
+            let failed = done.clone();
+            spawn_host_job(
+                host,
+                out,
+                async move |host| {
+                    let record = host.record_for_repository(&repo)?;
+                    host.new_conversation_with_record(record).await
+                },
+                move |view, out| {
+                    let id = view.id.clone();
+                    send_update(out, HostUpdate::Run(Box::new(view)));
+                    done.send(Ok(id));
+                },
                 move |error, _| failed.send(Err(anyhow::anyhow!(error))),
             );
         }

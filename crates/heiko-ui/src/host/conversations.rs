@@ -17,7 +17,11 @@ pub(super) enum Ask {
     MakeRepo {
         kind: String,
         name: String,
-        done: oneshot::Sender<anyhow::Result<()>>,
+        done: oneshot::Sender<anyhow::Result<heiko_ui_plugin::CreatedRepo>>,
+    },
+    ChatIn {
+        repo: RepoId,
+        done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     /// The chat `run` while it takes messages, else a new one in
     /// `repo`'s project; its id answers.
@@ -82,8 +86,23 @@ impl Conversations for HostConversations {
         kind: &str,
         name: &str,
     ) -> HostFuture<'_, anyhow::Result<()>> {
+        let created = self.make_repo_with_identity(kind, name);
+        Box::pin(async move { created.await.map(|_| ()) })
+    }
+
+    fn make_repo_with_identity(
+        &self,
+        kind: &str,
+        name: &str,
+    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::CreatedRepo>> {
         let (kind, name) = (kind.to_owned(), name.to_owned());
         self.ask(move |done| Ask::MakeRepo { kind, name, done })
+    }
+
+    fn chat_in(&self, repo: &RepoId) -> HostFuture<'_, anyhow::Result<String>> {
+        let repo = repo.clone();
+        let asked = self.ask(move |done| Ask::ChatIn { repo, done });
+        Box::pin(async move { Ok(asked.await?.0.to_string()) })
     }
 
     fn project_of(&self, repo: &str) -> Option<heiko_ui_plugin::ProjectId> {

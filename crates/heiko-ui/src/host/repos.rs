@@ -570,6 +570,14 @@ impl Host {
         &self,
         repo: &str,
     ) -> anyhow::Result<RunView> {
+        self.new_conversation_with_record(self.record_for(repo))
+            .await
+    }
+
+    pub(super) async fn new_conversation_with_record(
+        &self,
+        record: HostRecord,
+    ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
         self.store
             .create_run(&heiko_store::NewRun {
@@ -584,7 +592,7 @@ impl Host {
         // Tagged with its repository, as a run's first turn would.
         let tag = Entry::Plugin {
             plugin: HOST_RECORD.to_owned(),
-            body: serde_json::to_string(&self.record_for(repo))?,
+            body: serde_json::to_string(&record)?,
         };
         self.store
             .append_turn(&id, &[tag], TurnUsage::default())
@@ -734,6 +742,25 @@ impl Host {
             repos: vec![listed.id.clone()],
             ..HostRecord::default()
         }
+    }
+
+    pub(super) fn record_for_repository(
+        &self,
+        id: &RepoId,
+    ) -> anyhow::Result<HostRecord> {
+        let catalog = self.catalog_state();
+        anyhow::ensure!(
+            catalog.list.repo_by_id(id).is_some(),
+            "The repository is no longer listed"
+        );
+        let project = catalog.list.project_of(id).ok_or_else(|| {
+            anyhow::anyhow!("The repository is outside a project")
+        })?;
+        Ok(HostRecord {
+            project: project.id.clone(),
+            repos: vec![id.clone()],
+            ..HostRecord::default()
+        })
     }
 
     /// Whether a repository is still being imported.
@@ -1329,12 +1356,16 @@ impl Host {
             "A name is lower-case letters, digits and dashes, starting with \
              a letter: {name} is not"
         );
-        let dir = self.config.kind_dir(found.root).join(name);
-        anyhow::ensure!(
-            !tokio::fs::try_exists(&dir).await?,
-            "There is one named {name} already"
-        );
-        tokio::fs::create_dir_all(&dir).await?;
+        let parent = self.config.kind_dir(found.root);
+        tokio::fs::create_dir_all(&parent).await?;
+        let dir = parent.join(name);
+        match tokio::fs::create_dir(&dir).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                anyhow::bail!("There is one named {name} already");
+            }
+            Err(error) => return Err(error.into()),
+        }
         let (name, id) = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;

@@ -14,7 +14,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -29,7 +29,14 @@ use heiko_agents::{
 };
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
-use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
+use heiko_ui_plugin::{
+    By,
+    Conversations,
+    CreatedRepo,
+    RepoId,
+    Turn,
+    registry::HostFuture,
+};
 use heiko_vcs::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
@@ -57,6 +64,41 @@ return heiko.agent { triggers = {
 }
 "#;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreationBoundary {
+    Before,
+    After,
+}
+
+struct CreationCut {
+    step: usize,
+    boundary: CreationBoundary,
+    reached: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct TrackedCreation {
+    cut: Mutex<Option<Arc<CreationCut>>>,
+    calls: [AtomicUsize; 4],
+}
+
+impl TrackedCreation {
+    async fn pause(&self, step: usize, boundary: CreationBoundary) {
+        let cut = self.cut.lock().unwrap().clone();
+        if let Some(cut) = cut
+            && cut.step == step
+            && cut.boundary == boundary
+        {
+            cut.reached.notify_one();
+            std::future::pending::<()>().await;
+        }
+    }
+
+    fn counts(&self) -> [usize; 4] {
+        std::array::from_fn(|i| self.calls[i].load(Ordering::SeqCst))
+    }
+}
+
 #[derive(Default)]
 struct Conversation {
     running: AtomicBool,
@@ -65,6 +107,7 @@ struct Conversation {
     no_chat: AtomicBool,
     listed: Mutex<Vec<String>>,
     turns: Mutex<Vec<Turn>>,
+    creation: TrackedCreation,
 }
 
 impl Conversations for Conversation {
@@ -75,6 +118,42 @@ impl Conversations for Conversation {
     ) -> HostFuture<'_, anyhow::Result<()>> {
         self.listed.lock().unwrap().push(name.to_owned());
         Box::pin(async { Ok(()) })
+    }
+
+    fn make_repo_with_identity(
+        &self,
+        _kind: &str,
+        name: &str,
+    ) -> HostFuture<'_, anyhow::Result<CreatedRepo>> {
+        let name = name.to_owned();
+        Box::pin(async move {
+            self.creation.pause(0, CreationBoundary::Before).await;
+            {
+                let mut listed = self.listed.lock().unwrap();
+                anyhow::ensure!(
+                    !listed.contains(&name),
+                    "Name is already in use"
+                );
+                listed.push(name.clone());
+            }
+            self.creation.calls[0].fetch_add(1, Ordering::SeqCst);
+            self.creation.pause(0, CreationBoundary::After).await;
+            Ok(CreatedRepo {
+                id: RepoId(format!("native-id-{name}")),
+                project: format!("native-project-{name}").as_str().into(),
+                name,
+            })
+        })
+    }
+
+    fn chat_in(&self, repo: &RepoId) -> HostFuture<'_, anyhow::Result<String>> {
+        let repo = repo.clone();
+        Box::pin(async move {
+            self.creation.pause(2, CreationBoundary::Before).await;
+            self.creation.calls[2].fetch_add(1, Ordering::SeqCst);
+            self.creation.pause(2, CreationBoundary::After).await;
+            Ok(format!("created-chat-{repo}"))
+        })
     }
 
     fn chat(
@@ -97,6 +176,15 @@ impl Conversations for Conversation {
     }
 
     fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
+        if turn.run.starts_with("created-chat-") {
+            return Box::pin(async move {
+                self.creation.pause(3, CreationBoundary::Before).await;
+                self.creation.calls[3].fetch_add(1, Ordering::SeqCst);
+                self.turns.lock().unwrap().push(turn);
+                self.creation.pause(3, CreationBoundary::After).await;
+                Ok(())
+            });
+        }
         let refused = self.refuse.load(Ordering::SeqCst);
         if !refused {
             self.turns.lock().unwrap().push(turn);
@@ -166,6 +254,22 @@ impl Env for Host {
             .unwrap()
             .insert(agent.to_owned(), settings);
         Box::pin(async { Ok(()) })
+    }
+
+    fn save_created_settings(
+        &self,
+        repo: &CreatedRepo,
+        settings: Settings,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        let name = repo.name.clone();
+        Box::pin(async move {
+            let creation = &self.conversation.creation;
+            creation.pause(1, CreationBoundary::Before).await;
+            self.save_settings(&name, settings).await?;
+            creation.calls[1].fetch_add(1, Ordering::SeqCst);
+            creation.pause(1, CreationBoundary::After).await;
+            Ok(())
+        })
     }
 
     fn used_since(
@@ -1960,4 +2064,250 @@ fn agents_lifecycle_state_machine_nightly(tc: hegel::TestCase) {
     hegel::stateful::machine(AgentsLifecycleMachine::new())
         .steps(24)
         .run(tc);
+}
+
+fn agent_creation_request(
+    name: &str,
+) -> (
+    heiko_ui_plugin::client_services::Origin,
+    heiko_ui_client::operation::create::Frozen,
+) {
+    use heiko_ui_client::{
+        PackageId,
+        contract::ServiceContract,
+        imports::ServiceImport,
+        operation::{OperationId, create::Frozen},
+        resolve::{PublishedService, Resolution, Resolutions, resolve},
+    };
+
+    let schema = ServiceContract::parse_json(r#"{
+        "manage": {"version": 1, "scope": "host", "row": {}, "commands": {
+            "create": {"target": "create", "returns": "repository", "handler": "effect",
+                "arguments": {"name": "nonempty_string", "purpose": "nonempty_string"}}
+        }}
+    }"#).unwrap();
+    let schema = &schema.0["manage"];
+    let origin = heiko_ui_plugin::client_services::Origin {
+        host: "host".into(),
+        principal: "paired-phone".into(),
+        package: PackageId::new("my-agent-layout"),
+    };
+    let pins = resolve(
+        &origin.package,
+        &[],
+        &[PublishedService {
+            provider: PackageId::new("heiko-agents"),
+            name: "heiko-agents.manage".into(),
+            schema: schema.clone(),
+        }],
+        &BTreeMap::new(),
+        [(
+            "agents".into(),
+            ServiceImport {
+                service: "heiko-agents.manage".into(),
+                version: schema.version,
+                queries: Default::default(),
+                commands: ["create".into()].into(),
+                optional: false,
+            },
+        )],
+        &Resolutions::new(),
+    )
+    .unwrap();
+    let Resolution::Available(pin) = &pins["agents"] else {
+        panic!("expected the host creation pin");
+    };
+    let request = Frozen::submit(
+        OperationId::new(),
+        &pin.public,
+        "create",
+        &BTreeMap::from([
+            ("name".into(), json!(name)),
+            ("purpose".into(), json!("  A private test purpose  ")),
+        ]),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    (origin, request)
+}
+
+#[test]
+fn client_agent_reconcile_records_only_proven_progress_at_every_boundary() {
+    use heiko_agents::creation::{Recovery, Step};
+    for step in 0..4 {
+        for boundary in [CreationBoundary::Before, CreationBoundary::After] {
+            let home = tempfile::tempdir().unwrap();
+            let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
+            let host = Arc::new(Host::default());
+            let creation = &host.conversation.creation;
+            let cut = Arc::new(CreationCut {
+                step,
+                boundary,
+                reached: tokio::sync::Notify::new(),
+            });
+            *creation.cut.lock().unwrap() = Some(cut.clone());
+            let started = open(home.path(), &clock, &host);
+            let (origin, request) = agent_creation_request("interrupted");
+            block_on_io(async {
+                assert_eq!(
+                    started
+                        .reconcile_creation(&origin, &request, || true)
+                        .await
+                        .unwrap(),
+                    Recovery::NotStarted
+                );
+                let running = tokio::spawn({
+                    let origin = origin.clone();
+                    let request = request.clone();
+                    async move {
+                        started.create_tracked(&origin, &request, || true).await
+                    }
+                });
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    cut.reached.notified(),
+                )
+                .await
+                .unwrap();
+                running.abort();
+                assert!(running.await.unwrap_err().is_cancelled());
+                *creation.cut.lock().unwrap() = None;
+                let expected_counts: [usize; 4] =
+                    std::array::from_fn(|index| {
+                        usize::from(
+                            index < step
+                                || index == step
+                                    && boundary == CreationBoundary::After,
+                        )
+                    });
+                assert_eq!(creation.counts(), expected_counts);
+                let reopened = open(home.path(), &clock, &host);
+                let outcome = reopened
+                    .reconcile_creation(&origin, &request, || true)
+                    .await
+                    .unwrap();
+                if step == 0 {
+                    assert_eq!(outcome, Recovery::Unknown);
+                } else {
+                    let Recovery::Partial {
+                        repository,
+                        chat,
+                        step: pending,
+                    } = outcome
+                    else {
+                        panic!("expected proven partial progress");
+                    };
+                    assert_eq!(repository.id.0, "native-id-interrupted");
+                    assert_eq!(
+                        repository.project.as_str(),
+                        "native-project-interrupted"
+                    );
+                    assert_eq!(
+                        pending,
+                        [
+                            Step::Settings,
+                            Step::Settings,
+                            Step::Chat,
+                            Step::FirstTurn
+                        ][step]
+                    );
+                    assert_eq!(
+                        chat.as_deref(),
+                        (step == 3)
+                            .then_some("created-chat-native-id-interrupted")
+                    );
+                }
+                assert!(
+                    reopened
+                        .create_tracked(&origin, &request, || true)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(creation.counts(), expected_counts);
+                assert_eq!(
+                    host.conversation.turns.lock().unwrap().len(),
+                    expected_counts[3]
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn client_agent_reconcile_uses_operation_evidence_and_rechecks_access() {
+    use heiko_agents::creation::Recovery;
+    let home = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
+    let host = Arc::new(Host::default());
+    host.conversation
+        .listed
+        .lock()
+        .unwrap()
+        .push("name-taken".into());
+    let agents = open(home.path(), &clock, &host);
+    let (origin, same_name) = agent_creation_request("name-taken");
+    let (_, request) = agent_creation_request("proved");
+    block_on_io(async {
+        assert_eq!(
+            agents
+                .reconcile_creation(&origin, &same_name, || true)
+                .await
+                .unwrap(),
+            Recovery::NotStarted
+        );
+        assert!(
+            agents
+                .create_tracked(&origin, &same_name, || true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            agents
+                .reconcile_creation(&origin, &same_name, || true)
+                .await
+                .unwrap(),
+            Recovery::Unknown
+        );
+        assert_eq!(host.conversation.creation.counts(), [0; 4]);
+
+        let created = agents
+            .create_tracked(&origin, &request, || true)
+            .await
+            .unwrap();
+        assert_eq!(created.repository.id.0, "native-id-proved");
+        assert_eq!(created.chat, "created-chat-native-id-proved");
+        drop(agents);
+        let reopened = open(home.path(), &clock, &host);
+        assert_eq!(
+            reopened
+                .reconcile_creation(&origin, &request, || true)
+                .await
+                .unwrap(),
+            Recovery::Complete(created)
+        );
+        let mut other = origin.clone();
+        other.principal = "a different phone".into();
+        assert_eq!(
+            reopened
+                .reconcile_creation(&other, &request, || true)
+                .await
+                .unwrap(),
+            Recovery::NotStarted
+        );
+        let denied = reopened
+            .reconcile_creation(&origin, &request, || false)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.to_string(), "Agent creation is unavailable");
+        assert!(
+            reopened
+                .create_tracked(&origin, &request, || true)
+                .await
+                .is_err()
+        );
+        assert_eq!(host.conversation.creation.counts(), [1; 4]);
+        let turns = host.conversation.turns.lock().unwrap();
+        assert_eq!(turns.len(), 1);
+        assert!(turns[0].text.ends_with("A private test purpose"));
+    });
 }

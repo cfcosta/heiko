@@ -823,6 +823,14 @@ pub enum Waking {
     Gone,
 }
 
+/// The host-assigned identities from creating one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedRepo {
+    pub id: RepoId,
+    pub name: String,
+    pub project: ProjectId,
+}
+
 /// The host's conversations, which a plugin's host half may drive: an
 /// agent's repository and the chat it talks in, a conversation that
 /// never ends (ADR 0037), and any chat a plugin wakes later (ADR 0039). The host
@@ -836,6 +844,29 @@ pub trait Conversations: Send + Sync {
         kind: &str,
         name: &str,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<()>>;
+
+    /// Creates a repository and returns its actual assigned identity to the caller.
+    fn make_repo_with_identity(
+        &self,
+        _kind: &str,
+        _name: &str,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<CreatedRepo>> {
+        Box::pin(async {
+            anyhow::bail!(
+                "This host cannot identify a newly created repository"
+            )
+        })
+    }
+
+    /// Starts a chat under an exact repository identity.
+    fn chat_in(
+        &self,
+        _repo: &RepoId,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
+        Box::pin(async {
+            anyhow::bail!("This host cannot bind a chat to a repository ID")
+        })
+    }
 
     /// The project that heiko's own repository `repo` is, once it is
     /// made: each such repository is a project of that one repository,

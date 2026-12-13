@@ -11,6 +11,7 @@ use heiko_net::secrets::SecretStore;
 use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
 use heiko_ui_plugin::{
     Conversations,
+    CreatedRepo,
     HostCx,
     ResourceWatch,
     WatchError,
@@ -37,6 +38,17 @@ pub trait Env: Send + Sync {
         agent: &str,
         settings: Settings,
     ) -> HostFuture<'_, anyhow::Result<()>>;
+
+    /// Writes settings to the project returned by an exact repository creation.
+    fn save_created_settings(
+        &self,
+        _repo: &CreatedRepo,
+        _settings: Settings,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async {
+            anyhow::bail!("This host cannot save settings by project ID")
+        })
+    }
 
     /// The tokens everything in `agent`'s repository used from `since`
     /// (in seconds since the epoch) on, input, output and cached
@@ -235,6 +247,19 @@ impl Env for HostEnv {
         Box::pin(async move {
             let project = project
                 .ok_or_else(|| anyhow::anyhow!("{agent} has no project yet"))?;
+            self.cx
+                .save_settings_in(NAME, project.as_str(), &settings)
+                .await
+        })
+    }
+
+    fn save_created_settings(
+        &self,
+        repo: &CreatedRepo,
+        settings: Settings,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        let project = repo.project.clone();
+        Box::pin(async move {
             self.cx
                 .save_settings_in(NAME, project.as_str(), &settings)
                 .await

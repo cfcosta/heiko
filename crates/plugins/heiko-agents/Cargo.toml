@@ -20,6 +20,7 @@ host = [
   "dep:heiko-artifacts",
   "dep:heiko-clock",
   "dep:heiko-net",
+  "dep:heiko-ui-client",
   "dep:reqwest",
   "dep:sha2",
   "dep:tokio",
@@ -42,6 +43,7 @@ heiko-tools.workspace = true
 # Its UI (ADR 0017).
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
+heiko-ui-client = { workspace = true, optional = true }
 
 # Host-half dependencies.
 anyhow = { workspace = true, optional = true }
