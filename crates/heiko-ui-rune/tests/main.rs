@@ -18,8 +18,6 @@ use heiko_ui_rune::{
     MAX_BACK_STACK,
     RuneScreenRunner,
     RuneShellState,
-    RunnerCommand,
-    RunnerResponse,
     ShellAction,
     ShellLayout,
     ShellRoute,
@@ -558,81 +556,186 @@ fn ctrl_k_and_escape_toggle_search_palette() {
 }
 
 #[test]
-fn screen_runner_json_protocol_handles_all_commands() {
+fn direct_screen_inspection_keeps_route_parameters_and_reads_without_delivery()
+{
+    use heiko_agent::tool::RunId;
+    use heiko_ui_rune::ShellEvent;
+    use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+
     let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+    let target = Route::Inbox {
+        done: false,
+        item: Some("inbox-run-2".to_owned()),
+    };
+    runner.state_mut().navigate_workspace(target.clone());
+    runner.resize(900.0, 800.0);
+    assert_eq!(runner.viewport(), (900.0, 800.0));
+    assert_eq!(runner.state().layout, ShellLayout::Narrow);
+    assert!(!runner.state().inspector_visible());
+    assert_eq!(
+        runner.state().with_workspace(|ws| ws.route().clone()),
+        target
+    );
+    assert!(runner.overflow_boxes().is_empty());
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|entry| entry.key.as_deref() == Some("composer-input")
+                && !entry.exiting)
+    );
+    assert!(runner.click("missing-control").is_err());
 
-    let open = runner
-        .execute_json(r#"{"cmd":"open","route":"run:run-1"}"#)
-        .expect("open json");
-    assert_eq!(open["kind"], "ok");
-    assert_eq!(open["state"]["route"]["screen"], "run");
-    assert_eq!(open["state"]["route"]["id"], "run-1");
-
-    let resize = runner
-        .execute_json(r#"{"cmd":"resize","width":900,"height":800}"#)
-        .expect("resize json");
-    assert_eq!(resize["state"]["layout"], "narrow");
-    assert_eq!(resize["state"]["inspector_visible"], false);
-
-    let elements = runner
-        .execute_json(r#"{"cmd":"elements"}"#)
-        .expect("elements json");
-    assert_eq!(elements["kind"], "elements");
-    assert_eq!(elements["overflow_ids"], serde_json::json!([]));
-
-    let events = runner
-        .execute_json(r#"{"cmd":"events"}"#)
-        .expect("events json");
-    assert_eq!(events["kind"], "events");
-    assert!(!events["events"].as_array().unwrap().is_empty());
-
-    let state = runner
-        .execute_json(r#"{"cmd":"state"}"#)
-        .expect("state json");
-    assert_eq!(state["kind"], "state");
-
-    let resp = runner.execute(RunnerCommand::Open {
-        route: "unknown".to_owned(),
+    runner.state_mut().take_workspace_events();
+    runner.state_mut().take_events();
+    runner.click("composer-input").unwrap();
+    runner.send_key(KeyEvent {
+        key: Key::Text("Répondre au deuxième run".into()),
+        mods: Mods::default(),
     });
-    assert!(matches!(resp, RunnerResponse::Error { .. }));
+    assert_eq!(runner.state().composer_text(), "Répondre au deuxième run");
+    runner.click("composer-submit").unwrap();
+
+    let queued = runner.state().peek_workspace_events();
+    let actions = runner.state_mut().take_events();
+    assert_eq!(
+        actions,
+        [ShellEvent::PromptSubmitted {
+            route: ShellRoute::Inbox,
+            prompt: "Répondre au deuxième run".into()
+        }]
+    );
+    assert!(runner.state_mut().take_events().is_empty());
+    assert_eq!(runner.state().peek_workspace_events(), queued);
+    let sent = queued
+        .iter()
+        .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [WorkspaceEvent::Say { run, request: Some(_), text, .. }]
+                if run == &RunId("run-2".into()) && text == "Répondre au deuxième run"
+        ),
+        "{queued:?}"
+    );
+    assert_eq!(runner.state_mut().take_workspace_events(), queued);
+
+    assert!(ShellRoute::parse("missing-route").is_none());
+    runner.open(ShellRoute::Run("missing-run".into()));
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|item| item.text == "Run not found")
+    );
+    assert!(runner.click("composer-submit").is_err());
+    assert!(runner.state_mut().take_workspace_events().is_empty());
 }
 
-#[test]
-fn single_workspace_delivery_json_inspection_leaves_the_launch_queued() {
+#[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
+enum InspectionStep {
+    SwitchRun,
+    Resize,
+    Type,
+    Submit,
+    Inspect,
+}
+
+#[hegel::test(test_cases = 32)]
+fn direct_screen_inspection_observes_generated_actions_without_consuming_operations(
+    tc: TestCase,
+) {
+    use InspectionStep::*;
+    use heiko_ui_rune::ShellEvent;
     use heiko_ui_state::workspace::WorkspaceEvent;
 
-    let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
-    runner.open(ShellRoute::NewRun);
-    runner.state_mut().take_workspace_events();
-    runner.set_composer("queue one launch");
-    runner.click("composer-submit").unwrap();
-    let before = runner.state().peek_workspace_events();
-    let state = runner.execute_json(r#"{"cmd":"state"}"#).unwrap();
-    assert_eq!(state["state"]["pending_commands"], 0);
-    let events = runner.execute_json(r#"{"cmd":"events"}"#).unwrap();
-    assert_eq!(events["commands"], serde_json::json!([]));
-    assert!(
-        events["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event["event"] == "prompt_submitted"
-                && event["prompt"] == "queue one launch")
+    let steps = tc.draw(
+        gs::vecs(gs::sampled_from(vec![
+            SwitchRun, Resize, Type, Submit, Inspect,
+        ]))
+        .max_size(24),
     );
-    let again = runner.execute_json(r#"{"cmd":"events"}"#).unwrap();
-    assert_eq!(again["events"], serde_json::json!([]));
-    assert_eq!(again["commands"], serde_json::json!([]));
-    assert_eq!(runner.state().peek_workspace_events(), before);
-    let delivered = runner.state_mut().take_workspace_events();
-    assert_eq!(delivered, before);
-    let launches = delivered
-        .iter()
-        .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
-        .collect::<Vec<_>>();
-    assert!(matches!(
-        launches.as_slice(),
-        [WorkspaceEvent::NewRun { request: Some(_), prompt, .. }] if prompt == "queue one launch"
-    ));
+    let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+    let mut current = 0;
+    let mut viewport = 0;
+    let runs = ["run-1", "run-2"];
+    let mut drafts = [String::new(), String::new()];
+    let mut expected = Vec::new();
+    let mut observed = Vec::new();
+    runner.open(ShellRoute::Run(runs[current].into()));
+    runner.state_mut().take_events();
+    runner.state_mut().take_workspace_events();
+
+    for (index, step) in steps.into_iter().enumerate() {
+        match step {
+            SwitchRun => {
+                current = 1 - current;
+                runner.open(ShellRoute::Run(runs[current].into()));
+            }
+            Resize => {
+                viewport = (viewport + 1) % 3;
+                let (width, height) =
+                    [(1440.0, 900.0), (900.0, 800.0), (390.0, 844.0)][viewport];
+                runner.resize(width, height);
+                assert_eq!(runner.viewport(), (width, height));
+            }
+            Type => {
+                let prompt = format!("résumé for {}", index + 1);
+                runner.set_composer(&prompt);
+                drafts[current] = prompt;
+            }
+            Submit if !drafts[current].is_empty() => {
+                let prompt = std::mem::take(&mut drafts[current]);
+                runner.click("composer-submit").unwrap();
+                expected.push((runs[current].to_owned(), prompt));
+            }
+            Submit | Inspect => {
+                let pending = runner.state().peek_workspace_events();
+                assert!(
+                    runner.elements().iter().any(|element| element
+                        .key
+                        .as_deref()
+                        == Some("composer-input")
+                        && !element.exiting)
+                );
+                assert!(runner.overflow_boxes().is_empty());
+                observed.extend(runner.state_mut().take_events());
+                assert!(runner.state_mut().take_events().is_empty());
+                assert_eq!(runner.state().peek_workspace_events(), pending);
+            }
+        }
+        assert_eq!(runner.state().route, ShellRoute::Run(runs[current].into()));
+        assert_eq!(runner.state().composer_text(), drafts[current]);
+    }
+    observed.extend(runner.state_mut().take_events());
+    let inspected: Vec<_> = observed
+        .into_iter()
+        .filter_map(|event| match event {
+            ShellEvent::PromptSubmitted {
+                route: ShellRoute::Run(run),
+                prompt,
+            } => Some((run, prompt)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inspected, expected);
+
+    let sent: Vec<_> = runner
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::Say {
+                run,
+                text,
+                request: Some(_),
+                ..
+            } => Some((run.0.to_string(), text)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, expected);
     assert!(runner.state_mut().take_workspace_events().is_empty());
 }
 

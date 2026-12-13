@@ -706,7 +706,7 @@ mod tests {
     use std::sync::Arc;
 
     use heiko_ui_kit_rune::assets::{FAMILIES, FONTS, register_fonts};
-    use heiko_ui_rune::{RuneScreenRunner, RunnerCommand, RunnerResponse};
+    use heiko_ui_rune::RuneScreenRunner;
     use heiko_ui_state::{catalog::Catalog, update::HostUpdate};
     use rune::{Env, Runtime};
 
@@ -1009,21 +1009,10 @@ mod tests {
         rt.settle_all();
         assert!(!rt.elements().is_empty());
 
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-        let RunnerResponse::Elements {
-            elements,
-            overflow_ids,
-            ..
-        } = runner.execute(RunnerCommand::Elements)
-        else {
-            panic!("expected Elements response");
-        };
-        assert!(!elements.is_empty());
-        assert!(
-            overflow_ids.is_empty(),
-            "phone shell overflow: {overflow_ids:?}"
-        );
+        let runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+        assert!(!runner.probed_boxes().is_empty());
+        let overflow = runner.overflow_boxes();
+        assert!(overflow.is_empty(), "phone shell overflow: {overflow:?}");
     }
 
     #[test]
@@ -1042,16 +1031,12 @@ mod tests {
         assert_eq!(phone.shell.route, ShellRoute::Pairing);
 
         // Render the cold-start Pairing screen headlessly at 390x844.
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-        let RunnerResponse::Elements { overflow_ids, .. } =
-            runner.execute(RunnerCommand::Elements)
-        else {
-            panic!("expected Elements response");
-        };
+        let runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+        assert_eq!(runner.viewport(), PHONE_VIEWPORT);
+        let overflow = runner.overflow_boxes();
         assert!(
-            overflow_ids.is_empty(),
-            "cold-start pairing screen overflow: {overflow_ids:?}"
+            overflow.is_empty(),
+            "cold-start pairing screen overflow: {overflow:?}"
         );
 
         phone.stop();

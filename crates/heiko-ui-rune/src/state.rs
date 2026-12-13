@@ -698,23 +698,6 @@ pub enum ShellAction {
     SetInboxDone(bool),
 }
 
-/// Serializable projection of [`RuneShellState`] for persistence and JSON inspection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShellStateSnapshot {
-    pub route: ShellRoute,
-    pub layout: ShellLayout,
-    pub viewport_width: u32,
-    pub back_stack: Vec<ShellRoute>,
-    pub phone_drawer_open: bool,
-    pub inspector_open: bool,
-    pub inspector_visible: bool,
-    pub search_open: bool,
-    pub search_query: String,
-    pub composer_text: String,
-    pub selected_project: Option<String>,
-    pub pending_commands: usize,
-}
-
 /// Shared cache of resolved [`heiko_ui_plugin::tree::Node::Fetched`] subtrees
 /// keyed by `(plugin, key)`. `None` indicates an in-flight fetch.
 pub type FetchedTreeCache = Arc<
@@ -3164,24 +3147,6 @@ impl RuneShellState {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
-    }
-
-    /// Serializable snapshot of the shell state.
-    pub fn snapshot(&self) -> ShellStateSnapshot {
-        ShellStateSnapshot {
-            route: self.route.clone(),
-            layout: self.layout,
-            viewport_width: self.viewport_width.round() as u32,
-            back_stack: self.back_stack.clone(),
-            phone_drawer_open: self.overlay.is_phone_drawer(),
-            inspector_open: self.inspector_open,
-            inspector_visible: self.inspector_visible(),
-            search_open: self.overlay.is_search(),
-            search_query: self.search_input.text.clone(),
-            composer_text: self.composer.text.clone(),
-            selected_project: self.selected_project.clone(),
-            pending_commands: 0,
-        }
     }
 }
 

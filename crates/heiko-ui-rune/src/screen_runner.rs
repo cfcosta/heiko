@@ -1,73 +1,17 @@
 //! Headless Rune test driver over `rune::Runtime<RuneShellState>`.
 //!
-//! Executes JSON commands (`open`, `resize`, `click`, `elements`, `events`,
-//! `state`) and projects Rune's presented elements into
+//! Projects Rune's presented elements into
 //! [`heiko_ui_data::probe::ProbedBox`] so `runs_out_rect` layout-law checks
 //! run natively without a display server.
 
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use heiko_ui_kit_rune::assets::register_fonts;
 use rune::{ClickError, ElementInfo, Env, KeyEvent, Runtime};
-use serde::{Deserialize, Serialize};
 
 use crate::{
     shell::{handle_key, view},
-    state::{
-        RuneShellState,
-        ShellAction,
-        ShellEvent,
-        ShellRoute,
-        ShellStateSnapshot,
-    },
+    state::{RuneShellState, ShellAction, ShellRoute},
 };
-
-/// JSON command accepted by [`RuneScreenRunner::execute`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "cmd")]
-pub enum RunnerCommand {
-    Open { route: String },
-    Resize { width: f32, height: f32 },
-    Click { key: String },
-    Elements,
-    Events,
-    State,
-}
-
-/// Serializable element geometry returned by `RunnerCommand::Elements`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ElementSnapshot {
-    pub id: String,
-    pub kind: String,
-    pub text: String,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-/// JSON response returned by [`RuneScreenRunner::execute`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum RunnerResponse {
-    Ok {
-        state: ShellStateSnapshot,
-    },
-    Error {
-        message: String,
-    },
-    Elements {
-        viewport: [f32; 2],
-        elements: Vec<ElementSnapshot>,
-        overflow_ids: Vec<String>,
-    },
-    Events {
-        events: Vec<ShellEvent>,
-        commands: Vec<serde_json::Value>,
-    },
-    State {
-        state: ShellStateSnapshot,
-    },
-}
 
 /// Headless driver for [`RuneShellState`] over [`rune::Runtime`].
 pub struct RuneScreenRunner {
@@ -312,77 +256,6 @@ impl RuneScreenRunner {
             })
             .cloned()
             .collect()
-    }
-
-    /// Executes a typed [`RunnerCommand`].
-    pub fn execute(&mut self, cmd: RunnerCommand) -> RunnerResponse {
-        match cmd {
-            RunnerCommand::Open { route } => match ShellRoute::parse(&route) {
-                Some(parsed) => {
-                    self.open(parsed);
-                    RunnerResponse::Ok {
-                        state: self.runtime.state.snapshot(),
-                    }
-                }
-                None => RunnerResponse::Error {
-                    message: format!("unknown route: {route}"),
-                },
-            },
-            RunnerCommand::Resize { width, height } => {
-                self.resize(width, height);
-                RunnerResponse::Ok {
-                    state: self.runtime.state.snapshot(),
-                }
-            }
-            RunnerCommand::Click { key } => match self.click(&key) {
-                Ok(()) => RunnerResponse::Ok {
-                    state: self.runtime.state.snapshot(),
-                },
-                Err(err) => RunnerResponse::Error {
-                    message: err.to_string(),
-                },
-            },
-            RunnerCommand::Elements => {
-                let boxes = self.probed_boxes();
-                let overflow_ids =
-                    self.overflow_boxes().into_iter().map(|b| b.id).collect();
-                let elements = boxes
-                    .into_iter()
-                    .map(|b| ElementSnapshot {
-                        id: b.id,
-                        kind: b.kind.to_owned(),
-                        text: b.text,
-                        x: b.rect.x,
-                        y: b.rect.y,
-                        width: b.rect.width,
-                        height: b.rect.height,
-                    })
-                    .collect();
-                RunnerResponse::Elements {
-                    viewport: [self.viewport.0, self.viewport.1],
-                    elements,
-                    overflow_ids,
-                }
-            }
-            RunnerCommand::Events => RunnerResponse::Events {
-                events: self.runtime.state.take_events(),
-                commands: Vec::new(),
-            },
-            RunnerCommand::State => RunnerResponse::State {
-                state: self.runtime.state.snapshot(),
-            },
-        }
-    }
-
-    /// Parses and executes a JSON command string, returning serialized JSON.
-    pub fn execute_json(
-        &mut self,
-        input: &str,
-    ) -> Result<serde_json::Value, String> {
-        let cmd: RunnerCommand =
-            serde_json::from_str(input).map_err(|e| e.to_string())?;
-        let resp = self.execute(cmd);
-        serde_json::to_value(resp).map_err(|e| e.to_string())
     }
 }
 

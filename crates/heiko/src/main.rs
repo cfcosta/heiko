@@ -1862,7 +1862,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use heiko_ui_data::probe::{ProbeRect, runs_out_rect};
-    use heiko_ui_rune::{RuneScreenRunner, RunnerCommand, RunnerResponse};
+    use heiko_ui_rune::RuneScreenRunner;
     use heiko_ui_state::models::ModelChoice;
 
     use super::*;
@@ -2330,19 +2330,13 @@ mod tests {
         assert!(!rt.elements().is_empty());
 
         // Verify zero overflow via `RuneScreenRunner`.
-        let mut runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
-        let RunnerResponse::Elements {
-            elements,
-            overflow_ids,
-            ..
-        } = runner.execute(RunnerCommand::Elements)
-        else {
-            panic!("expected Elements response");
-        };
-        assert!(!elements.is_empty());
+        let runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+        assert_eq!(runner.viewport(), DESKTOP_SIZE);
+        assert!(!runner.probed_boxes().is_empty());
+        let overflow = runner.overflow_boxes();
         assert!(
-            overflow_ids.is_empty(),
-            "desktop startup overflow: {overflow_ids:?}"
+            overflow.is_empty(),
+            "desktop startup overflow: {overflow:?}"
         );
     }
 
@@ -2364,20 +2358,11 @@ mod tests {
         rt.settle_all();
         assert!(!rt.elements().is_empty());
 
-        let mut runner = RuneScreenRunner::new(state, PHONE_SIZE);
-        let RunnerResponse::Elements {
-            elements,
-            overflow_ids,
-            ..
-        } = runner.execute(RunnerCommand::Elements)
-        else {
-            panic!("expected Elements response");
-        };
-        assert!(!elements.is_empty());
-        assert!(
-            overflow_ids.is_empty(),
-            "phone startup overflow: {overflow_ids:?}"
-        );
+        let runner = RuneScreenRunner::new(state, PHONE_SIZE);
+        assert_eq!(runner.viewport(), PHONE_SIZE);
+        assert!(!runner.probed_boxes().is_empty());
+        let overflow = runner.overflow_boxes();
+        assert!(overflow.is_empty(), "phone startup overflow: {overflow:?}");
     }
 
     #[test]
