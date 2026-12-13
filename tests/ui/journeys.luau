@@ -177,11 +177,11 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:type("acme-app")
 	app:assert_text("acme-app")
 
-	app:click("setup-repo-0")
+	app:click(host.available_repos[1].name)
 	app:assert_text("acme-app")
 
 	-- Clone triggers first-attempt failure on Ready, then Retry clone succeeds.
-	app:click("clone")
+	app:click("Clone 1 repository")
 	host:step()
 	app:assert_route("Setup(Ready)")
 	app:assert_visible("Retry clone")
@@ -291,11 +291,11 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_text("acme/mobile")
 	app:click("input-project-name")
 	app:type("mobile-ws")
-	app:click("setup-repo-0")
+	app:click(host.available_repos[1].name)
 	app:assert_text("mobile-ws")
 	app:assert_layout_clean()
 
-	app:click("clone")
+	app:click("Clone 1 repository")
 	host:step()
 	app:assert_route("Setup(Ready)")
 	app:assert_layout_clean()

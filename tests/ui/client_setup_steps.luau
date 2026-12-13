@@ -74,7 +74,7 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			provider(app, "heiko-openrouter", "sign-in")
 			click(app, "Skip for now")
 			app:assert_route("Setup(Repos)")
-			t.equal(app:root().kind, "native")
+			owner(app)
 			for _, event in app:take_events() do t.equal(event, "RefreshRepos") end
 			quiet(app)
 		end
@@ -96,7 +96,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		if app:root().platform == "desktop" then
 			app:open("repos")
 			app:assert_route("Setup(Repos)")
-			t.equal(app:root().kind, "native")
+			owner(app)
 			app:open("ready")
 			app:assert_route("Setup(Ready)")
 			t.equal(app:root().kind, "native")

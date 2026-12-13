@@ -93,7 +93,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local repo = { name = "acme/api", description = "API", branch = "main", selected = false }
 		app:host_update({ Setup = { Repos = { repo } } })
 		app:assert_text(repo.name)
-		app:assert_hittable("setup-repo-0")
+		app:assert_hittable("acme/api")
 		app:assert_layout_clean()
 		t.equal(#app:take_events(), 0)
 	end)

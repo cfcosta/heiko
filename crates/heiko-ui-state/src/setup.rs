@@ -6,6 +6,8 @@
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
+use std::collections::BTreeMap;
+
 use heiko_ui_plugin::points::{SetupAt, SetupClone, SetupRepo};
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +118,12 @@ pub struct RepoChoice {
     pub description: String,
     pub branch: String,
     pub selected: bool,
+    /// False when a selected repository no longer appears in the current list.
+    #[serde(
+        default = "repository_available",
+        skip_serializing_if = "is_available"
+    )]
+    pub available: bool,
     /// When it was last pushed to, as the forge writes it
     /// (`2026-10-04T21:13:07Z`): the list shows the newest first.
     #[serde(default)]
@@ -123,6 +131,38 @@ pub struct RepoChoice {
     /// The URL heiko clones it from, as the forge gives it.
     #[serde(default)]
     pub remote: Option<String>,
+    /// Stable identity sent when the clone URL is withheld from a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_fingerprint: Option<String>,
+}
+
+impl RepoChoice {
+    pub fn identity(&self) -> (&str, Option<&str>) {
+        (
+            &self.name,
+            self.remote_fingerprint
+                .as_deref()
+                .or(self.remote.as_deref()),
+        )
+    }
+
+    pub(crate) fn conceal_remote(&mut self) {
+        if let Some(remote) = self.remote.take() {
+            self.remote_fingerprint = heiko_crdt::canonical::hash_value(
+                &serde_json::Value::String(remote),
+            )
+            .ok()
+            .map(|digest| heiko_crdt::canonical::hex_encode(&digest));
+        }
+    }
+}
+
+fn repository_available() -> bool {
+    true
+}
+
+fn is_available(value: &bool) -> bool {
+    *value
 }
 
 /// How many repositories the picker shows before "Show more".
@@ -243,7 +283,7 @@ impl Setup {
                 self.repos_state = ReposState::Loading;
             }
             SetupUpdate::Repos(repos) => {
-                self.repos = repos;
+                self.replace_repositories(repos);
                 self.repos_state = ReposState::Ready;
             }
             SetupUpdate::ReposFailed(error) => {
@@ -258,6 +298,40 @@ impl Setup {
             SetupUpdate::CloneForProject { .. }
             | SetupUpdate::LocalRepoAdded { .. } => {}
         }
+    }
+
+    fn replace_repositories(&mut self, repos: Vec<RepoChoice>) {
+        let previous = std::mem::take(&mut self.repos);
+        let mut old = previous
+            .iter()
+            .enumerate()
+            .map(|(index, repo)| {
+                (
+                    (repo.name.clone(), repo.identity().1.map(str::to_owned)),
+                    index,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for mut repo in repos {
+            if let Some(index) = old.remove(&(
+                repo.name.clone(),
+                repo.identity().1.map(str::to_owned),
+            )) {
+                repo.selected = previous[index].selected;
+            }
+            repo.available = true;
+            self.repos.push(repo);
+        }
+        let mut retained = old
+            .into_values()
+            .filter(|index| previous[*index].selected)
+            .collect::<Vec<_>>();
+        retained.sort_unstable();
+        self.repos.extend(retained.into_iter().map(|index| {
+            let mut repo = previous[index].clone();
+            repo.available = false;
+            repo
+        }));
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &RepoChoice> {
@@ -278,21 +352,24 @@ impl Setup {
             Some(CloneState::Ready) => SetupClone::Ready,
             Some(CloneState::Failed(why)) => SetupClone::Failed(why.clone()),
         };
-        let picked = self.selected().map(|repo| {
-            let clone = clone_of(&repo.name);
-            SetupRepo {
-                name: repo.name.clone(),
-                id: clone.and_then(|clone| clone.id.clone()),
-                remote: repo.remote.clone(),
-                folder: None,
-                clone: state(clone),
-            }
-        });
+        let picked =
+            self.selected().filter(|repo| repo.available).map(|repo| {
+                let clone = clone_of(&repo.name);
+                SetupRepo {
+                    name: repo.name.clone(),
+                    id: clone.and_then(|clone| clone.id.clone()),
+                    remote: repo.remote.clone(),
+                    folder: None,
+                    clone: state(clone),
+                }
+            });
         let others = self
             .clones
             .iter()
             .filter(|clone| {
-                !self.selected().any(|repo| repo.name == clone.name)
+                !self
+                    .selected()
+                    .any(|repo| repo.available && repo.name == clone.name)
             })
             .map(|clone| SetupRepo {
                 name: clone.name.clone(),
@@ -309,9 +386,22 @@ impl Setup {
     }
 
     pub fn toggle(&mut self, name: &str) {
-        if let Some(repo) = self.repos.iter_mut().find(|r| r.name == name) {
+        if let Some(repo) = self.repos.iter().find(|repo| repo.name == name) {
+            let remote = repo.identity().1.map(str::to_owned);
+            self.toggle_identity(name, remote.as_deref());
+        }
+    }
+
+    /// Applies the choice displayed for one exact forge repository.
+    pub fn toggle_identity(&mut self, name: &str, remote: Option<&str>) {
+        if let Some(repo) = self
+            .repos
+            .iter_mut()
+            .find(|repo| repo.identity() == (name, remote))
+        {
             repo.selected = !repo.selected;
         }
+        self.repos.retain(|repo| repo.available || repo.selected);
     }
 
     /// Repositories whose name or description contains `filter`,
@@ -361,6 +451,8 @@ mod tests {
             description: description.into(),
             branch: "main".into(),
             selected: false,
+            available: true,
+            remote_fingerprint: None,
             pushed_at: String::new(),
             remote: None,
         }
@@ -661,8 +753,14 @@ mod tests {
             let picked_names: std::collections::HashSet<&str> =
                 picked.iter().map(|r| r.name.as_str()).collect();
             assert_eq!(picked_names.len(), picked.len());
-            for name in &self.selected {
-                assert!(picked_names.contains(name.as_str()));
+            let selected = self
+                .setup
+                .selected()
+                .map(|repo| repo.name.clone())
+                .collect::<std::collections::HashSet<_>>();
+            assert_eq!(selected, self.selected);
+            for repo in self.setup.selected().filter(|repo| repo.available) {
+                assert!(picked_names.contains(repo.name.as_str()));
             }
             for (name, expected_state) in &self.clones {
                 let entry = picked
@@ -714,7 +812,6 @@ mod tests {
                 (0..count).map(|i| repo(&format!("a/r{i}"), "")).collect();
             self.setup.update(SetupUpdate::Repos(repos));
             self.repos_state = ReposState::Ready;
-            self.selected.clear();
             self.check();
         }
 

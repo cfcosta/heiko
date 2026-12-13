@@ -241,6 +241,7 @@ fn destination(
         Effect::LocalWorkspace(_)
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::Setup(_)
+        | Effect::SetupRepos(_)
         | Effect::AgentForm(_)
         | Effect::IssueForm(_)
         | Effect::SecretEntry(_)

@@ -135,7 +135,7 @@ t.screen("selecting a repository during onboarding preserves the typed project n
 	app:assert_text("my-app")
 
 	-- Toggling a repository must not reset the project name field.
-	app:click("setup-repo-0")
+	app:click("cfcosta/heiko-agent")
 	app:assert_text("my-app")
 
 	-- With a project name and selected repositories, clicking Clone emits CloneRepos into that project.

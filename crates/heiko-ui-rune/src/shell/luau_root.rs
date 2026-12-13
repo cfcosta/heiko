@@ -55,6 +55,7 @@ mod plugin_directory;
 mod scoped_plugin;
 mod settings;
 mod setup;
+mod setup_repos;
 mod sidebar;
 
 const NAVIGATION_LISTS: [&str; 4] = [
@@ -288,6 +289,8 @@ struct NativeMounts {
     client_releases: MountId,
     settings: MountId,
     setup: MountId,
+    setup_name: MountId,
+    setup_filter: MountId,
 }
 
 impl NativeMounts {
@@ -301,6 +304,9 @@ impl NativeMounts {
                 .expect("client releases mount"),
             settings: MountId::allocate().expect("settings body mount"),
             setup: MountId::allocate().expect("setup provider mount"),
+            setup_name: MountId::allocate().expect("setup project name mount"),
+            setup_filter: MountId::allocate()
+                .expect("setup repository filter mount"),
         }
     }
 }
@@ -322,6 +328,7 @@ struct Input {
     plugin_directory_releases: bool,
     settings: Option<settings::Page>,
     setup: Option<setup::Snapshot>,
+    setup_repos: Option<heiko_ui_client::setup_repos::View>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -524,6 +531,10 @@ impl Input {
             crate::ShellLayout::from_width(viewport.0),
         );
         let setup = setup::Snapshot::capture(state, &route, project);
+        let setup_repos = state.with_workspace(|workspace| {
+            setup_repos::Index::capture(state, workspace)
+                .map(|index| index.view(viewport_for(setup_repos::KEY)))
+        });
         (
             Self {
                 navigation,
@@ -539,6 +550,7 @@ impl Input {
                 plugin_directory_releases,
                 settings,
                 setup,
+                setup_repos,
                 search: search::Snapshot::capture(state, if compact {
                     crate::ShellLayout::Phone
                 } else {
@@ -602,6 +614,12 @@ impl Input {
         {
             mounts.insert(setup::SLOT.into(), sidebar.setup);
         }
+        if let Some(view) = &self.setup_repos {
+            mounts.insert(setup_repos::FILTER.into(), sidebar.setup_filter);
+            if view.show_project_name {
+                mounts.insert(setup_repos::NAME.into(), sidebar.setup_name);
+            }
+        }
         mounts
     }
 
@@ -642,6 +660,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(repos) = &self.setup_repos {
+            props["setup_repos"] = serde_json::to_value(repos)
+                .expect("setup repositories descriptor");
         }
         if let Some(setup) = &self.setup {
             props["setup"] =
@@ -972,10 +994,14 @@ impl Live {
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
         if frame.body.is_some()
-            && frame
-                .children
-                .values()
-                .any(|mount| *mount == self.native_mounts.setup)
+            && frame.children.values().any(|mount| {
+                [
+                    self.native_mounts.setup,
+                    self.native_mounts.setup_name,
+                    self.native_mounts.setup_filter,
+                ]
+                .contains(mount)
+            })
         {
             return Err(format!(
                 "{} · the legacy body already owns this setup step",
@@ -1323,6 +1349,18 @@ impl Live {
                                 .scroll(Default::default())
                                 .child(panel)
                         });
+                    }
+                    if *mount == self.native_mounts.setup_name {
+                        return Some(crate::setup_screen::setup_project_name(
+                            state,
+                            frame.theme,
+                        ));
+                    }
+                    if *mount == self.native_mounts.setup_filter {
+                        return Some(crate::setup_screen::setup_repo_filter(
+                            state,
+                            frame.theme,
+                        ));
                     }
                     if *mount == self.native_mounts.setup {
                         let setup = self.input.as_ref()?.setup.as_ref()?;
@@ -1975,6 +2013,31 @@ impl Live {
                     .is_ok()
             {
                 target.apply(state, toggle);
+            }
+            return;
+        }
+        if let Effect::SetupRepos(binding) = effect {
+            let active = state.with_workspace(|workspace| {
+                setup_repos::Index::capture(state, workspace)
+            });
+            if let Some(index) = active
+                && index.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!(
+                                "setup repositories use a direct binding"
+                            )
+                        },
+                    )
+                    .is_ok()
+            {
+                index.apply(state, binding);
             }
             return;
         }

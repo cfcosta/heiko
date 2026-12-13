@@ -861,6 +861,9 @@ impl RuneSession {
                         "welcome" => state.update_workspace(|ws| {
                             (true, ws.start_setup(SetupStep::Welcome))
                         }),
+                        "repos-new" => state.update_workspace(|ws| {
+                            (true, ws.start_setup(SetupStep::Repos))
+                        }),
                         "removed" => state.update_workspace(|ws| {
                             (
                                 true,

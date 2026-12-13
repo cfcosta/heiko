@@ -110,6 +110,39 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type SetupReposAction =
+    | { read kind: "toggle", read row: string }
+    | { read kind: "retry" }
+    | { read kind: "more" }
+    | { read kind: "submit" }
+    | { read kind: "skip" }
+export type SetupRepoFetch =
+    | { read kind: "idle" }
+    | { read kind: "loading" }
+    | { read kind: "empty" }
+    | { read kind: "ready" }
+    | { read kind: "failed", read message: string }
+export type SetupRepositories = {
+    read revision: string,
+    read form_revision: string,
+    read count: number,
+    read start: number,
+    read anchor_index: number?,
+    read rows: { read [number]: {
+        read id: string, read revision: string, read name: string, read description: string,
+        read branch: string, read selected: boolean, read available: boolean,
+    } },
+    read total_repositories: number,
+    read selected: number,
+    read unavailable_selected: number,
+    read title: string,
+    read show_project_name: boolean,
+    read state: SetupRepoFetch,
+    read more: string?,
+    read submit: string,
+    read can_submit: boolean,
+    read can_skip: boolean,
+}
 export type SetupAction =
     | { read kind: "start" }
     | { read kind: "select", read step: SetupStep }
@@ -235,6 +268,7 @@ export type Window = {
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
     read setup: SetupView?,
+    read setup_repos: SetupRepositories?,
     read issue_form: IssueForm?,
     read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
@@ -264,6 +298,7 @@ export type Navigation = {
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
     read setup: (SetupAction) -> Action,
+    read setup_repos: (SetupReposAction) -> Action,
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,

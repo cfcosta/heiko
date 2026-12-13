@@ -277,6 +277,9 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let setup_repos = view.get("setup_repos")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let setup = view
                 .get("setup")
                 .map(|value| serde_json::from_value(value.clone()))
@@ -338,6 +341,7 @@ impl Root {
                     workspace_repositories,
                     workspace_terminal,
                     setup,
+                    setup_repos,
                     agent_form,
                     issue_form,
                     secret.cloned(),
@@ -756,6 +760,7 @@ fn navigation(
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     setup: Option<heiko_ui_client::setup::View>,
+    setup_repos: Option<heiko_ui_client::setup_repos::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
@@ -922,6 +927,27 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("setup:{:?}", binding.action),
                 effect: Effect::Setup(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "setup_repos",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = setup_repos
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "this repository picker action is unavailable",
+                    )
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("setup-repos:{:?}", binding.action),
+                effect: Effect::SetupRepos(binding),
             })
         })?,
     )?;

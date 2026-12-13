@@ -443,7 +443,7 @@ impl HostUpdate {
             ) => return None,
             Self::Setup(SetupUpdate::Repos(repos)) => {
                 for repo in repos {
-                    repo.remote = None;
+                    repo.conceal_remote();
                 }
             }
             Self::Catalog(catalog) => catalog.strip_for_phones(),

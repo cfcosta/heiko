@@ -792,6 +792,8 @@ fn repos() -> Vec<RepoChoice> {
         description: description.into(),
         branch: "main".into(),
         selected,
+        available: true,
+        remote_fingerprint: None,
         // Listed as the forge orders them: the most recently pushed
         // first.
         pushed_at: format!("2026-10-{:02}T12:00:00Z", 22 - n.min(21)),

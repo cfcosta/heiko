@@ -126,7 +126,7 @@ for _, offline in ipairs({ true, false }) do
 			app:host_update({ Setup = { Repos = {
 				{ name = "org/lib", description = "Demo", branch = "main", selected = false },
 			} } })
-			app:assert_visible("setup-repo-0")
+			app:assert_visible("org/lib")
 		end
 	end)
 end

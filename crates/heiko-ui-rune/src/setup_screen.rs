@@ -771,6 +771,70 @@ pub(crate) fn scoped_provider_body(
         ))
 }
 
+pub(crate) fn setup_project_name(s: &RuneShellState, t: &Theme) -> El {
+    col()
+        .key("project-name")
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(2.0))
+        .mb(sp(6.0))
+        .child(pieces::sub_heading("Project", t))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .min_h(size::BUTTON)
+                .px(sp(3.0))
+                .py(sp(2.0))
+                .center_y()
+                .radius(radius::CONTROL)
+                .fill(t.card)
+                .border(size::LINE, t.border_strong)
+                .child(
+                    text_input(
+                        &s.setup_project_name.edit,
+                        text_style(Type::BODY),
+                    )
+                    .key("input-project-name")
+                    .color(t.text)
+                    .placeholder("Project name", t.dim)
+                    .w_full()
+                    .min_w(0.0)
+                    .on_edit(edit_access(
+                        |st: &mut RuneShellState| {
+                            &mut st.setup_project_name.edit
+                        },
+                    )),
+                ),
+        )
+}
+
+pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
+    row()
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::BUTTON)
+        .px(sp(3.0))
+        .py(sp(1.5))
+        .center_y()
+        .gap(sp(2.0))
+        .radius(radius::CONTROL)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(icon(Icon::Search, IconSize::BASE, t.dim))
+        .child(
+            text_input(&s.setup_repo_filter.edit, text_style(Type::BODY))
+                .key("input-repo-filter")
+                .color(t.text)
+                .placeholder("Filter your repositories", t.dim)
+                .w_full()
+                .min_w(0.0)
+                .on_edit(edit_access(|st: &mut RuneShellState| {
+                    &mut st.setup_repo_filter.edit
+                })),
+        )
+}
+
 fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     if let Some(clones) = s.with_workspace(|ws| {
         (!ws.project_add_clones.is_empty())
@@ -890,68 +954,9 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     let mut list_col = col().w_full().min_w(0.0).mt(sp(6.0));
 
     if matches!(adding_to, AddTo::New(_)) {
-        list_col = list_col.child(
-            col()
-                .key("project-name")
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(2.0))
-                .mb(sp(6.0))
-                .child(pieces::sub_heading("Project", t))
-                .child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .min_h(size::BUTTON)
-                        .px(sp(3.0))
-                        .py(sp(2.0))
-                        .center_y()
-                        .radius(radius::CONTROL)
-                        .fill(t.card)
-                        .border(size::LINE, t.border_strong)
-                        .child(
-                            text_input(
-                                &s.setup_project_name.edit,
-                                text_style(Type::BODY),
-                            )
-                            .key("input-project-name")
-                            .color(t.text)
-                            .placeholder("Project name", t.dim)
-                            .w_full()
-                            .min_w(0.0)
-                            .on_edit(edit_access(
-                                |st: &mut RuneShellState| {
-                                    &mut st.setup_project_name.edit
-                                },
-                            )),
-                        ),
-                ),
-        );
+        list_col = list_col.child(setup_project_name(s, t));
     }
-
-    let search_row = row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::BUTTON)
-        .px(sp(3.0))
-        .py(sp(1.5))
-        .center_y()
-        .gap(sp(2.0))
-        .radius(radius::CONTROL)
-        .fill(t.card)
-        .border(size::LINE, t.border)
-        .child(icon(Icon::Search, IconSize::BASE, t.dim))
-        .child(
-            text_input(&s.setup_repo_filter.edit, text_style(Type::BODY))
-                .key("input-repo-filter")
-                .color(t.text)
-                .placeholder("Filter your repositories", t.dim)
-                .w_full()
-                .min_w(0.0)
-                .on_edit(edit_access(|st: &mut RuneShellState| {
-                    &mut st.setup_repo_filter.edit
-                })),
-        );
+    let search_row = setup_repo_filter(s, t);
 
     list_col =
         list_col
@@ -975,15 +980,21 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
 
     for (n, repo) in shown.into_iter().enumerate() {
         let name = repo.name.clone();
+        let remote = repo.identity().1.map(str::to_owned);
         let mut text_col = col().grow(1.0).min_w(0.0).gap(sp(0.5)).child(
             text(&repo.name)
                 .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
                 .color(t.text)
                 .truncate(),
         );
-        if !repo.description.is_empty() {
+        let description = if repo.available {
+            &repo.description
+        } else {
+            "Unavailable · previously selected"
+        };
+        if !description.is_empty() {
             text_col = text_col.child(
-                text(&repo.description)
+                text(description)
                     .font(text_style(Type::CAPTION))
                     .color(t.dim)
                     .truncate(),
@@ -1020,7 +1031,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                 .hover_fill(t.card)
                 .on_press(move |state: &mut RuneShellState| {
                     state.update_workspace(|ws| {
-                        ws.toggle_repo(&name);
+                        ws.setup.toggle_identity(&name, remote.as_deref());
                         ((), Vec::new())
                     });
                 })
@@ -1054,7 +1065,11 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     list_col = list_col.child(repo_rows);
 
     let can_create_empty = matches!(into, Some(AddTo::New(_)));
-    let can_submit = into.is_some() && (selected_count > 0 || can_create_empty);
+    let can_submit = into.is_some()
+        && (selected_count > 0 || can_create_empty)
+        && s.with_workspace(|ws| {
+            ws.setup.selected().all(|repo| repo.available)
+        });
     let action_label = match (&adding_to, selected_count) {
         (AddTo::New(_), 0) => "Create project".to_owned(),
         (AddTo::Project(_), 0) => "Add repositories".to_owned(),

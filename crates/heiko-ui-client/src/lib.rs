@@ -27,6 +27,7 @@ pub mod run_header;
 pub mod search;
 pub mod secret_entry;
 pub mod setup;
+pub mod setup_repos;
 pub mod sidebar;
 pub mod type_names;
 pub mod workspace_filter;

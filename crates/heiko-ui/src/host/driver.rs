@@ -325,6 +325,8 @@ fn repo_choice(
         description: repo.description,
         branch: repo.branch,
         selected: false,
+        available: true,
+        remote_fingerprint: None,
         pushed_at: repo.pushed_at,
         remote: repo.remote,
     }

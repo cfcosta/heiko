@@ -2584,6 +2584,9 @@ impl HeadlessWorkspace {
         &mut self,
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
+        if self.setup.selected().any(|repo| !repo.available) {
+            return Vec::new();
+        }
         let Some(into) = self.adding_into() else {
             return Vec::new();
         };
@@ -2592,6 +2595,9 @@ impl HeadlessWorkspace {
             .selected()
             .map(|repo| repo.name.clone())
             .collect();
+        if repos.iter().collect::<HashSet<_>>().len() != repos.len() {
+            return Vec::new();
+        }
         if repos.is_empty() && !matches!(into, AddTo::New(_)) {
             return Vec::new();
         }

@@ -1311,6 +1311,8 @@ mod tests {
             description: "Library".into(),
             branch: "main".into(),
             selected: false,
+            available: true,
+            remote_fingerprint: None,
             pushed_at: String::new(),
             remote: Some("https://forge.example/example/lib".into()),
         };
@@ -1325,12 +1327,16 @@ mod tests {
         else {
             panic!("expected forge repository choices: {delivered:?}")
         };
-        assert_eq!(
-            repos,
-            &[RepoChoice {
-                remote: None,
-                ..choice
-            }]
+        let [repo] = repos.as_slice() else {
+            panic!("expected one forge repository choice");
+        };
+        assert_eq!(repo.name, choice.name);
+        assert_eq!(repo.description, choice.description);
+        assert_eq!(repo.remote, None);
+        assert!(
+            repo.remote_fingerprint
+                .as_ref()
+                .is_some_and(|fingerprint| fingerprint.len() == 64)
         );
 
         let clone = RepoClone {

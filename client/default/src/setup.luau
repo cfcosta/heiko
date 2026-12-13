@@ -1,5 +1,6 @@
 local heiko = require("heiko")
 local ui = heiko.ui
+local repositories = require("setup-repos")
 
 local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local compact = window.viewport.width < 720
@@ -21,6 +22,9 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		table.insert(progress, ui.button(view.cancel, nav.setup({kind = "cancel"}), "setup-cancel"))
 	end
 	local header = ui.style(ui.row(progress), {spacing = "large"})
+	if window.setup_repos then
+		return ui.with_header(header, repositories.render(window.setup_repos, window.virtual_lists["setup-repositories"], nav, children))
+	end
 	if view.current.kind == "welcome" then
 		local welcome = ui.style(ui.stack({
 			ui.style(ui.text("Set up heiko"), {text = "heading"}),

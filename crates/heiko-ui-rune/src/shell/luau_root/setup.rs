@@ -49,7 +49,9 @@ impl Snapshot {
         project: Option<&str>,
     ) -> Option<Self> {
         let Route::Setup(
-            current @ (SetupStep::Welcome | SetupStep::Plugin { .. }),
+            current @ (SetupStep::Welcome
+            | SetupStep::Repos
+            | SetupStep::Plugin { .. }),
         ) = *route
         else {
             return None;
