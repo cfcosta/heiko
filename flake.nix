@@ -278,14 +278,9 @@
                         ]
                   );
                   phoneOnly = fileset.difference phone phoneDiscovery;
-                  developmentFiles = pkgs.lib.concatMap (
-                    crate:
-                    map (name: filesOutsideTargetRoots (crate + "/${name}")) [
-                      "tests"
-                      "benches"
-                      "examples"
-                    ]
-                  ) crateDirs;
+                  developmentFiles = map (import ./nix/cargo-development-files.nix {
+                    inherit (pkgs) lib;
+                  }) crateDirs;
                 in
                 fileset.toSource {
                   root = ./.;

@@ -99,6 +99,9 @@ cli_drv=$(jq -er '.rustUnits[] | select(test("-crate-heiko-plugin-bin-heiko-plug
 staged=$(nix derivation show "$cli_drv" |
   jq -er '(.derivations // .)[].env.buildPhase | capture("cp -Rf (?<source>/nix/store/[^/ ]+)/[.]").source')
 diff -ru "$work/source/$sdk" "$staged/$sdk"
+rust_source=$(nix derivation show "$(jq -er .bin "$work/before.json")" |
+  jq -er '(.derivations // .)[].env.src')
+nix develop "$flake" -c bash "$work/source/scripts/check-cargo-development-files.sh" "$rust_source"
 show_commands "$bin" > "$work/commands-before"
 cmp "$sample" "$work/commands-before"
 
@@ -169,6 +172,7 @@ sdk $sdk/commands.txt # bin,client,joined,rustUnits
 plugin plugins/heiko-todo/src/plugin.luau -- joined,plugins
 layout client/default/src/layout.luau -- client,joined
 fixture $fixture -- ,
+cli-test-body crates/heiko-plugin/tests/cli.rs // ,
 MATRIX
 
 if [[ -e "$root/README.md" ]]; then
