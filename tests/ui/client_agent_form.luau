@@ -169,6 +169,49 @@ local function chat(app, name, repository, run)
 	app:seed_run({ id = run, agent = name, title = "Agent conversation", project = project, repo = repository })
 end
 
+t.screen("client_agent_form offers the same review on click and Enter", function(app)
+	for _, width in { 390, 1440 } do
+		local clicked = nil
+		for _, trigger in { "click", "enter" } do
+			window(app, tostring(width) .. "-" .. trigger)
+			app:resize(width, if width == 390 then 844 else 900)
+			seed_models(app)
+			open(app)
+			type_into(app, "What it should do", "Check the release")
+			app:key("enter")
+			assert(#app:agent_form("review") == 0, "multiline Enter opened a review")
+			app:type("every day")
+			type_into(app, "Name", "release-check")
+			press(app, "gpt-6.2-sol")
+			press(app, "500k")
+			press(app, "1 min")
+			press(app, "files")
+			if trigger == "click" then
+				press(app, "Start it")
+			else
+				focus(app, "Name")
+				app:key("enter")
+				app:key("enter")
+			end
+			local pending = review(app)
+			local args = pending.request.arguments
+			assert(args.purpose == "Check the release\nevery day")
+			if clicked then
+				local expected = clicked.request.arguments
+				assert(pending.owner == clicked.owner and pending.request.method == clicked.request.method)
+				assert(args.name == expected.name and args.purpose == expected.purpose and args.model == expected.model)
+				assert(args.daily_cap == expected.daily_cap and args.window_secs == expected.window_secs)
+				assert(#args.servers == 1 and #expected.servers == 1 and args.servers[1] == expected.servers[1])
+			else
+				clicked = pending
+			end
+			app:key("enter")
+			assert(#app:agent_form("review") == 0, "Enter during confirmation queued another request")
+			decide(app, pending, false)
+		end
+	end
+end)
+
 t.screen("client_agent_form uses exact pending payloads and resolves either arrival order per window", function(app)
 	window(app, "first")
 	seed_models(app)

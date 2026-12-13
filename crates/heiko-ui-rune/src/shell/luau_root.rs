@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -11,7 +11,8 @@ use std::{
 use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
-    binding::{Handle, MountId, Owner, Registry},
+    agent_form,
+    binding::{Handle, LocalControl, MountId, Owner, Registry},
     phone_navigation::{DRAWER, List as PhoneList, ListKind},
     plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
@@ -56,6 +57,22 @@ const NAVIGATION_LISTS: [&str; 4] = [
     ListKind::Runs.key(),
     ListKind::More.key(),
 ];
+
+fn unique_agent_start<'a>(
+    targets: &BTreeMap<LocalControl, Effect>,
+    exposed: &'a BTreeSet<LocalControl>,
+    view: &agent_form::View,
+) -> Option<&'a LocalControl> {
+    let mut starts = exposed.iter().filter(|control| {
+        matches!(
+            targets.get(*control),
+            Some(Effect::AgentForm(binding))
+                if matches!(binding.action, agent_form::Action::Start {}) && view.admits(binding)
+        )
+    });
+    let start = starts.next()?;
+    starts.next().is_none().then_some(start)
+}
 
 fn phone_layout(state: &RuneShellState) -> bool {
     state.phone_preview
@@ -1283,19 +1300,13 @@ impl Live {
     }
 
     fn submit_agent_editor(&mut self, state: &mut RuneShellState) {
-        let Some(current) = self.rendered.as_ref() else {
-            return;
-        };
-        let mut controls = current.frame.base_controls.iter().filter(|control| {
-            control.key.0 == "new-agent-start"
-                && matches!(
-                    current.frame.targets.get(*control),
-                    Some(Effect::AgentForm(binding))
-                        if matches!(binding.action, heiko_ui_client::agent_form::Action::Start {})
-                )
-        });
-        if let Some(control) = controls.next()
-            && controls.next().is_none()
+        if let Some(current) = &self.rendered
+            && let Some(view) = state.agent_form_view(&current.owner.package)
+            && let Some(control) = unique_agent_start(
+                &current.frame.targets,
+                current.overlays.exposed(&current.frame),
+                &view,
+            )
             && let Some(handle) = self.registry.handle(current.mount, control)
         {
             self.activate(state, handle, Source::Keyboard);
@@ -1789,6 +1800,90 @@ mod tests {
         ShellAction,
         shell::root::{Catalog as Roots, Choice, Error},
     };
+
+    #[test]
+    fn client_agent_form_enter_requires_one_exposed_current_start() {
+        let view = agent_form::View {
+            instance: "current-form".into(),
+            revision: "2".into(),
+            phase: agent_form::Phase::Editing,
+            connected: true,
+            name: "release-check".into(),
+            purpose: "Check the release".into(),
+            candidate_name: "release-check".into(),
+            name_taken: false,
+            models: vec!["model".into()],
+            model: "model".into(),
+            model_unavailable: false,
+            servers: Vec::new(),
+            selected_servers: BTreeSet::new(),
+            daily_cap: "1000000".into(),
+            window_secs: "30".into(),
+        };
+        let active = view.bind(agent_form::Action::Start {}).unwrap();
+        let cancel = view.bind(agent_form::Action::Cancel {}).unwrap();
+        let stale = agent_form::Binding {
+            revision: "1".into(),
+            ..active.clone()
+        };
+        let detached = agent_form::Binding {
+            instance: "previous-form".into(),
+            ..active.clone()
+        };
+        let key = |name: &str| LocalControl {
+            entity: None,
+            key: NodeKey(name.into()),
+        };
+
+        for (first, second) in [
+            ("aaa-primary", "zzz-primary"),
+            ("zzz-primary", "aaa-primary"),
+        ] {
+            let candidates = [key(first), key(second)];
+            for count in 0..=2 {
+                for show_cancel in [false, true] {
+                    let mut targets = BTreeMap::from([
+                        (
+                            key("new-agent-start"),
+                            Effect::AgentForm(cancel.clone()),
+                        ),
+                        (
+                            key("stale-revision"),
+                            Effect::AgentForm(stale.clone()),
+                        ),
+                        (
+                            key("detached-form"),
+                            Effect::AgentForm(detached.clone()),
+                        ),
+                        (
+                            key("covered-by-overlay"),
+                            Effect::AgentForm(active.clone()),
+                        ),
+                    ]);
+                    let mut exposed = BTreeSet::from([
+                        key("stale-revision"),
+                        key("detached-form"),
+                        key("unbound"),
+                    ]);
+                    if show_cancel {
+                        exposed.insert(key("new-agent-start"));
+                    }
+                    for control in &candidates[..count] {
+                        targets.insert(
+                            control.clone(),
+                            Effect::AgentForm(active.clone()),
+                        );
+                        exposed.insert(control.clone());
+                    }
+                    let expected = (count == 1).then_some(&candidates[0]);
+                    assert_eq!(
+                        unique_agent_start(&targets, &exposed, &view),
+                        expected
+                    );
+                }
+            }
+        }
+    }
 
     fn choice(package: &str) -> Choice {
         Choice::Installed(identity(package))
