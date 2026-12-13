@@ -192,9 +192,7 @@ impl Waiter {
 
 /// A plugin with the one server `config`; it starts connecting.
 fn plugin(config: ServerConfig) -> McpPlugin {
-    McpPlugin::builder()
-        .env(Arc::new(|_| None))
-        .home(None)
+    common::plugin_builder()
         .sse_retry_base(Duration::from_millis(5))
         .server(config)
         .build()
@@ -269,7 +267,7 @@ impl Machine {
                     oauth: None,
                 }),
             ),
-            None => ServerConfig::new("srv", Transport::Stream(fixture.dial())),
+            None => common::stream("srv", &fixture),
         };
         // Long enough for a loaded machine; a call that waited it out
         // fails the case.
@@ -335,7 +333,7 @@ impl Machine {
             return;
         }
         self.block_on(async {
-            self.connection.settled(&CancellationToken::new()).await;
+            common::settle(&self.connection).await;
             tokio::time::sleep(Duration::from_millis(2)).await;
         });
     }
@@ -955,17 +953,12 @@ async fn over_http(server: &HttpServer) -> Arc<Connection> {
     );
     config.timeout = 10.0;
     let environment = Environment {
-        env: Arc::new(|_| None),
-        home: None,
-        repo: None,
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
         sse_retry_base: Some(Duration::from_millis(5)),
+        ..common::environment()
     };
     let connection = Connection::new(config, Origin::User, environment);
     connection.connect();
-    connection.settled(&CancellationToken::new()).await;
+    common::settle(&connection).await;
     assert_eq!(connection.status().state, State::Connected);
     connection
 }

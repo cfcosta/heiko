@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::State as Fixture;
+use common::{State as Fixture, environment, eventually, settle};
 use hegel::{TestCase, generators as gs};
 use heiko_mcp::{
     config::{Dial, HttpConfig, Origin, ServerConfig, Transport},
@@ -42,38 +42,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::common;
 
-fn environment() -> Environment {
-    Environment {
-        env: Arc::new(|_| None),
-        home: None,
-        repo: None,
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
-    }
-}
-
 fn connect(fixture: &Arc<Fixture>, timeout: f64) -> Arc<Connection> {
-    let mut config =
-        ServerConfig::new("test-server", Transport::Stream(fixture.dial()));
+    let mut config = common::stream("test-server", fixture);
     config.timeout = timeout;
     let connection = Connection::new(config, Origin::User, environment());
     connection.connect();
     connection
-}
-
-async fn settle(connection: &Connection) {
-    connection.settled(&CancellationToken::new()).await;
-}
-
-/// Waits up to 5 s for `check`.
-async fn eventually(mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 fn no_progress() -> impl Fn(Progress) + Send + Sync {

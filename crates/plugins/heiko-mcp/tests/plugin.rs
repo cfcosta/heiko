@@ -13,7 +13,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use common::State as Fixture;
+use common::{State as Fixture, plugin, plugin_builder, stream};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     agent::Agent,
@@ -26,7 +26,7 @@ use heiko_mcp::{
     McpPlugin,
     SERVERS_INTRO,
     SERVERS_LIMIT,
-    config::{Exposure, ServerConfig, Transport},
+    config::Exposure,
     servers_block,
 };
 use heiko_store::Store;
@@ -35,21 +35,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::common;
-
-fn plugin(
-    fixture: &Arc<Fixture>,
-    configure: impl FnOnce(&mut ServerConfig),
-) -> McpPlugin {
-    let mut config =
-        ServerConfig::new("srv", Transport::Stream(fixture.dial()));
-    configure(&mut config);
-    McpPlugin::builder()
-        .env(Arc::new(|_| None))
-        .home(None)
-        .server(config)
-        .startup_wait(Duration::from_secs(5))
-        .build()
-}
 
 fn text(blocks: &[InputBlock]) -> String {
     blocks
@@ -381,12 +366,9 @@ impl AgentTool for Open {
 async fn a_server_that_connects_mid_run_shows_from_the_next_run() {
     let fixture = Fixture::new(false);
     fixture.gate(false);
-    let mut config =
-        ServerConfig::new("srv", Transport::Stream(fixture.dial()));
+    let mut config = stream("srv", &fixture);
     config.description = Some("Late.".into());
-    let plugin = McpPlugin::builder()
-        .env(Arc::new(|_| None))
-        .home(None)
+    let plugin = plugin_builder()
         .server(config)
         .startup_wait(Duration::ZERO)
         .build();
@@ -718,13 +700,10 @@ async fn codemode_servers_make_the_resource_tools_nested() {
 async fn no_resource_tools_without_servers_that_offer_them() {
     let plain = Fixture::new(false);
     let hidden = Fixture::with_features(false);
-    let plugin = McpPlugin::builder()
-        .env(Arc::new(|_| None))
-        .home(None)
-        .server(ServerConfig::new("plain", Transport::Stream(plain.dial())))
+    let plugin = plugin_builder()
+        .server(stream("plain", &plain))
         .server({
-            let mut config =
-                ServerConfig::new("secret", Transport::Stream(hidden.dial()));
+            let mut config = stream("secret", &hidden);
             config.exposure = Exposure::Hidden;
             config
         })

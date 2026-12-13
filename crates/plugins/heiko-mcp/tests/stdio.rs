@@ -127,17 +127,12 @@ async fn closing_ends_the_server_and_its_children() {
         }),
     );
     let environment = Environment {
-        env: Arc::new(|_| None),
-        home: None,
         repo: Some(dir.path().to_owned()),
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
+        ..common::environment()
     };
     let connection = Connection::new(config, Origin::User, environment);
     connection.connect();
-    connection.settled(&CancellationToken::new()).await;
+    common::settle(&connection).await;
     assert_eq!(
         connection.status().state,
         State::Connected,
@@ -208,13 +203,8 @@ async fn a_launcher_starts_the_server() {
         }),
     );
     let environment = Environment {
-        env: Arc::new(|_| None),
-        home: None,
         repo: Some(dir.path().to_owned()),
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
+        ..common::environment()
     };
     let probe = Arc::new(Probe(Default::default()));
     let main = dir.path().join("main");
@@ -224,7 +214,7 @@ async fn a_launcher_starts_the_server() {
     });
     let connection = Connection::new(config, Origin::Repo, environment);
     connection.connect();
-    connection.settled(&CancellationToken::new()).await;
+    common::settle(&connection).await;
     assert_eq!(
         connection.status().state,
         State::Connected,

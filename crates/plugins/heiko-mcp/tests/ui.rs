@@ -2135,10 +2135,9 @@ fn prompts_are_commands_that_fill_the_composer() {
 fn the_host_gets_prompts_and_lists_what_servers_offer() {
     let fixture = Fixture::new(None, None);
     let server = common::State::with_features(false);
-    fixture.host().set_servers(vec![ServerConfig::new(
-        "srv",
-        Transport::Stream(server.dial()),
-    )]);
+    fixture
+        .host()
+        .set_servers(vec![common::stream("srv", &server)]);
     let greet = |arguments: &str| Act::Prompt {
         project: Some("r".into()),
         command: "mcp__srv__greet".into(),
@@ -2180,10 +2179,9 @@ fn the_host_gets_prompts_and_lists_what_servers_offer() {
 fn the_page_is_drawn_again_when_connections_change() {
     let fixture = Fixture::new(None, None);
     let server = common::State::new(true);
-    fixture.host().set_servers(vec![ServerConfig::new(
-        "srv",
-        Transport::Stream(server.dial()),
-    )]);
+    fixture
+        .host()
+        .set_servers(vec![common::stream("srv", &server)]);
     let pushes = || {
         fixture
             .pushes
@@ -2246,20 +2244,18 @@ fn the_page_is_drawn_again_when_connections_change() {
 fn a_tool_called_outside_a_run_answers_its_structured_value() {
     let fixture = Fixture::new(None, None);
     let server = common::State::new(false);
-    fixture.host().set_servers(vec![ServerConfig::new(
-        "srv",
-        Transport::Stream(server.dial()),
-    )]);
+    fixture
+        .host()
+        .set_servers(vec![common::stream("srv", &server)]);
     let plugin = fixture
         .cx
         .runtime
         .block_on(fixture.host().plugin(None, &Settings::default()));
     let cancel = tokio_util::sync::CancellationToken::new();
-    fixture.cx.runtime.block_on(async {
-        for connection in plugin.connections() {
-            connection.settled(&cancel).await;
-        }
-    });
+    fixture
+        .cx
+        .runtime
+        .block_on(common::settle_all(plugin.connections()));
     let echo = plugin.tool("mcp__srv__echo").expect("the server's echo");
     let answer = fixture.cx.runtime.block_on(
         echo.call_outside(serde_json::json!({ "text": "hi" }), &cancel),

@@ -658,12 +658,8 @@ async fn browse(url: &str) -> u16 {
 fn environment(dir: &Path) -> Environment {
     Environment {
         env: Arc::new(|name| (name == "SECRET").then(|| "s3cret".to_owned())),
-        home: None,
-        repo: None,
         auth: Some(TokenStore::in_dir(dir)),
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
+        ..common::environment()
     }
 }
 
@@ -679,12 +675,9 @@ fn server(fake: &Fake, oauth: Option<OAuthConfig>) -> ServerConfig {
 }
 
 async fn settle(connection: &Arc<Connection>) {
-    tokio::time::timeout(
-        Duration::from_secs(20),
-        connection.settled(&CancellationToken::new()),
-    )
-    .await
-    .expect("the connect settles");
+    tokio::time::timeout(Duration::from_secs(20), common::settle(connection))
+        .await
+        .expect("the connect settles");
 }
 
 async fn echo(connection: &Arc<Connection>) -> Result<Value, CallFailure> {

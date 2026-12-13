@@ -10,13 +10,11 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::collections::BTreeMap;
 
 use common::State as Fixture;
 use hegel::{TestCase, generators as gs};
 use heiko_mcp::{
-    McpPlugin,
-    config::{ServerConfig, Transport},
     info::{PromptArgument, PromptInfo},
     prompts::{
         arguments_hint,
@@ -183,28 +181,13 @@ fn messages_as_text() {
     );
 }
 
-fn plugin(fixture: &Arc<Fixture>) -> McpPlugin {
-    McpPlugin::builder()
-        .env(Arc::new(|_| None))
-        .home(None)
-        .server(ServerConfig::new("srv", Transport::Stream(fixture.dial())))
-        .startup_wait(Duration::from_secs(5))
-        .build()
-}
-
-async fn ready(plugin: &McpPlugin) {
-    for connection in plugin.connections() {
-        connection.settled(&CancellationToken::new()).await;
-    }
-}
-
 /// Every prompt of every page is a command; getting one checks its
 /// arguments first and gives its messages as text.
 #[tokio::test(flavor = "multi_thread")]
 async fn prompts_are_commands() {
     let fixture = Fixture::with_features(false);
-    let plugin = plugin(&fixture);
-    ready(&plugin).await;
+    let plugin = common::plugin(&fixture, |_| {});
+    common::settle_all(plugin.connections()).await;
     let commands: Vec<String> =
         plugin.prompts().into_iter().map(|p| p.command).collect();
     assert_eq!(commands, ["mcp__srv__greet", "mcp__srv__summary"]);

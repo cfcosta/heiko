@@ -148,6 +148,107 @@ pub fn place(
     place
 }
 
+/// An empty connection environment for tests.
+pub fn environment() -> heiko_mcp::connection::Environment {
+    heiko_mcp::connection::Environment {
+        env: Arc::new(|_| None),
+        home: None,
+        repo: None,
+        auth: None,
+        launcher: Default::default(),
+        refused: Default::default(),
+        sse_retry_base: None,
+    }
+}
+
+/// A server config reaching `fixture` over a duplex stream.
+pub fn stream(
+    name: &str,
+    fixture: &Arc<State>,
+) -> heiko_mcp::config::ServerConfig {
+    heiko_mcp::config::ServerConfig::new(
+        name,
+        heiko_mcp::config::Transport::Stream(fixture.dial()),
+    )
+}
+
+/// Waits until `connection` finishes its current connect attempt.
+pub async fn settle(connection: &heiko_mcp::connection::Connection) {
+    connection.settled(&CancellationToken::new()).await;
+}
+
+/// Waits until every connection in `connections` settles.
+pub async fn settle_all(
+    connections: &[Arc<heiko_mcp::connection::Connection>],
+) {
+    for connection in connections {
+        settle(connection).await;
+    }
+}
+
+/// Waits until every connection in `connections` settles and asserts
+/// each is `Connected`.
+pub async fn settle_connected(
+    connections: &[Arc<heiko_mcp::connection::Connection>],
+) {
+    for connection in connections {
+        settle(connection).await;
+        assert_eq!(
+            connection.status().state,
+            heiko_mcp::connection::State::Connected
+        );
+    }
+}
+
+/// Starts a connection to `fixture` named `"srv"` and waits until it
+/// is `Connected`.
+pub async fn connected(
+    fixture: &Arc<State>,
+) -> Arc<heiko_mcp::connection::Connection> {
+    let connection = heiko_mcp::connection::Connection::new(
+        stream("srv", fixture),
+        heiko_mcp::config::Origin::User,
+        environment(),
+    );
+    connection.connect();
+    settle(&connection).await;
+    assert_eq!(
+        connection.status().state,
+        heiko_mcp::connection::State::Connected
+    );
+    connection
+}
+
+/// Waits up to 5 s for `check`.
+pub async fn eventually(mut check: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A plugin builder with an empty environment and no home directory.
+pub fn plugin_builder() -> heiko_mcp::McpPluginBuilder {
+    heiko_mcp::McpPlugin::builder()
+        .env(Arc::new(|_| None))
+        .home(None)
+}
+
+/// A plugin with a single `"srv"` server backed by `fixture`, waiting
+/// up to 5 s at startup.
+pub fn plugin(
+    fixture: &Arc<State>,
+    configure: impl FnOnce(&mut heiko_mcp::config::ServerConfig),
+) -> heiko_mcp::McpPlugin {
+    let mut config = stream("srv", fixture);
+    configure(&mut config);
+    plugin_builder()
+        .server(config)
+        .startup_wait(Duration::from_secs(5))
+        .build()
+}
+
 pub fn tool(name: &str, description: &str) -> Tool {
     Tool::new(
         name.to_owned(),

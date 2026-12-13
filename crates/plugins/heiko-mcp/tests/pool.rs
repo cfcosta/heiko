@@ -15,19 +15,23 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
 };
 
-use common::State as Fixture;
+use common::{
+    State as Fixture,
+    environment,
+    eventually,
+    settle_connected as settle,
+    stream,
+};
 use hegel::{TestCase, generators as gs};
 use heiko_mcp::{
     Host,
     config::{Origin, ServerConfig, Settings, StdioConfig, Transport},
-    connection::{Connection, Environment, State},
+    connection::{Connection, State},
     pool::{Pool, diff},
 };
 use serde_json::json;
-use tokio_util::sync::CancellationToken;
 
 use crate::common;
 
@@ -67,18 +71,6 @@ fn config(
             (ORIGINS[*origin], server)
         })
         .collect()
-}
-
-fn environment() -> Environment {
-    Environment {
-        env: Arc::new(|_| None),
-        home: None,
-        repo: None,
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
-    }
 }
 
 /// For any old and new servers: kept is the unchanged servers enabled in
@@ -154,26 +146,6 @@ fn the_diff_keeps_only_what_did_not_change(tc: TestCase) {
         if result.connected.contains(name) {
             assert!(!same, "{name} changed but kept its connection");
         }
-    }
-}
-
-/// Waits up to 5 s for `check`.
-async fn eventually(mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-fn stream(name: &str, fixture: &Arc<Fixture>) -> ServerConfig {
-    ServerConfig::new(name, Transport::Stream(fixture.dial()))
-}
-
-async fn settle(connections: &[Arc<Connection>]) {
-    for connection in connections {
-        connection.settled(&CancellationToken::new()).await;
-        assert_eq!(connection.status().state, State::Connected);
     }
 }
 
@@ -385,7 +357,7 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
         .await;
     let own = plugin.connections()[0].clone();
     assert_eq!(own.origin(), Origin::Repo);
-    own.settled(&CancellationToken::new()).await;
+    common::settle(&own).await;
     let status = own.status();
     assert_eq!(status.state, State::Failed);
     assert_eq!(status.error.as_deref(), Some("bwrap is not installed"));
@@ -408,7 +380,7 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
         .plugin(Some(&common::alone(sandboxed.path())), &settings)
         .await;
     let own = plugin.connections()[0].clone();
-    own.settled(&CancellationToken::new()).await;
+    common::settle(&own).await;
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     drop((host, plugin, own));
 }
@@ -454,7 +426,7 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
         .find(|c| c.name() == "shared_stdio")
         .expect("user server present")
         .clone();
-    conn.settled(&CancellationToken::new()).await;
+    common::settle(&conn).await;
     let status = conn.status();
     assert_eq!(status.state, State::Failed);
     assert_eq!(status.error.as_deref(), Some("bwrap is not installed"));
@@ -485,7 +457,7 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
         .find(|c| c.name() == "shared_stdio")
         .expect("user server present")
         .clone();
-    conn.settled(&CancellationToken::new()).await;
+    common::settle(&conn).await;
     assert_eq!(
         asked.load(std::sync::atomic::Ordering::SeqCst),
         1,
@@ -558,7 +530,7 @@ fn unattended_repos_never_use_unsandboxed_shared_stdio_servers(
         let expected = usize::from(has_user) + usize::from(has_repo);
         assert_eq!(plugin.connections().len(), expected);
         for conn in plugin.connections() {
-            conn.settled(&CancellationToken::new()).await;
+            common::settle(conn).await;
             if !has_sandbox {
                 let status = conn.status();
                 assert_eq!(status.state, State::Failed);

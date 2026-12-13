@@ -11,19 +11,15 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    os::unix::fs::PermissionsExt,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::os::unix::fs::PermissionsExt;
 
 use base64::Engine;
-use common::{LOGO, State as Fixture};
+use common::{LOGO, State as Fixture, connected, eventually};
 use hegel::{TestCase, generators as gs};
 use heiko_ai::message::InputBlock;
 use heiko_mcp::{
-    config::{Exposure, Origin, ServerConfig, Transport},
-    connection::{Connection, Environment, State},
+    config::Exposure,
+    connection::Connection,
     resources::{exposure, is_app},
     results::resource_contents,
 };
@@ -31,36 +27,6 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::common;
-
-fn environment() -> Environment {
-    Environment {
-        env: Arc::new(|_| None),
-        home: None,
-        repo: None,
-        auth: None,
-        launcher: Default::default(),
-        refused: Default::default(),
-        sse_retry_base: None,
-    }
-}
-
-async fn connected(fixture: &Arc<Fixture>) -> Arc<Connection> {
-    let config = ServerConfig::new("srv", Transport::Stream(fixture.dial()));
-    let connection = Connection::new(config, Origin::User, environment());
-    connection.connect();
-    connection.settled(&CancellationToken::new()).await;
-    assert_eq!(connection.status().state, State::Connected);
-    connection
-}
-
-/// Waits up to 5 s for `check`.
-async fn eventually(mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
 
 fn uris(connection: &Connection) -> Vec<String> {
     connection.resources().into_iter().map(|r| r.uri).collect()
