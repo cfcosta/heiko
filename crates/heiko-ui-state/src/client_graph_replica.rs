@@ -132,11 +132,11 @@ impl Page {
 }
 
 impl Replica {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.scope.is_none()
     }
 
-    pub fn bind(&mut self, peer: &ClientScope, scope: Option<Access>) {
+    pub(crate) fn bind(&mut self, peer: &ClientScope, scope: Option<Access>) {
         let scope = scope.filter(|access| access.host == peer.host.to_string());
         if self.scope != scope
             || self.pairing.as_deref() != Some(peer.pairing.as_str())
@@ -160,7 +160,7 @@ impl Replica {
         }
     }
 
-    pub fn scope(&self) -> Option<&Access> {
+    pub(crate) fn scope(&self) -> Option<&Access> {
         self.scope.as_ref()
     }
 
@@ -171,7 +171,7 @@ impl Replica {
         }
     }
 
-    pub fn observe(&mut self, graph: Published) -> bool {
+    pub(crate) fn observe(&mut self, graph: Published) -> bool {
         if self.scope.as_ref() != Some(graph.access())
             || self
                 .revoked_through
@@ -201,7 +201,7 @@ impl Replica {
         true
     }
 
-    pub fn view(
+    pub(crate) fn view(
         &self,
         requested: Option<&RecordId>,
         offline: bool,

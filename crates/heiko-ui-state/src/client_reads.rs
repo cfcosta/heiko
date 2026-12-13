@@ -287,7 +287,7 @@ impl Subscriptions {
 
     /// Clears visible data immediately and invalidates every pending read in
     /// this exact authorization scope.
-    pub fn revoke(&mut self, scope: &QueryScope) -> Changes {
+    pub(crate) fn revoke(&mut self, scope: &QueryScope) -> Changes {
         let mut changes = Changes::default();
         for (key, entry) in &mut self.reads {
             if &key.scope != scope {

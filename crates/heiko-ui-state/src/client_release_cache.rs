@@ -36,7 +36,7 @@ pub struct Key {
 }
 
 impl Key {
-    pub fn for_notice(notice: &Notice) -> Option<Self> {
+    pub(crate) fn for_notice(notice: &Notice) -> Option<Self> {
         let Release::Published { digest, .. } = &notice.release else {
             return None;
         };
