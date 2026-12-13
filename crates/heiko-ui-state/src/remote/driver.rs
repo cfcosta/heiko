@@ -7,6 +7,7 @@
 //! while streaming toolkit-free [`RemoteOut`] updates over an `mpsc` channel.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -24,24 +25,34 @@ use heiko_remote::{
     client,
     outbox::{ClientScope, Outbox},
 };
-use heiko_ui_client::{PackageId, operation::Frozen};
+use heiko_ui_client::{
+    PackageId,
+    operation::Frozen,
+    release::{
+        Notice,
+        chunks::{ChunkReply, ChunkRequest},
+    },
+};
 use tokio::{
     runtime::Runtime,
-    sync::{mpsc, oneshot, watch},
+    sync::{Semaphore, mpsc, oneshot, watch},
     task::AbortHandle,
 };
 
-use super::machine::{
-    DriverCommand,
-    From,
-    MachineEvent,
-    MachineStep,
-    PairedSession,
-    RemoteMachine,
-    RemoteOut,
-    SaveId,
-    SessionFailure,
-    failure_message,
+use super::{
+    ReleaseChunkError,
+    machine::{
+        DriverCommand,
+        From,
+        MachineEvent,
+        MachineStep,
+        PairedSession,
+        RemoteMachine,
+        RemoteOut,
+        SaveId,
+        SessionFailure,
+        failure_message,
+    },
 };
 use crate::{
     blobs::{BLOBS_DIR, BlobCache},
@@ -337,6 +348,16 @@ enum RemoteIn {
         scope: ClientScope,
         input: super::ClientReadInput,
     },
+    ReleaseChunk {
+        id: u64,
+        scope: ClientScope,
+        notice: Notice,
+        request: ChunkRequest,
+        reply: oneshot::Sender<Result<ChunkReply, ReleaseChunkError>>,
+    },
+    CancelReleaseChunk {
+        id: u64,
+    },
     SaveReplica(Box<PersistedReplica>),
     Forget,
 }
@@ -346,6 +367,21 @@ enum RemoteIn {
 #[derive(Clone)]
 pub struct RemoteEventsTx {
     tx: mpsc::UnboundedSender<RemoteIn>,
+    release_sequence: Arc<AtomicU64>,
+    release_permits: Arc<Semaphore>,
+}
+
+struct CancelReleaseChunk {
+    tx: mpsc::UnboundedSender<RemoteIn>,
+    id: Option<u64>,
+}
+
+impl Drop for CancelReleaseChunk {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            let _ = self.tx.send(RemoteIn::CancelReleaseChunk { id });
+        }
+    }
 }
 
 impl RemoteEventsTx {
@@ -398,6 +434,47 @@ impl RemoteEventsTx {
         input: super::ClientReadInput,
     ) {
         let _ = self.tx.send(RemoteIn::ClientRead { scope, input });
+    }
+
+    /// Reads exactly one release range on the authenticated ephemeral channel.
+    /// Dropping the future retires its in-flight correlation.
+    pub async fn release_chunk(
+        &self,
+        scope: ClientScope,
+        notice: Notice,
+        request: ChunkRequest,
+    ) -> Result<ChunkReply, ReleaseChunkError> {
+        let _permit = self
+            .release_permits
+            .try_acquire()
+            .map_err(|_| ReleaseChunkError::Busy)?;
+        let id = self
+            .release_sequence
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |sequence| {
+                sequence.checked_add(1)
+            })
+            .map_err(|_| ReleaseChunkError::Busy)?;
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(RemoteIn::ReleaseChunk {
+                id,
+                scope,
+                notice,
+                request,
+                reply,
+            })
+            .map_err(|_| ReleaseChunkError::Disconnected)?;
+        let mut cancel = CancelReleaseChunk {
+            tx: self.tx.clone(),
+            id: Some(id),
+        };
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(result) => {
+                cancel.id = None;
+                result.unwrap_or(Err(ReleaseChunkError::Disconnected))
+            }
+            Err(_) => Err(ReleaseChunkError::TimedOut),
+        }
     }
 
     /// Enqueues a [`PersistedReplica`] snapshot for coalesced background
@@ -522,6 +599,8 @@ struct DriverActor {
     session_task: Option<AbortHandle>,
     save_retry_task: Option<AbortHandle>,
     lookup_retry_task: Option<AbortHandle>,
+    release_replies:
+        BTreeMap<u64, oneshot::Sender<Result<ChunkReply, ReleaseChunkError>>>,
     active_sender: Option<(u64, Sender)>,
     pending_paired: Option<(u64, client::Connection)>,
 }
@@ -569,6 +648,28 @@ impl DriverActor {
                 let step = self
                     .machine
                     .handle(MachineEvent::ClientRead { scope, input });
+                self.apply_step(step).await;
+            }
+            RemoteIn::ReleaseChunk {
+                id,
+                scope,
+                notice,
+                request,
+                reply,
+            } => {
+                self.release_replies.insert(id, reply);
+                let step = self.machine.handle(MachineEvent::ReleaseChunk {
+                    id,
+                    scope,
+                    notice,
+                    request,
+                });
+                self.apply_step(step).await;
+            }
+            RemoteIn::CancelReleaseChunk { id } => {
+                let step = self
+                    .machine
+                    .handle(MachineEvent::CancelReleaseChunk { id });
                 self.apply_step(step).await;
             }
             RemoteIn::SaveReplica(replica) => {
@@ -939,6 +1040,11 @@ impl DriverActor {
                         .abort_handle(),
                 );
             }
+            DriverCommand::AnswerReleaseChunk { id, result } => {
+                if let Some(reply) = self.release_replies.remove(&id) {
+                    let _ = reply.send(result);
+                }
+            }
             DriverCommand::WaitClientRead {
                 conn_id,
                 token,
@@ -1082,6 +1188,7 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
         save_retry_task: None,
         lookup_retry_task: None,
         active_sender: None,
+        release_replies: BTreeMap::new(),
         pending_paired: None,
     };
 
@@ -1125,7 +1232,13 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
     };
 
     Ok(RemoteChannels {
-        events_tx: RemoteEventsTx { tx: in_tx },
+        events_tx: RemoteEventsTx {
+            tx: in_tx,
+            release_sequence: Arc::default(),
+            release_permits: Arc::new(Semaphore::new(
+                super::client_chunk::MAX_IN_FLIGHT,
+            )),
+        },
         updates_rx,
         blobs,
         handle,

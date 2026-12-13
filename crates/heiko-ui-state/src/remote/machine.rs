@@ -365,6 +365,15 @@ pub enum MachineEvent {
         scope: ClientScope,
         input: ReadInput,
     },
+    ReleaseChunk {
+        id: u64,
+        scope: ClientScope,
+        notice: heiko_ui_client::release::Notice,
+        request: heiko_ui_client::release::chunks::ChunkRequest,
+    },
+    CancelReleaseChunk {
+        id: u64,
+    },
     ClientReadExpired {
         conn_id: u64,
         token: u64,
@@ -576,6 +585,13 @@ pub enum DriverCommand {
         conn_id: u64,
         token: u64,
         delay: Duration,
+    },
+    AnswerReleaseChunk {
+        id: u64,
+        result: Result<
+            heiko_ui_client::release::chunks::ChunkReply,
+            super::ReleaseChunkError,
+        >,
     },
     WaitClientRead {
         conn_id: u64,
@@ -1606,6 +1622,7 @@ pub struct RemoteMachine {
     client_services: Option<(u64, ClientServices)>,
     lookup: Lookups,
     reads: Reads,
+    release_chunks: super::client_chunk::Transfers,
     operations: Operations,
     operations_scope: Option<ClientScope>,
 }
@@ -1649,6 +1666,7 @@ impl RemoteMachine {
             client_services: None,
             lookup: Lookups::default(),
             reads: Reads::default(),
+            release_chunks: Default::default(),
             operations: Operations::default(),
             operations_scope: None,
         }
@@ -2002,8 +2020,15 @@ impl RemoteMachine {
                 self.client_observed(&observation, &mut step);
             }
             MachineEvent::LegacyPage { scope, request } => {
+                let correlation = match &request {
+                    legacy_page::Request::Bind { correlation, .. }
+                    | legacy_page::Request::Invoke { correlation, .. } => {
+                        *correlation
+                    }
+                };
                 let connection = self.active_connection().filter(|_| {
-                    self.active_client_services().is_some()
+                    !super::client_chunk::owns_correlation(correlation)
+                        && self.active_client_services().is_some()
                         && self.operations_scope.as_ref() == Some(&scope)
                 });
                 if let Some(conn_id) = connection
@@ -2018,6 +2043,22 @@ impl RemoteMachine {
             MachineEvent::ClientRead { scope, input } => {
                 self.reads.input(&scope, input, &mut step);
             }
+            MachineEvent::ReleaseChunk {
+                id,
+                scope,
+                notice,
+                request,
+            } => {
+                let connection = self.active_connection().filter(|_| {
+                    self.active_client_services() == Some(ClientServices::V1)
+                        && self.operations_scope.as_ref() == Some(&scope)
+                });
+                self.release_chunks
+                    .start(id, connection, scope, notice, request, &mut step);
+            }
+            MachineEvent::CancelReleaseChunk { id } => {
+                self.release_chunks.cancel(id, &mut step)
+            }
             MachineEvent::ClientReadExpired { conn_id, token } => {
                 self.reads.expire(conn_id, token, &mut step);
             }
@@ -2031,7 +2072,15 @@ impl RemoteMachine {
                 {
                     return step;
                 }
-                if let Ok(reply) = body.decode::<legacy_page::Reply>() {
+                if super::client_chunk::owns_correlation(correlation) {
+                    self.release_chunks.receive(
+                        conn_id,
+                        self.operations_scope.as_ref(),
+                        correlation,
+                        body,
+                        &mut step,
+                    );
+                } else if let Ok(reply) = body.decode::<legacy_page::Reply>() {
                     step.outs.push(RemoteOut::LegacyPageReply {
                         correlation,
                         reply: Box::new(reply),
@@ -2167,6 +2216,14 @@ impl RemoteMachine {
         let connection = self
             .active_connection()
             .filter(|_| self.active_client_services().is_some());
+        let release_connection = connection.filter(|_| {
+            self.active_client_services() == Some(ClientServices::V1)
+        });
+        self.release_chunks.disconnect_unless(
+            release_connection,
+            self.operations_scope.as_ref(),
+            &mut step,
+        );
         self.reads.connect(connection, &mut step);
         self.reads.flush(&mut step);
         step

@@ -1,11 +1,13 @@
 //! Toolkit-free phone remote state machine ([`machine`]) and Tokio channel
 //! driver ([`driver`]).
 
+mod client_chunk;
 mod client_lookup;
 mod client_read;
 pub mod driver;
 pub mod machine;
 
+pub use client_chunk::Error as ReleaseChunkError;
 pub use client_read::{
     Input as ClientReadInput,
     Notice as ClientReadNotice,
@@ -610,6 +612,126 @@ mod tests {
             let retries = submit(&mut restarted, &first);
             assert!(wire(&retries).is_empty());
             assert_eq!(restarted.outbox().client_operations(&scope).count(), 2);
+        }
+
+        #[test]
+        fn client_release_chunks_only_leave_on_the_current_negotiated_connection()
+         {
+            use heiko_ui_client::{
+                ApiVersion,
+                release::{FORMAT, Notice, Release, chunks::ChunkRequest},
+            };
+
+            let credentials = paired_credentials();
+            let scope = ClientScope::from(&credentials);
+            let (mut machine, _) = RemoteMachine::boot(
+                "phone".into(),
+                Some(credentials),
+                Outbox::with_replica(ReplicaId([9; 16])),
+                None,
+            );
+            let package = PackageId::new("layout");
+            let digest = "f".repeat(64);
+            let generation = 1.try_into().unwrap();
+            let notice = Notice {
+                format: FORMAT,
+                host: scope.host.to_string(),
+                generation,
+                package: package.clone(),
+                publisher: "publisher".into(),
+                release: Release::Published {
+                    api: ApiVersion::V1,
+                    digest: digest.clone(),
+                    bytes: 100,
+                    grants: Vec::new(),
+                    services: Default::default(),
+                },
+            };
+            let range = ChunkRequest {
+                generation,
+                package,
+                digest,
+                offset: 16,
+                length: 40,
+            };
+            let request = |id, scope, request| MachineEvent::ReleaseChunk {
+                id,
+                scope,
+                notice: notice.clone(),
+                request,
+            };
+            let rejected = |step: MachineStep, id, error| {
+                assert!(step.commands.iter().all(|command| !matches!(
+                    command,
+                    DriverCommand::SendEphemeral { .. }
+                )));
+                assert!(step.commands.contains(
+                    &DriverCommand::AnswerReleaseChunk {
+                        id,
+                        result: Err(error),
+                    }
+                ));
+            };
+            session(&mut machine, 7);
+            capability(&mut machine, 7, None);
+            rejected(
+                machine.handle(request(1, scope.clone(), range.clone())),
+                1,
+                ReleaseChunkError::Disconnected,
+            );
+            capability(&mut machine, 7, Some(ClientServices::V1));
+            rejected(
+                machine.handle(request(
+                    2,
+                    ClientScope {
+                        pairing: "another".into(),
+                        ..scope.clone()
+                    },
+                    range.clone(),
+                )),
+                2,
+                ReleaseChunkError::Disconnected,
+            );
+            rejected(
+                machine.handle(request(
+                    3,
+                    scope.clone(),
+                    ChunkRequest {
+                        offset: 61,
+                        ..range.clone()
+                    },
+                )),
+                3,
+                ReleaseChunkError::Invalid,
+            );
+            let accepted = machine.handle(request(4, scope, range.clone()));
+            let [
+                DriverCommand::SendEphemeral {
+                    conn_id,
+                    up: Up::Client { id: None, body },
+                },
+            ] = accepted.commands.as_slice()
+            else {
+                panic!("expected one private range: {accepted:?}")
+            };
+            assert_eq!(*conn_id, 7);
+            let ClientRequest::ReleaseChunk {
+                correlation,
+                request: received,
+            } = body.decode().unwrap()
+            else {
+                panic!("range request")
+            };
+            assert_eq!(correlation >> 62, 1);
+            assert_eq!(received, range);
+            assert!(machine.outbox().is_empty());
+            let forgotten = machine.handle(MachineEvent::Forget);
+            assert!(forgotten.commands.contains(
+                &DriverCommand::AnswerReleaseChunk {
+                    id: 4,
+                    result: Err(ReleaseChunkError::Disconnected),
+                }
+            ));
         }
 
         mod subscriptions {

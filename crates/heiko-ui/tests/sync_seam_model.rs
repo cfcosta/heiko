@@ -591,6 +591,7 @@ impl SyncSeamHarness {
                 | DriverCommand::Probe { .. }
                 | DriverCommand::Pair { .. }
                 | DriverCommand::ActivatePairedConnection { .. }
+                | DriverCommand::AnswerReleaseChunk { .. }
                 | DriverCommand::DeleteReplica => {}
             }
         }

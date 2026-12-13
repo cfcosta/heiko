@@ -1286,6 +1286,189 @@ mod remote_lookup {
         "this package belongs to a different advertised release";
 
     #[test]
+    fn client_release_chunks_round_trip_through_the_connected_phone_driver() {
+        use heiko_remote::outbox::{ClientScope, Outbox};
+        use heiko_ui_state::remote;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let built_in = heiko_testing::block_on_io(async {
+            vec![release_fixture("layout", "range fixture\n", 256).await]
+        });
+        let registry = PluginRegistry::at(
+            root.join("plugins"),
+            root.join("allowed.json"),
+            || {},
+        )
+        .with_built_in(built_in);
+        let (_host_dir, host) =
+            socket_host(Arc::new(ReleaseReader(registry.clone())));
+        let worker = driver(&host);
+
+        heiko_testing::block_on_io(async {
+            registry.load_built_in().await;
+            let mut wire = Loopback::start(&root.join("wire")).await;
+            let (raw, credentials, replica, _) = wire.pair().await;
+            drop(raw);
+
+            let scope = ClientScope::from(&credentials);
+            let host_id = scope.host.to_string();
+            let layout = PackageId::new("layout");
+            let publisher = "publisher".to_owned();
+            registry.set_client_service_policy(Policy {
+                host: host_id.clone(),
+                approved_clients: [
+                    (publisher.clone(), layout.clone()),
+                    (scope.pairing.clone(), layout.clone()),
+                ]
+                .into(),
+                ..Policy::default()
+            });
+            let published = registry
+                .publish_client(Origin {
+                    host: host_id.clone(),
+                    principal: publisher,
+                    package: layout.clone(),
+                })
+                .await
+                .unwrap();
+            let notice = registry
+                .client_release_notice(&host_id)
+                .await
+                .unwrap()
+                .unwrap();
+            wire.target
+                .0
+                .catalog
+                .set_client_release(&host_id, Some(notice.clone()));
+            let expected = std::fs::read(
+                root.join("client-releases/archives")
+                    .join(format!("{}.bundle", published.digest)),
+            )
+            .unwrap();
+
+            let phone_dir = root.join("phone");
+            remote::store(&phone_dir, Some(&credentials)).unwrap();
+            let mut outbox = Outbox::with_replica(replica);
+            outbox.bind_host(scope.host);
+            outbox.bind_client_scope(&scope);
+            outbox.store(&phone_dir).unwrap();
+            let mut phone = remote::drive(remote::Platform {
+                dir: phone_dir,
+                name: "Release transfer".into(),
+                scan: Arc::new(|| {
+                    panic!("saved pairing must skip QR scanning")
+                }),
+            })
+            .unwrap();
+            let ServerEvent::NeedSnapshot { conn, device } = wire.event().await
+            else {
+                panic!("request for the paired phone's initial snapshot")
+            };
+            assert_eq!(device.id, scope.pairing);
+            let snapshot = wire
+                .reactor
+                .snapshot(&wire.target.0)
+                .into_iter()
+                .map(Payload::new)
+                .collect();
+            wire.server.snapshot(conn, snapshot);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(out) = phone.updates_rx.recv().await {
+                    if matches!(
+                        out,
+                        remote::RemoteOut::Host(
+                            heiko_ui_state::update::HostUpdate::Snapshot(_)
+                        )
+                    ) {
+                        return;
+                    }
+                }
+                panic!(
+                    "driver stopped before receiving its authenticated snapshot"
+                );
+            })
+            .await
+            .unwrap();
+
+            let range = ChunkRequest {
+                generation: published.generation,
+                package: layout,
+                digest: published.digest,
+                offset: 17,
+                length: 42,
+            };
+            let mut foreign = scope.clone();
+            foreign.pairing = "another-pairing".into();
+            assert_eq!(
+                phone
+                    .events_tx
+                    .release_chunk(foreign, notice.clone(), range.clone())
+                    .await,
+                Err(remote::ReleaseChunkError::Disconnected)
+            );
+
+            let fetch = {
+                let tx = phone.events_tx.clone();
+                let notice = notice.clone();
+                let range = range.clone();
+                let scope = scope.clone();
+                tokio::spawn(async move {
+                    tx.release_chunk(scope, notice, range).await
+                })
+            };
+            let ServerEvent::Up {
+                conn: source,
+                dot: None,
+                device,
+                body,
+                client: Some(target),
+            } = wire.event().await
+            else {
+                panic!("one ephemeral authenticated client frame")
+            };
+            assert_eq!(source, conn);
+            assert_eq!(device.id, scope.pairing);
+            let ClientRequest::ReleaseChunk {
+                correlation,
+                request,
+            } = body.decode().unwrap()
+            else {
+                panic!("the phone must encode one release range")
+            };
+            assert_eq!(correlation >> 62, 1);
+            assert_eq!(request, range);
+            wire.dispatch(
+                &worker,
+                (
+                    target,
+                    ClientOrigin {
+                        host: host_id,
+                        pairing: device.id,
+                        connection: source.0,
+                    },
+                    body.into_vec(),
+                ),
+            )
+            .await
+            .unwrap();
+            let reply = fetch.await.unwrap().unwrap();
+            assert_eq!(reply.request, range);
+            let ChunkAnswer::Ready { chunk } = reply.answer else {
+                panic!("verified range")
+            };
+            assert_eq!(chunk.offset, range.offset);
+            assert_eq!(chunk.total, expected.len() as u64);
+            assert_eq!(
+                chunk.bytes,
+                expected[range.checked_range(chunk.total).unwrap()]
+            );
+            assert!(Outbox::load(&root.join("phone")).is_empty());
+            phone.handle.stop();
+        });
+    }
+
+    #[test]
     fn client_release_chunks_follow_the_authenticated_socket_and_immutable_archive()
      {
         let root = tempfile::tempdir().unwrap();
