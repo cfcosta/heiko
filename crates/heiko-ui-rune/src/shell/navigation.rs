@@ -269,7 +269,7 @@ fn destination(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, sync::Arc};
+    use std::collections::BTreeMap;
 
     use heiko_agent::tool::RunId;
     use heiko_crdt::dot::ReplicaId;
@@ -288,7 +288,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::shell::{legacy_contents, root};
+    use crate::shell::root;
 
     fn setup() -> (RuneShellState, Owner, Registry<Target>, MountId) {
         let mut workspace =
@@ -326,7 +326,18 @@ mod tests {
         };
         let mut roots = root::Catalog::default();
         roots
-            .register(id.clone(), Ok(Arc::new(legacy_contents)))
+            .register_luau(
+                id.clone(),
+                1,
+                [(
+                    "client".into(),
+                    r#"local ui = require("heiko").ui
+return ui.root { id = "root", render = function(_, _, body) return body end }"#
+                        .into(),
+                )]
+                .into(),
+                "client".into(),
+            )
             .unwrap();
         state
             .choose_root(&roots, &Choice::Installed(id.clone()))

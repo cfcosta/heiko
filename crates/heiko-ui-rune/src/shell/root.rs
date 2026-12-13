@@ -25,7 +25,7 @@ use heiko_ui_state::{
     client_release_selection::Identity,
     pairing::ClientScope,
 };
-use rune::{El, KeyEvent};
+use rune::El;
 
 use super::{
     ContentFrame,
@@ -33,13 +33,10 @@ use super::{
     client_page::ReleasePages,
     luau_root::Live,
 };
-use crate::state::{RuneShellState, ShellAction};
+use crate::state::RuneShellState;
 
 pub type Render =
     Arc<dyn Fn(&RuneShellState, ContentFrame<'_>) -> El + Send + Sync>;
-
-pub type Shortcuts =
-    Arc<dyn Fn(&KeyEvent) -> Option<ShellAction> + Send + Sync>;
 
 pub(super) struct Prepared {
     pub render: Render,
@@ -74,39 +71,9 @@ pub struct Catalog {
 struct Entry {
     id: ClientContribution,
     factory: Result<Factory, String>,
-    shortcuts: Option<Shortcuts>,
 }
 
 impl Catalog {
-    pub fn register(
-        &mut self,
-        id: ClientContribution,
-        render: Result<Render, String>,
-    ) -> Result<(), Error> {
-        self.register_with_shortcuts(id, render, None)
-    }
-
-    pub fn register_with_shortcuts(
-        &mut self,
-        id: ClientContribution,
-        render: Result<Render, String>,
-        shortcuts: Option<Shortcuts>,
-    ) -> Result<(), Error> {
-        self.add(
-            id,
-            render.map(|render| {
-                let factory: Factory = Arc::new(move |_, _| {
-                    Ok(Prepared {
-                        render: Arc::clone(&render),
-                        client: None,
-                    })
-                });
-                factory
-            }),
-            shortcuts,
-        )
-    }
-
     /// Registers an explicitly selectable, local client program.
     pub fn register_luau(
         &mut self,
@@ -142,14 +109,13 @@ impl Catalog {
             });
             Ok(factory)
         })();
-        self.add(id, factory, None)
+        self.add(id, factory)
     }
 
     fn add(
         &mut self,
         id: ClientContribution,
         factory: Result<Factory, String>,
-        shortcuts: Option<Shortcuts>,
     ) -> Result<(), Error> {
         if self.roots.iter().any(|entry| entry.id == id) {
             return Err(Error::Invalid {
@@ -166,11 +132,7 @@ impl Catalog {
             root: id.clone(),
             message: format!("{error:?}"),
         })?;
-        self.roots.push(Entry {
-            id,
-            factory,
-            shortcuts,
-        });
+        self.roots.push(Entry { id, factory });
         Ok(())
     }
 
@@ -205,7 +167,6 @@ impl Catalog {
                     release: None,
                     render,
                     client,
-                    shortcuts: entry.shortcuts.clone(),
                     installation,
                 })
             }
@@ -222,7 +183,6 @@ pub(crate) enum ActiveRoot {
         release: Option<Arc<ReleaseOwner>>,
         render: Render,
         client: Option<Arc<Mutex<Live>>>,
-        shortcuts: Option<Shortcuts>,
         installation: u64,
     },
 }
@@ -322,7 +282,6 @@ impl RuneShellState {
                 })),
                 render,
                 client,
-                shortcuts: None,
                 installation,
             },
             children: None,
@@ -394,7 +353,6 @@ impl RuneShellState {
             release: None,
             render,
             client,
-            shortcuts: None,
             installation,
         };
         Ok(())
@@ -413,7 +371,6 @@ impl RuneShellState {
             release: None,
             render,
             client,
-            shortcuts: None,
             installation,
         };
         Ok(())
@@ -451,7 +408,6 @@ impl RuneShellState {
 #[cfg(test)]
 mod tests {
     use heiko_ui_client::{ApiVersion, ContributionId, PackageId};
-    use rune::el;
 
     use super::*;
     use crate::RuneScreenRunner;
@@ -464,31 +420,46 @@ mod tests {
         }
     }
 
-    fn control(runner: &RuneScreenRunner, name: &str) -> Option<[f32; 4]> {
+    fn control(runner: &RuneScreenRunner, label: &str) -> Option<[f32; 4]> {
         runner
             .elements()
             .into_iter()
-            .find(|el| el.key.as_deref() == Some(name))
+            .find(|el| !el.exiting && el.label.as_deref() == Some(label))
             .map(|el| el.rect)
     }
 
     #[test]
     fn client_window_root_isolated_choices_never_silently_fall_back() {
         let mut catalog = Catalog::default();
-        for (root, key, gap) in
-            [("one", "view-one", 24.0), ("two", "view-two", 60.0)]
-        {
-            let render: Render = Arc::new(move |_, frame| {
-                rune::col().pt(gap).child(
-                    el().key(key).label(key).role("button").min_w(64.0).min_h(
-                        if frame.layout.is_phone() { 44.0 } else { 32.0 },
-                    ),
+        for (root, prefix) in [("one", "view-one"), ("two", "view-two")] {
+            let source = format!(
+                r#"
+local ui = require("heiko").ui
+return ui.root {{
+    id = "root",
+    render = function(window, nav)
+        local mode = if window.viewport.width < 720 then "phone" else "desktop"
+        return ui.button("{prefix}-" .. mode, nav.back())
+    end,
+}}
+"#
+            );
+            catalog
+                .register_luau(
+                    id(root),
+                    1,
+                    [("client".into(), source)].into(),
+                    "client".into(),
                 )
-            });
-            catalog.register(id(root), Ok(render)).unwrap();
+                .unwrap();
         }
         catalog
-            .register(id("broken"), Err("bad package".to_owned()))
+            .register_luau(
+                id("broken"),
+                1,
+                [("client".into(), "error('bad package')".into())].into(),
+                "client".into(),
+            )
             .unwrap();
         let one = Choice::Installed(id("one"));
         let two = Choice::Installed(id("two"));
@@ -510,14 +481,15 @@ mod tests {
         let route = desktop.state().route_debug();
         assert_eq!(desktop.root(), one);
         assert_eq!(phone.root(), two);
-        assert_eq!(control(&desktop, "view-one").unwrap()[1], 24.0);
-        assert_eq!(control(&phone, "view-two").unwrap()[1], 60.0);
+        assert!(control(&desktop, "view-one-desktop").is_some());
+        assert!(control(&phone, "view-two-desktop").is_some());
         phone.resize(390.0, 844.0);
-        assert_eq!(control(&phone, "view-two").unwrap()[3], 44.0);
+        assert!(control(&phone, "view-two-phone").is_some());
+        assert!(control(&phone, "view-two-desktop").is_none());
         desktop.choose_root(&catalog, &two).unwrap();
         assert_eq!(desktop.root(), two);
-        assert!(control(&desktop, "view-one").is_none());
-        assert_eq!(control(&desktop, "view-two").unwrap()[3], 32.0);
+        assert!(control(&desktop, "view-one-desktop").is_none());
+        assert!(control(&desktop, "view-two-desktop").is_some());
         assert_eq!(phone.root(), two);
         assert_eq!(desktop.state().route_debug(), route);
         assert_eq!(phone.state().route_debug(), route);
@@ -529,13 +501,18 @@ mod tests {
             Err(Error::Missing(_))
         ));
         assert!(matches!(
-            RuneScreenRunner::with_root(RuneShellState::sample(), viewport, &catalog, &Choice::Installed(id("broken"))),
-            Err(Error::Invalid { message, .. }) if message == "bad package"
+            RuneScreenRunner::with_root(
+                RuneShellState::sample(),
+                viewport,
+                &catalog,
+                &Choice::Installed(id("broken")),
+            ),
+            Err(Error::Invalid { .. })
         ));
         assert_eq!(desktop.root(), two);
         desktop.choose_root(&catalog, &Choice::Bundled).unwrap();
         assert_eq!(desktop.root(), Choice::Bundled);
-        assert!(control(&desktop, "view-two").is_none());
-        assert!(control(&phone, "view-two").is_some());
+        assert!(control(&desktop, "view-two-desktop").is_none());
+        assert!(control(&phone, "view-two-phone").is_some());
     }
 }

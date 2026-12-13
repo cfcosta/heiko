@@ -182,8 +182,6 @@ fn action_key(id: OperationId, action: ClientAction) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use heiko_crdt::dot::ReplicaId;
     use heiko_ui_client::{
         ApiVersion,
@@ -200,7 +198,7 @@ mod tests {
         pairing::ClientScope,
         workspace::headless::HeadlessWorkspace,
     };
-    use rune::{Env, Key, KeyEvent, Mods, Runtime, el};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     use super::*;
     use crate::shell::{
@@ -276,7 +274,12 @@ mod tests {
         let mut catalog = Catalog::default();
         let broken = root("broken");
         catalog
-            .register(broken.clone(), Err("bad package".into()))
+            .register_luau(
+                broken.clone(),
+                1,
+                [("client".into(), "error('bad package')".into())].into(),
+                "client".into(),
+            )
             .unwrap();
         assert!(
             state
@@ -343,9 +346,17 @@ mod tests {
         // keyboard on the exact selected ID, despite identical row labels.
         let replacement = root("replacement");
         catalog
-            .register(
+            .register_luau(
                 replacement.clone(),
-                Ok(Arc::new(|_, _| el().key("replacement-root"))),
+                1,
+                [(
+                    "client".into(),
+                    r#"local ui = require("heiko").ui
+return ui.root { id = "root", render = function() return ui.text("replacement-root") end }"#
+                        .into(),
+                )]
+                .into(),
+                "client".into(),
             )
             .unwrap();
         runtime

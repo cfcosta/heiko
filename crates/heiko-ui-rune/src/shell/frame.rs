@@ -461,8 +461,6 @@ mod tests {
 
 #[cfg(test)]
 mod body_tests {
-    use std::sync::Arc;
-
     use heiko_agent::tool::RunId;
     use heiko_crdt::dot::ReplicaId;
     use heiko_ui_client::{
@@ -486,13 +484,13 @@ mod body_tests {
         view::RunView,
         workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
     };
-    use rune::{Ime, Key, KeyEvent, Mods, text};
+    use rune::{Ime, Key, KeyEvent, Mods};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::{
         RuneScreenRunner,
-        shell::root::{Catalog as Roots, Choice, Render},
+        shell::root::{Catalog as Roots, Choice},
     };
 
     fn root(id: &str) -> ClientContribution {
@@ -503,44 +501,47 @@ mod body_tests {
         }
     }
 
-    fn legacy_layout(bottom: bool) -> Render {
-        Arc::new(move |state, frame| {
-            let body = frame.mount_legacy_body(state).unwrap();
-            assert!(matches!(
-                frame.mount_legacy_body(state),
-                Err(BodyAlreadyMounted)
-            ));
-            let nav = el()
-                .key("alternate-nav")
-                .role("button")
-                .min_h(36.0)
-                .center()
-                .child(text("Open run"))
-                .on_press::<RuneShellState>(|state| {
-                    state.navigate_workspace(Route::Run(RunId("r-71".into())))
-                });
-            let children = if bottom {
-                vec![body, nav]
-            } else {
-                vec![nav, body]
-            };
-            col()
-                .key("alternate-layout")
-                .w_full()
-                .h_full()
-                .children(children)
-        })
+    fn register_layout(
+        roots: &mut Roots,
+        id: ClientContribution,
+        bottom: bool,
+    ) {
+        let order = if bottom { "{body, nav}" } else { "{nav, body}" };
+        let source = format!(
+            r#"
+local ui = require("heiko").ui
+return ui.root {{
+    id = "root",
+    render = function(_, nav, body)
+        local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
+        return ui.stack({order})
+    end,
+}}
+"#
+        );
+        roots
+            .register_luau(
+                id,
+                1,
+                [("client".into(), source)].into(),
+                "client".into(),
+            )
+            .unwrap();
     }
 
-    fn navigation(rects: &[rune::ElementInfo]) -> [f32; 4] {
+    fn navigation_element(rects: &[rune::ElementInfo]) -> &rune::ElementInfo {
         rects
             .iter()
             .find(|element| {
-                element.key.as_deref() == Some("alternate-nav")
-                    && !element.exiting
+                !element.exiting
+                    && element.role == "button"
+                    && element.label.as_deref() == Some("Open run")
             })
             .expect("the alternate navigation is actually rendered")
-            .rect
+    }
+
+    fn navigation(rects: &[rune::ElementInfo]) -> [f32; 4] {
+        navigation_element(rects).rect
     }
 
     struct BodyPlugin;
@@ -613,12 +614,8 @@ mod body_tests {
         });
         state.take_workspace_events();
         let mut roots = Roots::default();
-        roots
-            .register(root("above"), Ok(legacy_layout(false)))
-            .unwrap();
-        roots
-            .register(root("below"), Ok(legacy_layout(true)))
-            .unwrap();
+        register_layout(&mut roots, root("above"), false);
+        register_layout(&mut roots, root("below"), true);
         let mut runner = RuneScreenRunner::with_root(
             state,
             (1440.0, 900.0),
@@ -686,12 +683,8 @@ mod body_tests {
         let mut roots = Roots::default();
         let above = root("above");
         let below = root("below");
-        roots
-            .register(above.clone(), Ok(legacy_layout(false)))
-            .unwrap();
-        roots
-            .register(below.clone(), Ok(legacy_layout(true)))
-            .unwrap();
+        register_layout(&mut roots, above.clone(), false);
+        register_layout(&mut roots, below.clone(), true);
         let mut runner = RuneScreenRunner::with_root(
             RuneShellState::from_workspace(workspace, 1440.0),
             (1440.0, 900.0),
@@ -699,8 +692,11 @@ mod body_tests {
             &Choice::Installed(above),
         )
         .unwrap();
-        let top = navigation(&runner.elements());
-        runner.click("alternate-nav").unwrap();
+        let elements = runner.elements();
+        let nav = navigation_element(&elements);
+        let top = nav.rect;
+        let nav_key = nav.key.clone().unwrap();
+        runner.click(&nav_key).unwrap();
         let route = Route::Run(RunId("r-71".into()));
         assert_eq!(
             runner
@@ -756,7 +752,7 @@ mod body_tests {
             .navigate_workspace(Route::Setup(SetupStep::Welcome));
         runner.invalidate();
         runner.settle();
-        assert_eq!(runner.root(), Choice::Bundled);
+        assert_eq!(runner.root(), Choice::Installed(below.clone()));
         assert!(
             runner
                 .elements()
@@ -767,11 +763,6 @@ mod body_tests {
         runner.invalidate();
         runner.settle();
         assert_eq!(runner.root(), Choice::Installed(below));
-        assert!(
-            runner
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("alternate-nav"))
-        );
+        let _ = navigation(&runner.elements());
     }
 }

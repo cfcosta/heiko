@@ -3554,7 +3554,6 @@ end }
             digest: None,
             release: None,
             render: Arc::new(|_, _| rune::text("Previous root")),
-            shortcuts: None,
             client: None,
             installation: old.installation,
         };
@@ -3746,7 +3745,6 @@ end}
             digest: None,
             release: None,
             render: Live::renderer(Arc::clone(&live)),
-            shortcuts: None,
             client: None,
             installation: 9190,
         };

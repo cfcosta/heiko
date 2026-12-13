@@ -56,7 +56,6 @@ fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>, FieldChanges) {
         release: None,
         installation: 701,
         render: prepared.render,
-        shortcuts: None,
         client: prepared.client,
     };
     let mut runner = RuneScreenRunner::new(state, (width, 900.));

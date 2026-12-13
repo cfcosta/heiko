@@ -151,17 +151,7 @@ pub(super) fn handle(state: &mut RuneShellState, event: &KeyEvent) -> bool {
     if reserved(event) {
         return false;
     }
-    let root = match (&state.window_root, overlay) {
-        (
-            ActiveRoot::Installed {
-                shortcuts: Some(shortcuts),
-                ..
-            },
-            false,
-        ) => shortcuts(event),
-        _ => None,
-    };
-    let Some(action) = root.or_else(|| bundled(event)) else {
+    let Some(action) = bundled(event) else {
         return false;
     };
     state.apply(action);
@@ -203,11 +193,6 @@ fn bundled(event: &KeyEvent) -> Option<ShellAction> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
     use heiko_ui_client::{
         ApiVersion,
         ClientContribution,
@@ -220,10 +205,7 @@ mod tests {
     use crate::{
         RuneScreenRunner,
         machines::ComposerPopover,
-        shell::{
-            legacy_contents,
-            root::{Catalog, Choice},
-        },
+        shell::root::{Catalog, Choice},
     };
 
     fn key(key: Key) -> KeyEvent {
@@ -595,33 +577,21 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
 
     #[test]
     fn client_shortcut_priority_native_text_and_topmost_overlay_precede_root() {
-        let root = ClientContribution {
-            api: ApiVersion::V1,
-            package: PackageId::new("keys"),
-            contribution: ContributionId::new("layout"),
-        };
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::clone(&calls);
         let mut catalog = Catalog::default();
-        catalog
-            .register_with_shortcuts(
-                root.clone(),
-                Ok(Arc::new(legacy_contents)),
-                Some(Arc::new(move |event| {
-                    if matches!(&event.key, Key::Escape | Key::Text(_)) {
-                        seen.fetch_add(1, Ordering::Relaxed);
-                        Some(ShellAction::Navigate(ShellRoute::History))
-                    } else {
-                        None
-                    }
-                })),
-            )
-            .unwrap();
+        let root = install(
+            &mut catalog,
+            "keys",
+            r#"{ { chord = "x", control = "history" } }"#,
+            r#"
+local control = h.ui.button("Open History", nav.go({route="history"}), "history")
+return h.ui.stack({control, body})
+"#,
+        );
         let mut window = RuneScreenRunner::with_root(
-            RuneShellState::sample(),
+            window_state(),
             (1440.0, 900.0),
             &catalog,
-            &Choice::Installed(root),
+            &root,
         )
         .unwrap();
         window.open(ShellRoute::NewRun);
@@ -629,7 +599,7 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
         window.send_key(key(Key::Text("x".to_owned())));
         window.ime(rune::Ime::Commit("日本".into()));
         assert_eq!(window.state().composer_text(), "x日本");
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(window.state().route, ShellRoute::NewRun);
 
         window
             .state_mut()
@@ -644,13 +614,12 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
         window.send_key(key(Key::Escape));
         assert!(!window.state().composer_popover.is_open());
         assert_eq!(window.state().route, ShellRoute::NewRun);
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
         assert!(window.elements().iter().any(|el| el.key.as_deref()
             == Some("composer-input")
             && el.focused));
 
-        assert!(handle(window.state_mut(), &key(Key::Escape)));
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        window.open(ShellRoute::Runs);
+        window.send_key(key(Key::Text("x".to_owned())));
         assert_eq!(window.state().route, ShellRoute::History);
     }
 }
