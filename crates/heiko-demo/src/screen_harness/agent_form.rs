@@ -287,7 +287,10 @@ impl RuneSession {
                 }
                 catalog.plugin_data.insert(
                     "heiko-agents".into(),
-                    PluginValue::from_json(json!({ "agents": agents })),
+                    PluginValue::from_json(json!({
+                        "agents": agents,
+                        "default_model": args["default_model"].as_str(),
+                    })),
                 );
                 state.apply_host_update(
                     &HostUpdate::Catalog(Box::new(catalog)),

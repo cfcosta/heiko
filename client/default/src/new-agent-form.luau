@@ -109,13 +109,16 @@ local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece
 	local actions: { heiko.Piece } = { ui.button("Cancel", controls.cancel(), "new-agent-cancel") }
 	if not form.connected then
 		table.insert(children, ui.text("Connect to the computer to start an agent."))
-	elseif (form.phase == "editing" or form.phase == "rejected") and valid and not taken and trim(form.purpose) ~= "" then
+	elseif not form.model_unavailable and (form.phase == "editing" or form.phase == "rejected") and valid and not taken and trim(form.purpose) ~= "" then
 		local caption = if form.phase == "rejected" then "Try again" else "Start it"
 		table.insert(actions, ui.button(caption, controls.start(), "new-agent-start"))
 	end
 	table.insert(children, ui.row(actions))
 
 	table.insert(children, ui.text("Model"))
+	if form.model_unavailable then
+		table.insert(children, ui.text("The selected model ID is too long for this picker. Choose another model or change the default on the computer."))
+	end
 	for _, model in form.models do
 		add_choice(children, controls, { kind = "model", id = model }, model, model, form.model == model)
 	end

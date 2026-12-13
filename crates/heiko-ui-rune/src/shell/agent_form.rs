@@ -15,6 +15,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_client_luau::root::Root;
 use heiko_ui_plugin::client_services::Origin;
+use heiko_ui_state::models::Models;
 use serde_json::{Value, json};
 
 #[derive(Clone)]
@@ -40,14 +41,76 @@ pub(crate) struct Mounted {
     pub request: Option<Submission>,
     repository: Option<create::RepositoryRef>,
     interrupted_chat: bool,
-    pub models: Vec<String>,
-    default_model: String,
+    picker: ModelPicker,
     pub servers: Vec<String>,
     pub names: BTreeSet<String>,
 }
 
 const DEFAULT_CAP: &str = "1000000";
 const DEFAULT_WINDOW: &str = "30";
+
+const MODEL_CHOICES: usize = 48;
+const MODEL_LABEL_BYTES: usize = 512;
+
+#[derive(Clone)]
+struct ModelPicker {
+    choices: Vec<String>,
+    effective: String,
+    explicit: String,
+}
+
+impl ModelPicker {
+    fn new(
+        models: &Models,
+        agent: &str,
+        overview: Option<&str>,
+        explicit: &str,
+    ) -> Self {
+        let advertised = |id: &str| !id.is_empty() && models.find(id).is_some();
+        let explicit = if advertised(explicit) { explicit } else { "" };
+        let default = models.default_for(agent);
+        let effective = if !explicit.is_empty() {
+            explicit
+        } else if let Some(overview) = overview.filter(|id| advertised(id)) {
+            overview
+        } else if advertised(&default.model) {
+            &default.model
+        } else {
+            ""
+        };
+        let mut seen = BTreeSet::new();
+        let mut choices = models
+            .options
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= MODEL_LABEL_BYTES
+                    && seen.insert(*id)
+            })
+            .take(MODEL_CHOICES)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if !effective.is_empty()
+            && effective.len() <= MODEL_LABEL_BYTES
+            && !seen.contains(effective)
+        {
+            if choices.len() == MODEL_CHOICES {
+                choices.pop();
+            }
+            choices.push(effective.to_owned());
+        }
+        Self {
+            choices,
+            effective: effective.to_owned(),
+            explicit: explicit.to_owned(),
+        }
+    }
+
+    fn unavailable(&self) -> bool {
+        self.effective.len() > MODEL_LABEL_BYTES
+    }
+}
 
 pub(crate) struct Draft {
     pub(crate) model: Value,
@@ -67,7 +130,6 @@ impl Draft {
         instance: String,
         name: String,
         purpose: String,
-        selected_model: String,
     ) -> Option<Self> {
         let model = root
             .start_agent_form(
@@ -81,7 +143,7 @@ impl Draft {
             model,
             name,
             purpose,
-            selected_model,
+            selected_model: String::new(),
             instance,
             daily_cap: DEFAULT_CAP.into(),
             window_secs: DEFAULT_WINDOW.into(),
@@ -133,8 +195,13 @@ impl Mounted {
             connected,
             name: draft.name.clone(),
             purpose: draft.purpose.clone(),
-            models: self.models.clone(),
-            model: draft.selected_model.clone(),
+            models: self.picker.choices.clone(),
+            model: if self.picker.unavailable() {
+                String::new()
+            } else {
+                self.picker.effective.clone()
+            },
+            model_unavailable: self.picker.unavailable(),
             servers: self.servers.clone(),
             selected_servers: draft.selected_servers.clone(),
             names: self.names.clone(),
@@ -143,12 +210,15 @@ impl Mounted {
         })
     }
 
-    pub(crate) fn choose(&self, action: Action) {
+    pub(crate) fn choose(&mut self, action: Action) {
         let Ok(mut draft) = self.draft.lock() else {
             return;
         };
         match action {
-            Action::Model { id } => draft.selected_model = id,
+            Action::Model { id } => {
+                self.picker.effective.clone_from(&id);
+                draft.selected_model = id;
+            }
             Action::Cap { value } => draft.daily_cap = value,
             Action::Window { value } => draft.window_secs = value,
             Action::Server { name } => {
@@ -194,8 +264,8 @@ impl Mounted {
                 ),
             ),
         ]);
-        if self.models.contains(&draft.selected_model) {
-            values.insert("model".into(), json!(draft.selected_model));
+        if !self.picker.effective.is_empty() {
+            values.insert("model".into(), json!(self.picker.effective));
         }
         let request = Frozen::submit(
             id,
@@ -311,7 +381,7 @@ impl Mounted {
         {
             draft.name.clear();
             draft.purpose.clear();
-            draft.selected_model.clone_from(&self.default_model);
+            draft.selected_model.clear();
             draft.selected_servers.clear();
             draft.daily_cap = DEFAULT_CAP.into();
             draft.window_secs = DEFAULT_WINDOW.into();
@@ -456,32 +526,32 @@ impl crate::RuneShellState {
         let Some(project) = owner.project.clone() else {
             return;
         };
-        let (models, default_model, servers, names, seed_purpose) = self
-            .with_workspace(|workspace| {
+        let saved = self.agent_form.saved.get(&owner).cloned();
+        let explicit = self
+            .agent_form
+            .mounted
+            .as_ref()
+            .and_then(|form| {
+                form.draft
+                    .lock()
+                    .ok()
+                    .map(|draft| draft.selected_model.clone())
+            })
+            .or_else(|| saved.as_ref().map(|draft| draft.model.clone()))
+            .unwrap_or_default();
+        let (picker, servers, names, seed_purpose) =
+            self.with_workspace(|workspace| {
                 let catalog = &workspace.synced.catalog;
-                let models: Vec<_> = catalog
-                    .models
-                    .options
-                    .iter()
-                    .map(|model| model.id.clone())
-                    .filter(|id| id.len() <= 100)
-                    .take(48)
-                    .collect();
-                let default_model = catalog
-                    .plugin_data
-                    .get("heiko-agents")
-                    .and_then(|overview| {
-                        overview.json()["default_model"].as_str()
-                    })
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        catalog.models.default_for(&catalog.agent).model
-                    });
-                let default_model = if models.contains(&default_model) {
-                    default_model
-                } else {
-                    models.first().cloned().unwrap_or_default()
-                };
+                let default_model =
+                    catalog.plugin_data.get("heiko-agents").and_then(
+                        |overview| overview.json()["default_model"].as_str(),
+                    );
+                let picker = ModelPicker::new(
+                    &catalog.models,
+                    &catalog.agent,
+                    default_model,
+                    &explicit,
+                );
                 let servers = catalog
                     .plugin_data
                     .get("heiko-mcp")
@@ -508,11 +578,16 @@ impl crate::RuneShellState {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                (models, default_model, servers, names, seed_purpose)
+                (picker, servers, names, seed_purpose)
             });
         if let Some(form) = self.agent_form.mounted.as_mut() {
-            form.models = models;
-            form.default_model = default_model;
+            if let Ok(mut draft) = form.draft.lock() {
+                draft.selected_model.clone_from(&picker.explicit);
+                if form.picker.effective != picker.effective {
+                    draft.edit(&form.root);
+                }
+            }
+            form.picker = picker;
             form.servers = servers;
             form.names = names;
             return;
@@ -557,7 +632,6 @@ impl crate::RuneShellState {
         };
         let name = grant.field_identity("name").expect("name granted");
         let purpose = grant.field_identity("purpose").expect("purpose granted");
-        let saved = self.agent_form.saved.get(&owner).cloned();
         let name_text = saved
             .as_ref()
             .map(|saved| saved.name.clone())
@@ -571,16 +645,15 @@ impl crate::RuneShellState {
             instance,
             name_text.clone(),
             purpose_text.clone(),
-            default_model.clone(),
         ) else {
             return;
         };
         if let Some(saved) = saved {
-            draft.selected_model = saved.model;
             draft.selected_servers = saved.servers;
             draft.daily_cap = saved.cap;
             draft.window_secs = saved.window;
         }
+        draft.selected_model.clone_from(&picker.explicit);
         let draft = Arc::new(Mutex::new(draft));
         let editable = draft.clone();
         let reducer = root.clone();
@@ -619,8 +692,7 @@ impl crate::RuneShellState {
             request: None,
             repository: None,
             interrupted_chat: false,
-            models,
-            default_model,
+            picker,
             servers,
             names,
         });
@@ -765,5 +837,123 @@ impl crate::RuneShellState {
         }
         self.navigate_workspace(heiko_ui_state::route::Route::Run(run));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_state::models::{Effort, ModelChoice, ModelOption};
+
+    use super::*;
+
+    fn option(id: String) -> ModelOption {
+        ModelOption {
+            id,
+            name: None,
+            context: 200_000,
+            reasoning: false,
+            speeds: Vec::new(),
+            efforts: Vec::new(),
+            provider: "fixture".into(),
+            provider_label: "Fixture".into(),
+            tier: None,
+        }
+    }
+
+    #[test]
+    fn client_agent_form_projects_selection_from_the_full_inventory() {
+        let mut empty = Models::default();
+        empty
+            .settings
+            .set_default("coder", ModelChoice::new("removed", Effort::Medium));
+        let picker =
+            ModelPicker::new(&empty, "coder", Some("removed"), "removed");
+        assert!(picker.choices.is_empty() && picker.effective.is_empty());
+        assert!(!picker.unavailable());
+
+        for count in [1, 47, 48, 49, 50, 64] {
+            for target in [
+                "q".repeat(99),
+                "é".repeat(50),
+                "é".repeat(50) + "q",
+                "é".repeat(60),
+            ] {
+                for slot in [0, count / 2, count - 1] {
+                    let mut models = Models::default();
+                    models.options = (0..count)
+                        .map(|index| {
+                            option(if index == slot {
+                                target.clone()
+                            } else {
+                                format!("sample-{index}")
+                            })
+                        })
+                        .collect();
+                    models.settings.set_default(
+                        "coder",
+                        ModelChoice::new(&target, Effort::Medium),
+                    );
+                    let saved = ModelPicker::new(&models, "coder", None, "");
+                    let explicit =
+                        ModelPicker::new(&models, "coder", None, &target);
+                    models.settings.set_default(
+                        "coder",
+                        ModelChoice::new("removed", Effort::Medium),
+                    );
+                    let overview =
+                        ModelPicker::new(&models, "coder", Some(&target), "");
+                    for picker in [saved, explicit, overview] {
+                        assert_eq!(picker.effective, target);
+                        assert_eq!(
+                            picker.choices.len(),
+                            count.min(MODEL_CHOICES)
+                        );
+                        assert_eq!(
+                            picker
+                                .choices
+                                .iter()
+                                .filter(|id| **id == target)
+                                .count(),
+                            1
+                        );
+                    }
+                    models.options.push(option(target.clone()));
+                    let duplicate =
+                        ModelPicker::new(&models, "coder", None, &target);
+                    assert_eq!(
+                        duplicate
+                            .choices
+                            .iter()
+                            .filter(|id| **id == target)
+                            .count(),
+                        1
+                    );
+                    models.options.retain(|entry| entry.id != target);
+                    let removed = ModelPicker::new(
+                        &models,
+                        "coder",
+                        Some(&target),
+                        &target,
+                    );
+                    assert!(removed.explicit.is_empty());
+                    assert_eq!(
+                        removed.effective,
+                        models.options.first().map_or("", |first| &first.id)
+                    );
+                }
+            }
+        }
+        let too_long = "é".repeat(MODEL_LABEL_BYTES / 2 + 1);
+        let models = Models {
+            options: vec![
+                option(too_long.clone()),
+                option("alternative".into()),
+            ],
+            ..Default::default()
+        };
+        let picker = ModelPicker::new(&models, "coder", None, "");
+        assert_eq!(picker.effective, too_long);
+        assert!(picker.unavailable());
+        assert_eq!(picker.choices, ["alternative"]);
     }
 }

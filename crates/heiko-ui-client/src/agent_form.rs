@@ -30,6 +30,7 @@ pub struct View {
     pub names: BTreeSet<String>,
     pub models: Vec<String>,
     pub model: String,
+    pub model_unavailable: bool,
     pub servers: Vec<String>,
     pub selected_servers: BTreeSet<String>,
     pub daily_cap: String,
@@ -59,6 +60,7 @@ impl View {
         let allowed = match &action {
             Action::Start {} => {
                 self.connected
+                    && !self.model_unavailable
                     && matches!(self.phase, Phase::Editing | Phase::Rejected)
                     && !self.purpose.trim().is_empty()
             }

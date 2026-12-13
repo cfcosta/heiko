@@ -118,7 +118,7 @@ export type AgentForm = {
     read phase: "editing" | "pending" | "waiting_for_chat" | "rejected" | "needs_review" | "detached" | "complete",
     read name: string, read purpose: string,
     read names: { read [number]: string },
-    read models: { read [number]: string }, read model: string,
+    read models: { read [number]: string }, read model: string, read model_unavailable: boolean,
     read servers: { read [number]: string }, read selected_servers: { read [number]: string },
     read daily_cap: string, read window_secs: string,
 }

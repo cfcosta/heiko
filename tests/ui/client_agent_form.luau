@@ -69,6 +69,98 @@ local function decide(app, pending, yes)
 	return id
 end
 
+local function model_catalog(app, count, slot, model, default_model)
+	local choices = {}
+	for index = 1, count do
+		table.insert(choices, { id = if index == slot then model else "sample-" .. index })
+	end
+	app:seed_catalog({
+		projects = { { id = "heiko-agent", name = "Heiko" } },
+		models = choices,
+		default_model = default_model,
+	})
+end
+
+local function assert_model(app, model)
+	local selected = {}
+	for _, element in app:elements() do
+		if element.kind == "button" and element.text and element.text:sub(1, #"✓ ") == "✓ "
+			and element.text ~= "✓ 1M" and element.text ~= "✓ 30 s" then
+			table.insert(selected, element.text)
+		end
+	end
+	assert(#selected == 1 and selected[1] == "✓ " .. model, table.concat(selected, ", "))
+end
+
+t.screen("client_agent_form keeps the default beyond the picker window", function(app)
+	for _, width in {390, 1440} do
+		for _, overview in {false, true} do
+			window(app, tostring(width) .. tostring(overview))
+			app:resize(width, if width == 390 then 844 else 900)
+			local model = if overview then string.rep("é", 51) else "gpt-6.2-sol"
+			model_catalog(app, 50, 49, model, if overview then "sample-1" else model)
+			open(app)
+			if overview then
+				app:agent_form("catalog", { default_model = model })
+			end
+			assert_model(app, model)
+			type_into(app, "What it should do", "Check the release")
+			press(app, "Start it")
+			local pending = review(app)
+			assert(pending.request.arguments.model == model, tostring(pending.request.arguments.model))
+			decide(app, pending, false)
+		end
+	end
+end)
+
+t.screen("client_agent_form keeps an explicit model after moves, remounts and a live refresh", function(app)
+	for _, width in {390, 1440} do
+		window(app, tostring(width))
+		app:resize(width, if width == 390 then 844 else 900)
+		local model = "gpt-6.2-sol"
+		model_catalog(app, 48, 2, model, "sample-1")
+		open(app)
+		press(app, model)
+		assert_model(app, model)
+		type_into(app, "What it should do", "Check the release")
+		app:agent_form("leave")
+		model_catalog(app, 64, 64, model, "sample-3")
+		open(app)
+		assert_model(app, model)
+		model_catalog(app, 49, 49, model, "sample-4")
+		assert_model(app, model)
+		press(app, "Start it")
+		local pending = review(app)
+		assert(pending.request.arguments.model == model)
+		decide(app, pending, false)
+		model_catalog(app, 48, 0, model, "sample-5")
+		assert_model(app, "sample-5")
+		press(app, "Start it")
+		pending = review(app)
+		assert(pending.request.arguments.model == "sample-5")
+		decide(app, pending, false)
+	end
+end)
+
+t.screen("client_agent_form requests another choice for an unrepresentable default", function(app)
+	window(app, "large-id")
+	local model = string.rep("é", 257)
+	model_catalog(app, 2, 2, model, model)
+	open(app)
+	type_into(app, "What it should do", "Check the release")
+	app:assert_text("The selected model ID is too long for this picker.")
+	assert(not button(app, "Start it"))
+	focus(app, "Name")
+	app:key("enter")
+	assert(#app:agent_form("review") == 0)
+	press(app, "sample-1")
+	assert_model(app, "sample-1")
+	press(app, "Start it")
+	local pending = review(app)
+	assert(pending.request.arguments.model == "sample-1")
+	decide(app, pending, false)
+end)
+
 local function chat(app, name, repository, run)
 	local project = "project-" .. repository
 	app:agent_form("catalog", { agents = {
