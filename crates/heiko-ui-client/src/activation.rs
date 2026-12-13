@@ -82,6 +82,7 @@ pub enum Effect {
     PhoneNavigation(crate::phone_navigation::Binding),
     PhoneList(crate::sidebar::Binding),
     Search(crate::search::Binding),
+    PluginDirectory(crate::plugin_directory::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

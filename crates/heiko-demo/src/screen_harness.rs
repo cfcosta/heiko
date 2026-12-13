@@ -846,6 +846,12 @@ impl RuneSession {
                         .state_mut()
                         .apply(ShellAction::Navigate(ShellRoute::Inbox));
                     true
+                } else if screen == "client-plugins-directory" {
+                    self.ensure_packaged_fixture_root()?;
+                    self.runner
+                        .state_mut()
+                        .apply(ShellAction::Navigate(ShellRoute::Plugins));
+                    true
                 } else if let Some(host) = &self.host {
                     self.runner.state_mut().update_workspace(|ws| {
                         (crate::open(screen, ws, host), Vec::new())

@@ -1,6 +1,6 @@
 //! The bounded, keyed tree that a client renderer receives.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,29 @@ pub struct VirtualViewport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<NodeKey>,
     pub revision: String,
+}
+
+/// The range a UI list can read after resolving its visible row in the
+/// current collection revision.
+pub fn virtual_range(
+    count: usize,
+    viewport: Option<&VirtualViewport>,
+    anchor_index: Option<usize>,
+) -> Range<usize> {
+    let first = anchor_index
+        .or_else(|| viewport.map(|view| view.start))
+        .unwrap_or_default()
+        .min(count.saturating_sub(1));
+    let visible = viewport.map_or(24, |view| {
+        view.end_exclusive.saturating_sub(view.start).max(1)
+    });
+    let overscan = visible.div_ceil(2).min(24);
+    let start = first.saturating_sub(overscan);
+    let length = visible
+        .saturating_add(2 * overscan)
+        .min(MAX_VIRTUAL_ROWS)
+        .min(count - start);
+    start..start + length
 }
 
 /// A contiguous slice of one collection revision. Only these rows carry UI

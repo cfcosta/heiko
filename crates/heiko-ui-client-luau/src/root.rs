@@ -307,6 +307,9 @@ impl Root {
             let search_view: Option<search::View> = view.get("search")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let plugin_directory = view.get("plugin_directory")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -337,6 +340,7 @@ impl Root {
                     phone_navigation,
                     phone_list,
                     search_view.clone(),
+                    plugin_directory,
                 )?,
                 sealed,
                 slots,
@@ -753,6 +757,7 @@ fn navigation(
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
     phone_list: Option<heiko_ui_client::phone_navigation::List>,
     search: Option<search::View>,
+    plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1054,6 +1059,27 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("search:{:?}", binding.action),
                 effect: Effect::Search(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "plugin_directory",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = plugin_directory
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "this plugin directory action is unavailable",
+                    )
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("plugin-directory:{:?}", binding.action),
+                effect: Effect::PluginDirectory(binding),
             })
         })?,
     )?;

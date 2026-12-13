@@ -248,6 +248,7 @@ fn destination(
         | Effect::PhoneNavigation(_)
         | Effect::PhoneList(_)
         | Effect::Search(_)
+        | Effect::PluginDirectory(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

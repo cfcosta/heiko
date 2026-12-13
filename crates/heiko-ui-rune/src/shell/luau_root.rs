@@ -51,6 +51,7 @@ use crate::RuneShellState;
 mod native_diff;
 mod overlays;
 mod phone_navigation;
+mod plugin_directory;
 mod sidebar;
 
 const NAVIGATION_LISTS: [&str; 4] = [
@@ -232,6 +233,7 @@ struct NativeMounts {
     brand: MountId,
     picker: MountId,
     project_name: MountId,
+    client_releases: MountId,
 }
 
 impl NativeMounts {
@@ -241,6 +243,8 @@ impl NativeMounts {
             picker: MountId::allocate().expect("sidebar project picker mount"),
             project_name: MountId::allocate()
                 .expect("create-project field mount"),
+            client_releases: MountId::allocate()
+                .expect("client releases mount"),
         }
     }
 }
@@ -258,6 +262,8 @@ struct Input {
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
     phone_list: Option<PhoneList>,
     search: Option<search::Snapshot>,
+    plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
+    plugin_directory_releases: bool,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -442,6 +448,13 @@ impl Input {
         } else {
             (Some(rows), None)
         };
+        let plugin_directory = state.with_workspace(|workspace| {
+            plugin_directory::Index::capture(state, workspace)
+                .map(|index| index.view(viewport_for(plugin_directory::KEY)))
+        });
+        let plugin_directory_releases = plugin_directory.is_some()
+            && !compact
+            && state.desktop_layouts.is_some();
         (
             Self {
                 navigation,
@@ -453,6 +466,8 @@ impl Input {
                 sidebar,
                 phone_drawer,
                 phone_list,
+                plugin_directory,
+                plugin_directory_releases,
                 search: search::Snapshot::capture(state, if compact {
                     crate::ShellLayout::Phone
                 } else {
@@ -495,6 +510,12 @@ impl Input {
             mounts.insert(sidebar::BRAND.into(), sidebar.brand);
             mounts.insert(sidebar::PICKER.into(), sidebar.picker);
         }
+        if self.plugin_directory_releases {
+            mounts.insert(
+                plugin_directory::RELEASES.into(),
+                sidebar.client_releases,
+            );
+        }
         mounts.insert(project_picker::SLOT.into(), sidebar.project_name);
         mounts
     }
@@ -536,6 +557,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(directory) = &self.plugin_directory {
+            props["plugin_directory"] = serde_json::to_value(directory)
+                .expect("native plugin directory");
         }
         if let Some(drawer) = &self.phone_drawer {
             props["phone_drawer"] =
@@ -785,6 +810,17 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && frame
+                .children
+                .values()
+                .any(|mount| *mount == self.native_mounts.client_releases)
+        {
+            return Err(format!(
+                "{} · the legacy Plugins page already owns client releases",
+                self.root.validation_summary()
+            ));
+        }
         if frame.body.is_some()
             && self.native_diff.as_ref().is_some_and(|native| {
                 frame.children.values().any(|mount| *mount == native.id)
@@ -1087,6 +1123,20 @@ impl Live {
                             "",
                             frame.theme,
                         ));
+                    }
+                    if *mount == self.native_mounts.client_releases {
+                        return super::release_controls::panel(
+                            state,
+                            frame.theme,
+                        )
+                        .map(|panel| {
+                            col()
+                                .w_full()
+                                .h_full()
+                                .min_h(0.0)
+                                .scroll(Default::default())
+                                .child(panel)
+                        });
                     }
                     if let Some(native) = self
                         .native_diff
@@ -1583,6 +1633,38 @@ impl Live {
         else {
             return;
         };
+        if let Effect::PluginDirectory(binding) = effect {
+            let index = state.with_workspace(|workspace| {
+                plugin_directory::Index::capture(state, workspace)
+            });
+            if let Some(index) = index
+                && index
+                    .view(
+                        self.viewports
+                            .get(&NodeKey(plugin_directory::KEY.into())),
+                    )
+                    .bind(binding.action.clone())
+                    .as_ref()
+                    == Some(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!(
+                                "plugin directory uses direct bindings"
+                            )
+                        },
+                    )
+                    .is_ok()
+            {
+                index.apply(state, binding.clone());
+            }
+            return;
+        }
         if let Effect::ProjectPicker(binding) = effect {
             let valid = self
                 .overlays
@@ -3147,6 +3229,7 @@ end}
     mod native_surfaces;
     mod overlay_focus;
     mod phone_navigation;
+    mod plugin_directory;
     mod project_picker;
     mod shared_fields;
     mod sidebar;

@@ -297,7 +297,10 @@ pub(super) fn page_action(handle: &Handle, action: &str, args: &Value) {
     match action {
         WRITE => handle.composer(format!("/{COMMAND} ")),
         ALLOW => {
-            if let Some(plugin) = args["plugin"].as_str() {
+            if let (Some(plugin), Some(digest)) =
+                (args["plugin"].as_str(), args["digest"].as_str())
+                && !digest.is_empty()
+            {
                 let grown = args["grown"]
                     .as_array()
                     .into_iter()
@@ -306,6 +309,7 @@ pub(super) fn page_action(handle: &Handle, action: &str, args: &Value) {
                     .collect();
                 handle.act(Act::Allow {
                     plugin: plugin.to_owned(),
+                    digest: digest.to_owned(),
                     grown,
                 });
             }

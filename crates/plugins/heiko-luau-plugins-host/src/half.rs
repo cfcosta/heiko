@@ -722,7 +722,11 @@ impl HostHalf for LuauPluginsHost {
                     }
                 }));
             }
-            Act::Allow { plugin, grown } => host.allow(&plugin, &grown).await?,
+            Act::Allow {
+                plugin,
+                digest,
+                grown,
+            } => host.allow_reviewed(&plugin, &digest, &grown).await?,
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
             }

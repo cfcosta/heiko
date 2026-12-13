@@ -15,6 +15,7 @@ pub mod mcp_summary;
 pub mod operation;
 pub mod phone_navigation;
 pub mod plan;
+pub mod plugin_directory;
 pub mod points;
 pub mod project_picker;
 pub mod read;

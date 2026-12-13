@@ -169,6 +169,25 @@ export type Search = {
     read rows: { read [number]: { read id: string, read label: string, read detail: string } },
 }
 export type SearchAction = { kind: "open", row: string } | { kind: "close" }
+export type DirectoryPackage = {
+    read kind: "package", read name: string, read description: string, read status: string?,
+    read enabled: boolean, read can_open: boolean, read can_toggle: boolean,
+    read revision: string,
+}
+export type DirectoryItem = DirectoryPackage
+    | { read kind: "heading", read label: string } | { read kind: "message", read text: string }
+    | { read kind: "role_choice", read slot: string, read candidate: string, read preferred: boolean }
+    | { read kind: "title_choice", read package: string, read preferred: boolean }
+    | { read kind: "title_reset" }
+export type PluginDirectory = {
+    read revision: string, read count: number, read start: number, read anchor_index: number?,
+    read rows: { read [number]: { read id: string, read item: DirectoryItem } },
+    read can_write: boolean,
+}
+export type PluginDirectoryAction =
+    { kind: "open", package: string } | { kind: "set_enabled", package: string, enabled: boolean }
+    | { kind: "choose_role", slot: string, candidate: string }
+    | { kind: "choose_title_policy", package: string } | { kind: "reset_title_policy" } | { kind: "write" }
 export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
@@ -178,6 +197,7 @@ export type Window = {
     read phone_drawer: Sidebar?,
     read phone_list: { read kind: "runs" | "more", read page: Sidebar }?,
     read search: Search?,
+    read plugin_directory: PluginDirectory?,
     read phone_navigation: {
         read revision: string, read tab: Tab, read title: string, read project: string?, read back: boolean,
         read drawer_open: boolean, read attention: number, read unsent: number,
@@ -230,6 +250,7 @@ export type Navigation = {
     read phone_list: (SidebarAction) -> Action,
     read project_picker: ("submit" | "cancel") -> Action,
     read search: (SearchAction) -> Action,
+    read plugin_directory: (PluginDirectoryAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {

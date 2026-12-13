@@ -1015,6 +1015,7 @@ impl Registry {
                     name: declaration.name.clone(),
                     description: declaration.description.clone(),
                     version: plugin.files.manifest.version.clone(),
+                    approval_digest: None,
                     standing: Standing::Active,
                     declaration: Some(declaration),
                     tests: Vec::new(),
@@ -2118,6 +2119,7 @@ impl Registry {
                     name,
                     description,
                     version,
+                    approval_digest: None,
                     standing: Standing::Disabled,
                     declaration: None,
                     tests: Vec::new(),
@@ -2159,6 +2161,7 @@ impl Registry {
                         name: name.clone(),
                         description: String::new(),
                         version: String::new(),
+                        approval_digest: None,
                         standing: Standing::Broken { error },
                         declaration: None,
                         tests: Vec::new(),
@@ -2193,6 +2196,8 @@ impl Registry {
                 name: name.clone(),
                 description: declaration.description.clone(),
                 version: loaded.files.manifest.version.clone(),
+                approval_digest: matches!(&standing, Standing::Waiting { .. })
+                    .then(|| loaded.digest.clone()),
                 standing,
                 declaration: Some(declaration.clone()),
                 tests,
@@ -2327,6 +2332,10 @@ impl Registry {
                 name: name.clone(),
                 description: files.manifest.description,
                 version: files.manifest.version,
+                approval_digest: state
+                    .waiting_presentations
+                    .get(&name)
+                    .map(|candidate| candidate.archive.digest().to_owned()),
                 standing,
                 declaration: None,
                 tests: Vec::new(),
@@ -2721,7 +2730,40 @@ impl Registry {
         plugin: &str,
         shown: &[String],
     ) -> anyhow::Result<()> {
+        self.allow_build(plugin, None, shown).await
+    }
+
+    pub async fn allow_reviewed(
+        &self,
+        plugin: &str,
+        digest: &str,
+        shown: &[String],
+    ) -> anyhow::Result<()> {
+        self.allow_build(plugin, Some(digest), shown).await
+    }
+
+    async fn allow_build(
+        &self,
+        plugin: &str,
+        digest: Option<&str>,
+        shown: &[String],
+    ) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
+        if let Some(digest) = digest {
+            let state = self.0.state.read().expect("not poisoned");
+            anyhow::ensure!(
+                !digest.is_empty()
+                    && state.overview.plugins.iter().any(|entry| {
+                        entry.name == plugin
+                            && matches!(
+                                entry.standing,
+                                Standing::Waiting { .. }
+                            )
+                            && entry.approval_digest.as_deref() == Some(digest)
+                    }),
+                "{plugin}'s waiting build changed. Review the current build."
+            );
+        }
         let presentation = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -2779,6 +2821,7 @@ impl Registry {
                 for entry in &mut state.overview.plugins {
                     if entry.name == plugin {
                         entry.standing = Standing::Active;
+                        entry.approval_digest = None;
                         entry.keeps_earlier = false;
                     }
                 }
@@ -2835,6 +2878,7 @@ impl Registry {
             for entry in &mut state.overview.plugins {
                 if entry.name == plugin {
                     entry.standing = Standing::Active;
+                    entry.approval_digest = None;
                     entry.keeps_earlier = false;
                 }
             }

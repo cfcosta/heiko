@@ -358,6 +358,8 @@ fn active_plugins_list_their_commands() {
         name: name.into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: matches!(&standing, Standing::Waiting { .. })
+            .then(|| "reviewed-build".to_owned()),
         standing,
         declaration: Some(Declaration {
             commands: vec![crate::CommandSpec {
@@ -410,6 +412,7 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
             name: "heiko-skills".into(),
             description: String::new(),
             version: String::new(),
+            approval_digest: None,
             standing: Standing::Active,
             declaration: Some(Declaration {
                 nav: Some(crate::Nav {
@@ -450,6 +453,8 @@ fn active_plugins_with_nav_are_in_the_sidebar() {
             name: name.into(),
             description: String::new(),
             version: String::new(),
+            approval_digest: matches!(&standing, Standing::Waiting { .. })
+                .then(|| "reviewed-build".to_owned()),
             standing,
             declaration: Some(Declaration {
                 nav,
@@ -496,6 +501,8 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
         name: name.into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: matches!(&standing, Standing::Waiting { .. })
+            .then(|| "reviewed-build".to_owned()),
         standing,
         declaration: Some(Declaration::named(name)),
         tests: Vec::new(),
@@ -606,6 +613,8 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         name: name.into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: matches!(&standing, Standing::Waiting { .. })
+            .then(|| "reviewed-build".to_owned()),
         standing,
         declaration: Some(Declaration::named(name)),
         tests: Vec::new(),
@@ -693,6 +702,8 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         name: name.into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: matches!(&standing, Standing::Waiting { .. })
+            .then(|| "reviewed-build".to_owned()),
         standing,
         declaration: Some(Declaration::named(name)),
         tests: Vec::new(),
@@ -850,6 +861,8 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
         name: name.into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: matches!(&standing, Standing::Waiting { .. })
+            .then(|| "reviewed-build".to_owned()),
         standing,
         declaration: Some(Declaration::named(name)),
         tests: Vec::new(),
@@ -1229,6 +1242,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
             name: "heiko-memory".into(),
             description: String::new(),
             version: String::new(),
+            approval_digest: None,
             standing: Standing::Active,
             declaration: Some(Declaration {
                 nav: Some(crate::Nav {
@@ -1692,6 +1706,7 @@ fn built_in_override_and_disable_ui_actions() {
         name: "heiko-titles".into(),
         description: "Names chats.".into(),
         version: "0.1.0".into(),
+        approval_digest: None,
         standing: Standing::Active,
         declaration: Some(Declaration::named("heiko-titles")),
         tests: Vec::new(),
@@ -1741,6 +1756,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
             name: "demo-agents".into(),
             description: "Agents".into(),
             version: "0.1.0".into(),
+            approval_digest: None,
             standing: Standing::Active,
             declaration: Some(Declaration::named("demo-agents")),
             tests: Vec::new(),
@@ -2021,6 +2037,7 @@ fn a_declaration_names_its_project_entries() {
             name: "todo".into(),
             description: String::new(),
             version: String::new(),
+            approval_digest: None,
             standing: Standing::Active,
             declaration: Some(declared),
             tests: Vec::new(),
@@ -2048,6 +2065,7 @@ fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
         name: "fixture".into(),
         description: String::new(),
         version: String::new(),
+        approval_digest: None,
         standing: Standing::Active,
         declaration: Some(
             serde_json::from_value(json!({
@@ -2451,6 +2469,7 @@ fn luau_tone_names_agree_across_row_card_stat_and_app_run_status(
             name: "p".into(),
             description: String::new(),
             version: "0.1.0".into(),
+            approval_digest: None,
             standing: Standing::Active,
             declaration: Some(Declaration::named("p")),
             tests: Vec::new(),

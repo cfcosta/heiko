@@ -8,10 +8,14 @@ local project_picker = require("project-picker")
 local phone_navigation = require("phone-navigation")
 local phone_lists = require("phone-lists")
 local search_palette = require("search-palette")
+local plugin_directory = require("plugin-directory")
 
 local layout = {}
 
-local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece): heiko.Piece
+local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece
+	if window.plugin_directory then
+		return plugin_directory.render(window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"])
+	end
 	if window.phone_list then
 		return phone_lists.render(window, navigation)
 	end
@@ -55,7 +59,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
-	local content = main(window, navigation, body)
+	local content = main(window, navigation, body, children)
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil
 	local overlays: {heiko.Overlay} = {}

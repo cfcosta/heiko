@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
     phone_navigation::ListKind,
-    plan::{MAX_VIRTUAL_ROWS, VirtualViewport},
+    plan::{VirtualViewport, virtual_range},
     route::Route as ClientRoute,
     sidebar::{Action, Binding, Kind, Row, Sidebar},
 };
@@ -377,25 +377,13 @@ impl Index {
             .and_then(|anchor| {
                 self.rows.iter().position(|(row, _)| row.id == anchor.0)
             });
-        let first = anchor_index
-            .or_else(|| viewport.map(|view| view.start))
-            .unwrap_or_default()
-            .min(count.saturating_sub(1));
-        let visible = viewport.map_or(24, |view| {
-            view.end_exclusive.saturating_sub(view.start).max(1)
-        });
-        let overscan = visible.div_ceil(2).min(24);
-        let start = first.saturating_sub(overscan);
-        let length = visible
-            .saturating_add(2 * overscan)
-            .min(MAX_VIRTUAL_ROWS)
-            .min(count - start);
+        let range = virtual_range(count, viewport, anchor_index);
         Sidebar {
             revision: self.revision.clone(),
             count,
-            start,
+            start: range.start,
             anchor_index,
-            rows: self.rows[start..start + length]
+            rows: self.rows[range]
                 .iter()
                 .map(|(row, _)| row.clone())
                 .collect(),

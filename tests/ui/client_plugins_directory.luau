@@ -1,0 +1,115 @@
+local t = require("heiko").test
+local slot = "heiko.provider"
+
+local function publish(app, entries, choices)
+	local empty = json.decode("[]")
+	app:host_update({Catalog = {
+		agent = "coder",
+		plugins = { {name = "workspace", description = "Workspace engine", ui = false} },
+		slots = if choices then {{name = slot, candidates = choices}} else empty,
+		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
+		repos = empty, open_projects = empty, closed_runs = empty,
+		store = {path = "", size = "", sample_query = ""},
+		pull_requests = false, checkout = "Unknown",
+		models = {options = empty, settings = {hidden = empty}, agents = empty,
+			access = {label = "", signed_in = false}},
+	}})
+end
+
+local function entry(name, state, digest)
+	local standing = {state = state}
+	if state == "waiting" then standing.grown = {"ui"} end
+	if state == "broken" then standing.error = "Fixture error" end
+	return {
+		name = name, description = name .. " summary", version = "1.0.0",
+		standing = standing, tests = json.decode("[]"), keeps_earlier = false,
+		built_in = name == "disabled-override", overrides_built_in = name == "disabled-override",
+		approval_digest = digest,
+	}
+end
+
+local function button(app, label)
+	local matches = {}
+	for _, element in app:elements() do
+		if element.kind == "button" and element.text == label and pcall(function()
+			app:assert_hittable(element.id)
+		end) then
+			table.insert(matches, element.id)
+		end
+	end
+	t.equal(#matches, 1, label)
+	return matches[1]
+end
+
+local function open(app)
+	app:open("client-plugins-directory")
+	local root = app:root()
+	t.equal(root.kind, "luau")
+	t.equal(root.owner.package, "heiko-default-root")
+	t.equal(root.owner.contribution, "window")
+	t.equal(root.body_adapter, false)
+	t.equal(app:route(), "Plugins")
+end
+
+t.screen("client_plugins_directory separates open, enablement and Write a plugin", function(app)
+	for _, width in {390, 1440} do
+		app:resize(width, 900)
+		publish(app, {entry("alpha", "active"), entry("disabled-override", "disabled"), entry("broken-layout", "broken")})
+		open(app)
+		app:assert_text("does not load")
+		app:assert_text("Workspace engine")
+		app:take_events()
+		for _, element in app:elements() do
+			assert(not (element.kind == "button" and (element.text == "workspace"
+				or element.text == "Enable workspace" or element.text == "Disable workspace")))
+		end
+		app:click(button(app, "alpha"))
+		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "alpha"} }')
+		for _, event in app:take_events() do assert(event.PluginAct == nil) end
+		open(app)
+		app:take_events()
+		app:click(button(app, "Disable alpha"))
+		t.equal(app:route(), "Plugins")
+		local events = app:take_events()
+		t.equal(#events, 1)
+		t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
+		t.equal(events[1].PluginAct.action, {act = "set_enabled", plugin = "alpha", enabled = false})
+		button(app, "Enable alpha")
+
+		publish(app, {entry("disabled-override", "disabled"), entry("broken-layout", "broken"), entry("alpha", "disabled")})
+		button(app, "Enable disabled-override")
+		button(app, "Enable alpha")
+		app:assert_text("does not load")
+		app:take_events()
+		app:click(button(app, "Write a plugin"))
+		t.equal(app:route(), "NewRun")
+		app:type("describe work")
+		app:assert_text("/plugin ")
+		app:assert_text("describe work")
+		for _, event in app:take_events() do
+			assert(event.NewRun == nil and event.Say == nil and event.PluginAct == nil)
+		end
+	end
+end)
+
+t.screen("client_plugins_directory keeps Roles separate across catalog reorder", function(app)
+	for _, width in {390, 1440} do
+		local target = if width == 390 then "heiko-openrouter" else "heiko-chatgpt"
+		local other = if width == 390 then "heiko-chatgpt" else "heiko-openrouter"
+		app:resize(width, 900)
+		publish(app, {entry("disabled-override", "disabled")}, {"heiko-chatgpt", "heiko-openrouter"})
+		open(app)
+		app:take_events()
+		app:click(button(app, target))
+		local events = app:take_events()
+		t.equal(#events, 1)
+		t.equal(events[1].Ui.event, {plugin = "heiko.slots", key = slot, value = target})
+		t.equal(type(events[1].Ui.class_a.stamp), "table")
+		app:host_update({Ui = events[1].Ui.event})
+		publish(app, {entry("disabled-override", "disabled")}, {target, other})
+		t.equal(app:route(), "Plugins")
+		button(app, "Enable disabled-override")
+		button(app, target .. ", preferred")
+		t.equal(#app:take_events(), 0)
+	end
+end)

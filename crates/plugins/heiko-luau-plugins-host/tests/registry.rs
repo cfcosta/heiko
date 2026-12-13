@@ -122,6 +122,46 @@ fn active_description(registry: &Registry) -> Option<String> {
 }
 
 #[test]
+fn waiting_build_replacement_requires_a_fresh_review_with_the_same_reach() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = Registry::at(
+        home.path().join("plugins"),
+        home.path().join("allowed.json"),
+        || {},
+    );
+    let (original, trunk) = checkout(home.path(), 1, BLOCKING, Some(PASSING));
+    block_on_io(registry.reload(&original, &trunk));
+    let before = block_on_io(registry.overview()).plugins.remove(0);
+    let shown = shown(&registry);
+    assert!(!shown.is_empty());
+    let old = before.approval_digest.unwrap();
+
+    let modified =
+        format!("{BLOCKING}\n-- a different build requiring the same access\n");
+    let (replacement, trunk) =
+        checkout(home.path(), 2, &modified, Some(PASSING));
+    block_on_io(registry.reload(&replacement, &trunk));
+    let after = block_on_io(registry.overview()).plugins.remove(0);
+    let current = after.approval_digest.unwrap();
+    assert_eq!(after.version, before.version);
+    assert_eq!(
+        after.standing,
+        Standing::Waiting {
+            grown: shown.clone()
+        }
+    );
+    assert_ne!(current, old);
+
+    assert!(
+        block_on_io(registry.allow_reviewed("greet", &old, &shown)).is_err()
+    );
+    assert!(block_on_io(registry.allow_reviewed("greet", "", &shown)).is_err());
+    assert!(block_on_io(registry.active()).is_empty());
+    block_on_io(registry.allow_reviewed("greet", &current, &shown)).unwrap();
+    assert_eq!(standing(&registry), Standing::Active);
+}
+
+#[test]
 fn versions_activate_wait_or_keep_the_one_before() {
     let home = tempfile::tempdir().unwrap();
     let refreshed = Arc::new(AtomicUsize::new(0));

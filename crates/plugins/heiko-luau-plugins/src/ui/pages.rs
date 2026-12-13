@@ -373,12 +373,15 @@ pub fn entry_link(entry: &str) -> Link {
 
 /// The Allow that lets a waiting version of `plugin` reach `grown`, as
 /// the page shows it.
-fn allow(plugin: &str, grown: &[String]) -> Node {
+fn allow(entry: &Entry, grown: &[String]) -> Node {
+    let Some(digest) = &entry.approval_digest else {
+        return Node::quiet("Refresh the plugin details to review this build.");
+    };
     Node::primary_button(
         "Allow",
         ButtonSize::Small,
         ALLOW,
-        json!({ "plugin": plugin, "grown": grown }),
+        json!({ "plugin": entry.name, "digest": digest, "grown": grown }),
     )
 }
 
@@ -411,7 +414,7 @@ pub(super) fn plugin_row(entry: &Entry) -> [Node; 4] {
         children: Vec::new(),
     });
     let needs = match &entry.standing {
-        Standing::Waiting { grown } => allow(&entry.name, grown),
+        Standing::Waiting { grown } => allow(entry, grown),
         _ => Node::Link {
             label: "Open".into(),
             to: entry_link(&entry.name),
@@ -505,7 +508,7 @@ fn plugin_page(entry: &str, view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
             if found.keeps_earlier {
                 words.push(Node::quiet("runs keep the version before"));
             }
-            words.push(allow(&found.name, grown));
+            words.push(allow(&found, grown));
             page.push(Node::Card { children: words });
         }
         Standing::Broken { error } => {

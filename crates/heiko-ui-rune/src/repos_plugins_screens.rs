@@ -33,6 +33,28 @@ use crate::{
     },
 };
 
+pub(crate) fn plugin_directory_route(plugin: &PluginEntry) -> Option<Route> {
+    if plugin.is_luau {
+        Some(Route::Plugin {
+            plugin: "heiko-luau-plugins".to_owned(),
+            page: "luau-plugins".to_owned(),
+            params: BTreeMap::from([(
+                heiko_ui_plugin::ENTRY.to_owned(),
+                plugin.name.clone(),
+            )]),
+        })
+    } else {
+        registry()
+            .get(&plugin.name)
+            .and_then(|entry| entry.pages().first().map(|page| page.name))
+            .map(|page| Route::Plugin {
+                plugin: plugin.name.clone(),
+                page: page.to_owned(),
+                params: Default::default(),
+            })
+    }
+}
+
 fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
     let accent = p
         .roles
@@ -63,26 +85,7 @@ fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
                 .wrap(),
         );
 
-    let page = if plugin.is_luau {
-        Some(Route::Plugin {
-            plugin: "heiko-luau-plugins".to_owned(),
-            page: "luau-plugins".to_owned(),
-            params: BTreeMap::from([(
-                heiko_ui_plugin::ENTRY.to_owned(),
-                plugin.name.clone(),
-            )]),
-        })
-    } else {
-        registry()
-            .get(&plugin.name)
-            .and_then(|entry| entry.pages().first().map(|page| page.name))
-            .map(|page| Route::Plugin {
-                plugin: plugin.name.clone(),
-                page: page.to_owned(),
-                params: Default::default(),
-            })
-    };
-    if let Some(page) = page {
+    if let Some(page) = plugin_directory_route(plugin) {
         open_area = open_area
             .role("button")
             .label(plugin.name.clone())

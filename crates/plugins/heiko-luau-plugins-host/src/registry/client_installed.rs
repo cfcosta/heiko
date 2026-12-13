@@ -429,6 +429,8 @@ mod tests {
             name: declaration.name.clone(),
             description: declaration.description.clone(),
             version: provider.loaded.files.manifest.version.clone(),
+            approval_digest: matches!(&standing, Standing::Waiting { .. })
+                .then(|| "reviewed-build".to_owned()),
             standing,
             declaration: Some(declaration),
             tests: Vec::new(),

@@ -776,9 +776,12 @@ pub struct Entry {
     /// Its folder.
     pub name: String,
     pub description: String,
-    /// What its `heiko.toml` says, when it was read; a digest names a version.
+    /// The version declared in its manifest.
     #[serde(default)]
     pub version: String,
+    /// The exact build available for approval when this entry is waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_digest: Option<String>,
     pub standing: Standing,
     /// What it declares at trunk, when it loads.
     pub declaration: Option<Declaration>,
@@ -878,10 +881,13 @@ impl Overview {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    /// Lets `plugin`'s waiting version reach what it asks, `grown` as
-    /// the page showed it, and activates it: not when the version waiting
-    /// now asks something else.
-    Allow { plugin: String, grown: Vec<String> },
+    /// Lets the reviewed build reach what the page showed and activates it.
+    Allow {
+        plugin: String,
+        #[serde(default)]
+        digest: String,
+        grown: Vec<String>,
+    },
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
     /// Changes the host's preference among already approved title policies.
