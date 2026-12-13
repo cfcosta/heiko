@@ -298,8 +298,21 @@ impl Cache {
                     return Ok(key);
                 }
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.make_room(next.reserved_bytes())?;
+            Err(error) if damaged_notice(&error) => {
+                match fs::symlink_metadata(&next.dir) {
+                    Ok(metadata) if metadata.is_dir() => {
+                        self.recover_notice(&next)?;
+                    }
+                    Ok(_) => {
+                        return Err(invalid(
+                            "release cache entry is not a directory",
+                        ));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        self.make_room(next.reserved_bytes())?;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         }
@@ -310,47 +323,114 @@ impl Cache {
         Ok(key)
     }
 
+    fn recover_notice(&self, entry: &Entry) -> io::Result<()> {
+        let archive = entry.dir.join("release.bundle");
+        let ready = match bounded_read(&archive, MAX_BUNDLE_BYTES) {
+            Ok(bytes) if bundle_digest(&bytes) == entry.key.digest => {
+                verify_notice_archive(&bytes, &entry.notice)?;
+                true
+            }
+            Ok(_) => false,
+            Err(error) if damaged_notice(&error) => false,
+            Err(error) => return Err(error),
+        };
+        // Replacing this exact entry can reclaim its old reservation. Keep
+        // verified bytes, but do not trust ranges recorded without a notice.
+        let retained = if ready {
+            directory_bytes(&entry.dir)?
+        } else {
+            0
+        };
+        self.make_room_for(
+            entry.reserved_bytes().max(retained),
+            !ready,
+            Some(&entry.dir),
+        )?;
+        if !ready {
+            fs::remove_dir_all(&entry.dir)?;
+        }
+        Ok(())
+    }
+
     fn make_room(&self, requested: u64) -> io::Result<()> {
+        self.make_room_for(requested, true, None)
+    }
+
+    fn make_room_for(
+        &self,
+        requested: u64,
+        needs_staging: bool,
+        replacing: Option<&Path>,
+    ) -> io::Result<()> {
+        self.make_room_with(
+            requested,
+            needs_staging,
+            replacing,
+            directory_bytes,
+        )
+    }
+
+    fn make_room_with(
+        &self,
+        requested: u64,
+        needs_staging: bool,
+        replacing: Option<&Path>,
+        retained_bytes: impl Fn(&Path) -> io::Result<u64>,
+    ) -> io::Result<()> {
         let mut staged = 0;
-        let mut reserved = 0;
+        let mut reserved = 0u64;
         let mut evictable = Vec::new();
         let mut protected = self.protected("protected.json")?;
         protected.extend(self.protected("activation-protected.json")?);
+        let protected_dirs: BTreeSet<_> =
+            protected.iter().map(Key::file_name).collect();
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
-            if !item.file_type()?.is_dir() {
+            let path = item.path();
+            if !item.file_type()?.is_dir() || Some(path.as_path()) == replacing
+            {
                 continue;
             }
-            let entry = match Entry::load(item.path()) {
-                Ok(entry) => entry,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    continue;
-                }
+            let (damaged, ready, reservation) = match Entry::load(path.clone())
+            {
+                Ok(entry) => (
+                    false,
+                    regular_file(&path.join("release.bundle"))?,
+                    entry.reserved_bytes(),
+                ),
+                Err(error) if damaged_notice(&error) => (true, false, 0),
                 Err(error) => return Err(error),
             };
-            let size = entry.reserved_bytes();
-            reserved += size;
-            if entry.dir.join("release.bundle").try_exists()? {
-                if !protected.contains(&entry.key) {
-                    evictable.push((entry.dir, size));
+            let size = reservation.max(retained_bytes(&path)?);
+            reserved = reserved.saturating_add(size);
+            if damaged || ready {
+                let is_protected = item
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| protected_dirs.contains(name));
+                if !is_protected {
+                    evictable.push((!damaged, path, size));
                 }
             } else {
                 staged += 1;
             }
         }
-        if staged >= self.max_staging {
+        if needs_staging && staged >= self.max_staging {
             return Err(io::Error::other("too many staged client releases"));
         }
         evictable.sort();
+        let reclaimable = evictable
+            .iter()
+            .fold(0u64, |total, (_, _, size)| total.saturating_add(*size));
         if reserved
+            .saturating_sub(reclaimable)
             .saturating_add(requested)
-            .saturating_sub(evictable.iter().map(|(_, size)| size).sum::<u64>())
             > self.max_reserved_bytes
         {
             return Err(io::Error::other("client release cache is full"));
         }
-        for (dir, size) in evictable {
-            if reserved + requested <= self.max_reserved_bytes {
+        for (_, dir, size) in evictable {
+            if reserved.saturating_add(requested) <= self.max_reserved_bytes {
                 break;
             }
             fs::remove_dir_all(dir)?;
@@ -451,6 +531,9 @@ struct Entry {
 
 impl Entry {
     fn load(dir: PathBuf) -> io::Result<Self> {
+        if !fs::symlink_metadata(&dir)?.is_dir() {
+            return Err(invalid("release cache entry is not a directory"));
+        }
         let data = bounded_read(&dir.join("notice.json"), MAX_NOTICE_BYTES)?;
         let notice: Notice = serde_json::from_slice(&data).map_err(invalid)?;
         notice.validate(&notice.host).map_err(invalid)?;
@@ -617,7 +700,42 @@ pub(crate) fn verify_notice_archive(
     }
     Ok(verified)
 }
+fn damaged_notice(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+    )
+}
+
+fn directory_bytes(dir: &Path) -> io::Result<u64> {
+    let mut pending = vec![dir.to_path_buf()];
+    let mut bytes = 0u64;
+    while let Some(path) = pending.pop() {
+        for item in fs::read_dir(path)? {
+            let item = item?;
+            let metadata = fs::symlink_metadata(item.path())?;
+            if metadata.is_dir() {
+                pending.push(item.path());
+            } else {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+fn regular_file(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn bounded_read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(invalid("release cache path is not a regular file"));
+    }
     let mut bytes = Vec::new();
     File::open(path)?
         .take(limit as u64 + 1)
@@ -692,14 +810,18 @@ mod tests {
     }
 
     fn reply(request: &ChunkRequest) -> ChunkReply {
-        let range = request.checked_range(ARCHIVE.len() as u64).unwrap();
+        reply_from(request, ARCHIVE)
+    }
+
+    fn reply_from(request: &ChunkRequest, archive: &[u8]) -> ChunkReply {
+        let range = request.checked_range(archive.len() as u64).unwrap();
         ChunkReply {
             request: request.clone(),
             answer: ChunkAnswer::Ready {
                 chunk: Chunk {
-                    total: ARCHIVE.len() as u64,
+                    total: archive.len() as u64,
                     offset: request.offset,
-                    bytes: ARCHIVE[range].to_vec(),
+                    bytes: archive[range].to_vec(),
                 },
             },
         }
@@ -1154,5 +1276,229 @@ mod tests {
             reopened.ready(rollback).await.unwrap().unwrap().as_bytes(),
             ARCHIVE
         );
+    }
+    #[hegel::test(test_cases = 24)]
+    fn client_release_cache_isolates_damaged_metadata_and_recovers_its_exact_owner(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let damage = tc.draw(gs::integers::<u8>().max_value(3));
+        let cross_host = tc.draw(gs::booleans());
+        let promoted = tc.draw(gs::booleans());
+        let pin = tc.draw(gs::booleans());
+        let retained_junk = tc.draw(gs::integers::<usize>().max_value(96));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let root = tempfile::tempdir().unwrap();
+                let first = cache(root.path());
+                let target = notice("recovering");
+                let sibling = notice("healthy");
+                let key =
+                    first.begin(HOST.into(), target.clone()).await.unwrap();
+                let other =
+                    first.begin(HOST.into(), sibling.clone()).await.unwrap();
+                finish(&first, &other).await;
+                if promoted {
+                    finish(&first, &key).await;
+                } else {
+                    let one =
+                        first.pending(key.clone()).await.unwrap().remove(0);
+                    first
+                        .accept(key.clone(), HOST.into(), reply(&one))
+                        .await
+                        .unwrap();
+                }
+                let target_dir = first.dir.join(key.file_name());
+                let meta = target_dir.join("notice.json");
+                let mut different = notice("wrong-key");
+                match damage {
+                    0 => fs::write(&meta, b"{").unwrap(),
+                    1 => {
+                        let mut unsupported =
+                            serde_json::to_value(&target).unwrap();
+                        unsupported["format"] = 999.into();
+                        fs::write(
+                            &meta,
+                            serde_json::to_vec(&unsupported).unwrap(),
+                        )
+                        .unwrap();
+                    }
+                    2 => fs::write(
+                        &meta,
+                        serde_json::to_vec(&different).unwrap(),
+                    )
+                    .unwrap(),
+                    _ => fs::remove_file(&meta).unwrap(),
+                }
+                fs::write(target_dir.join("retained"), vec![0; retained_junk])
+                    .unwrap();
+                first
+                    .protect_activation(BTreeSet::from([other.clone()]))
+                    .await
+                    .unwrap();
+                if pin {
+                    first.protect(BTreeSet::from([key.clone()])).await.unwrap();
+                }
+                let size = Entry::load(first.dir.join(other.file_name()))
+                    .unwrap()
+                    .reserved_bytes();
+                let reopened = Cache {
+                    max_reserved_bytes: size * 3,
+                    ..cache(root.path())
+                };
+                assert_eq!(
+                    reopened.installed_notices(HOST).unwrap(),
+                    vec![sibling]
+                );
+                assert!(
+                    reopened.ready(key.clone()).await.unwrap_or(None).is_none()
+                );
+                if cross_host {
+                    different.host = "another-host".into();
+                }
+                let Release::Published { ref mut digest, .. } =
+                    different.release
+                else {
+                    unreachable!()
+                };
+                let mut fresh_archive = ARCHIVE.to_vec();
+                let version = b"\"version\":\"0.1.0\"";
+                let position = fresh_archive
+                    .windows(version.len())
+                    .position(|part| part == version)
+                    .unwrap();
+                fresh_archive[position..position + version.len()]
+                    .copy_from_slice(b"\"version\":\"0.2.0\"");
+                *digest = bundle_digest(&fresh_archive);
+                let foreign_host = different.host.clone();
+                let foreign_key = Key::for_notice(&different).unwrap();
+                assert_eq!(
+                    reopened
+                        .begin(foreign_host.clone(), different)
+                        .await
+                        .unwrap(),
+                    foreign_key
+                );
+                for request in
+                    reopened.pending(foreign_key.clone()).await.unwrap()
+                {
+                    reopened
+                        .accept(
+                            foreign_key.clone(),
+                            foreign_host.clone(),
+                            reply_from(&request, &fresh_archive),
+                        )
+                        .await
+                        .unwrap();
+                }
+                assert_eq!(
+                    reopened
+                        .ready(foreign_key.clone())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    fresh_archive
+                );
+                let (a, b) = tokio::join!(
+                    reopened.begin(HOST.into(), target.clone()),
+                    reopened.begin(HOST.into(), target)
+                );
+                assert_eq!(a.unwrap(), key);
+                assert_eq!(b.unwrap(), key);
+                assert_eq!(
+                    reopened.pending(key.clone()).await.unwrap().is_empty(),
+                    promoted
+                );
+                if !promoted {
+                    assert_eq!(
+                        reopened
+                            .pending(key.clone())
+                            .await
+                            .unwrap()
+                            .first()
+                            .unwrap()
+                            .offset,
+                        0
+                    );
+                    finish(&reopened, &key).await;
+                }
+                assert_eq!(
+                    reopened
+                        .ready(other.clone())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    ARCHIVE
+                );
+                assert!(reopened.dir.join(foreign_key.file_name()).exists());
+                let total = [key, other, foreign_key]
+                    .iter()
+                    .map(|key| {
+                        let entry = reopened.entry(key).unwrap();
+                        entry
+                            .reserved_bytes()
+                            .max(directory_bytes(&entry.dir).unwrap())
+                    })
+                    .sum::<u64>();
+                assert_eq!(total, reopened.max_reserved_bytes);
+            });
+    }
+
+    #[tokio::test]
+    async fn client_release_cache_accounts_for_damaged_protected_bytes_and_reports_io()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let first = cache(root.path());
+        let victim = first.begin(HOST.into(), notice("victim")).await.unwrap();
+        let kept = first.begin(HOST.into(), notice("protected")).await.unwrap();
+        finish(&first, &victim).await;
+        finish(&first, &kept).await;
+        first
+            .protect_activation(BTreeSet::from([kept.clone()]))
+            .await
+            .unwrap();
+        let victim_dir = first.dir.join(victim.file_name());
+        let size = first.entry(&kept).unwrap().reserved_bytes();
+        fs::write(victim_dir.join("notice.json"), b"{").unwrap();
+        fs::write(victim_dir.join("retained"), vec![0; size as usize]).unwrap();
+        let reopened = Cache {
+            max_reserved_bytes: 2 * size,
+            ..cache(root.path())
+        };
+        first
+            .protect(BTreeSet::from([victim.clone()]))
+            .await
+            .unwrap();
+        let incoming = notice("incoming");
+        assert_eq!(
+            reopened
+                .begin(HOST.into(), incoming.clone())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "client release cache is full"
+        );
+        let injected = reopened.make_room_with(size, true, None, |path| {
+            if path == victim_dir {
+                Err(io::Error::from_raw_os_error(5))
+            } else {
+                directory_bytes(path)
+            }
+        });
+        assert_eq!(injected.unwrap_err().raw_os_error(), Some(5));
+        assert!(victim_dir.exists());
+        first.protect(BTreeSet::new()).await.unwrap();
+        let incoming = reopened.begin(HOST.into(), incoming).await.unwrap();
+        assert!(!victim_dir.exists());
+        assert_eq!(
+            reopened.ready(kept).await.unwrap().unwrap().as_bytes(),
+            ARCHIVE
+        );
+        assert!(!reopened.pending(incoming).await.unwrap().is_empty());
     }
 }
