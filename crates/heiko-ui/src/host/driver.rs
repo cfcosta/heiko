@@ -12,6 +12,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_ui_plugin::app::Commit;
+use heiko_ui_state::workspace::RepoOperation;
 use tokio::sync::{mpsc, oneshot};
 
 use super::*;
@@ -1014,11 +1015,29 @@ pub(super) fn update_in_background(
     host: &Arc<Host>,
     name: &str,
     asked: bool,
+    request: Option<(RepoOperation, Option<Commit>)>,
     out: &OutTx,
 ) {
     {
         let mut cat = host.catalog_state();
+        if let Some((scope, _)) = request.as_ref()
+            && !cat.list.admits_repo_operation(name, scope)
+        {
+            drop(cat);
+            finish_repo_operation(
+                out,
+                request,
+                Some("The repository changed before it could be updated."),
+            );
+            return;
+        }
         if cat.updating.iter().any(|repo| repo == name) {
+            drop(cat);
+            finish_repo_operation(
+                out,
+                request,
+                Some("An update is already in progress."),
+            );
             return;
         }
         cat.updating.push(name.to_owned());
@@ -1027,8 +1046,10 @@ pub(super) fn update_in_background(
     let counted = host.job();
     let job = {
         let name = name.to_owned();
+        let scope = request.as_ref().map(|(scope, _)| scope.clone());
         host.spawn(async move |updater| {
-            let result = updater.update_repo(&name).await;
+            let result =
+                updater.update_repo_with_scope(&name, scope.as_ref()).await;
             updater
                 .catalog_state()
                 .updating
@@ -1053,7 +1074,13 @@ pub(super) fn update_in_background(
         let Ok(result) = job.await else {
             return;
         };
-        if let (true, Err(error)) = (asked, result) {
+        if request.is_some() {
+            let error = result.err().map(|error| {
+                eprintln!("heiko-ui: could not update {name}: {error:#}");
+                "Could not update this repository."
+            });
+            finish_repo_operation(&out, request, error);
+        } else if let (true, Err(error)) = (asked, result) {
             send_alert(
                 &out,
                 format!("Could not update {name}"),
@@ -1061,6 +1088,74 @@ pub(super) fn update_in_background(
             );
         }
     });
+}
+
+fn finish_repo_operation(
+    out: &OutTx,
+    request: Option<(RepoOperation, Option<Commit>)>,
+    error: Option<&'static str>,
+) {
+    if let Some((scope, commit)) = request {
+        send_update(
+            out,
+            HostUpdate::RepositoryFinished {
+                scope,
+                error: error.map(str::to_owned),
+            },
+        );
+        if let Some(commit) = commit {
+            commit.confirm();
+        }
+    }
+}
+
+fn modify_repo_in_background(
+    host: &Arc<Host>,
+    out: &OutTx,
+    name: String,
+    destination: Option<ProjectId>,
+    scope: Option<RepoOperation>,
+    commit: Option<Commit>,
+) {
+    let title = if destination.is_some() {
+        "Could not move the repository"
+    } else {
+        "Could not remove the repository"
+    };
+    spawn_host_job(
+        host,
+        out,
+        async move |host| {
+            let result = match destination {
+                Some(project) => {
+                    host.move_repo_with_scope(&name, &project, scope.as_ref())
+                        .await
+                }
+                None => {
+                    host.remove_repo_with_scope(&name, scope.as_ref()).await
+                }
+            };
+            host.catalog_changed();
+            if scope.is_none() {
+                result?;
+                Ok((scope, None))
+            } else {
+                let error = result.err().map(|error| {
+                    eprintln!("heiko-ui: {title} {name}: {error:#}");
+                    title
+                });
+                Ok((scope, error))
+            }
+        },
+        move |(scope, error), out| {
+            if let Some(scope) = scope {
+                finish_repo_operation(out, Some((scope, commit)), error);
+            } else if let Some(commit) = commit {
+                commit.confirm();
+            }
+        },
+        alert_handler(title),
+    );
 }
 
 /// Drains every main chat's queue on the host, as heiko starts, and shows
@@ -1110,7 +1205,7 @@ fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
         drain_all_in_background(&host_ref, &out);
         host_ref.notify_all_project_megamerges();
         for slot in slots.iter().filter(|slot| slot.local.is_none()) {
-            update_in_background(&host_ref, &slot.name, false, &out);
+            update_in_background(&host_ref, &slot.name, false, None, &out);
         }
     });
 }
@@ -1175,8 +1270,9 @@ fn handle_workspace_event(
 ) {
     let incoming = event.class_a_stamp();
     match &event {
-        WorkspaceEvent::UpdateRepo { repo } => {
-            update_in_background(handler, repo, true, out);
+        WorkspaceEvent::UpdateRepo { repo, scope } => {
+            let request = scope.clone().map(|scope| (scope, commit.take()));
+            update_in_background(handler, repo, true, request, out);
         }
         WorkspaceEvent::RefreshRepos => list_forge_repos(handler, out),
         WorkspaceEvent::RefreshModels => {
@@ -2171,42 +2267,28 @@ fn handle_workspace_event(
                 alert_handler("Could not rename the project"),
             );
         }
-        WorkspaceEvent::RemoveRepo { repo } => {
-            let repo = repo.clone();
-            let commit = commit.take();
-            spawn_host_job(
+        WorkspaceEvent::RemoveRepo { repo, scope } => {
+            modify_repo_in_background(
                 handler,
                 out,
-                async move |host| {
-                    let removed = host.remove_repo(&repo).await;
-                    host.catalog_changed();
-                    removed
-                },
-                move |(), _| {
-                    if let Some(commit) = commit {
-                        commit.confirm();
-                    }
-                },
-                alert_handler("Could not remove the repository"),
+                repo.clone(),
+                None,
+                scope.clone(),
+                commit.take(),
             );
         }
-        WorkspaceEvent::MoveRepo { repo, project } => {
-            let (repo, project) = (repo.clone(), project.clone());
-            let commit = commit.take();
-            spawn_host_job(
+        WorkspaceEvent::MoveRepo {
+            repo,
+            project,
+            scope,
+        } => {
+            modify_repo_in_background(
                 handler,
                 out,
-                async move |host| {
-                    let moved = host.move_repo(&repo, &project).await;
-                    host.catalog_changed();
-                    moved
-                },
-                move |(), _| {
-                    if let Some(commit) = commit {
-                        commit.confirm();
-                    }
-                },
-                alert_handler("Could not move the repository"),
+                repo.clone(),
+                Some(project.clone()),
+                scope.clone(),
+                commit.take(),
             );
         }
         WorkspaceEvent::OpenProjects(open) => {
@@ -3192,6 +3274,114 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn client_repository_rows_host_refuses_a_removed_destination_and_stale_owner()
+     {
+        use crate::host::config::{Listed, ListedProject};
+        let (dir, host) = test_host();
+        let repository = heiko_ui_plugin::RepoId("stable-identity".into());
+        let owner = ProjectId::from("source-team");
+        let stale_destination = ProjectId::from("removed-team");
+        {
+            let mut catalog = host.catalog_state();
+            catalog.list.repos.push(Listed {
+                id: repository.clone(),
+                name: "display-name".into(),
+                path: dir.path().join("checkout"),
+                hidden: false,
+                forge: None,
+                kind: None,
+                local: None,
+            });
+            catalog.list.projects.extend([
+                ListedProject {
+                    id: owner.clone(),
+                    name: "Source team".into(),
+                    repos: vec![repository.clone()],
+                    hidden: false,
+                },
+                ListedProject {
+                    id: stale_destination.clone(),
+                    name: "Same name".into(),
+                    repos: Vec::new(),
+                    hidden: true,
+                },
+                ListedProject {
+                    id: "different-team".into(),
+                    name: "Same name".into(),
+                    repos: Vec::new(),
+                    hidden: false,
+                },
+            ]);
+        }
+        let original = host.catalog_state().list.clone();
+        let scope = RepoOperation {
+            repository,
+            owner,
+            request: uuid::Uuid::new_v4(),
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::MoveRepo {
+                repo: "display-name".into(),
+                project: stale_destination,
+                scope: Some(scope.clone()),
+            },
+            &out,
+            None,
+        );
+        let result = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+        });
+        assert!(
+            matches!(result, HostOut::Update(HostUpdate::RepositoryFinished {
+            scope: finished, error: Some(_),
+        }) if finished == scope)
+        );
+        let stale = RepoOperation {
+            owner: "different-team".into(),
+            ..scope.clone()
+        };
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::UpdateRepo {
+                repo: "display-name".into(),
+                scope: Some(stale.clone()),
+            },
+            &out,
+            None,
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap().0, HostOut::Update(HostUpdate::RepositoryFinished {
+            scope: finished, error: Some(_),
+        }) if finished == stale)
+        );
+        assert!(host.catalog_state().updating.is_empty());
+        assert_eq!(host.catalog_state().list, original);
+
+        // A valid destination stays unchanged when the durable write fails.
+        std::fs::create_dir(dir.path().join("projects.json")).unwrap();
+        assert!(
+            host.runtime
+                .block_on(host.move_repo_with_scope(
+                    "display-name",
+                    &"different-team".into(),
+                    Some(&scope),
+                ))
+                .is_err()
+        );
+        assert_eq!(host.catalog_state().list, original);
     }
 
     #[test]

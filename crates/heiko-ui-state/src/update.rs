@@ -266,6 +266,12 @@ pub enum HostUpdate {
         /// Boxed: it is one of the largest updates.
         repo: Box<Repo>,
     },
+    /// A repository list operation completed on the host.
+    RepositoryFinished {
+        scope: crate::workspace::RepoOperation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Onboarding or the in-app repository picker moved on.
     Setup(SetupUpdate),
     /// A fork's branch was kept, and its siblings dropped.
@@ -388,6 +394,7 @@ impl HostUpdate {
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
             Self::Repo { .. } => "repo",
+            Self::RepositoryFinished { .. } => "repository operation finished",
             Self::Setup(..) => "setup",
             Self::BranchKept(..) => "branch kept",
             Self::Snapshot(..) => "snapshot",

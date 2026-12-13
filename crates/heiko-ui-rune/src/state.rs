@@ -787,8 +787,10 @@ pub struct RuneShellState {
     pub phone_preview: bool,
     /// Current logical viewport `(width, height)`.
     pub window_size: (f32, f32),
-    /// Expanded repository row name on the Repositories screen.
+    /// Expanded repository row on the Repositories screen.
     pub repo_row_menu: Option<RepoId>,
+    pub(crate) repository_focus: Option<RepoId>,
+    pub(crate) repository_operations: crate::shell::RepositoryOperations,
     /// The desktop host can open a repository folder picker.
     pub local_repo_folders_available: bool,
     pub(crate) local_repo_add: LocalRepoAdd,
@@ -957,6 +959,8 @@ impl RuneShellState {
             phone_preview: false,
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
+            repository_focus: None,
+            repository_operations: Default::default(),
             local_repo_folders_available: true,
             local_repo_add: LocalRepoAdd::default(),
             repos_expanded: false,
@@ -1285,6 +1289,9 @@ impl RuneShellState {
             HostUpdate::Event(event) => self.apply_steering_event(event),
             _ => {}
         }
+        if let HostUpdate::RepositoryFinished { scope, error } = update {
+            self.repository_operations.finish(scope, error.as_deref());
+        }
         if let HostUpdate::Alert { title, message } = update {
             if self.with_workspace(|ws| ws.route() == &Route::Models) {
                 self.models_page_error = match title.as_str() {
@@ -1412,6 +1419,11 @@ impl RuneShellState {
             Route::Pair(heiko_ui_state::pairing::PairStep::Address)
         ) {
             self.pair_code.clear();
+        }
+        self.repository_operations
+            .reconcile(&ws.synced.catalog, ws.route());
+        if ws.route() != &Route::Repositories {
+            self.repository_focus = None;
         }
         if ws.route() != &Route::Models {
             self.models_page_error = None;

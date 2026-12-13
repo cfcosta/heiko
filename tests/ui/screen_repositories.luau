@@ -201,3 +201,127 @@ t.screen("removed clone destination cannot become a new project", function(app)
 	app:click("setup-cancel")
 	app:assert_route("Repositories")
 end)
+
+local source = { id = "source-id", name = "source-repo", branch = "trunk" }
+local other = { id = "other-id", name = "other-repo", branch = "dev" }
+
+local function publish(app, source_owner, reorder, third)
+	local alpha = { id = "team-alpha", name = "Alpha team", repos = { other } }
+	local beta = { id = "team-beta", name = "Beta team" }
+	local gamma = { id = "team-gamma", name = "Gamma team" }
+	if source_owner == "team-alpha" then
+		alpha.repos = if reorder then { other, source } else { source, other }
+	else
+		gamma.repos = { source }
+	end
+	app:seed_catalog({ projects = if third then { alpha, beta, gamma } else { alpha, beta } })
+end
+
+local function click(app, label)
+	app:assert_hittable(label)
+	app:click(label)
+end
+
+local function command(app, kind, name, id, owner)
+	local events = app:take_events()
+	t.equal(#events, 1)
+	local event = assert(events[1][kind])
+	t.equal(event.repo, name)
+	t.equal(event.scope.repository, id)
+	t.equal(event.scope.owner, owner)
+	t.equal(type(event.scope.request), "string")
+	return event
+end
+
+local function complete(app, event, error)
+	app:host_update({ RepositoryFinished = { scope = event.scope, error = error } })
+end
+
+for _, layout in ipairs({"desktop", "phone"}) do
+	t.screen("client_repository_rows " .. layout .. " reorders and moves the exact repository", function(app)
+		app[layout](app)
+		app:open("client-repositories")
+		publish(app, "team-alpha", false, true)
+		t.equal(app:root().owner.package, "heiko-default-root")
+		app:assert_hittable("Add a repository")
+		click(app, "source-repo")
+		app:assert_text("Branch: trunk")
+		app:assert_text("Project: Alpha team")
+		publish(app, "team-alpha", true, true)
+		app:assert_text("Branch: trunk")
+		click(app, "Move to project")
+		click(app, "Move to Gamma team")
+		local moved = command(app, "MoveRepo", "source-repo", "source-id", "team-alpha")
+		t.equal(moved.project, "team-gamma")
+		app:assert_text("Moving…")
+		complete(app, moved)
+		publish(app, "team-gamma", true, true)
+		app:assert_route("Repositories")
+		app:assert_text("Branch: trunk")
+		app:assert_text("Project: Gamma team")
+		click(app, "Update")
+		local update = command(app, "UpdateRepo", "source-repo", "source-id", "team-gamma")
+		complete(app, moved, "obsoleted move")
+		app:assert_text("Updating…")
+		t.equal(pcall(function() app:assert_text("obsoleted move") end), false)
+		complete(app, update)
+		app:assert_layout_clean()
+	end)
+
+	t.screen("client_repository_rows " .. layout .. " keeps independent errors and pending retries", function(app)
+		app[layout](app)
+		app:open("client-repositories")
+		publish(app, "team-alpha", false, true)
+
+		click(app, "source-repo")
+		click(app, "Move to project")
+		click(app, "Back to repositories")
+		click(app, "Update")
+		local first = command(app, "UpdateRepo", "source-repo", "source-id", "team-alpha")
+		t.equal(pcall(function() app:assert_hittable("Update") end), false)
+		t.equal(#app:take_events(), 0)
+		complete(app, first, "Source update failed")
+		app:assert_text("Source update failed")
+		click(app, "Update")
+		local retry = command(app, "UpdateRepo", "source-repo", "source-id", "team-alpha")
+		t.equal(retry.scope.request == first.scope.request, false)
+		complete(app, first, "obsolete failure")
+		app:assert_text("Updating…")
+		complete(app, retry, "Source retry failed")
+
+		click(app, "other-repo")
+		click(app, "Update")
+		local other_event = command(app, "UpdateRepo", "other-repo", "other-id", "team-alpha")
+		complete(app, other_event, "Other update failed")
+		complete(app, first)
+		app:assert_text("Other update failed")
+		click(app, "source-repo")
+		app:assert_text("Source retry failed")
+		click(app, "Move to project")
+		click(app, "Back to repositories")
+		click(app, "Move to project")
+		publish(app, "team-alpha", true, false)
+		t.equal(pcall(function() app:assert_hittable("Move to Gamma team") end), false)
+		t.equal(#app:take_events(), 0)
+		click(app, "Back to repositories")
+		app:assert_text("Source retry failed")
+	end)
+end
+
+t.screen("client_repository_rows search opens the offscreen selected repository", function(app)
+	app:phone()
+	app:open("client-search")
+	local repos = {}
+	for n = 1, 55 do repos[n] = "unique-repository-" .. n end
+	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	click(app, "Search")
+	app:type("unique-repository-55")
+	app:key("enter")
+	app:assert_route("Repositories")
+	app:assert_hittable("unique-repository-55")
+	app:assert_hittable("Update")
+	app:assert_text("Branch: main")
+	repos[55] = nil
+	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	t.equal(pcall(function() app:assert_hittable("Update") end), false)
+end)

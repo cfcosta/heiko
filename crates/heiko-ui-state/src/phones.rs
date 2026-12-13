@@ -365,6 +365,7 @@ mod tests {
             (
                 E::RemoveRepo {
                     repo: "heiko".into(),
+                    scope: None,
                 },
                 true,
             ),
@@ -372,12 +373,14 @@ mod tests {
                 E::MoveRepo {
                     repo: "heiko".into(),
                     project: "work".into(),
+                    scope: None,
                 },
                 true,
             ),
             (
                 E::UpdateRepo {
                     repo: "heiko".into(),
+                    scope: None,
                 },
                 true,
             ),

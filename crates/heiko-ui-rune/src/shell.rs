@@ -55,6 +55,7 @@ pub(crate) mod desktop_layout;
 mod frame;
 pub mod legacy_child;
 mod luau_root;
+pub(crate) use luau_root::repository_rows::Operations as RepositoryOperations;
 mod mcp_summary;
 pub mod navigation;
 pub mod packaged_root;

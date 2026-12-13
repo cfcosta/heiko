@@ -136,16 +136,22 @@ pub enum WorkspaceEvent {
     /// runs and checkout stay.
     RemoveRepo {
         repo: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<RepoOperation>,
     },
     /// Move the repository into another project: it leaves the one it
     /// was in, which goes with its last repository.
     MoveRepo {
         repo: String,
         project: heiko_ui_plugin::ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<RepoOperation>,
     },
     /// Bring new commits into the repository from its source.
     UpdateRepo {
         repo: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<RepoOperation>,
     },
     /// A plugin's UI asks its host half to carry out `action`.
     PluginAct {
@@ -540,4 +546,13 @@ pub enum LandingState {
     ConfirmDrop,
     /// Dropping now.
     Dropping,
+}
+
+/// The repository and ownership checked when a window requested an operation.
+/// Its request ID lets a window correlate one completion with one attempt.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RepoOperation {
+    pub repository: heiko_ui_plugin::RepoId,
+    pub owner: heiko_ui_plugin::ProjectId,
+    pub request: uuid::Uuid,
 }

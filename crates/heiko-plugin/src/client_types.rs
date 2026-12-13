@@ -110,6 +110,22 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type RepositoryRowsAction =
+    | { read kind: "toggle" | "update" | "open_picker" | "close_picker" | "remove", read repository: string }
+    | { read kind: "move", read repository: string, read project: string }
+export type RepositoryRow = {
+    read id: string, read revision: string, read name: string, read branch: string, read project: string,
+    read open_prs: number, read pending: string?, read error: string?,
+}
+export type RepositoryDestinations = {
+    read revision: string, read count: number, read start: number, read anchor_index: number?,
+    read projects: { read [number]: { read id: string, read name: string } },
+}
+export type RepositoryRows = {
+    read revision: string, read count: number, read start: number, read anchor_index: number?,
+    read rows: { read [number]: RepositoryRow }, read selected: RepositoryRow?,
+    read destinations: RepositoryDestinations?, read can_move: boolean,
+}
 export type ModelsPageAction = { read kind: "select", read row: string } | { read kind: "refresh" }
 export type ModelsPageRow = {
     read id: string, read revision: string, read model: string, read label: string,
@@ -311,6 +327,7 @@ export type Window = {
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
     read models_page: ModelsPage?,
+    read repository_rows: RepositoryRows?,
     read pair_flow: PairFlow?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
@@ -344,6 +361,7 @@ export type Navigation = {
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
     read models_page: (ModelsPageAction) -> Action,
+    read repository_rows: (RepositoryRowsAction) -> Action,
     read pair_flow: (PairAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,

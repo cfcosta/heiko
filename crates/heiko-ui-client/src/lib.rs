@@ -23,6 +23,7 @@ pub mod project_picker;
 pub mod read;
 pub mod release;
 pub mod remote;
+pub mod repository_rows;
 pub mod resolve;
 pub mod route;
 pub mod run_header;

@@ -72,7 +72,8 @@ t.screen("client_search opens the exact repository action and excludes first-run
 	app:type("same-prefix-two")
 	app:click(visible_button(app, "same-prefix-two"))
 	app:assert_route("Repositories")
-	app:assert_hittable("repo-remove-same-prefix-two")
+	app:assert_text("same-prefix-two")
+	app:assert_hittable("Remove")
 	t.equal(#app:take_events(), 0)
 end)
 

@@ -1227,9 +1227,25 @@ impl Host {
     /// New runs start from the new trunk; runs going on keep their code.
     /// Signed out, it fetches without a token.
     pub async fn update_repo(&self, name: &str) -> anyhow::Result<Updated> {
-        let slot = self
-            .slot(name)
-            .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+        self.update_repo_with_scope(name, None).await
+    }
+
+    pub(super) async fn update_repo_with_scope(
+        &self,
+        name: &str,
+        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
+    ) -> anyhow::Result<Updated> {
+        let slot = {
+            let catalog = self.catalog_state();
+            if let Some(scope) = scope {
+                anyhow::ensure!(
+                    catalog.list.admits_repo_operation(name, scope),
+                    "Repository has changed"
+                );
+            }
+            catalog.repos.iter().find(|slot| slot.name == name).cloned()
+        }
+        .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
         let repository = slot.repository().await?;
         if let Some(error) = self.local_has_no_remote(name) {
             return Err(error);
@@ -1486,20 +1502,10 @@ impl Host {
         request: Option<uuid::Uuid>,
     ) -> anyhow::Result<ProjectId> {
         let name = name.to_owned();
-        let catalog = Arc::clone(&self.catalog_state);
-        let saving = self.list_saving.clone();
-        let path = self.config.project_list.clone();
-        tokio::task::spawn_blocking(move || {
-            // Hold the list's save turn and the catalog lock until the new
-            // project is durable. A failed write must leave the catalog and
-            // name allocation exactly as they were before the request.
-            let _turn = saving.0.blocking_lock();
-            let mut catalog = catalog.lock().expect("not poisoned");
-            let mut next = catalog.list.clone();
-            // Use the operation's random UUID as the persisted project ID.
-            // A replay after the save can return its original ID even after
-            // the host has restarted or the project has been renamed.
-            let id = if let Some(request) = request {
+        self.edit_project_list(move |next| {
+            // The UUID is also the persisted project ID, so retransmission
+            // returns the same project after a restart or rename.
+            if let Some(request) = request {
                 let id = ProjectId(request.to_string());
                 if next.project(&id).is_some() {
                     return Ok(id);
@@ -1508,11 +1514,31 @@ impl Host {
             } else {
                 next.create_project(&name)
             }
-            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
-            let data = serde_json::to_vec_pretty(&next)?;
-            heiko_ai::files::write_private(&path, &data)?;
-            catalog.list = next;
-            Ok(id)
+            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))
+        })
+        .await
+    }
+
+    async fn edit_project_list<T: Send + 'static>(
+        &self,
+        edit: impl FnOnce(&mut ProjectList) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let catalog = Arc::clone(&self.catalog_state);
+        let saving = self.list_saving.clone();
+        let path = self.config.project_list.clone();
+        tokio::task::spawn_blocking(move || {
+            // Validate and persist under the same locks. A failed write
+            // leaves the catalog in the state other clients last saw.
+            let _turn = saving.0.blocking_lock();
+            let mut catalog = catalog.lock().expect("not poisoned");
+            let mut next = catalog.list.clone();
+            let result = edit(&mut next)?;
+            if next != catalog.list {
+                let data = serde_json::to_vec_pretty(&next)?;
+                heiko_ai::files::write_private(&path, &data)?;
+                catalog.list = next;
+            }
+            Ok(result)
         })
         .await?
     }
@@ -1536,10 +1562,35 @@ impl Host {
     /// Removes the repository `name` from its project. Its checkout and
     /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        let old_project = self.project_of(name);
-        let removed = self.catalog_state().list.remove_repo(name);
-        anyhow::ensure!(removed, "No repository {name} to remove");
-        self.save_list().await?;
+        self.remove_repo_with_scope(name, None).await
+    }
+
+    pub(super) async fn remove_repo_with_scope(
+        &self,
+        name: &str,
+        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
+    ) -> anyhow::Result<()> {
+        let old_project = {
+            let name = name.to_owned();
+            let scope = scope.cloned();
+            self.edit_project_list(move |list| {
+                if let Some(scope) = scope.as_ref() {
+                    anyhow::ensure!(
+                        list.admits_repo_operation(&name, scope),
+                        "Repository has changed"
+                    );
+                }
+                let old = list
+                    .project_of_named(&name)
+                    .map(|project| project.id.clone());
+                anyhow::ensure!(
+                    list.remove_repo(&name),
+                    "No repository {name} to remove"
+                );
+                Ok(old)
+            })
+            .await?
+        };
         if let Some(proj) = old_project {
             self.forget_repo_from_project_megamerge(&proj, name).await;
             self.notify_project_megamerge(&proj);
@@ -1555,10 +1606,38 @@ impl Host {
         name: &str,
         to: &ProjectId,
     ) -> anyhow::Result<()> {
-        let old_project = self.project_of(name);
-        let moved = self.catalog_state().list.move_repo(name, to);
-        anyhow::ensure!(moved, "{name} cannot move there");
-        self.save_list().await?;
+        self.move_repo_with_scope(name, to, None).await
+    }
+
+    pub(super) async fn move_repo_with_scope(
+        &self,
+        name: &str,
+        to: &ProjectId,
+        scope: Option<&heiko_ui_state::workspace::RepoOperation>,
+    ) -> anyhow::Result<()> {
+        let old_project = {
+            let name = name.to_owned();
+            let to = to.clone();
+            let scope = scope.cloned();
+            self.edit_project_list(move |list| {
+                if let Some(scope) = scope.as_ref() {
+                    anyhow::ensure!(
+                        list.admits_repo_operation(&name, scope)
+                            && list.admits_repo_destination(&to),
+                        "Repository or destination has changed"
+                    );
+                }
+                let old = list
+                    .project_of_named(&name)
+                    .map(|project| project.id.clone());
+                anyhow::ensure!(
+                    list.move_repo(&name, &to),
+                    "{name} cannot move there"
+                );
+                Ok(old)
+            })
+            .await?
+        };
         if let Some(old) = old_project
             && &old != to
         {

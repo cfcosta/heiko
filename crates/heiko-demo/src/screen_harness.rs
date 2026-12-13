@@ -914,6 +914,12 @@ impl RuneSession {
                             })
                         }),
                     }
+                } else if screen == "client-repositories" {
+                    self.ensure_packaged_fixture_root()?;
+                    self.runner.state_mut().navigate_workspace(
+                        heiko_ui_state::route::Route::Repositories,
+                    );
+                    true
                 } else if screen == "client-models" {
                     self.ensure_packaged_fixture_root()?;
                     self.runner.state_mut().navigate_workspace(
@@ -1289,6 +1295,10 @@ impl RuneSession {
                                         rname, "",
                                     );
                                 repo.project = id.into();
+                                if let Some(id) = r["id"].as_str() {
+                                    repo.id =
+                                        heiko_ui_plugin::RepoId(id.to_owned());
+                                }
                                 if let Some(trunk) = r["branch"].as_str() {
                                     repo.trunk = Some(trunk.to_owned());
                                 }

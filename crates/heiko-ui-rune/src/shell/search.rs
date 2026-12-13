@@ -64,13 +64,27 @@ impl SearchTarget {
                 state.apply(ShellAction::CloseSearch);
             }
             Self::Repository(id) => {
+                let already_open = state
+                    .with_workspace(|ws| ws.route() == &Route::Repositories);
                 state.apply(ShellAction::Navigate(ShellRoute::Repositories));
                 state.repo_row_menu = state
                     .repositories
                     .iter()
                     .any(|repo| repo.id == id)
                     .then(|| id.clone());
-                if state.repo_row_menu.is_some() {
+                let was_picking = state.repository_operations.close_picker();
+                if let Some(index) =
+                    state.repositories.iter().position(|entry| entry.id == id)
+                {
+                    if !already_open || was_picking {
+                        state.repository_focus = Some(id.clone());
+                    }
+                    tx.scroll_to_instant(
+                        super::luau_root::repository_rows::SCROLLER,
+                        0.0,
+                        index as f32
+                            * super::luau_root::repository_rows::ROW_HEIGHT,
+                    );
                     tx.scroll_into_view_in(
                         "repositories-scroll",
                         format!("repo-card-{}", id.0),

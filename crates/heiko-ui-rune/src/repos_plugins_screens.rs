@@ -388,12 +388,11 @@ fn add_local_folder(s: &RuneShellState, project: ProjectId, t: &Theme) -> El {
     })
 }
 
-pub(crate) fn repositories_screen(
+pub(crate) fn repository_add_actions(
     s: &RuneShellState,
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.5));
     let add_btn =
         pieces::btn("Add a repository", BtnKind::Secondary, BtnSize::Base, t)
             .key("add-repository")
@@ -420,24 +419,33 @@ pub(crate) fn repositories_screen(
             LocalRepoAdd::Finished(Ok(name)) => (format!("Added {name}"), t.green),
             LocalRepoAdd::Finished(Err(error)) => (format!("Could not add local folder: {error}"), t.red),
         };
-        rows = rows.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(2.0))
-                .child(actions.child(add_btn))
-                .child(
-                    text(message)
-                        .key("local-repo-status")
-                        .font(text_style(Type::CAPTION))
-                        .color(color)
-                        .wrap(),
-                ),
-        );
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(2.0))
+            .child(actions.child(add_btn))
+            .child(
+                text(message)
+                    .key("local-repo-status")
+                    .font(text_style(Type::CAPTION))
+                    .color(color)
+                    .wrap(),
+            )
     } else {
-        rows = rows.child(actions.child(add_btn));
+        actions.child(add_btn)
     }
+}
 
+pub(crate) fn repositories_screen(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let mut rows = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(2.5))
+        .child(repository_add_actions(s, layout, t));
     for repo in &s.repositories {
         let id = repo.id.clone();
         let expanded = s.repo_row_menu.as_ref() == Some(&id);
@@ -520,6 +528,7 @@ pub(crate) fn repositories_screen(
                             state.pending_workspace_events.push(
                                 WorkspaceEvent::UpdateRepo {
                                     repo: update_repo.clone(),
+                                    scope: None,
                                 },
                             );
                         },
@@ -554,6 +563,7 @@ pub(crate) fn repositories_screen(
                                 state.pending_workspace_events.push(
                                     WorkspaceEvent::MoveRepo {
                                         repo: move_repo.clone(),
+                                        scope: None,
                                         project: project_id.clone().into(),
                                     },
                                 );
@@ -570,6 +580,7 @@ pub(crate) fn repositories_screen(
                         state.pending_workspace_events.push(
                             WorkspaceEvent::RemoveRepo {
                                 repo: remove_repo.clone(),
+                                scope: None,
                             },
                         );
                     }),

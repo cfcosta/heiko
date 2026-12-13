@@ -54,6 +54,7 @@ mod overlays;
 mod pair_flow;
 mod phone_navigation;
 mod plugin_directory;
+pub(crate) mod repository_rows;
 mod scoped_plugin;
 mod settings;
 mod setup;
@@ -61,11 +62,12 @@ mod setup_ready;
 mod setup_repos;
 mod sidebar;
 
-const NAVIGATION_LISTS: [&str; 4] = [
+const NAVIGATION_LISTS: [&str; 5] = [
     sidebar::KEY,
     sidebar::DRAWER_KEY,
     ListKind::Runs.key(),
     ListKind::More.key(),
+    repository_rows::LIST,
 ];
 
 fn unique_agent_start<'a>(
@@ -299,6 +301,7 @@ struct NativeMounts {
     setup_task: MountId,
     pairing: MountId,
     models: MountId,
+    repository_add: MountId,
 }
 
 impl NativeMounts {
@@ -319,6 +322,8 @@ impl NativeMounts {
             pairing: MountId::allocate()
                 .expect("pairing native controls mount"),
             models: MountId::allocate().expect("model account panels mount"),
+            repository_add: MountId::allocate()
+                .expect("repository add actions mount"),
         }
     }
 }
@@ -341,6 +346,7 @@ struct Input {
     settings: Option<settings::Page>,
     models_page: Option<heiko_ui_client::models_page::View>,
     model_accounts: Option<models_page::Accounts>,
+    repository_rows: Option<heiko_ui_client::repository_rows::View>,
     pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<setup::Snapshot>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
@@ -546,6 +552,14 @@ impl Input {
             &public_slots,
             crate::ShellLayout::from_width(viewport.0),
         );
+        let repository_rows = state.with_workspace(|workspace| {
+            repository_rows::capture(
+                state,
+                workspace,
+                viewport_for(repository_rows::LIST),
+                viewport_for(repository_rows::PROJECTS),
+            )
+        });
         let model_accounts =
             models_page::Accounts::capture(state, &route, project);
         let models_page = state.with_workspace(|workspace| {
@@ -593,6 +607,7 @@ impl Input {
                 settings,
                 models_page,
                 model_accounts,
+                repository_rows,
                 pair_flow: pair_flow::capture(state),
                 setup,
                 setup_repos,
@@ -676,6 +691,9 @@ impl Input {
         {
             mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
         }
+        if self.repository_rows.is_some() {
+            mounts.insert(repository_rows::ADD.into(), sidebar.repository_add);
+        }
         if self.model_accounts.is_some() {
             mounts.insert(models_page::ACCOUNTS.into(), sidebar.models);
         }
@@ -719,6 +737,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(repositories) = &self.repository_rows {
+            props["repository_rows"] = serde_json::to_value(repositories)
+                .expect("repository rows serialize");
         }
         if let Some(models) = &self.models_page {
             props["models_page"] =
@@ -1330,27 +1352,58 @@ impl Live {
                     .input
                     .as_ref()
                     .and_then(|input| match key.0.as_str() {
-                        sidebar::KEY => input.sidebar.as_ref(),
-                        sidebar::DRAWER_KEY => input.phone_drawer.as_ref(),
-                        _ => input.phone_list.as_ref().map(|list| &list.page),
+                        sidebar::KEY => input
+                            .sidebar
+                            .as_ref()
+                            .and_then(|list| list.anchor_index),
+                        sidebar::DRAWER_KEY => input
+                            .phone_drawer
+                            .as_ref()
+                            .and_then(|list| list.anchor_index),
+                        repository_rows::LIST => input
+                            .repository_rows
+                            .as_ref()
+                            .and_then(|list| list.anchor_index),
+                        _ => input
+                            .phone_list
+                            .as_ref()
+                            .and_then(|list| list.page.anchor_index),
                     })
-                    .and_then(|sidebar| sidebar.anchor_index)
                     .or_else(|| {
                         self.viewports.get(key).map(|viewport| viewport.start)
-                    })
-                    .unwrap_or_default();
+                    });
                 let height = f32::from(list.row_height);
-                let offset = *scroll.lock().expect("sidebar scroll");
-                let restore = first as f32 * height + offset.rem_euclid(height);
+                let offset = *scroll.lock().expect("list scroll");
+                let repository_list = key.0 == repository_rows::LIST;
+                let restore = first.map_or_else(
+                    || {
+                        if repository_list {
+                            offset
+                        } else {
+                            offset.rem_euclid(height)
+                        }
+                    },
+                    |first| first as f32 * height + offset.rem_euclid(height),
+                );
                 let scroller = format!("client-list-{}", key.0);
-                view.on_mount(move |_: &mut RuneShellState, tx| {
-                    if restore > 0.0 {
-                        tx.scroll_to_instant(scroller.clone(), 0.0, restore);
+                view.on_mount(move |state: &mut RuneShellState, tx| {
+                    let requested = repository_list
+                        .then(|| state.repository_focus.take())
+                        .flatten()
+                        .and_then(|id| {
+                            state
+                                .repositories
+                                .iter()
+                                .position(|repo| repo.id == id)
+                        });
+                    let offset = requested
+                        .map_or(restore, |index| index as f32 * height);
+                    if offset > 0.0 {
+                        tx.scroll_to_instant(scroller.clone(), 0.0, offset);
                     }
                 })
                 .on_scroll_offset(move |position| {
-                    *scroll.lock().expect("sidebar scroll") =
-                        position.offset[1];
+                    *scroll.lock().expect("list scroll") = position.offset[1];
                 })
             };
         let draw = Draw {
@@ -1465,6 +1518,11 @@ impl Live {
                                 .scroll(Default::default())
                                 .child(panel)
                         });
+                    }
+                    if *mount == self.native_mounts.repository_add {
+                        return Some(crate::repos_plugins_screens::repository_add_actions(
+                            state, frame.layout, frame.theme,
+                        ));
                     }
                     if *mount == self.native_mounts.models {
                         let accounts =
@@ -2183,6 +2241,23 @@ impl Live {
                     .is_ok()
             {
                 target.apply(state, toggle);
+            }
+            return;
+        }
+        if let Effect::RepositoryRows(binding) = effect {
+            if let Some(target) = repository_rows::resolve(state, binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("repository rows use direct bindings"),
+                    )
+                    .is_ok()
+            {
+                repository_rows::apply(state, binding, target);
             }
             return;
         }

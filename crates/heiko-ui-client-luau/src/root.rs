@@ -283,6 +283,9 @@ impl Root {
             let setup_repos = view.get("setup_repos")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let repository_rows = view.get("repository_rows")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let models_page = view.get("models_page")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
@@ -350,6 +353,7 @@ impl Root {
                     workspace_repositories,
                     workspace_terminal,
                     models_page,
+                    repository_rows,
                     pair_flow,
                     setup,
                     setup_repos,
@@ -772,6 +776,7 @@ fn navigation(
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     models_page: Option<heiko_ui_client::models_page::View>,
+    repository_rows: Option<heiko_ui_client::repository_rows::View>,
     pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<heiko_ui_client::setup::View>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
@@ -923,6 +928,25 @@ fn navigation(
                 frame: current.clone(),
                 key,
                 effect: Effect::DesktopWorkspaceTerminal(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "repository_rows",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = repository_rows
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this repository action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("repository-rows:{:?}", binding.action),
+                effect: Effect::RepositoryRows(binding),
             })
         })?,
     )?;

@@ -11,11 +11,15 @@ local search_palette = require("search-palette")
 local plugin_directory = require("plugin-directory")
 local setup = require("setup")
 local models_page = require("models-page")
+local repository_rows = require("repository-rows")
 local pair_flow = require("pair-flow")
 
 local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece
+	if window.repository_rows then
+		return repository_rows.render(window.repository_rows, window, navigation, children)
+	end
 	if window.models_page then
 		return models_page.render(window.models_page, window, navigation, children)
 	end

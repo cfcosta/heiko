@@ -440,6 +440,31 @@ impl ProjectList {
                 .is_some_and(|project| !project.hidden)
     }
 
+    pub(super) fn admits_repo_destination(&self, id: &ProjectId) -> bool {
+        self.project(id).is_some_and(|project| {
+            !project.hidden
+                && project
+                    .repos
+                    .first()
+                    .and_then(|repo| self.repo_by_id(repo))
+                    .is_none_or(|repo| repo.kind.is_none())
+        })
+    }
+
+    pub(super) fn admits_repo_operation(
+        &self,
+        name: &str,
+        scope: &heiko_ui_state::workspace::RepoOperation,
+    ) -> bool {
+        self.repo(name).is_some_and(|listed| {
+            !listed.hidden
+                && listed.kind.is_none()
+                && listed.id == scope.repository
+        }) && self
+            .project_of(&scope.repository)
+            .is_some_and(|project| !project.hidden && project.id == scope.owner)
+    }
+
     /// Puts the repository `repo`, just listed, into the project `into`
     /// says, and returns that project's id: one of its own under `name`,
     /// a new one under the name given (which the repositories added

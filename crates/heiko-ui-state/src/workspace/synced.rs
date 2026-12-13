@@ -921,6 +921,7 @@ impl Replica<'_> {
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
             | HostUpdate::ProjectCreationFinished { .. }
+            | HostUpdate::RepositoryFinished { .. }
             | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }
