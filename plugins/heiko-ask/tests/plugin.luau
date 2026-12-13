@@ -9,6 +9,21 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local ask = require("ask")
+local H = require("test_helpers")
+
+local function try_ask(run, args)
+	return pcall(function()
+		return run:tool("ask", args)
+	end)
+end
+
+local function end_run(run, stop)
+	run:run_end({ stop = stop or "Cancelled", turns = 1, cost = 0, text = "" })
+end
+
+local function deliver_answer(pending, answered)
+	pending:answer(answered.declined and { declined = true } or { answers = answered.answers })
+end
 
 local function questions()
 	return {
@@ -86,7 +101,7 @@ t.case("declining tells the model to go on", function()
 	local run = t.run({})
 	local pending = run:begin_tool("ask", questions())
 	local text, data = pending:answer({ declined = true })
-	t.equal(string.sub(text, 1, #"The person declined to answer.") == "The person declined to answer.", true)
+	t.equal(heiko.text.starts_with(text, "The person declined to answer."), true)
 	t.equal(run:step("ask", questions(), data).receipt, { heiko.ui.receipt.stamp("declined", "warn") })
 	t.equal(run.state.calls[1].reply, { declined = true })
 end)
@@ -95,25 +110,19 @@ t.case("questions asked wrongly come back with why, and nothing waits", function
 	local wrong = questions()
 	wrong.questions[1].options[2].label = "Other"
 	local run = t.run({})
-	local ok, why = pcall(function()
-		return run:tool("ask", wrong)
-	end)
+	local ok, why = try_ask(run, wrong)
 	t.equal(ok, false)
 	t.equal(string.find(why, '"Other"', 1, true) ~= nil, true, why)
 	t.equal(run.state.calls, nil)
 	-- Ones that do not read as questions say what is missing.
-	local _, missing = pcall(function()
-		return run:tool("ask", { questions = { { question = "Which?", options = {} } } })
-	end)
+	local _, missing = try_ask(run, { questions = { { question = "Which?", options = {} } } })
 	t.equal(missing, "questions[0]: `header` is not a string")
 end)
 
 t.case("a sub-agent has no one to ask, and every other run does", function()
 	for _, kind in ipairs({ "chat", "sub_agent" }) do
 		local run = t.run({ kind = kind })
-		local ok, answer = pcall(function()
-			return run:tool("ask", { questions = {} })
-		end)
+		local ok, answer = try_ask(run, { questions = {} })
 		t.equal(ok, false)
 		t.equal(answer == ask.NO_ONE_TO_ASK, kind == "sub_agent", kind)
 	end
@@ -122,7 +131,7 @@ end)
 t.case("a run that ends, cancelled or not, closes the call that waits", function()
 	local run = t.run({})
 	run:begin_tool("ask", questions())
-	run:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
+	end_run(run)
 	t.equal(run.state.calls[1].closed, true)
 	t.equal(run:view().composer_answer, nil)
 	-- Its card shows what it asked, waiting for no one.
@@ -162,8 +171,7 @@ t.case("the ask takes the keys, and Send gives the call what was picked, written
 	local asked = questions()
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	asked.questions[1].options[2].preview = "stop_run()"
-	local run = t.run({ id = "r1", live = true })
-	run:begin_tool("ask", asked, "call_ask")
+	local run = H.step_run(t, asked, nil, { call = "call_ask" })
 	t.equal(run.state.calls[1].focus.panel, 1, "the ask takes the keys as it appears")
 	-- `2` picks the second choice and goes on; on the checklist `1` and
 	-- `3` toggle, and `n` opens the note, which takes text and closes.
@@ -230,27 +238,9 @@ t.case("the composer's words answer the question in view and go on, and Esc give
 	t.equal(fresh.answers[1], { call = "call_1", declined = true })
 end)
 
--- One question, as the board `inbox-ask` draws it.
-local function lone(multi)
-	return {
-		questions = {
-			{
-				question = "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
-				header = "Hooks",
-				multi_select = multi,
-				options = {
-					{ label = "hooks.rs", description = "What the code does." },
-					{ label = "plugins.md", description = "What the docs promised." },
-				},
-			},
-		},
-	}
-end
-
 t.case("a lone question is answered by its answer: a click, a digit, or the composer's words", function()
 	for _, how in ipairs({ "click", "digit", "own" }) do
-		local run = t.run({ live = true })
-		run:begin_tool("ask", lone(false), "c1")
+		local run = H.step_run(t, H.lone(false))
 		if how == "click" then
 			run:action("choose", { row = 1 })
 		elseif how == "digit" then
@@ -263,17 +253,15 @@ t.case("a lone question is answered by its answer: a click, a digit, or the comp
 		t.equal(run.answers[1], { call = "c1", answers = { answer }, declined = false }, how)
 	end
 	-- A note written first goes with the answer.
-	local noted = t.run({ live = true })
-	noted:begin_tool("ask", lone(false), "c1")
-	noted:action("note-open", {})
-	noted:action("note-done", { text = "the code is newer" })
-	noted:action("choose", { row = 0 })
+	local noted = H.step_run(t, H.lone(false), {
+		{ "note-open", {} },
+		{ "note-done", { text = "the code is newer" } },
+		{ "choose", { row = 0 } },
+	})
 	t.equal(noted.answers[1].answers, { { picked = { "hooks.rs" }, note = "the code is newer" } })
 	-- A lone checklist sends with Send once it holds an answer, and
 	-- never shows a review.
-	local checks = t.run({ live = true })
-	checks:begin_tool("ask", lone(true), "c1")
-	checks:action("next", {})
+	local checks = H.step_run(t, H.lone(true), { { "next", {} } })
 	t.equal(#checks.answers, 0)
 	t.equal(draft_of(checks).tab, 0, "no review for one question")
 	checks:action("choose", { row = 0 })
@@ -286,8 +274,7 @@ end)
 -- lone question's answer went on to its review before it was sent, so
 -- an answer the host refused left a review no lone question has.
 t.case("sending a lone question's answer leaves the question in view", function()
-	local run = t.run({ live = true })
-	run:begin_tool("ask", lone(false), "c1")
+	local run = H.step_run(t, H.lone(false))
 	local before = heiko.values.copy(run.state)
 	key(run, "1")
 	t.equal(run.answers[1].answers, { { picked = { "hooks.rs" } } })
@@ -300,13 +287,12 @@ end)
 -- had before the run took the answers, which reached the host once the
 -- next call asked and answered that one with its first choice.
 t.case("a key from a device behind does nothing to the call that came after", function()
-	local run = t.run({ live = true })
-	local first = run:begin_tool("ask", lone(false), "c1")
+	local run, first = H.step_run(t, H.lone(false))
 	local behind = heiko.values.copy(run.state)
 	key(run, "1")
 	t.equal(run.answers[1], { call = "c1", answers = { { picked = { "hooks.rs" } } }, declined = false })
 	first:answer({ answers = run.answers[1].answers })
-	run:begin_tool("ask", lone(false), "c2")
+	run:begin_tool("ask", H.lone(false), "c2")
 	local before = heiko.values.copy(run.state)
 	-- Every action from the device behind, each meant for c1.
 	local late = {
@@ -411,7 +397,7 @@ t.case("the card shows each answer with its note", function()
 	local run = t.run({})
 	local pending = run:begin_tool("ask", questions())
 	-- A call waiting behind another says it waits.
-	run:begin_tool("ask", lone(false), "call_2")
+	run:begin_tool("ask", H.lone(false), "call_2")
 	t.equal(run:view().calls.call_2.body.children[2], heiko.ui.status("ask", nil, "waiting for you"))
 	pending:answer({ answers = answered() })
 	local body = run:view().calls.call_1.body
@@ -488,7 +474,7 @@ t.machine("the view shows the first call still waiting", {
 			t.equal(answered.call, now)
 			for _, call in ipairs(m.calls) do
 				if call.id == now then
-					call.pending:answer(answered.declined and { declined = true } or { answers = answered.answers })
+					deliver_answer(call.pending, answered)
 					call.waits = false
 				end
 			end
@@ -517,7 +503,7 @@ t.machine("the view shows the first call still waiting", {
 			call.waits = false
 		end,
 		ends = function(m)
-			m.run:run_end({ stop = "Stop", turns = 1, cost = 0, text = "" })
+			end_run(m.run, "Stop")
 			for _, call in ipairs(m.calls) do
 				call.waits = false
 			end
@@ -605,7 +591,7 @@ t.hooks("interleaved panel actions and lifecycle hooks keep view consistent", {
 			weight = 1,
 			run = function(r, draw)
 				if draw(g.booleans()) then
-					r:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
+					end_run(r)
 				else
 					r:start({ input = "continue" })
 				end
@@ -614,12 +600,7 @@ t.hooks("interleaved panel actions and lifecycle hooks keep view consistent", {
 	},
 	invariant = function(world)
 		local r = world.run
-		local has_waiting = false
-		for _, call in ipairs(r.state.calls or {}) do
-			if call.reply == nil and not call.closed then
-				has_waiting = true
-			end
-		end
+		local has_waiting = first_waiting(r.state) ~= nil
 		local view = r:view()
 		t.equal(view.composer, nil, "the composer stays")
 		local asking = false
@@ -641,7 +622,7 @@ local function settled(rules)
 			rule(m, draw)
 			local answered = m.run.answers[1]
 			if answered ~= nil and not m.pending.done then
-				m.pending:answer(answered.declined and { declined = true } or { answers = answered.answers })
+				deliver_answer(m.pending, answered)
 			end
 		end
 	end
@@ -656,8 +637,7 @@ end
 t.machine("picking, going on and back, sending, declining and cancelling keep the ask whole", {
 	init = function(draw)
 		local asked = draw(g.booleans()) and questions() or { questions = { questions().questions[draw(g.integers({ min = 1, max = 2 }))] } }
-		local run = t.run({ id = "r1", live = true })
-		local pending = run:begin_tool("ask", asked, "c1")
+		local run, pending = H.step_run(t, asked)
 		return { run = run, asked = asked, pending = pending, ended = false }
 	end,
 	rules = settled({
@@ -684,7 +664,7 @@ t.machine("picking, going on and back, sending, declining and cancelling keep th
 			m.run:action("decline", {})
 		end,
 		cancel = function(m)
-			m.run:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
+			end_run(m.run)
 			m.ended = true
 		end,
 	}),

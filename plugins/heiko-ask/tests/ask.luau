@@ -54,10 +54,6 @@ local questions = g.composite(function(draw)
 	return { questions = list }
 end)
 
-local function starts(text, prefix)
-	return string.sub(text, 1, #prefix) == prefix
-end
-
 -- Questions within the limits are asked, a header of 1 to 12 characters
 -- however many bytes they take; each kind of fault alone is refused,
 -- with a reason that names the question at fault. Text is compared
@@ -108,7 +104,7 @@ t.property("questions within the limits are asked and faults refused", function(
 	local why = ask.check(wrong)
 	t.equal(why ~= nil, true, "one fault is refused")
 	if at ~= nil then
-		t.equal(starts(why, "Question " .. at), true, why)
+		t.equal(heiko.text.starts_with(why, "Question " .. at), true, why)
 	end
 end, { cases = 300 })
 
@@ -221,7 +217,7 @@ t.property("the model reads every answer and note", function(draw)
 		end
 	end
 	t.equal(ask.reply_text(asked, reply), want)
-	t.equal(starts(ask.reply_text(asked, { declined = true }), "The person declined to answer."), true)
+	t.equal(heiko.text.starts_with(ask.reply_text(asked, { declined = true }), "The person declined to answer."), true)
 end, { cases = 200 })
 
 t.case("answers that do not fit what was asked say why", function()

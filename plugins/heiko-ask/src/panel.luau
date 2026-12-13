@@ -63,7 +63,7 @@ local function answers(question, draft, i)
 	end
 	local buttons = {}
 	for k, choice in ipairs(question.options) do
-		local on = ask.has(picked, k - 1) or lead == k - 1
+		local on = heiko.values.contains(picked, k - 1) or lead == k - 1
 		table.insert(buttons, ui.button(panel.label(choice), "choose", { row = k - 1 }, on and "primary" or "plain", nil, "large"))
 	end
 	return buttons

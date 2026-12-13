@@ -5,30 +5,14 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local H = require("test_helpers")
 
 local SIZES = { "desktop", "phone" }
-
--- One question, as the boards ask it.
-local function lone(multi)
-	return {
-		questions = {
-			{
-				question = "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
-				header = "Hooks",
-				multi_select = multi,
-				options = {
-					{ label = "hooks.rs", description = "What the code does." },
-					{ label = "plugins.md", description = "What the docs promised." },
-				},
-			},
-		},
-	}
-end
 
 local function several()
 	return {
 		questions = {
-			lone(false).questions[1],
+			H.lone(false).questions[1],
 			{
 				question = "Where else should a waiting question show?",
 				header = "Surfaces",
@@ -53,28 +37,23 @@ end
 
 -- The ask of `asked` after `steps`, each an action and its arguments.
 local function ask_of(asked, steps)
-	local run = t.run({ id = "r1", live = true })
-	run:begin_tool("ask", asked, "c1")
-	for _, step in ipairs(steps or {}) do
-		run:action(step[1], step[2])
-	end
-	return run:view().calls.c1.body
+	return H.step_run(t, asked, steps):view().calls.c1.body
 end
 
 t.screen("the ask lays out cleanly on the desktop and a phone", function(app)
 	local cases = {
-		{ "one question", ask_of(lone(false)), "plugins.md" },
+		{ "one question", ask_of(H.lone(false)), "plugins.md" },
 		{ "several questions", ask_of(several()), "Next" },
 		{ "a checklist", ask_of(several(), { { "go", { to = 1 } }, { "choose", { row = 0 } } }), "Back" },
 		{
 			"a note",
-			ask_of(lone(false), { { "note-open", {} }, { "note-done", { text = "the code is newer" } } }),
+			ask_of(H.lone(false), { { "note-open", {} }, { "note-done", { text = "the code is newer" } } }),
 			"Edit the note",
 		},
-		{ "the note open", ask_of(lone(false), { { "note-open", {} } }), "Add a note" },
+		{ "the note open", ask_of(H.lone(false), { { "note-open", {} } }), "Add a note" },
 		{
 			"the review",
-			ask_of(several(), { { "key", { key = "1" } }, { "own", { text = "the tray" } }, { "key", { key = "2" } } }),
+			ask_of(several(), { H.key_step("1"), { "own", { text = "the tray" } }, H.key_step("2") }),
 			"Send answers",
 		},
 	}
@@ -100,7 +79,7 @@ t.screen("the demo's asks lay out cleanly on the desktop and a phone", function(
 end)
 
 t.screen_property("the ask's buttons carry out its actions, at any width", function(draw, app)
-	local asked = draw(g.booleans()) and several() or lone(draw(g.booleans()))
+	local asked = draw(g.booleans()) and several() or H.lone(draw(g.booleans()))
 	app:resize(draw(g.integers({ min = 360, max = 1440 })), 900)
 	app:render_tree(ask_of(asked))
 	app:assert_layout_clean()

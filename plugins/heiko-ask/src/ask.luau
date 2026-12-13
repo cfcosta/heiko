@@ -162,23 +162,15 @@ end
 
 -- What the person wrote, trimmed; `nil` when it is blank.
 local function own(answer)
-	if not present(answer.other) then
-		return nil
-	end
-	local text = heiko.text.trim(answer.other)
-	if text == "" then
-		return nil
-	end
-	return text
+	local text = heiko.values.opt(answer.other)
+	text = text and heiko.text.trim(text) or ""
+	return text ~= "" and text or nil
 end
 
 -- An answer in a line: the labels picked, then what the person wrote,
 -- joined by commas.
 function ask.answer_text(answer)
-	local parts = {}
-	for _, label in ipairs(answer.picked or {}) do
-		table.insert(parts, label)
-	end
+	local parts = heiko.values.copy_list(answer.picked)
 	local written = own(answer)
 	if written then
 		table.insert(parts, written)
@@ -289,8 +281,6 @@ local function other_row(questions, i)
 	return #questions.questions[i + 1].options
 end
 
-local has = heiko.values.contains
-
 -- Whether question `i` (from 0) has an answer.
 function ask.answered(draft, i)
 	return #draft.picked[i + 1] > 0 or (draft.other_on[i + 1] and heiko.text.trim(draft.other[i + 1]) ~= "")
@@ -316,10 +306,7 @@ end
 -- in the question's order, what the person wrote, and the note.
 function ask.answer(questions, draft, i)
 	local question = questions.questions[i + 1]
-	local rows = {}
-	for _, row in ipairs(draft.picked[i + 1]) do
-		table.insert(rows, row)
-	end
+	local rows = heiko.values.copy_list(draft.picked[i + 1])
 	table.sort(rows)
 	local picked = array({})
 	for _, row in ipairs(rows) do
@@ -424,19 +411,13 @@ function ask.write_note(questions, draft, text)
 	end
 end
 
+local NAMED_KEYS = { up = true, down = true, left = true, right = true, enter = true, space = true, n = true }
+
 -- The key a keystroke names, if the panel takes it: `"up"`, `"down"`,
 -- `"left"`, `"right"`, `"enter"`, `"space"`, `"n"` (the note), or a
 -- digit from 1 to 9 as a number.
 function ask.key_of(name)
-	if
-		name == "up"
-		or name == "down"
-		or name == "left"
-		or name == "right"
-		or name == "enter"
-		or name == "space"
-		or name == "n"
-	then
+	if NAMED_KEYS[name] then
 		return name
 	end
 	if type(name) == "string" and string.match(name, "^%+?%d+$") then
@@ -490,7 +471,5 @@ function ask.key(questions, draft, key)
 	end
 	return "stay"
 end
-
-ask.has = has
 
 return ask

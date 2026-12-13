@@ -4,6 +4,7 @@
 -- opens on, waiting on one question with two answers.
 local heiko = require("heiko")
 local t = heiko.test
+local H = require("test_helpers")
 
 -- The questions the demo's run waits on.
 local function demo_questions()
@@ -55,17 +56,11 @@ end
 -- What run `id`'s call `call_id` asking `asked` leaves after `steps`,
 -- each an action and its arguments, and the view drawn from it.
 local function demo_of(id, call_id, asked, steps)
-	local r = t.run({ id = id, live = true })
-	r:begin_tool("ask", asked, call_id)
-	for _, step in ipairs(steps) do
-		r:action(step[1], step[2])
-	end
+	local r = H.step_run(t, asked, steps, { id = id, call = call_id })
 	return { state = r.state, view = r:view() }
 end
 
-local function key(k)
-	return { "key", { key = k } }
-end
+local key = H.key_step
 
 local NOTE = { "note-done", { text = "Only when the run has waited a while." } }
 local RUN = "retry-after"
@@ -98,16 +93,5 @@ t.fixture("sweep", function()
 end)
 
 t.fixture("docs", function()
-	return demo_of("plugin-docs", "call_docs", {
-		questions = {
-			{
-				question = "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
-				header = "Hooks",
-				options = {
-					{ label = "hooks.rs", description = "What the code does." },
-					{ label = "plugins.md", description = "What the docs promised." },
-				},
-			},
-		},
-	}, {})
+	return demo_of("plugin-docs", "call_docs", H.lone(), {})
 end)
