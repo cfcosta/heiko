@@ -3871,3 +3871,98 @@ fn client_sdk_examples_start_the_row_editor_with_the_generated_pin_and_fixture()
     assert!(!old.status.success(), "{}", text(&old));
     assert!(text(&old).contains("fixture.records.tasks[1].note"));
 }
+
+#[test]
+fn client_fixture_exercises_row_editor_interactions_and_delivers_results() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path();
+    let made = run_example_cli(
+        home,
+        &["new", "tested-editor", "--ui", "--row-editor"],
+    );
+    assert_example_ok(&made);
+    let folder = home.join("tested-editor");
+    let helper = folder.join("src/stateful-edit.luau");
+    let original_helper = fs::read_to_string(&helper).unwrap();
+    let run = |filter: &str| {
+        run_example_cli(
+            &folder,
+            &[
+                "test",
+                ".",
+                "--filter",
+                filter,
+                "--jobs",
+                "1",
+                "--seed",
+                "20261212",
+                "--verbose",
+            ],
+        )
+    };
+    let sample_name = "a checklist supplies public editor inputs";
+    assert_example_ok(&run(sample_name));
+
+    for (old, changed, reason) in [
+        (
+            r#"event.name == "review""#,
+            r#"event.name == "ignored-review""#,
+            "Finish Mail",
+        ),
+        ("{ ui.submit(action) }", "nil", "assertion failed"),
+        (
+            r#"return { confirming = false, result = event.outcome.status }, nil"#,
+            "return model, nil",
+            "applied",
+        ),
+    ] {
+        let mutated = original_helper.replace(old, changed);
+        assert_ne!(original_helper, mutated);
+        fs::write(&helper, mutated).unwrap();
+        let output = run(sample_name);
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
+    fs::write(&helper, &original_helper).unwrap();
+
+    let entry = folder.join("src/client.luau");
+    let original_entry = fs::read_to_string(&entry).unwrap();
+    let declaration = original_entry
+        .split_once("    editors = {\n")
+        .unwrap()
+        .1
+        .split_once("    },\n}")
+        .unwrap()
+        .0;
+    let finish = declaration.replace(
+        r#"id = "finish","#,
+        r#"id = "finish", label = "Edit task","#,
+    );
+    let archive = declaration
+        .replace(
+            r#"id = "finish","#,
+            r#"id = "archive", label = "Archive task","#,
+        )
+        .replace("component = edit,", "component = archive,");
+    let expanded = original_entry
+        .replace(
+            "local query =",
+            "local archive = require(\"archive-edit\")\nlocal query =",
+        )
+        .replace(declaration, &format!("{finish}{archive}"));
+    fs::write(&entry, expanded).unwrap();
+    let second = original_helper
+        .replace(r#""Review ""#, r#""Archive ""#)
+        .replace(r#""Finish ""#, r#""Store ""#);
+    fs::write(folder.join("src/archive-edit.luau"), second).unwrap();
+    fs::write(
+        folder.join("tests/editor-delivery.luau"),
+        include_str!("fixtures/row-editor-delivery.luau"),
+    )
+    .unwrap();
+    assert_example_ok(&run_example_cli(&folder, &["check", "."]));
+    let generated =
+        run("row editor routes local input and correlated delivery");
+    assert_example_ok(&generated);
+    assert!(text(&generated).contains("40"), "{}", text(&generated));
+}

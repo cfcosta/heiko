@@ -78,20 +78,35 @@ return function(test, app_calls)
 				record = id,
 			})
 		end
+		local function capture(value)
+			local captured = table.freeze(value)
+			captured_requests[captured] = { mount = mounted.mount, id = captured.id }
+			return captured
+		end
 		function page:press(operation, id, options)
 			local target = fixture_operations[operation]
 			if target == nil or type(id) ~= "string" or id == "" then
 				error("page:press needs a declared operation and exact string record ID", 2)
 			end
-			local captured = table.freeze(call("client_press", {
+			return capture(call("client_press", {
 				mount = mounted.mount,
 				service = target.service,
 				method = target.method,
 				record = id,
 				instance = options and options.instance or nil,
 			}))
-			captured_requests[captured] = { mount = mounted.mount, id = captured.id }
-			return captured
+		end
+		function page:open_editor(editor, id)
+			call("client_editor_open", { mount = mounted.mount, editor = editor, record = id })
+		end
+		function page:press_editor(editor, id, control)
+			local result = call("client_editor_press", {
+				mount = mounted.mount, editor = editor, record = id, control = control,
+			})
+			if result.local_action then
+				return nil
+			end
+			return capture(result)
 		end
 		local function request_id(request)
 			local known = captured_requests[request]

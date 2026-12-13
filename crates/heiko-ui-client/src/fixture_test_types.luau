@@ -24,6 +24,8 @@ type FixtureDelivery = {
 type FixturePage = {
     read record: (self: FixturePage, service: FixtureService, id: string) -> { [string]: unknown }?,
     read press: (self: FixturePage, operation: FixtureOperation, id: string, options: { instance: string? }?) -> FixtureRequest,
+    read open_editor: (self: FixturePage, editor: string, id: string) -> (),
+    read press_editor: (self: FixturePage, editor: string, id: string, control: string) -> FixtureRequest?,
     read deliver: (self: FixturePage, request: FixtureRequest, options: FixtureDelivery?) -> { read id: string, read status: string },
     read state: (self: FixturePage, request: FixtureRequest) -> string,
     read release: (self: FixturePage, request: FixtureRequest, effect: "answer" | "refresh") -> (),

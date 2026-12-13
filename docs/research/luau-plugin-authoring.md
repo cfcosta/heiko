@@ -412,6 +412,12 @@ To restore the example preview records, run
 row-editor package. The ordinary `heiko-plugin new checklist --ui` starter
 uses the direct-button checklist contract and its own fixture.
 
+The [row-editor screen test](../../crates/heiko-plugin/examples/client-sdk/row-editor-test.luau)
+uses `page:open_editor(editor_id, record_id)` to open the visible editor.
+`page:press_editor(editor_id, record_id, control_key)` presses a named control
+inside it. A local transition returns `nil`. A submit returns the captured
+request for `page:deliver`, which can hold the answer or the refresh.
+
 Keep four distinct kinds of state visible in the API.
 
 | Author needs                         | Handle or value                                 | Lifetime                                                       |

@@ -4,6 +4,7 @@ use heiko_ui_client::{
     operation::{OperationId, Outcome},
     read::{RawRecord, ReadState},
 };
+use heiko_ui_rune::shell::client_page::CommandReport;
 use heiko_ui_state::client_operations::{Observation, Operations, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -153,7 +154,8 @@ impl View {
             .time
             .checked_add(options.delay_ms)
             .ok_or("fixture clock overflow")?;
-        let frozen = &self.requests[&id];
+        let submission = &self.requests[&id];
+        let key = submission.key();
         let outcome = if let Some(refused) = self.delivery.rejected.get(&id) {
             refused.clone()
         } else if options.reject
@@ -165,14 +167,17 @@ impl View {
             self.delivery.rejected.insert(id, Outcome::Denied);
             Outcome::Denied
         } else {
-            let committed = runtime
-                .block_on(self.fixture.commit(frozen, self.delivery.time))?;
+            let committed = runtime.block_on(
+                self.fixture
+                    .commit(&submission.operation, self.delivery.time),
+            )?;
             self.delivery.writes += usize::from(committed.changed);
             committed.outcome
         };
-        self.delivery
-            .operations
-            .acknowledge(&self.fixture.origin(), id);
+        self.delivery.operations.acknowledge(&key.origin, id);
+        self.runner
+            .state()
+            .report_client_command(&key, CommandReport::Admitted);
         let refresh =
             matches!(&outcome, Outcome::Applied { .. }).then_some(Event {
                 id,
@@ -215,7 +220,14 @@ impl View {
             let event = self.delivery.queued.remove(index);
             match event.effect {
                 Effect::Answer(outcome) => {
-                    self.mounted.finish(event.id);
+                    let key = self.requests[&event.id].key();
+                    if self.runner.state().report_client_command(
+                        &key,
+                        CommandReport::Outcome(outcome.clone()),
+                    ) {
+                        self.runner.invalidate();
+                        self.runner.settle();
+                    }
                     if self
                         .delivery
                         .operations

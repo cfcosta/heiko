@@ -214,6 +214,49 @@ impl Mounted {
         live.editors.clicked.take()
     }
 
+    /// Resolve a rendered editor binding for the native authoring screen harness.
+    pub fn editor_control(
+        &self,
+        record: &RecordId,
+        editor: &str,
+        control: Option<&str>,
+    ) -> Option<String> {
+        let live = self.live.lock().expect("mounted project page");
+        let frame = live.frame.as_ref().filter(|_| live.active)?;
+        if !frame.editor_rows.values().any(|row| row == record)
+            || !self
+                .source
+                .editors()
+                .iter()
+                .any(|declared| declared.id == editor)
+        {
+            return None;
+        }
+        let key = Key {
+            editor: editor.to_owned(),
+            record: record.clone(),
+        };
+        match (control, live.editors.instances.get(&key)) {
+            (None, None | Some(Instance::Failed(_)))
+                if live.editors.rows.is_some() =>
+            {
+                Some(format!("{}-open", key.control(self)))
+            }
+            (Some(control), Some(Instance::Mounted(instance))) => {
+                let handle = instance
+                    .action
+                    .frame()
+                    .targets
+                    .keys()
+                    .find(|local| local.key.0 == control)?;
+                let key =
+                    live.bindings.control_key(instance.action.id(), handle)?;
+                Some(control_id(&key))
+            }
+            _ => None,
+        }
+    }
+
     pub fn inspected_editor_controls(&self) -> Vec<InspectedEditorControl> {
         let live = self.live.lock().expect("mounted project page");
         let Some(frame) = live.frame.as_ref().filter(|_| live.active) else {

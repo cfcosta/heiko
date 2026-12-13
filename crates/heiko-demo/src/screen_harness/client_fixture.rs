@@ -11,14 +11,14 @@ use heiko_ui_client::{
     PackageId,
     RecordId,
     diagnostic::{Control, Inspection},
-    operation::{Frozen, OperationId},
+    operation::OperationId,
 };
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
     ShellAction,
     shell::{
-        client_page::{ControlError, Mounted},
+        client_page::{ControlError, EditorAction, Mounted, Submission},
         root::{Catalog as Roots, Choice},
     },
 };
@@ -121,7 +121,7 @@ struct View {
     runner: RuneScreenRunner,
     instance: u64,
     mounted: Arc<Mounted>,
-    requests: BTreeMap<OperationId, Frozen>,
+    requests: BTreeMap<OperationId, Submission>,
     delivery: Delivery,
     fixture_digest: String,
     step: u64,
@@ -211,6 +211,15 @@ impl Session {
                 let result = view.press(&request);
                 if result.is_err() {
                     view.checkpoint("press", "control_refused", None);
+                }
+                result
+            }
+            "client_editor_open" | "client_editor_press" => {
+                view.target = None;
+                let result = view
+                    .press_editor(&request, operation == "client_editor_open");
+                if result.is_err() {
+                    view.checkpoint("editor", "control_refused", None);
                 }
                 result
             }
@@ -399,13 +408,87 @@ impl View {
                 }
             })?;
         self.target = Some(control.diagnostic);
+        let (x, y) = self.hit_control(&control.key)?;
+        self.runner.click_xy(x, y);
+        let submissions = self.runner.state_mut().take_client_submissions();
+        let [submission] = submissions.as_slice() else {
+            return Err("the click did not produce exactly one native command; the control may have expired".to_owned());
+        };
+        let operation = submission.operation.request();
+        if submission.initiator != self.mounted.mount()
+            || &operation.pin != pin
+            || operation.method != method
+            || operation.project != self.fixture.project()
+            || operation.target != control.record
+        {
+            return Err("the click produced a command for a different record or fixture".to_owned());
+        }
+        self.capture_submission(submission.clone())
+    }
+
+    fn press_editor(
+        &mut self,
+        request: &Value,
+        open: bool,
+    ) -> Result<Value, String> {
+        if request["mount"].as_u64() != Some(self.instance) {
+            return Err("the client fixture mount expired".to_owned());
+        }
+        let id = RecordId::new(
+            request["record"]
+                .as_str()
+                .ok_or("editor interaction needs an exact record ID")?,
+        );
+        let editor = request["editor"]
+            .as_str()
+            .ok_or("editor interaction needs a declared editor ID")?;
+        let local = if open {
+            None
+        } else {
+            Some(
+                request["control"]
+                    .as_str()
+                    .ok_or("editor press needs a stable control key")?,
+            )
+        };
+        let control = self
+            .mounted
+            .editor_control(&id, editor, local)
+            .ok_or("no live control for this editor and record")?;
+        let (x, y) = self.hit_control(&control)?;
+        let action = self
+            .mounted
+            .observe_editor_click(|| self.runner.click_xy(x, y));
+        let submissions = self.runner.state_mut().take_client_submissions();
+        let action = action
+            .filter(|action| {
+                action.editor == editor
+                    && action.record == id
+                    && action.control == control
+            })
+            .ok_or("the editor control expired before accepting the click")?;
+        match (open, action.action, submissions.as_slice()) {
+            (true, EditorAction::Open, []) => Ok(Value::Null),
+            (false, EditorAction::Event, []) => Ok(json!({"local_action": true})),
+            (false, EditorAction::Submit, [submission])
+                if submission.initiator == self.mounted.mount()
+                    && submission.origin == self.fixture.origin()
+                    && submission.operation.request().project == self.fixture.project()
+                    && submission.operation.request().target.id == id =>
+            {
+                self.capture_submission(submission.clone())
+            }
+            _ => Err("the click produced an action for a different record or fixture".to_owned()),
+        }
+    }
+
+    fn hit_control(&self, key: &str) -> Result<(f32, f32), String> {
         let element = self
             .runner
             .elements()
             .into_iter()
             .find(|element| {
-                !element.exiting
-                    && element.key.as_deref() == Some(control.key.as_str())
+                !element.exiting && element.key.as_deref() == Some(key)
             })
             .ok_or("the control is absent from the presented window")?;
         let [x, y, width, height] = element.rect;
@@ -433,20 +516,13 @@ impl View {
                     .to_owned(),
             );
         }
-        self.runner.click_xy(x, y);
-        let submissions = self.runner.state_mut().take_client_submissions();
-        let [submission] = submissions.as_slice() else {
-            return Err("the click did not produce exactly one native command; the control may have expired".to_owned());
-        };
-        let operation = submission.operation.request();
-        if submission.initiator != self.mounted.mount()
-            || &operation.pin != pin
-            || operation.method != method
-            || operation.project != self.fixture.project()
-            || operation.target != control.record
-        {
-            return Err("the click produced a command for a different record or fixture".to_owned());
-        }
+        Ok((x, y))
+    }
+
+    fn capture_submission(
+        &mut self,
+        submission: Submission,
+    ) -> Result<Value, String> {
         if !self.delivery.operations.submit(
             submission.origin.clone(),
             &submission.operation,
@@ -454,12 +530,9 @@ impl View {
         ) {
             return Err("the click repeated a native operation ID".to_owned());
         }
-        self.requests
-            .insert(operation.id, submission.operation.clone());
-        if let Some(target) = &self.target {
-            self.captures.insert(operation.id, target.clone());
-        }
-        Ok(json!({
+        let operation = submission.operation.request();
+        let id = operation.id;
+        let captured = json!({
             "id": operation.id,
             "package": submission.origin.package,
             "host": submission.origin.host,
@@ -469,7 +542,12 @@ impl View {
             "command": operation.method,
             "record": operation.target.id,
             "expected": operation.target.revision,
-        }))
+        });
+        self.requests.insert(id, submission);
+        if let Some(target) = &self.target {
+            self.captures.insert(id, target.clone());
+        }
+        Ok(captured)
     }
 }
 
