@@ -852,6 +852,55 @@ impl RuneSession {
                         .state_mut()
                         .apply(ShellAction::Navigate(ShellRoute::Plugins));
                     true
+                } else if screen == "client-settings-bottom" {
+                    self.runner.scroll_to_y("plugin-settings-child", 100_000.);
+                    true
+                } else if matches!(
+                    screen,
+                    "client-settings-compaction"
+                        | "client-settings-project"
+                        | "client-settings-unavailable"
+                        | "client-settings-back"
+                ) {
+                    self.ensure_packaged_fixture_root()?;
+                    let state = self.runner.state_mut();
+                    if self.profile.platform == ScreenPlatform::Phone {
+                        state.set_legacy_page_connection(true);
+                    }
+                    match screen {
+                        "client-settings-back" => {
+                            state.apply(ShellAction::GoBack)
+                        }
+                        "client-settings-unavailable" => state
+                            .navigate_workspace(
+                                heiko_ui_state::route::Route::Plugin {
+                                    plugin: "missing-settings-provider".into(),
+                                    page: "settings".into(),
+                                    params: Default::default(),
+                                },
+                            ),
+                        _ => {
+                            let mut params =
+                                std::collections::BTreeMap::from([(
+                                    heiko_ui_plugin::ENTRY.to_owned(),
+                                    "heiko-compaction".to_owned(),
+                                )]);
+                            if screen == "client-settings-project" {
+                                params.insert(
+                                    heiko_ui_plugin::SCOPE.to_owned(),
+                                    "heiko-agent".into(),
+                                );
+                            }
+                            state.navigate_workspace(
+                                heiko_ui_state::route::Route::Plugin {
+                                    plugin: "heiko-luau-plugins".into(),
+                                    page: "luau-plugins".into(),
+                                    params,
+                                },
+                            );
+                        }
+                    }
+                    true
                 } else if let Some(host) = &self.host {
                     self.runner.state_mut().update_workspace(|ws| {
                         (crate::open(screen, ws, host), Vec::new())

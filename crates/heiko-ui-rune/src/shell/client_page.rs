@@ -1674,6 +1674,29 @@ return h.ui.project_page {
     #[test]
     fn client_child_slots_page_uses_its_existing_service_binding_without_a_legacy_body()
      {
+        settings_page_actions_follow_the_child(
+            r#"
+assert(#window.slots == 1 and window.slots[1].point == "project_page")
+assert(window.slots[1].name == "page" and window.slots[1].owner.package == "page-package")
+return ui.stack({ui.text("Standalone page"), children.page})
+"#,
+        );
+    }
+
+    #[test]
+    fn client_settings_slots_routes_the_installed_descriptor_to_its_own_service()
+     {
+        settings_page_actions_follow_the_child(
+            r#"
+local page = assert(window.settings)
+assert(page.title == "Checklist" and page.slot == "page" and not page.framed)
+assert(#window.slots == 1 and window.slots[1].owner.package == "page-package")
+return ui.stack({ui.text("Standalone page"), assert(children[page.slot])})
+"#,
+        );
+    }
+
+    fn settings_page_actions_follow_the_child(render: &str) {
         use heiko_ui_client::{
             Revision,
             read::{Page, RawPage, RawRecord},
@@ -1738,15 +1761,7 @@ end }}
                     .unwrap();
                 root::Choice::Installed(id)
             };
-        let with_page = make_root(
-            &mut catalog,
-            "page-layout",
-            r#"
-assert(#window.slots == 1 and window.slots[1].point == "project_page")
-assert(window.slots[1].name == "page" and window.slots[1].owner.package == "page-package")
-return ui.stack({ui.text("Standalone page"), children.page})
-"#,
-        );
+        let with_page = make_root(&mut catalog, "page-layout", render);
         let without_page = make_root(
             &mut catalog,
             "page-omitted",
@@ -1759,6 +1774,7 @@ return ui.stack({ui.text("Standalone page"), children.page})
             &with_page,
         )
         .unwrap();
+        assert_eq!(runner.root(), with_page);
         assert!(
             runner
                 .elements()

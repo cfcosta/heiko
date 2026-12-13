@@ -3912,7 +3912,9 @@ fn plugin_page_screen(
     if s.remote_legacy_pages.is_some() {
         return remote_plugin_page(s, plugin_name, page, params, layout, t);
     }
-    let Some(erased) = registry().get(plugin_name) else {
+    let Some((name, title, drawn)) =
+        local_plugin_page(s, plugin_name, page, params)
+    else {
         return page_shell(
             layout,
             plugin_name,
@@ -3922,15 +3924,6 @@ fn plugin_page_screen(
             t,
         );
     };
-    let name = erased.name();
-    let (drawn, _) = with_plugin(s, erased.as_ref(), None, params, |p, env| {
-        p.draw_page(page, env)
-    });
-    let (title_opt, _) =
-        with_plugin(s, erased.as_ref(), None, params, |p, env| {
-            p.page_title(page, env)
-        });
-    let title = title_opt.unwrap_or_else(|| page.to_owned());
     let Some((node, framed)) = drawn else {
         return page_shell(
             layout,
@@ -3958,6 +3951,26 @@ fn plugin_page_screen(
     plugin_page_frame(layout, &title, tree_el, framed, t)
 }
 
+pub(crate) fn local_plugin_page(
+    s: &RuneShellState,
+    plugin: &str,
+    page: &str,
+    params: &std::collections::BTreeMap<String, String>,
+) -> Option<(&'static str, String, Option<(Node, bool)>)> {
+    let erased = registry().get(plugin)?;
+    let (drawn, _) = with_plugin(s, erased.as_ref(), None, params, |p, env| {
+        p.draw_page(page, env)
+    });
+    let (title, _) = with_plugin(s, erased.as_ref(), None, params, |p, env| {
+        p.page_title(page, env)
+    });
+    Some((
+        erased.name(),
+        title.unwrap_or_else(|| page.to_owned()),
+        drawn,
+    ))
+}
+
 fn remote_plugin_page(
     s: &RuneShellState,
     plugin: &str,
@@ -3966,6 +3979,19 @@ fn remote_plugin_page(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
+    let (title, framed, body) =
+        remote_plugin_page_body(s, plugin, page, params, layout, t);
+    plugin_page_frame(layout, &title, body, framed, t)
+}
+
+pub(crate) fn remote_plugin_page_body(
+    s: &RuneShellState,
+    plugin: &str,
+    page: &str,
+    params: &std::collections::BTreeMap<String, String>,
+    layout: ShellLayout,
+    theme: &Theme,
+) -> (String, bool, El) {
     use heiko_ui_plugin::wire::{Built, Layout};
 
     let [body, title] = crate::legacy_pages::keys(
@@ -3978,7 +4004,8 @@ fn remote_plugin_page(
         let title = match workspace.views.get(&title) {
             Some(Built::Title { title }) => title.as_str(),
             _ => page,
-        };
+        }
+        .to_owned();
         let (base, tree, framed) = match workspace.views.get(&body) {
             Some(base @ Built::Page { tree, framed }) => (base, tree, *framed),
             answer => {
@@ -3986,11 +4013,12 @@ fn remote_plugin_page(
                     Some(_) => "This page is unavailable on the phone.",
                     None => "Waiting for the page from your computer.",
                 };
-                return page_shell(
-                    layout,
+                return (
                     title,
-                    text(message).font(text_style(Type::BODY)).color(t.muted),
-                    t,
+                    true,
+                    text(message)
+                        .font(text_style(Type::BODY))
+                        .color(theme.muted),
                 );
             }
         };
@@ -4029,11 +4057,11 @@ fn remote_plugin_page(
         } else {
             draw.draw(&tree.clone().into_read_only())
         };
-        plugin_page_frame(layout, title, rendered, framed, t)
+        (title, framed, rendered)
     })
 }
 
-fn plugin_page_width(
+pub(crate) fn plugin_page_width(
     s: &RuneShellState,
     layout: ShellLayout,
     framed: bool,

@@ -69,6 +69,7 @@ mod search;
 pub(crate) mod secret_entry;
 mod shortcuts;
 pub use frame::ContentFrame;
+pub(crate) use luau_root::accepts_settings_fetch;
 pub use secret_entry::Submission as SecretEntrySubmission;
 
 /// Top-level Rune view function for Heiko's shell.

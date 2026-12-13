@@ -1186,6 +1186,7 @@ impl RuneShellState {
         }
         if let HostUpdate::PluginFetched { plugin, key, reply } = update
             && self.accepts_legacy_child_fetch(plugin, key)
+            && crate::shell::accepts_settings_fetch(self, plugin, key)
         {
             let decoded = if let Some(err) =
                 reply.get("error").and_then(serde_json::Value::as_str)

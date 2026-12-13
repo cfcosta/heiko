@@ -188,6 +188,9 @@ export type PluginDirectoryAction =
     { kind: "open", package: string } | { kind: "set_enabled", package: string, enabled: boolean }
     | { kind: "choose_role", slot: string, candidate: string }
     | { kind: "choose_title_policy", package: string } | { kind: "reset_title_policy" } | { kind: "write" }
+export type SettingsPage = {
+    read title: string, read framed: boolean, read slot: string?, read message: string?,
+}
 export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
@@ -198,6 +201,7 @@ export type Window = {
     read phone_list: { read kind: "runs" | "more", read page: Sidebar }?,
     read search: Search?,
     read plugin_directory: PluginDirectory?,
+    read settings: SettingsPage?,
     read phone_navigation: {
         read revision: string, read tab: Tab, read title: string, read project: string?, read back: boolean,
         read drawer_open: boolean, read attention: number, read unsent: number,

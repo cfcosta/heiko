@@ -52,6 +52,7 @@ mod native_diff;
 mod overlays;
 mod phone_navigation;
 mod plugin_directory;
+mod settings;
 mod sidebar;
 
 const NAVIGATION_LISTS: [&str; 4] = [
@@ -100,6 +101,27 @@ pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
         live.close_top(state);
     }
     true
+}
+
+pub(crate) fn accepts_settings_fetch(
+    state: &RuneShellState,
+    plugin: &str,
+    key: &str,
+) -> bool {
+    if !settings::scoped_key(key) {
+        return true;
+    }
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    else {
+        return false;
+    };
+    live.try_lock().ok().is_some_and(|live| {
+        live.settings
+            .as_ref()
+            .is_some_and(|mounted| mounted.accepts(state, plugin, key))
+    })
 }
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
@@ -160,7 +182,7 @@ pub(super) fn prepare(
         &live.root.identity().package,
         None,
     );
-    live.refresh(input)?;
+    live.refresh(state, input)?;
     Ok(live.into_prepared())
 }
 
@@ -226,6 +248,7 @@ pub(super) fn prepare_release(
     live.native_mounts = native_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
+    live.reconcile_settings(state);
     Ok((identity, live.into_prepared()))
 }
 
@@ -234,6 +257,7 @@ struct NativeMounts {
     picker: MountId,
     project_name: MountId,
     client_releases: MountId,
+    settings: MountId,
 }
 
 impl NativeMounts {
@@ -245,6 +269,7 @@ impl NativeMounts {
                 .expect("create-project field mount"),
             client_releases: MountId::allocate()
                 .expect("client releases mount"),
+            settings: MountId::allocate().expect("settings body mount"),
         }
     }
 }
@@ -264,6 +289,7 @@ struct Input {
     search: Option<search::Snapshot>,
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     plugin_directory_releases: bool,
+    settings: Option<settings::Page>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -314,6 +340,7 @@ impl Input {
     ) -> (Self, Option<StatusInput>) {
         let (
             navigation,
+            route,
             issues_graph,
             run_header,
             workspace_repositories,
@@ -392,6 +419,7 @@ impl Input {
             );
             (
                 navigation,
+                workspace.route().clone(),
                 graph,
                 run_header,
                 workspace.client_repository_filter(),
@@ -455,6 +483,14 @@ impl Input {
         let plugin_directory_releases = plugin_directory.is_some()
             && !compact
             && state.desktop_layouts.is_some();
+        let settings = settings::Page::capture(
+            state,
+            &route,
+            project,
+            &project_pages,
+            &public_slots,
+            crate::ShellLayout::from_width(viewport.0),
+        );
         (
             Self {
                 navigation,
@@ -468,6 +504,7 @@ impl Input {
                 phone_list,
                 plugin_directory,
                 plugin_directory_releases,
+                settings,
                 search: search::Snapshot::capture(state, if compact {
                     crate::ShellLayout::Phone
                 } else {
@@ -517,6 +554,13 @@ impl Input {
             );
         }
         mounts.insert(project_picker::SLOT.into(), sidebar.project_name);
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(settings::Page::native_child)
+        {
+            mounts.insert(settings::SLOT.into(), sidebar.settings);
+        }
         mounts
     }
 
@@ -557,6 +601,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(settings) = &self.settings {
+            props["settings"] = serde_json::to_value(&settings.view)
+                .expect("settings descriptor");
         }
         if let Some(directory) = &self.plugin_directory {
             props["plugin_directory"] = serde_json::to_value(directory)
@@ -613,6 +661,7 @@ pub(crate) struct Live {
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
     search_selected: Option<String>,
+    settings: Option<settings::Mounted>,
 }
 
 struct Rendered {
@@ -655,6 +704,7 @@ impl Live {
             viewports: BTreeMap::new(),
             viewport_changed: false,
             search_selected: None,
+            settings: None,
         }
     }
 
@@ -681,12 +731,16 @@ impl Live {
                     (input.navigation.project.as_deref(), &current.viewports)
                 }),
             );
-            let _ = current.refresh(input);
+            let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
         })
     }
 
-    fn refresh(&mut self, input: Input) -> Result<(), String> {
+    fn refresh(
+        &mut self,
+        state: &RuneShellState,
+        input: Input,
+    ) -> Result<(), String> {
         if !self.overlay_changed
             && !self.viewport_changed
             && self.input.as_ref() == Some(&input)
@@ -739,6 +793,7 @@ impl Live {
             self.expire_frame();
         }
         self.input = Some(input);
+        self.reconcile_settings(state);
         self.overlay_changed = false;
         self.viewport_changed = false;
         self.failure = result.as_ref().err().cloned();
@@ -753,6 +808,7 @@ impl Live {
     }
 
     fn expire_frame(&mut self) {
+        self.settings = None;
         self.status_cache.clear();
         self.native_diff = None;
         self.viewports.clear();
@@ -760,6 +816,34 @@ impl Live {
             self.registry.unmount(current.mount);
         }
         self.fields.clear();
+    }
+
+    fn reconcile_settings(&mut self, state: &RuneShellState) {
+        let active = self
+            .input
+            .as_ref()
+            .and_then(|input| input.settings.as_ref())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    rendered
+                        .frame
+                        .children
+                        .values()
+                        .any(|mount| *mount == self.native_mounts.settings)
+                })
+            });
+        match active {
+            Some(page)
+                if self
+                    .settings
+                    .as_ref()
+                    .is_none_or(|mounted| !mounted.matches(page)) =>
+            {
+                self.settings = page.mount(state, self.installation);
+            }
+            None => self.settings = None,
+            Some(_) => {}
+        }
     }
 
     fn replace(&mut self, input: &Input) -> Result<(), String> {
@@ -810,6 +894,17 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && frame
+                .children
+                .values()
+                .any(|mount| *mount == self.native_mounts.settings)
+        {
+            return Err(format!(
+                "{} · the legacy body already owns this settings page",
+                self.root.validation_summary()
+            ));
+        }
         if frame.body.is_some()
             && frame
                 .children
@@ -1137,6 +1232,14 @@ impl Live {
                                 .scroll(Default::default())
                                 .child(panel)
                         });
+                    }
+                    if *mount == self.native_mounts.settings {
+                        let page = self.input.as_ref()?.settings.as_ref()?;
+                        return page.draw(
+                            state,
+                            &child_frame,
+                            self.settings.as_ref()?,
+                        );
                     }
                     if let Some(native) = self
                         .native_diff
@@ -2805,6 +2908,7 @@ end }
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
         old.refresh(
+            &state,
             Input::capture(&state, (390.0, 844.0), None, &id.package, None).0,
         )
         .unwrap();

@@ -55,6 +55,16 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			cancel = function() return navigation.issue_form({ kind = "cancel" }) end,
 		})
 	end
+	if window.settings then
+		local settings = window.settings
+		local slot = settings.slot
+		local content = if slot then children[slot] else nil
+		content = content or heiko.ui.text(settings.message or "This settings page is unavailable.")
+		if settings.framed then
+			return heiko.ui.with_header(heiko.ui.style(heiko.ui.text(settings.title), {text = "heading"}), content)
+		end
+		return content
+	end
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end
 
