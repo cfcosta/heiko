@@ -268,6 +268,11 @@ end)
 fn every_public_heiko_export_is_declared_in_heiko_d_luau() {
     let types_json =
         serde_json::to_string(heiko_luau_plugins::HEIKO_TYPES).unwrap();
+    let (_, fixture_test) = heiko_ui_client::luau_sdk::FIXTURE_TEST_TYPES
+        .split_once("type FixtureTest =")
+        .expect("generated fixture test role");
+    let (fixture_test, _) = fixture_test.split_once("\ntype SDK =").unwrap();
+    let fixture_json = serde_json::to_string(fixture_test).unwrap();
     passes(&format!(
         r#"
 local heiko = require("heiko")
@@ -275,10 +280,16 @@ local t = heiko.test
 
 t.case("all public exports are declared in heiko.d.luau", function()
   local defs = {types_json}
+  local fixture_defs = {fixture_json}
   local missing = {{}}
 
   local function check_key(prefix, key)
     if string.sub(key, 1, 1) == "_" then
+      return
+    end
+    if prefix == "heiko.test"
+      and string.find(fixture_defs, "\n    read " .. key .. ":", 1, true) ~= nil
+    then
       return
     end
     local plain = "\t" .. key .. ":"

@@ -102,14 +102,19 @@ mod tests {
     use std::{collections::BTreeMap, path::Path};
 
     use heiko_ui_client::operation::Frozen;
-    use serde_json::json;
     use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 
     use super::*;
     use crate::{
         registry::{
             client_authority::tests::caller,
-            client_operations::tests::{host, operation, record, seed},
+            client_operations::tests::{
+                host,
+                invalid_target,
+                operation,
+                record,
+                seed,
+            },
         },
         store::Fuse,
     };
@@ -131,11 +136,7 @@ mod tests {
         let wrong = caller("guest");
         let good = operation(&candidate, "finish", BTreeMap::new());
         let pending = operation(&candidate, "finish", BTreeMap::new());
-        let bad = operation(
-            &candidate,
-            "finish",
-            [("unexpected".to_owned(), json!("private"))].into(),
-        );
+        let bad = invalid_target(&candidate);
         let id = good.request().id;
         let pending_id = pending.request().id;
         let bad_id = bad.request().id;

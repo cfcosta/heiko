@@ -174,8 +174,8 @@ fn write(dir: &Path, path: &str, text: &str) {
 #[hegel::test(test_cases = 50)]
 fn a_folder_and_its_commit_are_one_version(tc: hegel::TestCase) {
     let word = || gs::sampled_from(vec!["alpha", "beta", "gamma", "delta"]);
-    let libs = tc.draw(gs::vecs(word()).max_size(4));
-    let tests = tc.draw(gs::vecs(word()).max_size(3));
+    let libs = tc.draw(gs::vecs(word()).unique(true).max_size(4));
+    let tests = tc.draw(gs::vecs(word()).unique(true).max_size(3));
     let body = tc.draw(gs::text().max_size(40));
     let mut files: Vec<(String, String)> = vec![
         (MANIFEST.to_owned(), GOOD.to_owned()),

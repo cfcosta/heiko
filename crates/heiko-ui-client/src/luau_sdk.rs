@@ -2,6 +2,9 @@
 
 pub const PURE: &str = include_str!("pure.luau");
 
+/// Type declarations merged with the base test SDK by the package tool.
+pub const FIXTURE_TEST_TYPES: &str = include_str!("fixture_test_types.luau");
+
 /// Joins a role's SDK with the common source at compile time.
 pub const fn with_prelude<const N: usize>(role: &str) -> [u8; N] {
     let mut source = [0; N];

@@ -375,7 +375,7 @@ pub(super) mod tests {
         json!({"id":"a","revision":"base","done":false})
     }
 
-    fn invalid_target(provider: &Loaded) -> Frozen {
+    pub(super) fn invalid_target(provider: &Loaded) -> Frozen {
         let valid = operation(provider, "finish", BTreeMap::new());
         let mut value: Value = serde_json::from_slice(valid.bytes()).unwrap();
         value["target"]["id"] = json!("../other");
