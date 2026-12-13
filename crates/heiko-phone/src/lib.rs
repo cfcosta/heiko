@@ -1,9 +1,9 @@
 //! heiko's interface on an Android phone.
 //!
-//! The phone runs no agent: it pairs with the heiko on a computer and
-//! shows and steers its runs (decision 0013), through heiko-ui-remote's
-//! `heiko_ui_remote::remote`. Pairing reads the computer's code in
-//! heiko's own viewfinder: a Java activity (`HeikoViewfinder`, on CameraX,
+//! The phone pairs with the heiko on a computer and shows and steers its
+//! runs. `heiko-remote` supplies the transport and
+//! `heiko_ui_state::remote` owns the phone-side state. Pairing reads the
+//! computer's code in heiko's own viewfinder: a Java activity (`HeikoViewfinder`, on CameraX,
 //! without Google Play services) shows the camera's preview full screen
 //! and hands each frame's luminance, one at a time, to [`qr`] over JNI,
 //! until one holds a heiko pairing code. It asks for the camera the first
@@ -29,8 +29,8 @@
 //! build is signed with `android/debug.keystore`, a public key committed
 //! so that builds install over each other; it is never for a release.
 //!
-//! The same build by hand, in the flake's `android` shell (`nix develop
-//! .#android`), fetching from Google's Maven:
+//! To assemble a JNI-only debug APK, use the flake's Android shell
+//! (`nix develop .#android`). Use the Nix package above for the bundled root.
 //!
 //! ```text
 //! cargo ndk -t arm64-v8a -P 31 -o crates/heiko-phone/android/app/src/main/jniLibs \
@@ -38,12 +38,16 @@
 //! gradle -p crates/heiko-phone/android assembleDebug
 //! ```
 //!
-//! The phone depends on heiko-ui-remote, with each plugin's views and none
-//! of their host halves. The local presentation VM uses the client SDK and
-//! the optional bundled archive, and the APK carries the NDK's `libc++_shared.so`
-//! (`CARGO_NDK_LINK_LIBCXX_SHARED` in the shell).
-//! The shell's APK is
-//! `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.
+//! `heiko-ui-rune` runs approved client Luau on the phone through
+//! `heiko-ui-client-luau`. The native root starts by default. The
+//! `heiko_luau_root` Android launch extra selects the bundled archive, which
+//! can render offline before pairing. Complete, approved client releases
+//! can restore from the phone's private cache on reconnect or offline.
+//! Host plugins, agent turns and service execution stay on the computer.
+//!
+//! The APK also carries the NDK's `libc++_shared.so`. The
+//! [phone guide](https://github.com/cfcosta/heiko/blob/main/crates/heiko-phone/README.md)
+//! lists the desktop behavior tests, APK inspection and device test tracker.
 
 pub mod qr;
 pub mod rune_phone;

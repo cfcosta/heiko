@@ -615,12 +615,8 @@
               # against a filesystem NixOS does not have; the SDK's is
               # patched for Nix.
               GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/36.0.0/aapt2";
-              # Luau is C++, linked against the NDK's `c++_shared`, so
-              # libheiko_phone.so needed libc++_shared.so at load time. The
-              # phone links Luau no longer (heiko-ui-remote leaves
-              # heiko-codemode's host half out); this keeps cargo-ndk
-              # copying it into jniLibs until an APK without it is shown
-              # to load.
+              # The on-device Luau VM uses the NDK's C++ shared runtime.
+              # cargo-ndk stages libc++_shared.so alongside libheiko_phone.so.
               CARGO_NDK_LINK_LIBCXX_SHARED = "true";
 
               # Whatever the host toolchain leaves behind, from Nix's setup
