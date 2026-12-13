@@ -3,6 +3,7 @@
 use std::{path::Path, process::Command};
 
 use heiko_luau_plugins_host::{
+    client_fixture,
     client_import_graph::import_sites,
     runtime::Files,
 };
@@ -66,6 +67,26 @@ pub fn check(folder: &Path, files: &Files) -> Vec<Diagnostic> {
         Ok(project) => analyze(&project),
         Err(error) => vec![project_failure(files, error)],
     }
+}
+
+/// Runs the installer’s bounded descriptor preparation using the author’s
+/// captured sources and public schema lock.
+pub fn layout_descriptor(folder: &Path, files: &Files) -> Option<Diagnostic> {
+    let client = files.manifest.client.as_ref()?;
+    let error = client_fixture::Package::preview(files, folder)
+        .and_then(|package| package.validate_descriptors())
+        .err()?;
+    Some(diagnostic(
+        &files.manifest.name,
+        Role::Client,
+        Location::start(&client.entry),
+        "client_descriptor",
+        "The client entry did not declare a valid layout",
+        "a public contribution or a non-empty ui.contributions collection",
+        &format!(
+            "Check the entry's contribution constructors and IDs ({error})"
+        ),
+    ))
 }
 
 fn project_failure(files: &Files, error: Error) -> Diagnostic {

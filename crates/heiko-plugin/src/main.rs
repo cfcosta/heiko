@@ -733,8 +733,14 @@ async fn check(asked: &Asked, packages: Vec<Package>) -> bool {
         let name = files.manifest.name.clone();
         let files = if files.manifest.client.is_some() {
             let checked = tokio::task::spawn_blocking(move || {
-                let diagnostics =
-                    heiko_plugin::client_check::check(&folder, &files);
+                use heiko_plugin::client_check;
+
+                let mut diagnostics = client_check::check(&folder, &files);
+                if diagnostics.is_empty() {
+                    diagnostics.extend(client_check::layout_descriptor(
+                        &folder, &files,
+                    ));
+                }
                 (files, diagnostics)
             })
             .await;

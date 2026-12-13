@@ -2465,6 +2465,102 @@ fn create_example_provider(dir: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn client_layout_check_prepares_the_declared_entry_without_installing() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("descriptor-test");
+    fs::create_dir_all(folder.join("src")).unwrap();
+    fs::create_dir_all(folder.join("tests")).unwrap();
+    fs::write(
+        folder.join("heiko.toml"),
+        "name = \"descriptor-test\"\nversion = \"0.1.0\"\ndescription = \"Descriptor fixture\"\n[client]\napi = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        folder.join("tests/smoke.luau"),
+        "local t = require('heiko').test; t.case('smoke', function() t.equal(1, 1) end)",
+    )
+    .unwrap();
+    fs::write(
+        folder.join("src/helper.luau"),
+        "return { title = 'Helper' }",
+    )
+    .unwrap();
+    let entry = folder.join("src/client.luau");
+    let valid_root = "ui.root { id = 'window', render = function() return ui.text(helper.title) end }";
+    let valid_status = "ui.run_status { id = 'flag', render = function() return ui.status_line(helper.title) end }";
+    let bad = "{ point = 'unknown', id = 'extra' }";
+
+    for (body, allowed) in [
+        ("{ placeholder = true }".to_owned(), false),
+        ("ui.contributions({})".to_owned(), false),
+        (format!("{{ {valid_root}, {bad} }}"), false),
+        (format!("{{ {valid_root}, {valid_root} }}"), false),
+        (
+            format!("ui.contributions({{ {valid_status}, {valid_root} }})"),
+            true,
+        ),
+        (
+            format!("ui.contributions({{ {valid_root}, {valid_status} }})"),
+            true,
+        ),
+    ] {
+        fs::write(
+            &entry,
+            format!("local ui = require('heiko').ui; local helper = require('helper'); return {body}"),
+        )
+        .unwrap();
+        let report = run_example_cli(&folder, &["check", ".", "--json"]);
+        let output = text(&report);
+        assert_eq!(report.status.success(), allowed, "{output}");
+        let result: serde_json::Value =
+            serde_json::from_slice(&report.stdout).unwrap();
+        if !allowed {
+            let diagnostic = &result[0]["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "client_descriptor", "{output}");
+            assert_eq!(diagnostic["span"]["file"], "src/client.luau");
+            assert!(
+                diagnostic["suggestion"]
+                    .as_str()
+                    .unwrap()
+                    .contains("contribution")
+            );
+        }
+        assert!(!folder.join("unused-data").exists());
+        if !allowed {
+            let result = run_example_cli(&folder, &["install", "."]);
+            assert!(!result.status.success(), "{}", text(&result));
+            assert!(
+                text(&result).contains("src/client.luau"),
+                "{}",
+                text(&result)
+            );
+            assert!(!folder.join("unused-data").exists());
+        }
+    }
+
+    fs::write(&entry, "return { placeholder = true }").unwrap();
+    assert_example_ok(&run_example_cli(&folder, &["test", ".", "--jobs", "1"]));
+    let invalid = run_example_cli(&folder, &["check", "."]);
+    assert!(!invalid.status.success());
+    assert!(text(&invalid).contains("src/client.luau:1:1 [client_descriptor]"));
+
+    for role in ["root", "status", "composer"] {
+        fs::write(&entry, example(&format!("{role}.luau"))).unwrap();
+        assert_example_ok(&run_example_cli(&folder, &["check", "."]));
+    }
+    assert_example_ok(&run_example_cli(&folder, &["install", "."]));
+
+    let starter = create_example_starter(root.path());
+    assert_example_ok(&run_example_cli(&starter, &["check", "."]));
+    let provider = create_example_provider(root.path());
+    let manifest = provider.join("heiko.toml");
+    let source = fs::read_to_string(&manifest).unwrap();
+    fs::write(manifest, format!("{source}\n[client]\napi = 1\n")).unwrap();
+    fs::write(provider.join("src/client.luau"), example("root.luau")).unwrap();
+    assert_example_ok(&run_example_cli(&provider, &["check", "."]));
+}
+
+#[test]
 fn client_sdk_examples_explain_standalone_pack_boundaries() {
     let root = tempfile::tempdir().unwrap();
     let starter = create_example_starter(root.path());
