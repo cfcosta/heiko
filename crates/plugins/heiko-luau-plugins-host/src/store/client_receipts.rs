@@ -114,10 +114,12 @@ impl Kv {
     pub(crate) async fn unfinished_client_operations(
         &self,
         host: &str,
+        installed_principal: &str,
+        installed: bool,
     ) -> Result<Vec<(Caller, OperationId)>, Error> {
         let pending = sqlx::query_as::<_, (String, String, String)>(
             "SELECT principal, package, operation FROM client_receipts \
-             WHERE host = ? AND finished = 0 AND outcome = ? \
+             WHERE host = ? AND finished = 0 AND outcome = ? AND (principal = ?) = ? \
              ORDER BY principal, package, operation LIMIT 64",
         )
         .bind(host)
@@ -125,6 +127,8 @@ impl Kv {
             serde_json::to_string(&Outcome::Accepted)
                 .expect("serializable outcome"),
         )
+        .bind(installed_principal)
+        .bind(installed)
         .fetch_all(&self.pool)
         .await?;
         pending

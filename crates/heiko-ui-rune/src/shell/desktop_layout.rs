@@ -64,7 +64,7 @@ pub(crate) struct DesktopLayouts {
     error: Option<String>,
 }
 
-pub(super) const LOCAL_PUBLISHER: &str = "heiko-local-install";
+pub(super) use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL as LOCAL_PUBLISHER;
 
 #[derive(Clone)]
 struct Local {

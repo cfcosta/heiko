@@ -295,7 +295,7 @@ async fn client_issue_base_rechecks_frozen_revision_after_an_intervening_legacy_
     let terminal = retry_client_transaction(|| project.complete_client_transaction(
         &origin, &entry,
         async |transaction| {
-            let result = registry.complete_records_attempt(&origin, &entry, transaction).await?;
+            let result = registry.complete_records_attempt(super::Access::Policy, &origin, &entry, transaction).await?;
             if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                 assert!(matches!(result, Completion::Applied { .. }));
                 legacy.project_action("first", "work", "legacy_edit", json!({

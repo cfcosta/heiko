@@ -30,6 +30,7 @@ use crate::mirror::{RemoteClientRequest, RemoteClientService};
 pub struct LocalClient {
     host: Weak<Host>,
     origin: Origin,
+    installed: bool,
 }
 
 impl HostEventsTx {
@@ -38,6 +39,16 @@ impl HostEventsTx {
         LocalClient {
             host: self.host.clone(),
             origin,
+            installed: false,
+        }
+    }
+
+    /// The native window chooses this path for a mounted installed package.
+    pub fn installed_client(&self, origin: Origin) -> LocalClient {
+        LocalClient {
+            host: self.host.clone(),
+            origin,
+            installed: true,
         }
     }
 
@@ -268,7 +279,13 @@ pub(super) fn recover(
         tokio::select! {
             biased;
             () = closed.cancelled() => {}
-            result = service.recover() => {
+            result = async {
+                let (remote, installed) = tokio::join!(
+                    service.recover(),
+                    service.recover_installed(host.replica_id().to_string()),
+                );
+                remote.and(installed)
+            } => {
                 if let Err(error) = result {
                     eprintln!("heiko: client operation recovery failed: {error:?}");
                 }
@@ -292,8 +309,8 @@ pub enum Admission {
 }
 
 pub struct LocalSubmission {
-    /// Durable admission, including a recorded terminal refusal. It carries
-    /// no promise of execution and is not a completion notification.
+    /// Admission confirms that accepted work is durable. Refused work does
+    /// not execute. A separate answer delivers the outcome.
     pub admitted: oneshot::Receiver<Result<Admission, Error>>,
     pub answer: oneshot::Receiver<CommandAnswer>,
 }
@@ -322,6 +339,7 @@ impl LocalClient {
         let (admitted, admission_rx) = oneshot::channel();
         let (answer, answer_rx) = oneshot::channel();
         let origin = self.origin.clone();
+        let installed = self.installed;
         let id = operation.request().id;
         let project = operation.request().project.clone();
         match self.host.upgrade() {
@@ -332,6 +350,15 @@ impl LocalClient {
                     let _busy = busy;
                     let service = port(&host);
                     let result = match service {
+                        Ok(service) if installed => {
+                            if valid_installed_origin(&host, &origin) {
+                                service
+                                    .submit_installed(origin.clone(), operation)
+                                    .await
+                            } else {
+                                Ok(Submission::Refused(Outcome::Denied))
+                            }
+                        }
                         Ok(service) => {
                             service.submit(origin.clone(), operation).await
                         }
@@ -435,6 +462,19 @@ impl LocalClient {
             Some(host) => {
                 let _busy = host.job();
                 match port(&host) {
+                    Ok(service) if self.installed => {
+                        if valid_installed_origin(&host, &origin) {
+                            service
+                                .status_installed(
+                                    origin.clone(),
+                                    project.clone(),
+                                    id,
+                                )
+                                .await
+                        } else {
+                            Ok(Status::NeedsReview)
+                        }
+                    }
                     Ok(service) => {
                         service
                             .status(origin.clone(), project.clone(), id)
@@ -452,6 +492,11 @@ impl LocalClient {
             result,
         }
     }
+}
+
+fn valid_installed_origin(host: &Host, origin: &Origin) -> bool {
+    origin.host == host.replica_id().to_string()
+        && origin.principal == client_services::INSTALLED_PRINCIPAL
 }
 
 fn port(host: &Arc<Host>) -> Result<Port, Error> {

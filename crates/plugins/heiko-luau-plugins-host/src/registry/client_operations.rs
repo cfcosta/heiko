@@ -6,12 +6,13 @@ use heiko_ui_client::{
     contract::{CommandHandler, RowRevision},
     operation::{Frozen, OperationId, Outcome, Request, Resource},
 };
+use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL;
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     Registry,
-    client_authority::{Call, Caller, Operation, Refusal},
+    client_authority::{Authorized, Call, Caller, Operation, Refusal},
     client_edit_base,
     client_patch::{self, Command},
     client_records::valid_record_id,
@@ -29,9 +30,31 @@ use crate::store::client_receipts::{
 mod custom_transaction_tests;
 #[cfg(test)]
 mod edit_base_tests;
+#[cfg(test)]
+mod installed_tests;
 mod port;
 mod retention;
 mod status;
+
+#[derive(Clone, Copy)]
+enum Access {
+    Policy,
+    Installed,
+}
+
+impl Access {
+    fn is_installed(self) -> bool {
+        matches!(self, Self::Installed)
+    }
+
+    fn check_identity(self, caller: &Caller) -> Result<(), Error> {
+        if (caller.principal == INSTALLED_PRINCIPAL) == self.is_installed() {
+            Ok(())
+        } else {
+            Err(Error::InvalidOrigin)
+        }
+    }
+}
 
 impl Registry {
     pub async fn recover_records_operations(&self) -> Result<(), Error> {
@@ -42,6 +65,14 @@ impl Registry {
             .expect("not poisoned")
             .host
             .clone();
+        self.recover_records_for(Access::Policy, &host).await
+    }
+
+    async fn recover_records_for(
+        &self,
+        access: Access,
+        host: &str,
+    ) -> Result<(), Error> {
         if host.is_empty() {
             return Ok(());
         }
@@ -51,12 +82,18 @@ impl Registry {
             .await
             .map_err(Error::Storage)?;
         loop {
-            let pending = index.unfinished_client_operations(&host).await?;
+            let pending = index
+                .unfinished_client_operations(
+                    host,
+                    INSTALLED_PRINCIPAL,
+                    access.is_installed(),
+                )
+                .await?;
             if pending.is_empty() {
                 return Ok(());
             }
             for (origin, id) in pending {
-                self.execute_records_operation(&origin, id).await?;
+                self.execute_records_with(access, &origin, id).await?;
             }
         }
     }
@@ -68,22 +105,40 @@ impl Registry {
         origin: &Caller,
         operation: &Frozen,
     ) -> Result<Outcome, Error> {
+        self.reserve_records_with(Access::Policy, origin, operation)
+            .await
+    }
+
+    async fn reserve_records_with(
+        &self,
+        access: Access,
+        origin: &Caller,
+        operation: &Frozen,
+    ) -> Result<Outcome, Error> {
+        access.check_identity(origin)?;
+        let request = operation.request();
+        let (admission, digest) = if !valid_request(request) {
+            (Admission::Invalid, None)
+        } else {
+            match self.with_command_authority(
+                access,
+                origin,
+                &call(request),
+                None,
+                |authorized| authorized.provider.digest.clone(),
+            ) {
+                Ok(digest) => (Admission::Accept, Some(digest)),
+                Err(reason) => (refusal(reason), None),
+            }
+        };
+        if access.is_installed() && digest.is_none() {
+            return Ok(admission.into());
+        }
         let index = self
             .stores()
             .client_operations()
             .await
             .map_err(Error::Storage)?;
-        let request = operation.request();
-        let (admission, digest) = if !valid_request(request) {
-            (Admission::Invalid, None)
-        } else {
-            match self.reserve_client_service(origin.clone(), call(request)) {
-                Ok(executor) => {
-                    (Admission::Accept, Some(executor.digest().to_owned()))
-                }
-                Err(reason) => (refusal(reason), None),
-            }
-        };
         let receipt = index
             .reserve_pinned_operation(origin, operation, admission, digest)
             .await?;
@@ -97,6 +152,16 @@ impl Registry {
         origin: &Caller,
         id: OperationId,
     ) -> Result<Option<Outcome>, Error> {
+        self.execute_records_with(Access::Policy, origin, id).await
+    }
+
+    async fn execute_records_with(
+        &self,
+        access: Access,
+        origin: &Caller,
+        id: OperationId,
+    ) -> Result<Option<Outcome>, Error> {
+        access.check_identity(origin)?;
         let stores = self.stores();
         let index = stores.client_operations().await.map_err(Error::Storage)?;
         let Some(entry) = index.client_receipt(origin, id).await? else {
@@ -113,7 +178,7 @@ impl Registry {
         let transactional = request.pin.commands[&request.method].handler
             == CommandHandler::Transaction;
         let execute = async |transaction: &mut ReadRecord<'_>| {
-            self.complete_records_attempt(origin, &entry, transaction)
+            self.complete_records_attempt(access, origin, &entry, transaction)
                 .await
         };
         let outcome = if transactional {
@@ -130,8 +195,25 @@ impl Registry {
         Ok(Some(outcome))
     }
 
+    fn with_command_authority<R>(
+        &self,
+        access: Access,
+        origin: &Caller,
+        call: &Call,
+        digest: Option<&str>,
+        start: impl FnOnce(Authorized<'_>) -> R,
+    ) -> Result<R, Refusal> {
+        match access {
+            Access::Policy => self.with_authorized(origin, call, digest, start),
+            Access::Installed => {
+                self.with_installed_command(origin, call, digest, start)
+            }
+        }
+    }
+
     async fn complete_records_attempt(
         &self,
+        access: Access,
         origin: &Caller,
         entry: &Receipt,
         transaction: &mut ReadRecord<'_>,
@@ -146,7 +228,8 @@ impl Registry {
         let transactional = request.pin.commands[&request.method].handler
             == CommandHandler::Transaction;
         let call = call(request);
-        let prefix = match self.with_authorized(
+        let prefix = match self.with_command_authority(
+            access,
             origin,
             &call,
             Some(digest),
@@ -167,8 +250,12 @@ impl Registry {
         } else {
             (transaction.get(&key).await?, None)
         };
-        let patch =
-            self.with_authorized(origin, &call, Some(digest), |authorized| {
+        let patch = self.with_command_authority(
+            access,
+            origin,
+            &call,
+            Some(digest),
+            |authorized| {
                 let command = Command {
                     provider: authorized.provider,
                     service: authorized.service,
@@ -212,7 +299,8 @@ impl Registry {
                     None => client_patch::apply(command, record, fresh)
                         .map(|(updated, row)| (updated, row, None)),
                 }
-            });
+            },
+        );
         Ok(match patch {
             Ok(Ok((updated, row, revision))) => Completion::Applied {
                 resource: resource(request, updated.reference),

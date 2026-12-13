@@ -156,7 +156,12 @@ async fn client_custom_transaction_retries_real_snapshot_conflict_and_reopens_on
             &entry,
             async |transaction| {
                 let staged = registry
-                    .complete_records_attempt(&origin, &entry, transaction)
+                    .complete_records_attempt(
+                        super::Access::Policy,
+                        &origin,
+                        &entry,
+                        transaction,
+                    )
                     .await?;
                 let Completion::Applied {
                     revision: Some(version),

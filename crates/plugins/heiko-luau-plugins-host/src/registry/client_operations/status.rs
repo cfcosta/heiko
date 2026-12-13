@@ -2,7 +2,7 @@
 
 use heiko_ui_client::operation::{OperationId, Outcome, Status};
 
-use super::{Caller, call};
+use super::{Access, Caller, call};
 use crate::{
     registry::Registry,
     store::client_receipts::{Error, Receipt},
@@ -17,12 +17,26 @@ impl Registry {
         project: &str,
         id: OperationId,
     ) -> Result<Status, Error> {
+        self.records_status_for(Access::Policy, origin, project, id)
+            .await
+    }
+
+    pub(super) async fn records_status_for(
+        &self,
+        access: Access,
+        origin: &Caller,
+        project: &str,
+        id: OperationId,
+    ) -> Result<Status, Error> {
+        if access.check_identity(origin).is_err() {
+            return Ok(Status::NeedsReview);
+        }
         let stores = self.stores();
         let index = stores.client_operations().await.map_err(Error::Storage)?;
         let Some(entry) = index.client_receipt(origin, id).await? else {
             return Ok(Status::NeedsReview);
         };
-        if !self.can_read_receipt(origin, project, &entry) {
+        if !self.can_read_receipt(access, origin, project, &entry) {
             return Ok(Status::NeedsReview);
         }
         if entry.outcome != Outcome::Accepted {
@@ -45,7 +59,7 @@ impl Registry {
         if receipt.operation.hash() != entry.operation.hash() {
             return Ok(Status::NeedsReview);
         }
-        if !self.can_read_receipt(origin, project, &entry) {
+        if !self.can_read_receipt(access, origin, project, &entry) {
             return Ok(Status::NeedsReview);
         }
         Ok(status(receipt.outcome))
@@ -53,13 +67,21 @@ impl Registry {
 
     fn can_read_receipt(
         &self,
+        access: Access,
         origin: &Caller,
         project: &str,
         entry: &Receipt,
     ) -> bool {
         let request = entry.operation.request();
         request.project == project
-            && self.can_access_client_operation(origin, &call(request))
+            && match access {
+                Access::Policy => {
+                    self.can_access_client_operation(origin, &call(request))
+                }
+                Access::Installed => {
+                    self.can_access_installed_operation(origin, &call(request))
+                }
+            }
     }
 }
 

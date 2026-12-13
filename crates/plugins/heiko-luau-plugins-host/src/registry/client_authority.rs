@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::{PackageId, resolve::PublicPin};
+use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL;
 pub use heiko_ui_plugin::client_services::Origin as Caller;
 use serde_json::Value;
 
-use super::Registry;
+use super::{Registry, State, client_installed};
 use crate::{client_services::RegisteredService, runtime::Loaded};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,6 +93,97 @@ impl Registry {
             call,
             digest,
         })
+    }
+
+    pub(super) fn with_installed_command<R>(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        digest: Option<&str>,
+        start: impl FnOnce(Authorized<'_>) -> R,
+    ) -> Result<R, Refusal> {
+        let policy = self.0.client_service_policy.read().expect("not poisoned");
+        let state = self.0.state.read().expect("not poisoned");
+        let presentation =
+            self.installed_command_scope(&policy, &state, caller, call)?;
+        let pin = &call.pin;
+        if state.disabled.contains(pin.provider.as_str()) {
+            return Err(Refusal::ProviderDisabled);
+        }
+        let inventory =
+            client_installed::inventory(&state, &policy.selected_providers);
+        if !presentation
+            .pins
+            .values()
+            .all(|pin| client_installed::matches_provider(pin, &inventory))
+        {
+            return Err(Refusal::ProviderChanged);
+        }
+        let provider = state
+            .active
+            .iter()
+            .map(|active| &active.loaded)
+            .find(|loaded| loaded.declaration.name == pin.provider.as_str())
+            .ok_or(Refusal::ProviderUnavailable)?;
+        if digest.is_some_and(|digest| digest != provider.digest) {
+            return Err(Refusal::ProviderChanged);
+        }
+        let (_, local) =
+            pin.name.split_once('.').ok_or(Refusal::SchemaChanged)?;
+        let service =
+            provider.services.get(local).ok_or(Refusal::SchemaChanged)?;
+        Ok(start(Authorized {
+            caller,
+            call,
+            provider,
+            service,
+        }))
+    }
+
+    pub(super) fn can_access_installed_operation(
+        &self,
+        caller: &Caller,
+        call: &Call,
+    ) -> bool {
+        let policy = self.0.client_service_policy.read().expect("not poisoned");
+        let state = self.0.state.read().expect("not poisoned");
+        self.installed_command_scope(&policy, &state, caller, call)
+            .is_ok()
+    }
+
+    fn installed_command_scope<'a>(
+        &self,
+        policy: &Policy,
+        state: &'a State,
+        caller: &Caller,
+        call: &Call,
+    ) -> Result<&'a client_installed::Presentation, Refusal> {
+        if caller.principal != INSTALLED_PRINCIPAL
+            || state.disabled.contains(caller.package.as_str())
+        {
+            return Err(Refusal::CallerNotApproved);
+        }
+        if self.project_ctx(&call.project).is_none()
+            || policy
+                .projects
+                .get(INSTALLED_PRINCIPAL)
+                .is_some_and(|projects| !projects.contains(&call.project))
+        {
+            return Err(Refusal::UnknownProject);
+        }
+        let layout = state
+            .presentations
+            .get(caller.package.as_str())
+            .ok_or(Refusal::CallerNotApproved)?;
+        let Operation::Command(method) = &call.operation else {
+            return Err(Refusal::MethodNotImported);
+        };
+        if !call.pin.commands.contains_key(method)
+            || !layout.pins.values().any(|pin| pin == &call.pin)
+        {
+            return Err(Refusal::MethodNotImported);
+        }
+        Ok(layout)
     }
 
     pub(super) fn with_authorized<R>(
@@ -183,9 +275,10 @@ impl Registry {
         if policy.host.is_empty() || caller.host != policy.host {
             return Err(Refusal::WrongHost);
         }
-        if !policy
-            .approved_clients
-            .contains(&(caller.principal.clone(), caller.package.clone()))
+        if caller.principal == INSTALLED_PRINCIPAL
+            || !policy
+                .approved_clients
+                .contains(&(caller.principal.clone(), caller.package.clone()))
         {
             return Err(Refusal::CallerNotApproved);
         }

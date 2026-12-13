@@ -159,31 +159,35 @@ impl World {
         let database = store_path.join(PROVIDER).join("garden.db");
         let (registry, store, services, runs) = runtime.block_on(async {
             let loaded = load(PROVIDER, provider).await.unwrap();
-            let registry = Registry::at(path.join("packages"), path.join("allow.json"), || {})
-                .with_stores(Arc::new(Stores::at(store_path)))
-                .with_built_in(vec![loaded]);
+            let registry = Registry::at(
+                path.join("packages"),
+                path.join("allow.json"),
+                || {},
+            )
+            .with_stores(Arc::new(Stores::at(store_path)))
+            .with_built_in(vec![loaded]);
             registry.load_built_in().await;
             registry.lists_projects(&[ProjectCtx {
-                id: PROJECT.into(), name: PROJECT.to_owned(), repos: Vec::new(),
+                id: PROJECT.into(),
+                name: PROJECT.to_owned(),
+                repos: Vec::new(),
             }]);
             registry.set_client_service_policy(policy());
             let store = registry.stores().of(PROVIDER, PROJECT).await.unwrap();
             if seed {
-                let mut tx = store.session().await;
-                let mail = if identical { "Identical" } else { "Mail" };
-                let invoice = if identical { "Identical" } else { "Invoice" };
-                tx.put(&format!("{prefix}{MAIL}"), json!({"id":MAIL,"revision":"r-a","title":mail,"done":false}));
-                tx.put(&format!("{prefix}{second_row}"), json!({"id":second_row,"revision":base,"title":invoice,"done":false}));
-                tx.commit().await.unwrap();
-                let counter = pool(&database).await;
-                sqlx::query("CREATE TABLE effect_count (id TEXT NOT NULL)").execute(&counter).await.unwrap();
-                sqlx::query("CREATE TRIGGER count_mutations AFTER UPDATE OF value ON kv BEGIN INSERT INTO effect_count VALUES (new.key); END")
-                    .execute(&counter).await.unwrap();
-                counter.close().await;
+                seed_checklist(
+                    &store, &database, prefix, second_row, base, identical,
+                )
+                .await;
             }
             let hosted: HostState = Box::new(registry.clone());
-            let ui = heiko_ui_plugin::Registry::new().with(LuauPluginsUi).host(LuauPluginsHost);
-            let services = ui.get("heiko-luau-plugins").unwrap().provide(&hosted, Services::default());
+            let ui = heiko_ui_plugin::Registry::new()
+                .with(LuauPluginsUi)
+                .host(LuauPluginsHost);
+            let services = ui
+                .get("heiko-luau-plugins")
+                .unwrap()
+                .provide(&hosted, Services::default());
             let runs = heiko_store_sqlite::memory().await.unwrap();
             (registry, store, services, runs)
         });
@@ -329,6 +333,36 @@ impl World {
             writes
         })
     }
+}
+
+async fn seed_checklist(
+    store: &Arc<Kv>,
+    database: &Path,
+    prefix: &str,
+    second_row: &str,
+    base: &str,
+    identical: bool,
+) {
+    let mut tx = store.session().await;
+    let mail = if identical { "Identical" } else { "Mail" };
+    let invoice = if identical { "Identical" } else { "Invoice" };
+    tx.put(
+        &format!("{prefix}{MAIL}"),
+        json!({"id":MAIL,"revision":"r-a","title":mail,"done":false}),
+    );
+    tx.put(
+        &format!("{prefix}{second_row}"),
+        json!({"id":second_row,"revision":base,"title":invoice,"done":false}),
+    );
+    tx.commit().await.unwrap();
+    let counter = pool(database).await;
+    sqlx::query("CREATE TABLE effect_count (id TEXT NOT NULL)")
+        .execute(&counter)
+        .await
+        .unwrap();
+    sqlx::query("CREATE TRIGGER count_mutations AFTER UPDATE OF value ON kv BEGIN INSERT INTO effect_count VALUES (new.key); END")
+        .execute(&counter).await.unwrap();
+    counter.close().await;
 }
 
 async fn pool(path: &Path) -> SqlitePool {
@@ -680,4 +714,292 @@ fn client_local_checklist_keeps_record_identity_under_reorder_conflict_and_denia
     assert_eq!(world.submit(0, denied, Admission::Refused), Outcome::Denied);
     assert_eq!(world.effects(), before);
     assert_eq!(world.row(MAIL)["done"], false);
+}
+
+#[test]
+fn client_service_installed_window_executes_exact_invoice_with_default_policy()
+{
+    use heiko_luau_plugins::Standing;
+    use heiko_luau_plugins_host::{
+        client_fixture::PIN_FILE,
+        client_pins::SchemaPins,
+        packages,
+    };
+    use heiko_ui_client::read::ReadState;
+    use heiko_ui_plugin::{
+        client_services::{Error, INSTALLED_PRINCIPAL},
+        vcs::Open,
+    };
+    use heiko_vcs::{Identity, JjVcs};
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let data = root.join("data");
+    let provider = root.join("provider");
+    let layout = root.join("layout");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/client-checklist");
+    for (folder, files) in [
+        (
+            &provider,
+            &[
+                "heiko.toml",
+                "src/plugin.luau",
+                "src/contract.luau",
+                "src/client.luau",
+            ][..],
+        ),
+        (&layout, &["heiko.toml", "src/client.luau"][..]),
+    ] {
+        for file in files {
+            let dest = folder.join(file);
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            std::fs::copy(
+                fixtures.join(folder.file_name().unwrap()).join(file),
+                dest,
+            )
+            .unwrap();
+        }
+    }
+    let export = packages::read(&provider)
+        .unwrap()
+        .public_contract()
+        .unwrap()
+        .unwrap();
+    let imports = packages::read(&layout)
+        .unwrap()
+        .manifest
+        .client
+        .unwrap()
+        .imports;
+    let pins = resolve(
+        &PackageId::new(LAYOUT),
+        &[],
+        &[PublishedService {
+            provider: PackageId::new(PROVIDER),
+            name: SERVICE.to_owned(),
+            schema: export.schema.0["tasks"].clone(),
+        }],
+        &BTreeMap::new(),
+        imports,
+        &Resolutions::new(),
+    )
+    .unwrap();
+    std::fs::write(
+        layout.join(PIN_FILE),
+        serde_json::to_vec(&SchemaPins::from_resolutions(&pins)).unwrap(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(layout.join("tests")).unwrap();
+    std::fs::write(layout.join("tests/install.luau"), r#"
+local t = require('heiko').test
+t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Finish Invoice') end)
+"#).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let io = runtime.handle().clone();
+    let stores = root.join("stores");
+    let database = stores.join(PROVIDER).join("garden.db");
+    let project = ProjectCtx {
+        id: PROJECT.into(),
+        name: PROJECT.to_owned(),
+        repos: vec![],
+    };
+    let (registry, runs) = runtime.block_on(async {
+        let vcs = JjVcs {
+            identity: Identity::default(),
+        };
+        let found = packages::install(&provider, &data, &vcs).await.unwrap();
+        let installed = packages::install(&layout, &data, &vcs).await.unwrap();
+        assert_eq!(installed.repository, found.repository);
+        let repo = heiko_ui_plugin::vcs::Vcs::open(
+            &vcs,
+            &found.repository,
+            Open::Existing,
+        )
+        .await
+        .unwrap();
+        let registry =
+            Registry::at(found.repository, data.join("allowed.json"), || {})
+                .with_stores(Arc::new(Stores::at(stores)));
+        registry.load_built_in().await;
+        registry.lists_projects(std::slice::from_ref(&project));
+        registry.reload(&*repo, &installed.commit).await;
+        for package in [PROVIDER, LAYOUT] {
+            let review = registry
+                .overview()
+                .await
+                .plugins
+                .into_iter()
+                .find(|entry| entry.name == package)
+                .unwrap();
+            let Standing::Waiting { grown } = review.standing else {
+                panic!("expected to review {package}: {:?}", review.standing);
+            };
+            if package == LAYOUT {
+                assert!(grown.contains(&format!(
+                    "read {SERVICE}.list through {PROVIDER}"
+                )));
+                assert!(grown.contains(&format!(
+                    "run {SERVICE}.finish through {PROVIDER}"
+                )));
+            }
+            registry.allow(package, &grown).await.unwrap();
+            registry.reload(&*repo, &installed.commit).await;
+        }
+        let store = registry.stores().of(PROVIDER, PROJECT).await.unwrap();
+        seed_checklist(
+            &store,
+            &database,
+            "test-record/",
+            INVOICE,
+            INVOICE_BASE,
+            false,
+        )
+        .await;
+        (registry, heiko_store_sqlite::memory().await.unwrap())
+    });
+    let config = HostConfig {
+        credentials: Credentials::new(root.join("config")),
+        model: Some("test-model".to_owned()),
+        store: root.join("run.db"),
+        repos: root.join("repos"),
+        settings: root.join("model.json"),
+        project_list: root.join("projects.json"),
+        home: Some(root.join("home")),
+        services: Services::default(),
+    };
+    let (host, events) = Host::with_agent_no_jobs(
+        runtime,
+        Agent::new(ScriptedModel::new()),
+        runs,
+        config,
+    );
+    let service = registry.client_service_port();
+    let (host, channels) = host.with_service(service.clone()).drive(events);
+    let host_id = host.replica_id().to_string();
+    let mut state = RuneShellState::new_workspace(1280.0);
+    state.apply_host_update(
+        &HostUpdate::catalog(Catalog {
+            projects: vec![Project::new(PROJECT, PROJECT, [])],
+            ..Default::default()
+        }),
+        0,
+    );
+    state.select_workspace_project(&PROJECT.into());
+    state
+        .configure_desktop_layouts(root, host_id.clone())
+        .unwrap();
+    assert!(
+        state.update_installed_presentations(
+            host.installed_client_presentations()
+        )
+    );
+    let mut runner = RuneScreenRunner::new(state, (1280.0, 840.0));
+    runner.click("nav-client-page-garden-layout/tasks").unwrap();
+    let (mount, origin, call) =
+        runner.state().active_installed_client_read().unwrap();
+    assert_eq!(origin.host, host_id);
+    assert_eq!(origin.principal, INSTALLED_PRINCIPAL);
+    assert_eq!(origin.package.as_str(), LAYOUT);
+    let read = io.block_on(host.read_installed_client(origin.clone(), call));
+    assert!(matches!(read, ReadState::Ready(_)));
+    assert!(runner.state().apply_installed_client_read(mount, &read));
+    runner.invalidate();
+    runner.settle();
+    assert!(shows(&runner, "Invoice"));
+    click_label(&mut runner, "Finish Invoice");
+    let [submission] = runner
+        .state_mut()
+        .take_client_submissions()
+        .try_into()
+        .ok()
+        .expect("one clicked operation");
+    let operation: Frozen = submission.operation;
+    let request = operation.request();
+    assert_eq!(submission.origin, origin);
+    assert_eq!(request.project, PROJECT);
+    assert_eq!(request.target.id.as_str(), INVOICE);
+    assert_eq!(request.target.revision.as_str(), INVOICE_BASE);
+
+    io.block_on(async {
+        let counter = pool(&database).await;
+        let effects = || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM effect_count ORDER BY rowid",
+            )
+            .fetch_all(&counter)
+        };
+        assert!(matches!(
+            service.submit(origin.clone(), operation.clone()).await,
+            Err(Error::Denied)
+        ));
+        let mut other_host = origin.clone();
+        other_host.host = "another-host".to_owned();
+        let wrong = channels
+            .events_tx
+            .installed_client(other_host)
+            .submit(operation.clone());
+        assert_eq!(wrong.admitted.await.unwrap(), Ok(Admission::Refused));
+        assert_eq!(wrong.answer.await.unwrap().result, Ok(Outcome::Denied));
+        assert!(effects().await.unwrap().is_empty());
+        let client = channels.events_tx.installed_client(origin.clone());
+        let mut expected = None;
+        for _ in 0..2 {
+            let submission = client.submit(operation.clone());
+            assert_eq!(
+                submission.admitted.await.unwrap(),
+                Ok(Admission::Accepted)
+            );
+            let answer = submission.answer.await.unwrap();
+            assert_eq!(answer.origin, origin);
+            assert_eq!(answer.project, PROJECT);
+            assert_eq!(answer.id, request.id);
+            let answer = answer.result.unwrap();
+            assert!(matches!(answer, Outcome::Applied { .. }));
+            assert_eq!(*expected.get_or_insert_with(|| answer.clone()), answer);
+            assert_eq!(
+                effects().await.unwrap(),
+                [format!("test-record/{INVOICE}")]
+            );
+        }
+        assert_eq!(
+            service.status(origin, PROJECT.to_owned(), request.id).await,
+            Ok(Status::NeedsReview)
+        );
+        registry.set_enabled(PROVIDER, false).await.unwrap();
+        let expected = Ok(Status::Terminal {
+            version: 1,
+            outcome: expected.unwrap(),
+        });
+        assert_eq!(
+            client.status(PROJECT.to_owned(), request.id).await.result,
+            expected
+        );
+        assert_eq!(
+            client
+                .status("elsewhere".to_owned(), request.id)
+                .await
+                .result,
+            Ok(Status::NeedsReview)
+        );
+        registry.lists_projects(&[]);
+        assert_eq!(
+            client.status(PROJECT.to_owned(), request.id).await.result,
+            Ok(Status::NeedsReview)
+        );
+        let rejected = client.submit(operation.clone());
+        assert_eq!(rejected.admitted.await.unwrap(), Ok(Admission::Refused));
+        assert_eq!(rejected.answer.await.unwrap().result, Ok(Outcome::Denied));
+        assert_eq!(
+            effects().await.unwrap(),
+            [format!("test-record/{INVOICE}")]
+        );
+        counter.close().await;
+    });
+    host.detach();
 }

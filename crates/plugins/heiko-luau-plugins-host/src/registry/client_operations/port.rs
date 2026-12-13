@@ -21,11 +21,14 @@ use heiko_ui_plugin::{
     registry::HostFuture,
 };
 
-use super::super::{
-    Registry,
-    WeakRegistry,
-    client_authority::{Call, Operation, Refusal},
-    client_records,
+use super::{
+    super::{
+        Registry,
+        WeakRegistry,
+        client_authority::{Call, Operation, Refusal},
+        client_records,
+    },
+    Access,
 };
 use crate::store::client_receipts;
 
@@ -56,6 +59,46 @@ impl ClientServices for Provider {
                 .query_installed_client_records(origin, call)
                 .await
                 .map_err(read_error)
+        })
+    }
+
+    fn submit_installed(
+        &self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'_, Result<Submission, Error>> {
+        self.submit_for(Access::Installed, origin, operation)
+    }
+
+    fn status_installed(
+        &self,
+        origin: Origin,
+        project: String,
+        operation: OperationId,
+    ) -> HostFuture<'_, Result<Status, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            host.records_status_for(
+                Access::Installed,
+                &origin,
+                &project,
+                operation,
+            )
+            .await
+            .map_err(ledger_error)
+        })
+    }
+
+    fn recover_installed(
+        &self,
+        host: String,
+    ) -> HostFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .recover_records_for(Access::Installed, &host)
+                .await
+                .map_err(ledger_error)
         })
     }
 
@@ -177,23 +220,7 @@ impl ClientServices for Provider {
         origin: Origin,
         operation: Frozen,
     ) -> HostFuture<'a, Result<Submission, Error>> {
-        Box::pin(async move {
-            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
-            let admission = host
-                .reserve_records_operation(&origin, &operation)
-                .await
-                .map_err(ledger_error)?;
-            if admission != Outcome::Accepted {
-                return Ok(Submission::Refused(admission));
-            }
-            let id = operation.request().id;
-            Ok(Submission::Accepted(Box::pin(async move {
-                host.execute_records_operation(&origin, id)
-                    .await
-                    .map(|outcome| outcome.unwrap_or(Outcome::NeedsReview))
-                    .map_err(ledger_error)
-            })))
-        })
+        self.submit_for(Access::Policy, origin, operation)
     }
 
     fn status<'a>(
@@ -228,6 +255,33 @@ impl ClientServices for Provider {
             )
             .await
             .map_err(ledger_error)
+        })
+    }
+}
+
+impl Provider {
+    fn submit_for(
+        &self,
+        access: Access,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'_, Result<Submission, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            let admission = host
+                .reserve_records_with(access, &origin, &operation)
+                .await
+                .map_err(ledger_error)?;
+            if admission != Outcome::Accepted {
+                return Ok(Submission::Refused(admission));
+            }
+            let id = operation.request().id;
+            Ok(Submission::Accepted(Box::pin(async move {
+                host.execute_records_with(access, &origin, id)
+                    .await
+                    .map(|outcome| outcome.unwrap_or(Outcome::NeedsReview))
+                    .map_err(ledger_error)
+            })))
         })
     }
 }

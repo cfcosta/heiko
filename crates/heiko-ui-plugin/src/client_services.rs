@@ -16,6 +16,9 @@ use heiko_ui_client::{
 
 use crate::{Services, registry::HostFuture};
 
+/// Reserved for the host's installed client operation ledger.
+pub const INSTALLED_PRINCIPAL: &str = "heiko-local-install";
+
 /// Set by an authenticated connection or trusted local caller. It is not
 /// part of any client-serialized input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +74,31 @@ pub trait ClientServices: Send + Sync {
         _call: Read,
     ) -> HostFuture<'_, Result<Page, Error>> {
         Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    /// Admits an operation from a mounted local package through the trusted host.
+    fn submit_installed(
+        &self,
+        _origin: Origin,
+        _operation: Frozen,
+    ) -> HostFuture<'_, Result<Submission, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn status_installed(
+        &self,
+        _origin: Origin,
+        _project: String,
+        _operation: OperationId,
+    ) -> HostFuture<'_, Result<Status, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn recover_installed(
+        &self,
+        _host: String,
+    ) -> HostFuture<'_, Result<(), Error>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn release_chunk(
