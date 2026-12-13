@@ -2048,6 +2048,22 @@ mod tests {
                     .unwrap();
                 let requests = first.pending().await.unwrap();
                 assert_eq!(requests.len(), 3);
+                let lease_file = first_cache.dir.join(PHONE_DOWNLOAD);
+                let stored = fs::read(&lease_file).unwrap();
+                let serialized: serde_json::Value =
+                    serde_json::from_slice(&stored).unwrap();
+                assert_eq!(
+                    serialized["lease"],
+                    first.transfer.lease.to_string()
+                );
+                let transfer: Transfer =
+                    serde_json::from_slice(&stored).unwrap();
+                assert!(transfer == first.transfer);
+                let reencoded = serde_json::to_vec(&transfer).unwrap();
+                assert!(
+                    serde_json::from_slice::<Transfer>(&reencoded).unwrap()
+                        == first.transfer
+                );
                 first
                     .accept(reply_from(&requests[position], &bytes))
                     .await
@@ -2104,6 +2120,10 @@ mod tests {
                         io::ErrorKind::Interrupted
                     );
                 }
+                let on_disk: Transfer =
+                    serde_json::from_slice(&fs::read(lease_file).unwrap())
+                        .unwrap();
+                assert!(on_disk == current.transfer);
                 assert_eq!(
                     pending
                         .iter()

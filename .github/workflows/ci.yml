@@ -58,6 +58,9 @@ jobs:
             nix develop -c cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
           done
 
+      - name: Check the state crate's own dependency features
+        run: nix develop -c cargo check --locked -p heiko-ui-state
+
       # Ubuntu's AppArmor keeps unprivileged processes out of user
       # namespaces, which bwrap makes an agent's sandbox in
       # (heiko-agents' sandbox test runs a real one).
