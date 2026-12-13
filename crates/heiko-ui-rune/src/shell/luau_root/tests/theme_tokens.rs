@@ -158,13 +158,11 @@ fn client_theme_tokens_use_native_geometry_focus_and_accessibility() {
         let mut registry = Registry::default();
         let mount = registry.mount(owner.clone()).unwrap();
         let old = registry.paint(mount, before.targets.clone()).unwrap();
+        let first = old[&local("first")];
+        let unavailable = old[&local("unavailable")];
         let still_live = registry.paint(mount, frame.targets.clone()).unwrap();
-        assert_eq!(old[&local("first")], still_live[&local("first")]);
-        assert!(
-            registry
-                .resolve(&owner, old[&local("unavailable")])
-                .is_none()
-        );
+        assert_eq!(first, still_live[&local("first")]);
+        assert!(registry.resolve(&owner, unavailable).is_none());
         let mut runtime = Runtime::new(
             Themed {
                 frame,

@@ -219,7 +219,7 @@ pub struct ActionMount {
     component: Component,
     owner: Owner,
     mount: MountId,
-    handles: BTreeMap<LocalControl, Handle>,
+    handles: Arc<BTreeMap<LocalControl, Handle>>,
     pending: BTreeMap<RequestId, Proposal>,
 }
 
@@ -239,6 +239,7 @@ impl ActionMount {
             .map_err(ActionError::Binding)?;
         let handles = registry
             .paint(mount, component.frame.targets.clone())
+            .map(Arc::clone)
             .map_err(ActionError::Binding)?;
         Ok(Self {
             component,
@@ -411,6 +412,7 @@ impl ActionMount {
     ) -> Result<(), ActionError> {
         let handles = registry
             .paint(self.mount, frame.targets.clone())
+            .map(Arc::clone)
             .map_err(ActionError::Binding)?;
         self.component.frame = frame;
         self.handles = handles;

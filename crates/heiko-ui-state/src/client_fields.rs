@@ -244,8 +244,10 @@ impl Bindings {
             .paint(mount.id, fields)
             .map(|painted| {
                 painted
-                    .into_iter()
-                    .map(|(control, handle)| (control, FieldHandle(handle)))
+                    .iter()
+                    .map(|(control, handle)| {
+                        (control.clone(), FieldHandle(*handle))
+                    })
                     .collect()
             })
             .map_err(Error::Binding)

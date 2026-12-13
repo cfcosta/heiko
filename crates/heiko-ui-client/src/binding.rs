@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use crate::{ContributionId, PackageId, RecordId, plan::NodeKey};
@@ -75,7 +78,7 @@ struct Mounted<T> {
     owner: Owner,
     next_slot: u64,
     slots: BTreeMap<u64, Bound<T>>,
-    controls: BTreeMap<LocalControl, Handle>,
+    controls: Arc<BTreeMap<LocalControl, Handle>>,
 }
 
 struct Bound<T> {
@@ -109,7 +112,7 @@ impl<T: Eq> Registry<T> {
                 owner,
                 next_slot: 1,
                 slots: BTreeMap::new(),
-                controls: BTreeMap::new(),
+                controls: Arc::default(),
             },
         );
         Ok(mount)
@@ -117,11 +120,12 @@ impl<T: Eq> Registry<T> {
 
     /// Replaces one complete frame. Retaining a key with an equal binding
     /// preserves its handle. Rebinding it at the same position expires the old handle.
+    /// Borrow the committed map or explicitly retain its immutable frame.
     pub fn paint(
         &mut self,
         mount: MountId,
         controls: impl IntoIterator<Item = (LocalControl, T)>,
-    ) -> Result<BTreeMap<LocalControl, Handle>, BindingError> {
+    ) -> Result<&Arc<BTreeMap<LocalControl, Handle>>, BindingError> {
         let current = self
             .mounts
             .get_mut(&mount)
@@ -167,9 +171,9 @@ impl<T: Eq> Registry<T> {
             next_handles.insert(key, handle);
         }
         current.next_slot = next_slot;
-        current.controls = next_handles.clone();
+        current.controls = Arc::new(next_handles);
         current.slots = next_slots;
-        Ok(next_handles)
+        Ok(&current.controls)
     }
 
     pub fn control_key(
@@ -264,10 +268,79 @@ mod tests {
         assert_eq!(registry.resolve(&second, current), None);
     }
 
+    #[test]
+    fn client_binding_lifetime_paints_one_key_set_and_retains_only_on_request()
+    {
+        let mut registry = Registry::default();
+        let page_owner = owner(1, "garden");
+        let page = registry.mount(page_owner.clone()).unwrap();
+        let root_owner = Owner {
+            surface: "root".into(),
+            project: None,
+            ..page_owner.clone()
+        };
+        let root = registry.mount(root_owner.clone()).unwrap();
+        for (mount, owner) in [(page, &page_owner), (root, &root_owner)] {
+            for size in [1, 128, 1024] {
+                let mut previous = Vec::new();
+                for _ in 0..16 {
+                    let controls = (0..size)
+                        .map(|index| {
+                            let key = LocalControl {
+                                key: NodeKey(format!("row-{index:04}")),
+                                entity: None,
+                            };
+                            (key, index)
+                        })
+                        .collect::<Vec<_>>();
+                    let addresses = controls
+                        .iter()
+                        .map(|(key, _)| key.key.0.as_ptr())
+                        .collect::<Vec<_>>();
+                    let frame = registry.paint(mount, controls).unwrap();
+                    assert_eq!(
+                        Arc::strong_count(frame),
+                        1,
+                        "a discarded return must not own a frame"
+                    );
+                    let handles = frame.values().copied().collect::<Vec<_>>();
+                    let stored = &registry.mounts[&mount].controls;
+                    assert_eq!(
+                        stored
+                            .keys()
+                            .map(|key| key.key.0.as_ptr())
+                            .collect::<Vec<_>>(),
+                        addresses,
+                        "the committed keys must use the original allocation"
+                    );
+                    if !previous.is_empty() {
+                        assert_eq!(handles, previous);
+                    }
+                    for (index, handle) in handles.iter().enumerate() {
+                        assert_eq!(
+                            registry.resolve(owner, *handle),
+                            Some(&index)
+                        );
+                    }
+                    previous = handles;
+                }
+            }
+        }
+        let local = control("keep");
+        let snapshot =
+            Arc::clone(registry.paint(page, [(local.clone(), 4)]).unwrap());
+        assert!(Arc::ptr_eq(&snapshot, &registry.mounts[&page].controls));
+        let action = snapshot[&local];
+        assert_eq!(registry.resolve(&page_owner, action), Some(&4));
+        registry.unmount(page);
+        assert_eq!(snapshot[&local], action);
+        assert_eq!(registry.resolve(&page_owner, action), None);
+    }
+
     #[hegel::test(test_cases = 64)]
     fn client_binding_lifetime_matches_a_state_machine(tc: TestCase) {
         let events =
-            tc.draw(gs::vecs(gs::integers::<u8>().max_value(15)).max_size(40));
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(17)).max_size(40));
         let mut registry = Registry::default();
         let mut mounted: [Option<(MountId, Owner)>; 2] = [None, None];
         let mut cursors = [0, 0];
@@ -309,6 +382,28 @@ mod tests {
                         let controls = match action {
                             6 => vec![b, a],
                             7 => vec![b],
+                            8 => {
+                                let duplicate = a.clone();
+                                assert_eq!(
+                                    registry.paint(
+                                        *mount,
+                                        [a, b, duplicate.clone()]
+                                    ),
+                                    Err(BindingError::DuplicateControl(
+                                        duplicate.0
+                                    ))
+                                );
+                                for (key, target) in &model[window] {
+                                    let handle = registry
+                                        .handle(*mount, key)
+                                        .expect("last successful frame");
+                                    assert_eq!(
+                                        registry.resolve(owner, handle),
+                                        Some(target)
+                                    );
+                                }
+                                continue;
+                            }
                             _ => vec![a, b],
                         };
                         // A binding changing or being removed invalidates every
@@ -323,14 +418,14 @@ mod tests {
                         }
                         model[window] = controls.iter().cloned().collect();
                         let frame = registry.paint(*mount, controls).unwrap();
-                        for (key, handle) in frame {
+                        for (key, handle) in frame.iter() {
                             captured.push((
                                 window,
                                 cursors[window],
                                 owner.clone(),
                                 key.clone(),
-                                model[window][&key],
-                                handle,
+                                model[window][key],
+                                *handle,
                             ));
                         }
                     }
