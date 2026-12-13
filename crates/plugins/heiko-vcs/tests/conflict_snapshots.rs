@@ -9,11 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{checkout_with, run_head};
+use common::{ToolHarness, checkout_with, run_head, write_opt_file};
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs::{Identity, VcsPlugin};
+use heiko_vcs::Identity;
 use serde_json::json;
 
 use crate::common;
@@ -97,15 +96,7 @@ enum Step {
 }
 
 fn write(dir: &std::path::Path, path: &str, value: &Option<Vec<u8>>) {
-    let path = dir.join(path);
-    match value {
-        Some(bytes) => {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, bytes).unwrap();
-        }
-        None if path.exists() => std::fs::remove_file(path).unwrap(),
-        None => {}
-    }
+    write_opt_file(dir, path, value.as_deref());
 }
 
 /// Accept the native materialization's metadata, not necessarily the
@@ -162,15 +153,8 @@ fn accepting_markerless_contents_keeps_native_executable_choice() {
                 != 0,
             expected_exec
         );
-        let resolve = VcsPlugin::new(parent.clone())
-            .tools()
-            .into_iter()
-            .find(|tool| tool.name() == "vcs_resolve")
-            .unwrap();
-        block_on(
-            resolve.call(json!({"paths": ["script"]}), ToolCtx::detached()),
-        )
-        .unwrap();
+        ToolHarness::new(parent.clone())
+            .ok("vcs_resolve", json!({"paths": ["script"]}));
         let head = checkout.workspace_head("parent").unwrap().unwrap();
         assert!(checkout.conflicts(&head).unwrap().is_empty());
         assert_eq!(
@@ -288,16 +272,8 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
                 .unwrap();
             }
             Step::Describe => {
-                let tool = VcsPlugin::new(parent.clone())
-                    .tools()
-                    .into_iter()
-                    .find(|tool| tool.name() == "vcs_describe")
-                    .unwrap();
-                block_on(tool.call(
-                    json!({"message": "still unresolved"}),
-                    ToolCtx::detached(),
-                ))
-                .unwrap();
+                ToolHarness::new(parent.clone())
+                    .ok("vcs_describe", json!({"message": "still unresolved"}));
             }
             Step::RewriteSame | Step::DeleteThenRewrite => {
                 for case in conflicts
@@ -341,14 +317,8 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             expected,
             "prefix {index}"
         );
-        let tool = VcsPlugin::new(parent.clone())
-            .tools()
-            .into_iter()
-            .find(|tool| tool.name() == "vcs_status")
-            .unwrap();
-        let status =
-            block_on(tool.call(json!({}), ToolCtx::detached())).unwrap();
-        let details = status.details.unwrap();
+        let details = ToolHarness::new(parent.clone())
+            .ok_details("vcs_status", json!({}));
         assert_eq!(details["conflicts"], json!(expected));
         assert_eq!(
             details["changes"],
@@ -357,39 +327,26 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
         );
     }
 
-    let restore = VcsPlugin::new(parent.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_restore")
-        .unwrap();
-    let resolve = VcsPlugin::new(parent.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_resolve")
-        .unwrap();
+    let tools = ToolHarness::new(parent.clone());
     if let Some(marked) = conflicts
         .iter()
         .skip(1)
         .find(|case| case.materialized.is_none())
     {
         let before = checkout.workspace_head("parent").unwrap().unwrap();
-        let error = block_on(resolve.call(
-            json!({"paths": [conflicts[1].path, marked.path]}),
-            ToolCtx::detached(),
-        ))
-        .unwrap_err();
-        assert!(error.to_string().contains("has markers"));
+        let error = tools
+            .call(
+                "vcs_resolve",
+                json!({"paths": [conflicts[1].path, marked.path]}),
+            )
+            .unwrap_err();
+        assert!(error.contains("has markers"));
         assert_eq!(
             checkout.workspace_head("parent").unwrap().unwrap(),
             before,
             "mixed resolution must be atomic"
         );
     }
-    let undo = VcsPlugin::new(parent.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_undo")
-        .unwrap();
     let mut remaining = expected;
     let mut selected: BTreeMap<String, Option<Vec<u8>>> = conflicts
         .iter()
@@ -401,16 +358,11 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
         let value = if accept_materialized
             && let Some(bytes) = &case.materialized
         {
-            block_on(
-                resolve
-                    .call(json!({"paths": [case.path]}), ToolCtx::detached()),
-            )
-            .unwrap();
+            tools.ok("vcs_resolve", json!({"paths": [case.path]}));
             // Acknowledgement is a normal native operation: undo restores
             // the structured conflict, then a fresh explicit call accepts it.
-            let undone =
-                block_on(undo.call(json!({}), ToolCtx::detached())).unwrap();
-            assert_eq!(undone.details.unwrap()["tool"], "resolve");
+            let undone = tools.ok_details("vcs_undo", json!({}));
+            assert_eq!(undone["tool"], "resolve");
             let id = checkout.workspace_head("parent").unwrap().unwrap();
             assert_eq!(
                 checkout
@@ -421,18 +373,13 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
                 remaining
             );
             assert_eq!(std::fs::read(dir.join(&case.path)).unwrap(), *bytes);
-            block_on(
-                resolve
-                    .call(json!({"paths": [case.path]}), ToolCtx::detached()),
-            )
-            .unwrap();
+            tools.ok("vcs_resolve", json!({"paths": [case.path]}));
             Some(bytes.clone())
         } else {
-            block_on(restore.call(
+            tools.ok(
+                "vcs_restore",
                 json!({"from": parent_side.commit_id, "paths": [case.path]}),
-                ToolCtx::detached(),
-            ))
-            .unwrap();
+            );
             case.parent.clone()
         };
         selected.insert(case.path.clone(), value.clone());

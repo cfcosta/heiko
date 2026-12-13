@@ -14,17 +14,16 @@
 )]
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs::{Identity, JjEnv, Vcs, VcsPlugin};
+use heiko_vcs::{Vcs, VcsPlugin};
 use serde_json::json;
 
-use crate::common::{call_plugin_details as call, jj_cli};
+use crate::common::{IsolatedWorld, call_plugin_details as call, jj_cli};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
 enum Writer {
@@ -62,37 +61,22 @@ fn turn(tc: &TestCase) -> Turn {
     }
 }
 
-struct World {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+struct World(IsolatedWorld);
+
+impl std::ops::Deref for World {
+    type Target = IsolatedWorld;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        Self { _dir: dir, root }
+        Self(IsolatedWorld::new())
     }
 
     fn work(&self) -> PathBuf {
         self.root.join("work")
-    }
-
-    fn identity(&self) -> Identity {
-        Identity {
-            name: "Heiko".into(),
-            email: "heiko@localhost".into(),
-            env: JjEnv {
-                config_dir: Some(self.root.join("config")),
-                home_dir: Some(self.root.join("home")),
-                system_dir: None,
-                hostname: Some("desk".into()),
-                username: Some("person".into()),
-                vars: HashMap::new(),
-            },
-        }
     }
 
     /// The CLI in this world: its home and config directory, the same
@@ -102,11 +86,11 @@ impl World {
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env("HOME", self.home())
+            .env("XDG_CONFIG_HOME", self.config())
             .env("JJ_USER", "Heiko")
             .env("JJ_EMAIL", "heiko@localhost")
-            .current_dir(self.root.join("work"));
+            .current_dir(self.work());
         command
     }
 
@@ -121,7 +105,7 @@ impl World {
 /// in a session that opens the workspace afresh: each change's
 /// description, `@` (empty, undescribed) left out.
 fn heiko_history(world: &World) -> Vec<String> {
-    let vcs = block_on(Vcs::open(world.work(), world.identity())).unwrap();
+    let vcs = world.vcs(&world.work());
     let log =
         call(&VcsPlugin::new(vcs), "vcs_log", json!({ "limit": 100 })).unwrap();
     log["changes"]
@@ -173,7 +157,7 @@ fn heiko_and_the_jj_cli_read_each_others_repositories(tc: TestCase) {
     let world = World::new();
     match made {
         Made::Heiko => {
-            block_on(Vcs::init(world.work(), world.identity())).unwrap();
+            block_on(Vcs::init(world.work(), world.identity.clone())).unwrap();
         }
         Made::Cli { colocate } => {
             std::fs::create_dir_all(world.work()).unwrap();
@@ -192,8 +176,7 @@ fn heiko_and_the_jj_cli_read_each_others_repositories(tc: TestCase) {
         std::fs::write(&path, &turn.text).unwrap();
         match turn.writer {
             Writer::Heiko => {
-                let vcs = block_on(Vcs::open(world.work(), world.identity()))
-                    .unwrap();
+                let vcs = world.vcs(&world.work());
                 call(
                     &VcsPlugin::new(vcs),
                     "vcs_commit",

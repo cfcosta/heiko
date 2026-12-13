@@ -155,28 +155,17 @@ impl Machine {
         let template = TEMPLATE
             .get_or_init(|| {
                 let root = tempfile::tempdir().unwrap();
-                let src = root.path().join("src");
-                std::fs::create_dir_all(src.join("dir")).unwrap();
-                git(&src, &["init", "--quiet"]);
-                std::fs::write(src.join("a.txt"), "one\n").unwrap();
-                std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
-                git(&src, &["add", "."]);
-                git(&src, &["commit", "--quiet", "-m", "first"]);
-                let _ = heiko_vcs::CheckoutRepo::import(
-                    src.to_str().unwrap(),
-                    root.path().join("p"),
-                    Identity::default(),
-                )
-                .unwrap();
+                let _ = common::checkout_with(
+                    root.path(),
+                    &[("a.txt", "one\n"), ("dir/b.txt", "two\n")],
+                );
                 root
             })
             .path();
         let home = tempfile::tempdir().unwrap();
         let checkout = common::open_seeded_checkout(template, home.path());
         let trunk = checkout.trunk().unwrap();
-        let mut tree = Tree::new();
-        set(&mut tree, "a.txt", Term::resolved(Some("one\n")));
-        set(&mut tree, "dir/b.txt", Term::resolved(Some("two\n")));
+        let tree = tree_from(&[("a.txt", "one\n"), ("dir/b.txt", "two\n")]);
         let log = common::ops::OpLog::open(
             &checkout.main_dir().to_owned().join(".jj/repo"),
         );
@@ -501,26 +490,12 @@ fn write_edits(
     wc: &Tree,
     edits: &[(&'static str, Val)],
 ) -> Tree {
-    let mut tree = wc.clone();
-    for (path, value) in edits {
-        let file = dir.join(path);
-        match value {
-            Some(text) => {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, text).unwrap();
-            }
-            None => match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => panic!("{e}"),
-            },
-        }
-        if get(&tree, path).value().is_none() {
-            tc.event("a pending edit touches a conflict");
-        }
-        set(&mut tree, path, Term::resolved(*value));
-    }
-    tree
+    common::merge::write_edits(
+        dir,
+        wc,
+        edits,
+        Some((tc, "a pending edit touches a conflict")),
+    )
 }
 
 /// Snapshot intent comes from final bytes, not transient writes. Deleting
@@ -543,14 +518,11 @@ fn retain_same_materializations(
 /// Listed paths follow the independent tree model exactly. Cancelling
 /// redundant native merge terms is not a change to an untouched conflict.
 fn check_paths(listed: &[String], base: &Tree, tree: &Tree, what: &str) {
-    let mut expected: Vec<String> = PATHS
-        .iter()
-        .copied()
-        .filter(|path| get(base, path) != get(tree, path))
-        .map(str::to_owned)
-        .collect();
-    expected.sort_unstable();
-    assert_eq!(listed, expected, "{what}: changed paths");
+    assert_eq!(
+        listed,
+        common::merge::changed_paths(&PATHS, base, tree),
+        "{what}: changed paths"
+    );
 }
 
 impl Machine {
@@ -1617,23 +1589,6 @@ fn a_drop_after_an_update_keeps_upstreams_commits() {
     .run();
 }
 
-/// `Term`, a path's value as merge terms, as `Merge` holds it: the
-/// added values, then the removed ones, interleaved.
-fn as_merge(term: &Term) -> jj_lib::merge::Merge<Val> {
-    let mut adds = Vec::new();
-    let mut removes = Vec::new();
-    for (value, count) in &term.0 {
-        let side = if *count > 0 { &mut adds } else { &mut removes };
-        side.extend(std::iter::repeat_n(*value, count.unsigned_abs() as usize));
-    }
-    assert_eq!(adds.len(), removes.len() + 1, "{term:?}");
-    let mut values = vec![adds[0]];
-    for (remove, add) in removes.into_iter().zip(&adds[1..]) {
-        values.extend([remove, *add]);
-    }
-    jj_lib::merge::Merge::from_vec(values)
-}
-
 /// The model's rebase of a path is jj's: `onto + old - base`, flattened,
 /// resolved by `trivial_merge` with `same-change = accept`, and left as
 /// the same terms when it does not resolve. Every triple of a missing
@@ -1641,7 +1596,7 @@ fn as_merge(term: &Term) -> jj_lib::merge::Merge<Val> {
 /// rebased conflicts that count a value twice.
 #[test]
 fn rebasing_a_path_is_jjs_trivial_merge() {
-    use jj_lib::merge::{Merge, SameChange};
+    use jj_lib::merge::Merge;
     let resolved: Vec<Term> = [None, Some("a"), Some("b"), Some("c")]
         .into_iter()
         .map(Term::resolved)
@@ -1689,28 +1644,11 @@ fn rebasing_a_path_is_jjs_trivial_merge() {
                     as_merge(old),
                 ])
                 .flatten();
-                match jj.resolve_trivial(SameChange::Accept) {
-                    Some(value) => assert_eq!(
-                        model.value(),
-                        Some(*value),
-                        "{onto:?} + {old:?} - {base:?}"
-                    ),
-                    None => {
-                        let mut counts: BTreeMap<Val, i32> = BTreeMap::new();
-                        for value in jj.adds() {
-                            *counts.entry(*value).or_default() += 1;
-                        }
-                        for value in jj.removes() {
-                            *counts.entry(*value).or_default() -= 1;
-                        }
-                        counts.retain(|_, count| *count != 0);
-                        assert_eq!(
-                            model,
-                            Term(counts),
-                            "{onto:?} + {old:?} - {base:?}"
-                        );
-                    }
-                }
+                assert_matches_jj(
+                    &model,
+                    &jj,
+                    &format!("{onto:?} + {old:?} - {base:?}"),
+                );
             }
         }
     }

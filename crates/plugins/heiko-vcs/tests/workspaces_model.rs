@@ -65,15 +65,7 @@ use crate::common;
 fn checkout() -> (tempfile::TempDir, CheckoutRepo, Workspace) {
     let home = tempfile::tempdir().unwrap();
     let checkout = common::checkout(home.path());
-    let dir = checkout.main_dir().to_owned();
-    let vcs = heiko_testing::block_on_io(heiko_vcs::Vcs::open(
-        &dir,
-        Identity::default(),
-    ))
-    .unwrap();
-    let trunk = checkout.trunk().unwrap();
-    let name = checkout.trunk_name().unwrap();
-    block_on(vcs.move_onto(trunk, name, true)).unwrap();
+    let vcs = common::catch_up_main(&checkout, Identity::default());
     (home, checkout, Workspace::new(vcs))
 }
 
@@ -154,46 +146,13 @@ fn edits(tc: &TestCase, min: usize) -> Edits {
 
 /// Writes `edits` to `dir` and returns `tree` with them.
 fn write_edits(dir: &Path, tree: &Tree, edits: &[(&'static str, Val)]) -> Tree {
-    let mut tree = tree.clone();
-    for (path, value) in edits {
-        let file = dir.join(path);
-        match value {
-            Some(text) => {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, text).unwrap();
-            }
-            None => match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => panic!("{e}"),
-            },
-        }
-        set(&mut tree, path, Term::resolved(*value));
-    }
-    tree
+    common::merge::write_edits(dir, tree, edits, None)
 }
 
 /// The files in `dir` are `tree`: resolved files as they are, a
 /// conflict with jj's markers.
 fn check_files(dir: &Path, tree: &Tree, what: &str) {
-    for path in PATHS {
-        let on_disk = std::fs::read(dir.join(path)).ok();
-        match get(tree, path).value() {
-            Some(value) => assert_eq!(
-                on_disk.as_deref(),
-                value.map(str::as_bytes),
-                "{path} in {what}"
-            ),
-            None => {
-                let text =
-                    String::from_utf8_lossy(on_disk.as_deref().unwrap_or_else(
-                        || panic!("conflicted {path} is missing in {what}"),
-                    ))
-                    .into_owned();
-                assert!(text.contains("<<<<<<<"), "{path} in {what}: {text}");
-            }
-        }
-    }
+    common::merge::check_files(dir, tree, &PATHS, what);
 }
 
 /// A description a model might write: several lines, trailing space,

@@ -26,7 +26,7 @@ use heiko_vcs::{CheckoutRepo, DESCRIPTION_PREFIX, Vcs, is_heikos};
 use jj_lib::object_id::ObjectId as _;
 use serde_json::{Value, json};
 
-use crate::common::{self, ToolHarness, jj_cli, ops};
+use crate::common::{IsolatedWorld, ToolHarness, jj_cli, ops, write_file};
 
 /// One turn of heiko's.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
@@ -102,8 +102,7 @@ fn turn(tc: &TestCase) -> Turn {
 
 /// A checkout heiko made, its main chat's tools, and the jj CLI's world.
 struct World {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+    inner: IsolatedWorld,
     checkout: CheckoutRepo,
     tools: ToolHarness,
     runs: Vec<String>,
@@ -112,24 +111,21 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        let identity =
-            common::isolated_identity(root.join("home"), root.join("config"));
+        let inner = IsolatedWorld::new();
         let checkout = CheckoutRepo::init(
-            root.join("p"),
-            identity.clone(),
+            inner.root.join("p"),
+            inner.identity.clone(),
             &[("a.txt".into(), "one\n".into())],
         )
         .unwrap();
-        let vcs = block_on(Vcs::open(checkout.main_dir().to_owned(), identity))
-            .unwrap();
+        let vcs = block_on(Vcs::open(
+            checkout.main_dir().to_owned(),
+            inner.identity.clone(),
+        ))
+        .unwrap();
         let tools = ToolHarness::new(vcs);
         Self {
-            _dir: dir,
-            root,
+            inner,
             checkout,
             tools,
             runs: Vec::new(),
@@ -150,19 +146,13 @@ impl World {
     /// The CLI in this world, in the main workspace: its home and config
     /// directory, and no other variable of this process.
     fn cli(&self, jj: &Path, args: &[&str]) -> String {
-        jj_cli::run_isolated(
-            jj,
-            &self.root.join("home"),
-            &self.root.join("config"),
-            &self.main(),
-            args,
-        )
+        self.inner.jj(jj, &self.main(), args)
     }
 
     fn heiko(&mut self, turn: &Heiko) {
         match turn {
             Heiko::Write { file, text } => {
-                write(&self.main(), file, text);
+                write_file(&self.main().join(file), text);
                 self.call("vcs_status", json!({}));
             }
             Heiko::New => self.call("vcs_new", json!({})),
@@ -190,7 +180,7 @@ impl World {
     fn jj(&self, jj: &Path, turn: &Cli) {
         match turn {
             Cli::Write { file, text } => {
-                write(&self.main(), file, text);
+                write_file(&self.main().join(file), text);
                 self.cli(jj, &["status"]);
             }
             Cli::New => {
@@ -207,12 +197,6 @@ impl World {
             }
         }
     }
-}
-
-fn write(dir: &Path, file: &str, text: &str) {
-    let path = dir.join(file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
 }
 
 /// Each turn's operations are heiko's exactly when heiko took the turn, as

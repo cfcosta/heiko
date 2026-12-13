@@ -16,62 +16,27 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
-use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs::{CheckoutRepo, Identity, JjEnv, VcsPlugin};
+use heiko_testing::block_on_io as block_on;
+use heiko_vcs::{CheckoutRepo, VcsPlugin};
 use serde_json::json;
 
-use crate::common::run_head;
+use crate::common::{IsolatedWorld, call_plugin_details, run_head};
 
 /// A made-up person whose jj config is `config`, and a checkout imported
 /// with their identity from a Git repository holding `files`.
-struct World {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    identity: Identity,
-}
+struct World(IsolatedWorld);
 
 impl World {
     fn new(config: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        let jj = root.join("config").join("jj");
-        std::fs::create_dir_all(&jj).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::write(jj.join("config.toml"), config).unwrap();
-        let identity = Identity {
-            env: JjEnv {
-                config_dir: Some(root.join("config")),
-                home_dir: Some(root.join("home")),
-                ..JjEnv::default()
-            },
-            ..Identity::default()
-        };
-        Self {
-            _dir: dir,
-            root,
-            identity,
-        }
+        Self(IsolatedWorld::with_config(config))
     }
 
     fn checkout(&self, files: &[(&str, &str)]) -> CheckoutRepo {
-        let src = self.root.join("src");
-        std::fs::create_dir_all(&src).unwrap();
-        git(&src, &["init", "--quiet"]);
-        for (path, text) in files {
-            std::fs::write(src.join(path), text).unwrap();
-        }
-        git(&src, &["add", "."]);
-        git(&src, &["commit", "--quiet", "-m", "first"]);
-        CheckoutRepo::import(
-            src.to_str().unwrap(),
-            self.root.join("p"),
-            self.identity.clone(),
-        )
-        .unwrap()
+        self.0.init_src(files);
+        self.0.import_at("p")
     }
 }
 
@@ -174,15 +139,13 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
     let diff = checkout.diff(&trunk, &head).unwrap();
     assert_eq!(markers(&diff[0].text, "+"), expected, "{}", diff[0].text);
 
-    let tool = VcsPlugin::new(parent.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_diff")
-        .unwrap();
-    let output =
-        block_on(tool.call(json!({ "change": head }), ToolCtx::detached()))
-            .unwrap();
-    let text = output.details.unwrap()["diff"].as_str().unwrap().to_owned();
+    let details = call_plugin_details(
+        &VcsPlugin::new(parent.clone()),
+        "vcs_diff",
+        json!({ "change": head }),
+    )
+    .unwrap();
+    let text = details["diff"].as_str().unwrap().to_owned();
     assert_eq!(markers(&text, "+"), expected, "{text}");
 }
 

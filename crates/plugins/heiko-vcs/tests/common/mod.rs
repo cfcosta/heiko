@@ -15,7 +15,7 @@ pub mod merge;
 pub mod ops;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -45,31 +45,45 @@ use heiko_vcs::{
     Vcs,
     VcsPlugin,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 /// A run's workspace as the kernel holds it.
 pub type Workspace = Arc<dyn vcs::RunWorkspace>;
 
+/// Initializes a git repository at `dir` with one commit `message` holding
+/// `files`.
+pub fn init_git_repo(dir: &Path, files: &[(&str, &str)], message: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"]);
+    for (path, text) in files {
+        write_file(&dir.join(path), text);
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", message]);
+}
+
 /// A checkout imported from a git repository whose one commit,
 /// `first`, holds `files`.
 pub fn checkout_with(home: &Path, files: &[(&str, &str)]) -> CheckoutRepo {
     let src = home.join("src");
-    std::fs::create_dir_all(&src).unwrap();
-    git(&src, &["init", "--quiet"]);
-    for (path, text) in files {
-        let path = src.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    git(&src, &["add", "."]);
-    git(&src, &["commit", "--quiet", "-m", "first"]);
+    init_git_repo(&src, files, "first");
     heiko_vcs::CheckoutRepo::import(
         src.to_str().unwrap(),
         home.join("p"),
         Identity::default(),
     )
     .unwrap()
+}
+
+/// Opens `checkout`'s main workspace with `identity` and catches it up onto
+/// trunk as the host does before the main chat's first turn.
+pub fn catch_up_main(checkout: &CheckoutRepo, identity: Identity) -> Vcs {
+    let main = block_on_io(Vcs::open(checkout.main_dir(), identity)).unwrap();
+    let trunk = checkout.trunk().unwrap();
+    block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
+        .unwrap();
+    main
 }
 
 /// Recursively copies `src` into `dst`.
@@ -504,6 +518,28 @@ impl ToolHarness {
     pub fn ok_details(&self, name: &str, args: Value) -> Value {
         self.ok(name, args).1
     }
+
+    /// `@-`'s commit id, from `vcs_status`.
+    pub fn parent_commit_id(&self) -> String {
+        let status = self.ok_details("vcs_status", json!({}));
+        status["parents"][0]["commit_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Every change `vcs_log` lists (up to 100), newest first.
+    pub fn log_changes(&self) -> Vec<Value> {
+        self.ok_details("vcs_log", json!({ "limit": 100 }))["changes"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+}
+
+/// Asserts that a tool call was refused by the tool (not an internal error).
+pub fn assert_refused(result: Result<(String, Value), String>) {
+    assert!(result.is_err(), "expected refusal, got {result:?}");
 }
 
 /// A fresh temporary jj repository initialized with [`Vcs::init`] and its tools.
@@ -719,4 +755,244 @@ impl Person {
         );
         String::from_utf8(output.stdout).unwrap()
     }
+}
+
+/// Writes `Some(bytes)` to `dir/path` (creating parents) or removes `dir/path`
+/// on `None` (ignoring `NotFound`).
+pub fn write_opt_file(dir: &Path, path: &str, value: Option<&[u8]>) {
+    let at = dir.join(path);
+    match value {
+        Some(bytes) => write_file(&at, bytes),
+        None => match std::fs::remove_file(&at) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => panic!("{err}"),
+        },
+    }
+}
+
+/// Every file under `dir`, skipping `.jj` and `.git`, with its raw bytes.
+pub fn list_dir_files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut next = vec![dir.to_owned()];
+    while let Some(at) = next.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let name = entry.file_name();
+            if name == ".jj" || name == ".git" {
+                continue;
+            }
+            if entry.file_type().unwrap().is_dir() {
+                next.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).unwrap();
+                found.insert(
+                    relative.to_string_lossy().into_owned(),
+                    std::fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    found
+}
+
+/// Dirty (staged, modified, or untracked) paths in a git working tree, via `gix`.
+pub fn gix_dirty_paths(workdir: &Path) -> BTreeSet<String> {
+    let repo = gix::open(workdir).unwrap();
+    let items = repo
+        .status(gix::progress::Discard)
+        .unwrap()
+        .untracked_files(gix::status::UntrackedFiles::Files)
+        .index_worktree_rewrites(None)
+        .tree_index_track_renames(
+            gix::status::tree_index::TrackRenames::Disabled,
+        )
+        .into_iter(Vec::new())
+        .unwrap();
+    let mut paths = BTreeSet::new();
+    for item in items {
+        match item.unwrap() {
+            gix::status::Item::TreeIndex(change) => {
+                paths.insert(
+                    String::from_utf8_lossy(change.location().as_ref())
+                        .into_owned(),
+                );
+            }
+            gix::status::Item::IndexWorktree(item) => {
+                if item.summary().is_some() {
+                    paths.insert(
+                        String::from_utf8_lossy(item.rela_path().as_ref())
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// A canonicalized temporary directory with isolated `home/`, `config/`, and
+/// `config/jj/` directories, an isolated [`Identity`], and optional `src/` git
+/// repo and jj CLI helpers.
+pub struct IsolatedWorld {
+    _dir: tempfile::TempDir,
+    pub root: PathBuf,
+    pub identity: Identity,
+}
+
+impl IsolatedWorld {
+    /// Creates an isolated world with empty `home/`, `config/`, and `config/jj/`.
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::fs::create_dir_all(root.join("config").join("jj")).unwrap();
+        let identity =
+            isolated_identity(root.join("home"), root.join("config"));
+        Self {
+            _dir: dir,
+            root,
+            identity,
+        }
+    }
+
+    /// Creates an isolated world and writes `config` to `config/jj/config.toml`.
+    pub fn with_config(config: &str) -> Self {
+        let world = Self::new();
+        world.write_jj_config(config);
+        world
+    }
+
+    /// Creates an isolated world with a `src/` git repo initialized with `files`.
+    pub fn with_src(files: &[(&str, &str)]) -> Self {
+        let world = Self::new();
+        world.init_src(files);
+        world
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config")
+    }
+
+    pub fn jj_dir(&self) -> PathBuf {
+        self.root.join("config").join("jj")
+    }
+
+    pub fn src(&self) -> PathBuf {
+        self.root.join("src")
+    }
+
+    pub fn write_jj_config(&self, config: &str) {
+        write_file(&self.jj_dir().join("config.toml"), config);
+    }
+
+    pub fn init_src(&self, files: &[(&str, &str)]) -> PathBuf {
+        let src = self.src();
+        init_git_repo(&src, files, "first");
+        src
+    }
+
+    pub fn env_with(
+        &self,
+        system_dir: Option<PathBuf>,
+        vars: &[(&str, String)],
+    ) -> JjEnv {
+        JjEnv {
+            config_dir: Some(self.config()),
+            home_dir: Some(self.home()),
+            system_dir,
+            hostname: Some("desk".into()),
+            username: Some("person".into()),
+            vars: vars
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn identity_with(
+        &self,
+        system_dir: Option<PathBuf>,
+        vars: &[(&str, String)],
+    ) -> Identity {
+        Identity {
+            env: self.env_with(system_dir, vars),
+            ..Identity::default()
+        }
+    }
+
+    /// Imports `self.src()` into `self.root.join(name)`.
+    pub fn import_at(&self, name: &str) -> CheckoutRepo {
+        CheckoutRepo::import(
+            self.src().to_str().unwrap(),
+            self.root.join(name),
+            self.identity.clone(),
+        )
+        .unwrap()
+    }
+
+    /// Imports `self.src()` into `self.root.join(name)` and catches up its
+    /// main workspace onto trunk.
+    pub fn import_caught_up(&self, name: &str) -> (CheckoutRepo, Vcs) {
+        let checkout = self.import_at(name);
+        let main = catch_up_main(&checkout, self.identity.clone());
+        (checkout, main)
+    }
+
+    pub fn open_at(&self, name: &str) -> CheckoutRepo {
+        CheckoutRepo::open(self.root.join(name), self.identity.clone()).unwrap()
+    }
+
+    pub fn vcs(&self, dir: &Path) -> Vcs {
+        block_on_io(Vcs::open(dir, self.identity.clone())).unwrap()
+    }
+
+    /// Runs `jj` in `dir` with this world's isolated `HOME` and `XDG_CONFIG_HOME`.
+    pub fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
+        jj_cli::run_isolated(jj, &self.home(), &self.config(), dir, args)
+    }
+
+    /// Loads the jj-lib [`jj_lib::workspace::Workspace`] at `main` using this
+    /// world's `heiko_vcs::jj_settings`.
+    pub fn jj_workspace(&self, main: &Path) -> jj_lib::workspace::Workspace {
+        let settings = heiko_vcs::jj_settings(
+            &self.identity,
+            main,
+            &main.join(".jj").join("repo"),
+        )
+        .unwrap();
+        load_jj_workspace_with_settings(main, &settings)
+    }
+
+    /// The view's working-copy commit ids by workspace name, in `main`.
+    pub fn view_wc_commits(&self, main: &Path) -> BTreeMap<String, String> {
+        use jj_lib::object_id::ObjectId as _;
+        let workspace = self.jj_workspace(main);
+        let repo =
+            pollster::block_on(workspace.repo_loader().load_at_head(None))
+                .unwrap();
+        repo.view()
+            .wc_commit_ids()
+            .iter()
+            .map(|(name, id)| (name.as_str().to_owned(), id.hex()))
+            .collect()
+    }
+}
+
+/// Returns `git rev-parse --verify --quiet <name>` in `dir`, when present.
+pub fn git_rev_parse(dir: &Path, name: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", name])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8(output.stdout).unwrap().trim().to_owned())
 }

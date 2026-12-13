@@ -148,6 +148,75 @@ struct RepoWorld {
     mm_wc_disk: Tree,
 }
 
+impl RepoWorld {
+    /// Computes `(new_base, new_m_tree)` for `desired_parents` / `active_runs`
+    /// and clears `m_semantic_runs` if semantic resolutions were not retained.
+    fn recompute_m(
+        &mut self,
+        desired_parents: &[usize],
+        active_runs: &[usize],
+    ) -> (Tree, Tree) {
+        let old_base = self.m_base_tree.clone();
+        let new_base = model_merge_commit_trees(&self.commits, desired_parents);
+        let allow_semantic = !self.m_semantic_runs.is_empty()
+            && self.m_semantic_runs.iter().all(|r| active_runs.contains(r));
+        let (new_m_tree, kept_semantic) = model_recompute_m_tree(
+            &old_base,
+            &new_base,
+            &self.m_tree,
+            allow_semantic,
+        );
+        if !kept_semantic {
+            self.m_semantic_runs.clear();
+        }
+        (new_base, new_m_tree)
+    }
+
+    /// Updates `M` after a rewrite, rebasing `user_stack` and `@` onto
+    /// `new_m_tree`.
+    fn apply_m_rebase(
+        &mut self,
+        m_commit_id: String,
+        desired_parents: Vec<usize>,
+        new_base: Tree,
+        new_m_tree: Tree,
+    ) {
+        let mut prev_old = self.m_tree.clone();
+        let mut prev_new = new_m_tree.clone();
+        for commit_tree in &mut self.user_stack {
+            let old_c = commit_tree.clone();
+            *commit_tree = rebase_tree(&prev_new, &prev_old, &old_c);
+            prev_old = old_c;
+            prev_new = commit_tree.clone();
+        }
+        let old_wc = self.mm_wc_seen.clone();
+        self.mm_wc_seen = rebase_tree(&prev_new, &prev_old, &old_wc);
+        self.mm_wc_disk = self.mm_wc_seen.clone();
+        self.m_commit_id = m_commit_id;
+        self.m_parent_commits = desired_parents;
+        self.m_base_tree = new_base;
+        self.m_tree = new_m_tree;
+    }
+
+    /// Updates `M` after moving/extracting `M..=@`, clearing `user_stack` and
+    /// resetting `@` to `new_m_tree`.
+    fn apply_m_reset(
+        &mut self,
+        m_commit_id: String,
+        desired_parents: Vec<usize>,
+        new_base: Tree,
+        new_m_tree: Tree,
+    ) {
+        self.m_commit_id = m_commit_id;
+        self.m_parent_commits = desired_parents;
+        self.m_base_tree = new_base;
+        self.m_tree = new_m_tree.clone();
+        self.user_stack.clear();
+        self.mm_wc_seen = new_m_tree.clone();
+        self.mm_wc_disk = new_m_tree;
+    }
+}
+
 struct MegamergeMachine {
     _home: tempfile::TempDir,
     project: ProjectId,
@@ -171,10 +240,7 @@ fn seeded_repo_template() -> &'static Path {
 }
 
 fn initial_trunk_tree() -> Tree {
-    let mut tree = Tree::new();
-    set(&mut tree, "auth.rs", Term::resolved(Some("main\n")));
-    set(&mut tree, "dir/doc.md", Term::resolved(Some("main\n")));
-    tree
+    tree_from(&[("auth.rs", "main\n"), ("dir/doc.md", "main\n")])
 }
 
 fn write_disk_edits(
@@ -183,26 +249,12 @@ fn write_disk_edits(
     current_disk: &Tree,
     edits: &[(&'static str, Val)],
 ) -> Tree {
-    let mut tree = current_disk.clone();
-    for (path, value) in edits {
-        let file = dir.join(path);
-        match value {
-            Some(text) => {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, text).unwrap();
-            }
-            None => match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => panic!("{err}"),
-            },
-        }
-        if get(&tree, path).value().is_none() {
-            tc.event("disk edit overwrites conflicted path");
-        }
-        set(&mut tree, path, Term::resolved(*value));
-    }
-    tree
+    common::merge::write_edits(
+        dir,
+        current_disk,
+        edits,
+        Some((tc, "disk edit overwrites conflicted path")),
+    )
 }
 
 fn retain_same_materializations(
@@ -327,36 +379,7 @@ fn model_recompute_m_tree(
 }
 
 fn check_disk_matches_tree(dir: &Path, tree: &Tree, label: &str) {
-    for path in PATHS {
-        let term = get(tree, path);
-        let on_disk = std::fs::read(dir.join(path)).ok();
-        match term.value() {
-            Some(value) => assert_eq!(
-                on_disk.as_deref(),
-                value.map(str::as_bytes),
-                "{label}: resolved path {path}"
-            ),
-            None => {
-                match term.materialized() {
-                    Some(value) => assert_eq!(
-                        on_disk.as_deref().unwrap_or_default(),
-                        value.unwrap_or_default().as_bytes(),
-                        "{label}: markerless conflicted path {path}"
-                    ),
-                    None => {
-                        let bytes = on_disk.unwrap_or_else(|| {
-                        panic!("{label}: conflicted path {path} missing on disk")
-                    });
-                        let text = String::from_utf8_lossy(&bytes);
-                        assert!(
-                            text.contains("<<<<<<<"),
-                            "{label}: expected conflict markers in {path}, got {text:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
+    common::merge::check_files(dir, tree, &PATHS, label);
 }
 
 impl MegamergeMachine {
@@ -487,24 +510,10 @@ impl MegamergeMachine {
             self.desired_m_parents_in(repo_idx);
 
         let repo = &mut self.repos[repo_idx];
-        let old_m_tree = repo.m_tree.clone();
-        let old_base = repo.m_base_tree.clone();
-        let new_base =
-            model_merge_commit_trees(&repo.commits, &desired_parents);
-        let allow_semantic = !repo.m_semantic_runs.is_empty()
-            && repo.m_semantic_runs.iter().all(|r| active_runs.contains(r));
-        let (new_m_tree, kept_semantic) = model_recompute_m_tree(
-            &old_base,
-            &new_base,
-            &old_m_tree,
-            allow_semantic,
-        );
-        if !kept_semantic {
-            repo.m_semantic_runs.clear();
-        }
-
+        let (new_base, new_m_tree) =
+            repo.recompute_m(&desired_parents, &active_runs);
         let unchanged = repo.m_parent_commits == desired_parents
-            && new_m_tree == old_m_tree;
+            && new_m_tree == repo.m_tree;
 
         let status = repo
             .checkout
@@ -521,21 +530,12 @@ impl MegamergeMachine {
                 "idempotent refresh must not rewrite M"
             );
         } else {
-            let mut prev_old = old_m_tree;
-            let mut prev_new = new_m_tree.clone();
-            for commit_tree in &mut repo.user_stack {
-                let old_c = commit_tree.clone();
-                *commit_tree = rebase_tree(&prev_new, &prev_old, &old_c);
-                prev_old = old_c;
-                prev_new = commit_tree.clone();
-            }
-            let old_wc = repo.mm_wc_seen.clone();
-            repo.mm_wc_seen = rebase_tree(&prev_new, &prev_old, &old_wc);
-            repo.mm_wc_disk = repo.mm_wc_seen.clone();
-            repo.m_commit_id = status.megamerge_commit_id;
-            repo.m_parent_commits = desired_parents;
-            repo.m_base_tree = new_base;
-            repo.m_tree = new_m_tree;
+            repo.apply_m_rebase(
+                status.megamerge_commit_id,
+                desired_parents,
+                new_base,
+                new_m_tree,
+            );
         }
     }
 
@@ -1363,27 +1363,14 @@ impl MegamergeMachine {
             let (desired_parents, active_runs) =
                 self.desired_m_parents_in(repo_idx);
             let repo = &mut self.repos[repo_idx];
-            let old_base = repo.m_base_tree.clone();
-            let new_base =
-                model_merge_commit_trees(&repo.commits, &desired_parents);
-            let allow_semantic = !repo.m_semantic_runs.is_empty()
-                && repo.m_semantic_runs.iter().all(|r| active_runs.contains(r));
-            let (new_m_tree, kept_semantic) = model_recompute_m_tree(
-                &old_base,
-                &new_base,
-                &repo.m_tree,
-                allow_semantic,
+            let (new_base, new_m_tree) =
+                repo.recompute_m(&desired_parents, &active_runs);
+            repo.apply_m_reset(
+                status.megamerge_commit_id,
+                desired_parents,
+                new_base,
+                new_m_tree,
             );
-            if !kept_semantic {
-                repo.m_semantic_runs.clear();
-            }
-            repo.m_commit_id = status.megamerge_commit_id;
-            repo.m_parent_commits = desired_parents;
-            repo.m_base_tree = new_base;
-            repo.m_tree = new_m_tree.clone();
-            repo.user_stack.clear();
-            repo.mm_wc_seen = new_m_tree.clone();
-            repo.mm_wc_disk = new_m_tree;
         }
         tc.event("MoveToRun (moved)");
     }
@@ -1541,27 +1528,14 @@ impl MegamergeMachine {
         let (desired_parents, active_runs) =
             self.desired_m_parents_in(repo_idx);
         let repo = &mut self.repos[repo_idx];
-        let old_base = repo.m_base_tree.clone();
-        let new_base =
-            model_merge_commit_trees(&repo.commits, &desired_parents);
-        let allow_semantic = !repo.m_semantic_runs.is_empty()
-            && repo.m_semantic_runs.iter().all(|r| active_runs.contains(r));
-        let (new_m_tree, kept_semantic) = model_recompute_m_tree(
-            &old_base,
-            &new_base,
-            &repo.m_tree,
-            allow_semantic,
+        let (new_base, new_m_tree) =
+            repo.recompute_m(&desired_parents, &active_runs);
+        repo.apply_m_reset(
+            status.megamerge_commit_id,
+            desired_parents,
+            new_base,
+            new_m_tree,
         );
-        if !kept_semantic {
-            repo.m_semantic_runs.clear();
-        }
-        repo.m_commit_id = status.megamerge_commit_id;
-        repo.m_parent_commits = desired_parents;
-        repo.m_base_tree = new_base;
-        repo.m_tree = new_m_tree.clone();
-        repo.user_stack.clear();
-        repo.mm_wc_seen = new_m_tree.clone();
-        repo.mm_wc_disk = new_m_tree;
 
         tc.event("ExtractToNewRun (extracted)");
     }
@@ -1764,38 +1738,16 @@ impl MegamergeMachine {
         let (desired_parents, active_runs) =
             self.desired_m_parents_in(repo_idx);
         let repo = &mut self.repos[repo_idx];
-        let old_m_tree = repo.m_tree.clone();
-        let old_base = repo.m_base_tree.clone();
-        let new_base =
-            model_merge_commit_trees(&repo.commits, &desired_parents);
-        let allow_semantic = !repo.m_semantic_runs.is_empty()
-            && repo.m_semantic_runs.iter().all(|r| active_runs.contains(r));
-        let (new_m_tree, kept_semantic) = model_recompute_m_tree(
-            &old_base,
-            &new_base,
-            &old_m_tree,
-            allow_semantic,
-        );
-        if !kept_semantic {
-            repo.m_semantic_runs.clear();
-        }
-        if repo.m_parent_commits != desired_parents || new_m_tree != old_m_tree
+        let (new_base, new_m_tree) =
+            repo.recompute_m(&desired_parents, &active_runs);
+        if repo.m_parent_commits != desired_parents || new_m_tree != repo.m_tree
         {
-            let mut prev_old = old_m_tree;
-            let mut prev_new = new_m_tree.clone();
-            for commit_tree in &mut repo.user_stack {
-                let old_c = commit_tree.clone();
-                *commit_tree = rebase_tree(&prev_new, &prev_old, &old_c);
-                prev_old = old_c;
-                prev_new = commit_tree.clone();
-            }
-            let old_wc = repo.mm_wc_seen.clone();
-            repo.mm_wc_seen = rebase_tree(&prev_new, &prev_old, &old_wc);
-            repo.mm_wc_disk = repo.mm_wc_seen.clone();
-            repo.m_commit_id = outcome.status.megamerge_commit_id;
-            repo.m_parent_commits = desired_parents;
-            repo.m_base_tree = new_base;
-            repo.m_tree = new_m_tree;
+            repo.apply_m_rebase(
+                outcome.status.megamerge_commit_id,
+                desired_parents,
+                new_base,
+                new_m_tree,
+            );
         }
         tc.event("UpdateAllFromMain");
     }
@@ -1906,21 +1858,8 @@ impl MegamergeMachine {
             let (desired_parents, active_runs) =
                 self.desired_m_parents_in(repo_idx);
             let repo = &mut self.repos[repo_idx];
-            let old_m_tree = repo.m_tree.clone();
-            let old_base = repo.m_base_tree.clone();
-            let new_base =
-                model_merge_commit_trees(&repo.commits, &desired_parents);
-            let allow_semantic = !repo.m_semantic_runs.is_empty()
-                && repo.m_semantic_runs.iter().all(|r| active_runs.contains(r));
-            let (new_m_tree, kept_semantic) = model_recompute_m_tree(
-                &old_base,
-                &new_base,
-                &old_m_tree,
-                allow_semantic,
-            );
-            if !kept_semantic {
-                repo.m_semantic_runs.clear();
-            }
+            let (new_base, new_m_tree) =
+                repo.recompute_m(&desired_parents, &active_runs);
 
             let status = repo
                 .checkout
@@ -1934,23 +1873,14 @@ impl MegamergeMachine {
                 .expect("megamerge workspace exists");
 
             if repo.m_parent_commits != desired_parents
-                || new_m_tree != old_m_tree
+                || new_m_tree != repo.m_tree
             {
-                let mut prev_old = old_m_tree;
-                let mut prev_new = new_m_tree.clone();
-                for commit_tree in &mut repo.user_stack {
-                    let old_c = commit_tree.clone();
-                    *commit_tree = rebase_tree(&prev_new, &prev_old, &old_c);
-                    prev_old = old_c;
-                    prev_new = commit_tree.clone();
-                }
-                let old_wc = repo.mm_wc_seen.clone();
-                repo.mm_wc_seen = rebase_tree(&prev_new, &prev_old, &old_wc);
-                repo.mm_wc_disk = repo.mm_wc_seen.clone();
-                repo.m_commit_id = status.megamerge_commit_id;
-                repo.m_parent_commits = desired_parents;
-                repo.m_base_tree = new_base;
-                repo.m_tree = new_m_tree;
+                repo.apply_m_rebase(
+                    status.megamerge_commit_id,
+                    desired_parents,
+                    new_base,
+                    new_m_tree,
+                );
             }
 
             let rstate = &self.runs[run_idx].per_repo[repo_idx];

@@ -40,119 +40,62 @@ use hegel::{
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs::{CheckoutRepo, Head, Identity, MAIN_WORKSPACE, Vcs};
+use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE, Vcs};
 use jj_lib::{
-    object_id::ObjectId as _,
     ref_name::{WorkspaceName, WorkspaceNameBuf},
     simple_workspace_store::SimpleWorkspaceStore,
-    workspace::Workspace,
     workspace_store::WorkspaceStore as _,
 };
 use pollster::block_on;
 
-use crate::common::{self, jj_cli, ops};
+use crate::common::{IsolatedWorld, jj_cli, list_dir_files as files, ops};
 
 const DEFAULT: &str = "default";
 const PATHS: [&str; 3] = ["a.txt", "c.txt", "dir/b.txt"];
 
 /// A source repository, and the config every checkout and the jj CLI
 /// read here.
-struct World {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    identity: Identity,
+struct World(IsolatedWorld);
+
+impl std::ops::Deref for World {
+    type Target = IsolatedWorld;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        for sub in ["home", "config", "src/dir"] {
-            std::fs::create_dir_all(root.join(sub)).unwrap();
-        }
-        let src = root.join("src");
-        git(&src, &["init", "--quiet"]);
-        std::fs::write(src.join("a.txt"), "one\n").unwrap();
-        std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
-        git(&src, &["add", "."]);
-        git(&src, &["commit", "--quiet", "-m", "first"]);
-        let identity =
-            common::isolated_identity(root.join("home"), root.join("config"));
-        Self {
-            _dir: dir,
-            root,
-            identity,
-        }
+        Self(IsolatedWorld::with_src(&[
+            ("a.txt", "one\n"),
+            ("dir/b.txt", "two\n"),
+        ]))
     }
 
     /// A checkout imported from the source, at `name`, with its main chat
     /// caught up with trunk as the host does before its first turn,
     /// which writes `.jj/heiko-moved-onto`.
     fn import(&self, name: &str) -> CheckoutRepo {
-        let checkout = CheckoutRepo::import(
-            self.root.join("src").to_str().unwrap(),
-            self.root.join(name),
-            self.identity.clone(),
-        )
-        .unwrap();
-        let main = self.vcs(checkout.main_dir());
-        let trunk = checkout.trunk().unwrap();
-        block_on_io(main.move_onto(
-            trunk,
-            checkout.trunk_name().unwrap(),
-            true,
-        ))
-        .unwrap();
-        checkout
+        self.0.import_caught_up(name).0
     }
 
     fn open(&self, name: &str) -> CheckoutRepo {
-        CheckoutRepo::open(self.root.join(name), self.identity.clone()).unwrap()
-    }
-
-    fn vcs(&self, dir: &Path) -> Vcs {
-        block_on_io(Vcs::open(dir, self.identity.clone())).unwrap()
-    }
-
-    /// The jj CLI in `dir`, with this world's home and config and no
-    /// other variable of this process; it must succeed.
-    fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
-        jj_cli::run_isolated(
-            jj,
-            &self.root.join("home"),
-            &self.root.join("config"),
-            dir,
-            args,
-        )
-    }
-
-    /// The main workspace at `main`, loaded with this world's settings.
-    fn workspace(&self, main: &Path) -> Workspace {
-        let settings = heiko_vcs::jj_settings(
-            &self.identity,
-            main,
-            &main.join(".jj").join("repo"),
-        )
-        .unwrap();
-        common::load_jj_workspace_with_settings(main, &settings)
+        self.0.open_at(name)
     }
 
     /// The view's working-copy commits by workspace, as jj-lib reads
     /// them in `main`.
     fn view(&self, main: &Path) -> BTreeMap<String, String> {
-        let workspace = self.workspace(main);
-        let repo =
-            block_on(workspace.repo_loader().load_at_head(None)).unwrap();
-        repo.view()
-            .wc_commit_ids()
-            .iter()
-            .map(|(name, id)| (name.as_str().to_owned(), id.hex()))
-            .collect()
+        self.0.view_wc_commits(main)
     }
 
     /// The working copy's own name for its workspace, in `main`.
     fn named(&self, main: &Path) -> String {
-        self.workspace(main).workspace_name().as_str().to_owned()
+        self.0
+            .jj_workspace(main)
+            .workspace_name()
+            .as_str()
+            .to_owned()
     }
 
     /// Renames `main`'s workspace `from` to `to` as jj-cli 0.46.0's `jj
@@ -162,7 +105,7 @@ impl World {
     /// a rename cut off there leaves.
     fn rename_by_hand(&self, main: &Path, from: &str, to: &str, steps: u8) {
         let (from, to) = (WorkspaceName::new(from), WorkspaceNameBuf::from(to));
-        let mut workspace = self.workspace(main);
+        let mut workspace = self.0.jj_workspace(main);
         let repo =
             block_on(workspace.repo_loader().load_at_head(None)).unwrap();
         let store = repo.loader().workspace_store().clone();
@@ -206,32 +149,6 @@ fn store(
             (name.clone(), path)
         })
         .collect()
-}
-
-/// Every file under `dir`, but jj's and Git's own, with its content.
-fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut next = vec![dir.to_owned()];
-    while let Some(at) = next.pop() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let name = entry.file_name();
-            if name == ".jj" || name == ".git" {
-                continue;
-            }
-            if entry.file_type().unwrap().is_dir() {
-                next.push(path);
-            } else {
-                let relative = path.strip_prefix(dir).unwrap();
-                found.insert(
-                    relative.to_string_lossy().into_owned(),
-                    std::fs::read(&path).unwrap(),
-                );
-            }
-        }
-    }
-    found
 }
 
 /// `content` with each conflict marker line cut to its marker: the

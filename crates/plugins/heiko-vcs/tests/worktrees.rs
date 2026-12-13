@@ -47,12 +47,12 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io, git::git};
-use heiko_vcs::{CheckoutRepo, Identity, UpdateFrom, Vcs};
+use heiko_vcs::{CheckoutRepo, UpdateFrom, Vcs};
 use jj_lib::object_id::ObjectId as _;
 use pollster::block_on;
 use serde_json::{Value, json};
 
-use crate::common::{self, ToolHarness, jj_cli};
+use crate::common::{self, IsolatedWorld, ToolHarness, jj_cli};
 
 /// The paths runs edit. The main chat and upstream write files of
 /// their own, so these are the same in every commit but a run's.
@@ -75,75 +75,34 @@ fn trunk_files() -> Files {
 /// A source repository, and the config every checkout and the jj CLI
 /// read here.
 struct World {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    identity: Identity,
+    inner: IsolatedWorld,
     jj: Option<PathBuf>,
+}
+
+impl std::ops::Deref for World {
+    type Target = IsolatedWorld;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 impl World {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        for sub in ["home", "config", "src"] {
-            std::fs::create_dir_all(root.join(sub)).unwrap();
-        }
-        let src = root.join("src");
-        git(&src, &["init", "--quiet"]);
-        std::fs::write(src.join("a.txt"), "one\n").unwrap();
-        git(&src, &["add", "."]);
-        git(&src, &["commit", "--quiet", "-m", "first"]);
-        let identity =
-            common::isolated_identity(root.join("home"), root.join("config"));
         Self {
-            _dir: dir,
-            root,
-            identity,
+            inner: IsolatedWorld::with_src(&[("a.txt", "one\n")]),
             jj: jj_cli::matching_jj(),
         }
-    }
-
-    fn src(&self) -> PathBuf {
-        self.root.join("src")
     }
 
     /// The checkout imported from the source, with its main chat caught
     /// up with trunk as the host does before its first turn.
     fn import(&self) -> (CheckoutRepo, Tools) {
-        let checkout = CheckoutRepo::import(
-            self.src().to_str().unwrap(),
-            self.root.join("p"),
-            self.identity.clone(),
-        )
-        .unwrap();
-        let main = Tools::new(
-            block_on_io(Vcs::open(checkout.main_dir(), self.identity.clone()))
-                .unwrap(),
-        );
-        let trunk = checkout.trunk().unwrap();
-        block_on_io(main.vcs.move_onto(
-            trunk,
-            checkout.trunk_name().unwrap(),
-            true,
-        ))
-        .unwrap();
-        (checkout, main)
+        let (checkout, main) = self.inner.import_caught_up("p");
+        (checkout, Tools::new(main))
     }
 
     fn open(&self) -> CheckoutRepo {
-        CheckoutRepo::open(self.root.join("p"), self.identity.clone()).unwrap()
-    }
-
-    /// The jj CLI in `dir`, with this world's home and config and no
-    /// other variable of this process; it must succeed.
-    fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
-        jj_cli::run_isolated(
-            jj,
-            &self.root.join("home"),
-            &self.root.join("config"),
-            dir,
-            args,
-        )
+        self.inner.open_at("p")
     }
 }
 
@@ -168,27 +127,20 @@ impl Tools {
 
     /// `@-`'s commit id, from `vcs_status`.
     fn parent(&self) -> String {
-        let status = self.ok("vcs_status", json!({}));
-        status["parents"][0]["commit_id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        self.0.parent_commit_id()
     }
 }
 
 /// `edits` written into `dir`, and into `files`.
 fn write(dir: &Path, files: &mut Files, edits: &[(&str, Option<&str>)]) {
-    for (path, value) in edits {
-        let at = dir.join(path);
+    for &(path, value) in edits {
+        common::write_opt_file(dir, path, value.map(str::as_bytes));
         match value {
             Some(text) => {
-                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-                std::fs::write(&at, text).unwrap();
-                files.insert((*path).to_owned(), (*text).to_owned());
+                files.insert(path.to_owned(), text.to_owned());
             }
             None => {
-                let _ = std::fs::remove_file(&at);
-                files.remove(*path);
+                files.remove(path);
             }
         }
     }
@@ -307,13 +259,7 @@ fn differ(a: &Files, b: &Files) -> BTreeSet<String> {
 /// The `HEAD` jj's view records for each workspace, read with jj-lib in
 /// `main`.
 fn view_heads(world: &World, main: &Path) -> BTreeMap<String, String> {
-    let settings = heiko_vcs::jj_settings(
-        &world.identity,
-        main,
-        &main.join(".jj").join("repo"),
-    )
-    .unwrap();
-    let workspace = common::load_jj_workspace_with_settings(main, &settings);
+    let workspace = world.jj_workspace(main);
     let repo = block_on(workspace.repo_loader().load_at_head(None)).unwrap();
     repo.view()
         .wc_commit_ids()

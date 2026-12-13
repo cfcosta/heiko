@@ -3,27 +3,10 @@
 //! `@`, and `vcs_status` names it with its size. Every other file is
 //! tracked. `snapshot_config_model.rs` checks the configured rules.
 
-use std::sync::Arc;
+use heiko_vcs::MAX_NEW_FILE_SIZE;
+use serde_json::json;
 
-use heiko_agent::{
-    plugin::Plugin,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_testing::block_on;
-use heiko_vcs::{Identity, MAX_NEW_FILE_SIZE, VcsPlugin};
-use serde_json::{Value, json};
-
-/// `vcs_status`'s text and details.
-fn status(tools: &[Arc<dyn AgentTool>]) -> (String, Value) {
-    let ctx = ToolCtx::detached();
-    let tool = tools.iter().find(|t| t.name() == "vcs_status").unwrap();
-    let output = block_on(tool.call(json!({}), ctx)).unwrap();
-    let text = match &output.content[0] {
-        heiko_ai::message::InputBlock::Text(text) => text.text.clone(),
-        other => panic!("expected text, got {other:?}"),
-    };
-    (text, output.details.unwrap())
-}
+use crate::common::TempVcsRepo;
 
 /// A new file is left out exactly when it is over the limit, and then
 /// named with its size, in the details and in the text; a file already
@@ -41,22 +24,14 @@ fn only_new_files_over_the_limit_are_left_out() {
 
 fn check_left_out(offset: i64, tracked_first: bool) {
     let size = (MAX_NEW_FILE_SIZE as i64 + offset) as usize;
-    let dir = tempfile::tempdir().unwrap();
-    let tools = VcsPlugin::new(
-        heiko_testing::block_on_io(heiko_vcs::Vcs::init(
-            dir.path(),
-            Identity::default(),
-        ))
-        .unwrap(),
-    )
-    .tools();
-    let file = dir.path().join("big.bin");
+    let repo = TempVcsRepo::new();
+    let file = repo.path().join("big.bin");
     if tracked_first {
         std::fs::write(&file, b"small").unwrap();
-        status(&tools);
+        repo.ok("vcs_status", json!({}));
     }
     std::fs::write(&file, vec![b'x'; size]).unwrap();
-    let (text, details) = status(&tools);
+    let (text, details) = repo.ok("vcs_status", json!({}));
     let left_out = !tracked_first && size as u64 > MAX_NEW_FILE_SIZE;
     let too_large = details["too_large"].as_array().unwrap();
     let changes = details["changes"].as_array().unwrap();

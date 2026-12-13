@@ -10,10 +10,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io, git::git};
@@ -22,52 +19,34 @@ use jj_lib::secure_config::SecureConfig;
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
 use serde_json::json;
 
-use crate::common::{toml_quoted as quoted, write_file as write};
+use crate::common::{
+    IsolatedWorld,
+    toml_quoted as quoted,
+    write_file as write,
+};
 
 /// A made-up person's environment: a home and a config directory,
 /// canonical, as jj sees them.
-struct Person {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+struct Person(IsolatedWorld);
+
+impl std::ops::Deref for Person {
+    type Target = IsolatedWorld;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Person {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        Self { _dir: dir, root }
-    }
-
-    fn home(&self) -> PathBuf {
-        self.root.join("home")
-    }
-
-    /// jj's own config directory.
-    fn jj_dir(&self) -> PathBuf {
-        self.root.join("config").join("jj")
+        Self(IsolatedWorld::new())
     }
 
     fn env(&self, vars: &[(&str, String)]) -> JjEnv {
-        JjEnv {
-            config_dir: Some(self.root.join("config")),
-            home_dir: Some(self.home()),
-            system_dir: Some(self.root.join("etc")),
-            hostname: Some("desk".into()),
-            username: Some("person".into()),
-            vars: vars
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect::<HashMap<_, _>>(),
-        }
+        self.0.env_with(Some(self.root.join("etc")), vars)
     }
 
     fn identity(&self, vars: &[(&str, String)]) -> Identity {
-        Identity {
-            env: self.env(vars),
-            ..Identity::default()
-        }
+        self.0.identity_with(Some(self.root.join("etc")), vars)
     }
 }
 

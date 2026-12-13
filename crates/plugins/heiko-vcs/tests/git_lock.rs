@@ -22,13 +22,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs::{CheckoutRepo, Identity, Vcs, VcsPlugin};
+use heiko_vcs::{CheckoutRepo, Identity, Vcs};
 use jj_lib::lock::FileLock;
 use serde_json::json;
 
-use crate::common::{jj_cli, ops};
+use crate::common::{ToolHarness, jj_cli, ops};
 
 /// jj-cli's path, from its `lock_git_import_export`.
 fn git_lock(workspace: &Path) -> PathBuf {
@@ -131,9 +130,9 @@ fn the_jj_cli_waits_while_heiko_holds_its_git_lock() {
     let held = FileLock::lock(working_copy.clone()).unwrap();
     let status = std::thread::spawn(move || {
         let vcs = block_on(Vcs::open(&run, Identity::default())).unwrap();
-        let tools = VcsPlugin::new(vcs).tools();
-        let tool = tools.iter().find(|t| t.name() == "vcs_status").unwrap();
-        block_on(tool.call(json!({}), ToolCtx::detached())).map(drop)
+        ToolHarness::new(vcs)
+            .call("vcs_status", json!({}))
+            .map(drop)
     });
     wait_blocked(std::process::id(), &working_copy);
     assert!(

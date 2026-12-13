@@ -59,20 +59,14 @@ impl Origin {
             Identity::default(),
         )
         .unwrap();
-        let main = heiko_testing::block_on_io(heiko_vcs::Vcs::open(
-            checkout.main_dir().to_owned(),
-            Identity::default(),
-        ))
-        .unwrap();
-        let origin = Self {
+        let main = crate::common::catch_up_main(&checkout, Identity::default());
+        Self {
             _home: home,
             bare,
             url,
             checkout,
             main,
-        };
-        origin.catch_up();
-        origin
+        }
     }
 
     fn remote(&self) -> Remote {

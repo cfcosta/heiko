@@ -10,13 +10,10 @@ use std::{
     collections::BTreeSet,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
 };
 
-use heiko_agent::{
-    plugin::Plugin as _,
-    tool::{AgentTool, RunId, ToolCtx},
-};
+use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, block_on_io, git::git};
 use heiko_ui_plugin::{
     ProjectId,
@@ -35,12 +32,11 @@ use heiko_vcs::{
     MoveToRunPreflight,
     UpdateFrom,
     Vcs,
-    VcsPlugin,
     megamerge_workspace_name,
 };
 use serde_json::json;
 
-use crate::common;
+use crate::common::{self, ToolHarness, gix_dirty_paths};
 
 fn run_id(name: &str) -> RunId {
     RunId(name.into())
@@ -75,6 +71,17 @@ fn seeded_checkout(
     common::checkout_with(home, files)
 }
 
+fn default_checkout(home: &Path) -> CheckoutRepo {
+    seeded_checkout(
+        home,
+        &[
+            ("auth.rs", "main\n"),
+            ("ui.rs", "main\n"),
+            ("readme.md", "main\n"),
+        ],
+    )
+}
+
 fn megamerge_dir(home: &Path, project: &ProjectId) -> PathBuf {
     home.join("projects")
         .join(&project.0)
@@ -96,68 +103,18 @@ fn commit_in_run(
     edits: &[(&str, Option<&str>)],
     message: &str,
 ) -> String {
-    for (path, content) in edits {
-        let file = dir.join(path);
-        match content {
-            Some(text) => {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, text).unwrap();
-            }
-            None => {
-                let _ = std::fs::remove_file(&file);
-            }
-        }
+    for &(path, content) in edits {
+        common::write_opt_file(dir, path, content.map(str::as_bytes));
     }
     block_on(vcs.commit_all(message.to_owned(), Head::Run(run.clone())))
         .unwrap()
         .commit_id
 }
 
-fn gix_dirty_paths(workdir: &Path) -> BTreeSet<String> {
-    let repo = gix::open(workdir).unwrap();
-    let items = repo
-        .status(gix::progress::Discard)
-        .unwrap()
-        .untracked_files(gix::status::UntrackedFiles::Files)
-        .index_worktree_rewrites(None)
-        .tree_index_track_renames(
-            gix::status::tree_index::TrackRenames::Disabled,
-        )
-        .into_iter(Vec::new())
-        .unwrap();
-    let mut paths = BTreeSet::new();
-    for item in items {
-        match item.unwrap() {
-            gix::status::Item::TreeIndex(change) => {
-                paths.insert(
-                    String::from_utf8_lossy(change.location().as_ref())
-                        .into_owned(),
-                );
-            }
-            gix::status::Item::IndexWorktree(item) => {
-                if item.summary().is_some() {
-                    paths.insert(
-                        String::from_utf8_lossy(item.rela_path().as_ref())
-                            .into_owned(),
-                    );
-                }
-            }
-        }
-    }
-    paths
-}
-
 #[test]
 fn parallel_runs_integrate_and_ignore_uncommitted_run_wip() {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let project = project_id("proj-1");
     let mm_dir = megamerge_dir(home.path(), &project);
 
@@ -319,14 +276,7 @@ fn refresh_is_idempotent_and_preserves_untouched_file_mtimes_and_inodes() {
 #[test]
 fn colocated_git_worktree_shows_only_user_changes_above_megamerge() {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let project = project_id("proj-git");
     let mm_dir = megamerge_dir(home.path(), &project);
 
@@ -407,14 +357,7 @@ fn colocated_git_worktree_shows_only_user_changes_above_megamerge() {
 fn external_jj_commit_stack_above_megamerge_survives_refresh_and_routes_whole()
 {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let project = project_id("proj-stack");
     let mm_dir = megamerge_dir(home.path(), &project);
 
@@ -444,16 +387,8 @@ fn external_jj_commit_stack_above_megamerge_survives_refresh_and_routes_whole()
     std::fs::write(mm_dir.join("step1.txt"), "committed in workspace\n")
         .unwrap();
     let mm_vcs = block_on_io(Vcs::open(&mm_dir, Identity::default())).unwrap();
-    let commit_tool: Arc<dyn AgentTool> = VcsPlugin::new(mm_vcs)
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_commit")
-        .unwrap();
-    block_on_io(commit_tool.call(
-        json!({ "message": "local wip commit" }),
-        ToolCtx::detached(),
-    ))
-    .unwrap();
+    ToolHarness::new(mm_vcs)
+        .ok("vcs_commit", json!({ "message": "local wip commit" }));
     std::fs::write(mm_dir.join("step2.txt"), "uncommitted in @\n").unwrap();
 
     // `Head::Megamerge` must still point at `M`, not `wip` (`@-`).
@@ -540,14 +475,7 @@ fn external_jj_commit_stack_above_megamerge_survives_refresh_and_routes_whole()
 fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
 {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let project = project_id("proj-3run");
     let mm_dir = megamerge_dir(home.path(), &project);
 
@@ -759,14 +687,7 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
 fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sibling_collision()
  {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let trunk_before = checkout.trunk().unwrap();
     let project = project_id("proj-move");
     let mm_dir = megamerge_dir(home.path(), &project);
@@ -924,14 +845,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
 #[test]
 fn extract_to_new_run_branches_off_main_or_reports_sibling_dependency() {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let trunk = checkout.trunk().unwrap();
     let project = project_id("proj-extract");
     let mm_dir = megamerge_dir(home.path(), &project);
@@ -1042,14 +956,7 @@ fn extract_to_new_run_branches_off_main_or_reports_sibling_dependency() {
 #[test]
 fn detach_before_abandon_leaves_megamerge_clean_and_sweep_ignores_megamerge() {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let async_checkout = Checkout::from(checkout.clone());
     let project = project_id("proj-lifecycle");
     let mm_dir = megamerge_dir(home.path(), &project);
@@ -1206,14 +1113,7 @@ fn detach_before_abandon_leaves_megamerge_clean_and_sweep_ignores_megamerge() {
 fn zero_commit_run_after_main_advances_routes_onto_current_main_and_conflicted_wc_refuses_extract()
  {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let old_trunk = checkout.trunk().unwrap();
     let project = project_id("proj-hegel-pins");
     let mm_dir = megamerge_dir(home.path(), &project);
@@ -1318,14 +1218,7 @@ fn zero_commit_run_after_main_advances_routes_onto_current_main_and_conflicted_w
 fn resolve_megamerge_ignores_unresolved_wc_conflict_on_clean_base_and_stays_idempotent()
  {
     let home = tempfile::tempdir().unwrap();
-    let checkout = seeded_checkout(
-        home.path(),
-        &[
-            ("auth.rs", "main\n"),
-            ("ui.rs", "main\n"),
-            ("readme.md", "main\n"),
-        ],
-    );
+    let checkout = default_checkout(home.path());
     let project = project_id("proj-resolve-fixed-point");
     let mm_dir = megamerge_dir(home.path(), &project);
 
@@ -1778,16 +1671,8 @@ fn path_scoped_conflict_resolution_preserves_unrelated_edits_and_user_commits()
     // Create an intermediate user commit AND an unrelated dirty file above M.
     std::fs::write(mm_dir.join("user_commit.txt"), "saved commit\n").unwrap();
     let mm_vcs = block_on_io(Vcs::open(&mm_dir, Identity::default())).unwrap();
-    let commit_tool: Arc<dyn AgentTool> = VcsPlugin::new(mm_vcs)
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_commit")
-        .unwrap();
-    block_on_io(commit_tool.call(
-        json!({ "message": "user: wip commit" }),
-        ToolCtx::detached(),
-    ))
-    .unwrap();
+    ToolHarness::new(mm_vcs)
+        .ok("vcs_commit", json!({ "message": "user: wip commit" }));
     std::fs::write(mm_dir.join("unrelated.txt"), "dirty before resolve\n")
         .unwrap();
 

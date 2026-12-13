@@ -173,15 +173,7 @@ impl World {
             .collect();
         // The main chat on trunk, as the host has it before its first
         // turn, so `main/` has a branch checked out for `git branch`.
-        let main =
-            block_on(Vcs::open(checkout.main_dir(), Identity::default()))
-                .unwrap();
-        block_on(main.move_onto(
-            trunk.clone(),
-            checkout.trunk_name().unwrap(),
-            true,
-        ))
-        .unwrap();
+        let _ = common::catch_up_main(&checkout, Identity::default());
         let bare = home.path().join("bare.git");
         git(home.path(), &["init", "--quiet", "--bare", "bare.git"]);
         Self {

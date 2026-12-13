@@ -22,7 +22,7 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs::{Identity, JjEnv, Vcs, VcsPlugin};
+use heiko_vcs::{Vcs, VcsPlugin};
 use jj_lib::{
     backend::CommitId,
     object_id::ObjectId as _,
@@ -32,6 +32,7 @@ use jj_lib::{
 use serde_json::json;
 
 use crate::common::{
+    IsolatedWorld,
     call_plugin_details as call,
     jj_cli,
     load_jj_workspace as load,
@@ -164,41 +165,29 @@ fn immutable(world: &World, at: usize) -> bool {
 
 // The world on disk.
 
-struct Disk {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+struct Disk(IsolatedWorld);
+
+impl std::ops::Deref for Disk {
+    type Target = IsolatedWorld;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Disk {
     fn new(world: &World) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        let jj = root.join("config").join("jj");
-        std::fs::create_dir_all(&jj).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::write(jj.join("config.toml"), world.rule.config()).unwrap();
-        Self { _dir: dir, root }
+        Self(IsolatedWorld::with_config(world.rule.config()))
     }
 
     fn work(&self) -> PathBuf {
         self.root.join("work")
     }
 
-    fn identity(&self) -> Identity {
-        Identity {
-            env: JjEnv {
-                config_dir: Some(self.root.join("config")),
-                home_dir: Some(self.root.join("home")),
-                ..JjEnv::default()
-            },
-            ..Identity::default()
-        }
-    }
-
     /// Makes the line of commits and marks them. Returns the tools on
     /// the workspace, and the commits' ids, `@`'s last.
     fn lay_out(&self, world: &World) -> (VcsPlugin, Vec<CommitId>) {
-        let vcs = block_on(Vcs::init(self.work(), self.identity())).unwrap();
+        let vcs =
+            block_on(Vcs::init(self.work(), self.identity.clone())).unwrap();
         let mut ids = Vec::new();
         for k in 0..world.commits {
             std::fs::write(self.work().join(format!("{k}.txt")), "x\n")
@@ -333,7 +322,8 @@ fn a_broken_immutable_heads_is_an_error_naming_it() {
             format!("[revset-aliases]\n'immutable_heads()' = {definition}\n"),
         )
         .unwrap();
-        let vcs = block_on(Vcs::init(disk.work(), disk.identity())).unwrap();
+        let vcs =
+            block_on(Vcs::init(disk.work(), disk.identity.clone())).unwrap();
         let tools = VcsPlugin::new(vcs);
         for name in ["vcs_status", "vcs_log"] {
             let error = call(&tools, name, json!({})).unwrap_err();

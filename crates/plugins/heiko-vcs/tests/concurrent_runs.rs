@@ -111,25 +111,9 @@ struct Repo {
 impl Repo {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
-        let src = home.path().join("src");
-        std::fs::create_dir_all(&src).unwrap();
-        git(&src, &["init", "--quiet"]);
-        std::fs::write(src.join("a.txt"), "one\n").unwrap();
-        git(&src, &["add", "."]);
-        git(&src, &["commit", "--quiet", "-m", "first"]);
-        let checkout = heiko_vcs::CheckoutRepo::import(
-            src.to_str().unwrap(),
-            home.path().join("p"),
-            Identity::default(),
-        )
-        .unwrap();
+        let checkout = crate::common::checkout(home.path());
         let trunk_name = checkout.trunk_name().unwrap();
-        catch_up(&checkout).unwrap();
-        let main = heiko_testing::block_on_io(heiko_vcs::Vcs::open(
-            checkout.main_dir().to_owned(),
-            Identity::default(),
-        ))
-        .unwrap();
+        let main = crate::common::catch_up_main(&checkout, Identity::default());
         Self {
             home,
             checkout,

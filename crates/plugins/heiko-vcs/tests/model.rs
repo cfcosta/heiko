@@ -21,20 +21,19 @@
 //! Every diff the tools show is also applied to the parent's file, and
 //! must give back the child's.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin, tool::AgentTool};
 use heiko_testing::block_on;
-use heiko_vcs::{Identity, Vcs, VcsPlugin};
 use serde_json::{Value, json};
 
 use crate::common::{
-    self,
+    TempVcsRepo,
     listed_changes as listed,
     path_under as under,
     run_head,
     stored_description as stored,
+    write_file,
 };
 
 /// The files a test touches: nested, so a directory can be restored as
@@ -91,9 +90,7 @@ enum Op {
 }
 
 struct Machine {
-    dir: tempfile::TempDir,
-    vcs: Vcs,
-    tools: Vec<Arc<dyn AgentTool>>,
+    repo: TempVcsRepo,
     /// Committed changes above the root, oldest first.
     stack: Vec<Change>,
     /// The working-copy change. Its tree is the files on disk as of the
@@ -164,17 +161,8 @@ fn message(tc: &TestCase) -> String {
 
 impl Machine {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let vcs = heiko_testing::block_on_io(heiko_vcs::Vcs::init(
-            dir.path(),
-            Identity::default(),
-        ))
-        .unwrap();
-        let tools = VcsPlugin::new(vcs.clone()).tools();
         let mut machine = Self {
-            dir,
-            vcs,
-            tools,
+            repo: TempVcsRepo::new(),
             stack: Vec::new(),
             wc: Change::empty(Tree::new()),
             ops: Vec::new(),
@@ -188,7 +176,7 @@ impl Machine {
     fn disk(&self) -> Tree {
         let mut tree = Tree::new();
         for path in PATHS {
-            if let Ok(bytes) = std::fs::read(self.dir.path().join(path)) {
+            if let Ok(bytes) = std::fs::read(self.repo.path().join(path)) {
                 tree.insert(path.to_owned(), bytes);
             }
         }
@@ -203,13 +191,11 @@ impl Machine {
     }
 
     fn call(&self, name: &str, args: Value) -> Result<(String, Value), String> {
-        common::call_tool(&self.tools, name, args)
+        self.repo.call(name, args)
     }
 
     fn ok(&self, name: &str, args: Value) -> (String, Value) {
-        let shown = args.to_string();
-        self.call(name, args)
-            .unwrap_or_else(|err| panic!("{name} {shown} failed: {err}"))
+        self.repo.ok(name, args)
     }
 
     /// Before a tool call: `@` takes the files on disk, as its snapshot
@@ -260,9 +246,7 @@ impl Machine {
     fn write_file(&mut self, tc: TestCase) {
         let path = tc.draw(gs::sampled_from(PATHS.to_vec()));
         let bytes = tc.draw(contents());
-        let file = self.dir.path().join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, bytes).unwrap();
+        write_file(&self.repo.path().join(path), bytes);
     }
 
     /// Rewrites a file with other text of the same size: jj notices
@@ -284,7 +268,7 @@ impl Machine {
         } else {
             new[0].wrapping_add(1)
         };
-        std::fs::write(self.dir.path().join(&path), new).unwrap();
+        std::fs::write(self.repo.path().join(&path), new).unwrap();
     }
 
     #[rule]
@@ -292,7 +276,7 @@ impl Machine {
         let present: Vec<String> = self.disk().keys().cloned().collect();
         tc.assume(!present.is_empty());
         let path = tc.draw(gs::sampled_from(present));
-        std::fs::remove_file(self.dir.path().join(path)).unwrap();
+        std::fs::remove_file(self.repo.path().join(path)).unwrap();
     }
 
     #[rule]
@@ -507,9 +491,12 @@ impl Machine {
     #[rule]
     fn checkpoint(&mut self, _tc: TestCase) {
         self.wc.tree = self.disk();
-        let turn =
-            block_on(self.vcs.commit_all("heiko: run 1 turn 1", run_head("1")))
-                .unwrap();
+        let turn = block_on(
+            self.repo
+                .vcs
+                .commit_all("heiko: run 1 turn 1", run_head("1")),
+        )
+        .unwrap();
         let parent = self.parent_tree();
         if self.wc.tree == parent {
             assert!(!turn.changed);
@@ -803,10 +790,15 @@ fn fresh() -> Machine {
 #[test]
 fn undo_refuses_a_turn_checkpoint() {
     let machine = fresh();
-    std::fs::write(machine.dir.path().join("a.txt"), "a\n").unwrap();
-    let turn =
-        block_on(machine.vcs.commit_all("heiko: run 1 turn 1", run_head("1")))
-            .unwrap();
+    std::fs::write(machine.repo.dir.path().join("a.txt"), "a\n").unwrap();
+    let turn = block_on(
+        machine
+            .repo
+            .harness
+            .vcs
+            .commit_all("heiko: run 1 turn 1", run_head("1")),
+    )
+    .unwrap();
     assert!(turn.changed);
     let err = machine.call("vcs_undo", json!({})).unwrap_err();
     assert!(
@@ -823,7 +815,7 @@ fn undo_of_new_after_an_edit_goes_back_with_the_edit() {
     let machine = fresh();
     let (_, before) = machine.ok("vcs_status", json!({}));
     machine.ok("vcs_new", json!({}));
-    std::fs::write(machine.dir.path().join("a.txt"), "edited\n").unwrap();
+    std::fs::write(machine.repo.dir.path().join("a.txt"), "edited\n").unwrap();
     let (_, undone) = machine.ok("vcs_undo", json!({}));
     assert_eq!(
         undone["working_copy"]["change_id"],
@@ -850,7 +842,7 @@ fn undo_of_new_after_an_edit_goes_back_with_the_edit() {
 fn undo_of_describe_after_an_edit_takes_the_description_back() {
     let machine = fresh();
     machine.ok("vcs_describe", json!({ "message": "Wrong" }));
-    std::fs::write(machine.dir.path().join("a.txt"), "edited\n").unwrap();
+    std::fs::write(machine.repo.dir.path().join("a.txt"), "edited\n").unwrap();
     let (_, undone) = machine.ok("vcs_undo", json!({}));
     let wc = &undone["working_copy"];
     assert_eq!(wc["description"], json!(""));
@@ -882,7 +874,7 @@ fn a_describe_undone_and_redone_at_once_works() {
 #[test]
 fn a_snapshot_of_what_an_undo_took_back_works() {
     let machine = fresh();
-    let file = machine.dir.path().join("a.txt");
+    let file = machine.repo.dir.path().join("a.txt");
     for _ in 0..3 {
         std::fs::write(&file, "a\n").unwrap();
         machine.ok("vcs_restore", json!({ "paths": ["a.txt"] }));
@@ -903,11 +895,13 @@ fn a_diff_keeps_a_lone_carriage_return_in_its_line() {
     let machine = fresh();
     let mut before = Tree::new();
     before.insert("a.txt".into(), b"one\r\ntwo\rthree\n".to_vec());
-    std::fs::write(machine.dir.path().join("a.txt"), &before["a.txt"]).unwrap();
+    std::fs::write(machine.repo.dir.path().join("a.txt"), &before["a.txt"])
+        .unwrap();
     machine.ok("vcs_commit", json!({ "message": "Before" }));
     let mut after = Tree::new();
     after.insert("a.txt".into(), b"one\r\ntwo\rfour\n\x01\x02\r".to_vec());
-    std::fs::write(machine.dir.path().join("a.txt"), &after["a.txt"]).unwrap();
+    std::fs::write(machine.repo.dir.path().join("a.txt"), &after["a.txt"])
+        .unwrap();
     let (_, status) = machine.ok("vcs_status", json!({}));
     check_patches(&status["diff"], &before, &after);
     assert!(

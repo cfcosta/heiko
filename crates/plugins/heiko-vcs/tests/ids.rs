@@ -37,10 +37,7 @@ impl Repo {
 
     /// Every change `vcs_log` lists, newest first.
     fn log(&self) -> Vec<Value> {
-        self.ok("vcs_log", json!({ "limit": 100 }))["changes"]
-            .as_array()
-            .unwrap()
-            .clone()
+        self.0.log_changes()
     }
 }
 

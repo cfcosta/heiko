@@ -1,6 +1,11 @@
 //! jj's merge terms, as the model tests predict trees with them.
 
-use std::collections::{BTreeMap, BTreeSet};
+#![allow(dead_code)]
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// A file's contents; `None` is no file.
 pub type Val = Option<&'static str>;
@@ -236,10 +241,149 @@ pub fn retain_same_materializations(
     }
 }
 
+/// Builds a resolved [`Tree`] from `(path, content)` pairs.
+pub fn tree_from(entries: &[(&'static str, &'static str)]) -> Tree {
+    let mut tree = Tree::new();
+    for &(path, value) in entries {
+        set(&mut tree, path, Term::resolved(Some(value)));
+    }
+    tree
+}
+
+/// Writes `edits` to `dir` and returns `tree` updated with them.
+/// When `conflict_event` is `Some((tc, event))`, records `event` whenever an
+/// edit touches a currently-conflicted path.
+pub fn write_edits(
+    dir: &Path,
+    tree: &Tree,
+    edits: &[(&'static str, Val)],
+    conflict_event: Option<(&hegel::TestCase, &str)>,
+) -> Tree {
+    let mut tree = tree.clone();
+    for (path, value) in edits {
+        let file = dir.join(path);
+        match value {
+            Some(text) => {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, text).unwrap();
+            }
+            None => match std::fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => panic!("{err}"),
+            },
+        }
+        if let Some((tc, event)) = conflict_event
+            && get(&tree, path).value().is_none()
+        {
+            tc.event(event);
+        }
+        set(&mut tree, path, Term::resolved(*value));
+    }
+    tree
+}
+
+/// Checks that the files under `paths` in `dir` match `tree`: resolved files
+/// have exact bytes, markerless conflicts match their materialized bytes, and
+/// marked conflicts contain jj's `<<<<<<<` conflict markers.
+pub fn check_files(
+    dir: &Path,
+    tree: &Tree,
+    paths: &[&'static str],
+    what: &str,
+) {
+    for &path in paths {
+        let term = get(tree, path);
+        let on_disk = std::fs::read(dir.join(path)).ok();
+        match term.value() {
+            Some(value) => assert_eq!(
+                on_disk.as_deref(),
+                value.map(str::as_bytes),
+                "{what}: resolved path {path}"
+            ),
+            None => match term.materialized() {
+                Some(value) => assert_eq!(
+                    on_disk.as_deref().unwrap_or_default(),
+                    value.unwrap_or_default().as_bytes(),
+                    "{what}: markerless conflicted path {path}"
+                ),
+                None => {
+                    let bytes = on_disk.unwrap_or_else(|| {
+                        panic!("{what}: conflicted path {path} missing on disk")
+                    });
+                    let text = String::from_utf8_lossy(&bytes);
+                    assert!(
+                        text.contains("<<<<<<<"),
+                        "{what}: expected conflict markers in {path}, got {text:?}"
+                    );
+                }
+            },
+        }
+    }
+}
+
+/// Lists every path in `paths` whose [`Term`] differs between `from` and `to`,
+/// sorted.
+pub fn changed_paths(
+    paths: &[&'static str],
+    from: &Tree,
+    to: &Tree,
+) -> Vec<String> {
+    let mut expected: Vec<String> = paths
+        .iter()
+        .copied()
+        .filter(|path| get(from, path) != get(to, path))
+        .map(str::to_owned)
+        .collect();
+    expected.sort_unstable();
+    expected
+}
+
+/// `Term`, a path's value as merge terms, as `jj_lib::merge::Merge` holds it:
+/// the added values, then the removed ones, interleaved.
+pub fn as_merge(term: &Term) -> jj_lib::merge::Merge<Val> {
+    let mut adds = Vec::new();
+    let mut removes = Vec::new();
+    for (value, count) in &term.0 {
+        let side = if *count > 0 { &mut adds } else { &mut removes };
+        side.extend(std::iter::repeat_n(*value, count.unsigned_abs() as usize));
+    }
+    assert_eq!(adds.len(), removes.len() + 1, "{term:?}");
+    let mut values = vec![adds[0]];
+    for (remove, add) in removes.into_iter().zip(&adds[1..]) {
+        values.extend([remove, *add]);
+    }
+    jj_lib::merge::Merge::from_vec(values)
+}
+
+/// Asserts that `model` matches `jj` under `resolve_trivial(SameChange::Accept)`.
+pub fn assert_matches_jj(
+    model: &Term,
+    jj: &jj_lib::merge::Merge<Val>,
+    context: &str,
+) {
+    match jj.resolve_trivial(jj_lib::merge::SameChange::Accept) {
+        Some(value) => {
+            assert_eq!(model.value(), Some(*value), "{context}");
+        }
+        None => {
+            let mut counts: BTreeMap<Val, i32> = BTreeMap::new();
+            for value in jj.adds() {
+                *counts.entry(*value).or_default() += 1;
+            }
+            for value in jj.removes() {
+                *counts.entry(*value).or_default() -= 1;
+            }
+            counts.retain(|_, count| *count != 0);
+            assert_eq!(model, &Term(counts), "{context}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
-    use jj_lib::merge::{Merge, SameChange};
+    use jj_lib::merge::Merge;
 
     use super::*;
 
@@ -253,49 +397,12 @@ mod tests {
     ];
     const PATHS: [&str; 3] = ["auth.rs", "ui.rs", "readme.md"];
 
-    fn as_merge(term: &Term) -> Merge<Val> {
-        let mut adds = Vec::new();
-        let mut removes = Vec::new();
-        for (value, count) in &term.0 {
-            let side = if *count > 0 { &mut adds } else { &mut removes };
-            side.extend(std::iter::repeat_n(
-                *value,
-                count.unsigned_abs() as usize,
-            ));
-        }
-        assert_eq!(adds.len(), removes.len() + 1, "{term:?}");
-        let mut values = vec![adds[0]];
-        for (remove, add) in removes.into_iter().zip(&adds[1..]) {
-            values.extend([remove, *add]);
-        }
-        Merge::from_vec(values)
-    }
-
     fn jj_merge_parents(base: &Term, parents: &[&Term]) -> Merge<Val> {
         let mut parts = vec![as_merge(base)];
         for parent in parents {
             parts.extend([as_merge(base), as_merge(parent)]);
         }
         Merge::from_vec(parts).flatten()
-    }
-
-    fn assert_matches_jj(model: &Term, jj: &Merge<Val>, context: &str) {
-        match jj.resolve_trivial(SameChange::Accept) {
-            Some(value) => {
-                assert_eq!(model.value(), Some(*value), "{context}");
-            }
-            None => {
-                let mut counts: BTreeMap<Val, i32> = BTreeMap::new();
-                for value in jj.adds() {
-                    *counts.entry(*value).or_default() += 1;
-                }
-                for value in jj.removes() {
-                    *counts.entry(*value).or_default() -= 1;
-                }
-                counts.retain(|_, count| *count != 0);
-                assert_eq!(model, &Term(counts), "{context}");
-            }
-        }
     }
 
     #[hegel::composite]

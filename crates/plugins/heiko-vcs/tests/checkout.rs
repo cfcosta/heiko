@@ -18,10 +18,7 @@ use crate::common::{self, run_head};
 
 /// A Git repository with one commit on `main`, and that commit's id.
 fn source(dir: &Path) -> String {
-    git(dir, &["init", "--quiet"]);
-    std::fs::write(dir.join("README.md"), "hello\n").unwrap();
-    git(dir, &["add", "README.md"]);
-    git(dir, &["commit", "--quiet", "-m", "first"]);
+    common::init_git_repo(dir, &[("README.md", "hello\n")], "first");
     git(dir, &["rev-parse", "HEAD"])
 }
 

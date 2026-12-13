@@ -26,7 +26,9 @@ use std::path::{Path, PathBuf};
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_ui_plugin::vcs::Remote;
-use heiko_vcs::{CheckoutRepo, Identity, JjEnv, Vcs, VcsError};
+use heiko_vcs::{CheckoutRepo, Identity, Vcs, VcsError};
+
+use crate::common::{IsolatedWorld, git_rev_parse};
 
 const PERSON: &str = "person@example.com";
 const OTHER: &str = "other@example.com";
@@ -36,8 +38,7 @@ const SIGNATURE: &str = "JJ-TEST-SIGNATURE";
 /// A person with a jj config, a bare repository standing for GitHub
 /// whose `main` has one commit, and a checkout cloned from it.
 struct Origin {
-    _home: tempfile::TempDir,
-    root: PathBuf,
+    world: IsolatedWorld,
     bare: PathBuf,
     url: String,
     checkout: CheckoutRepo,
@@ -45,23 +46,14 @@ struct Origin {
 
 impl Origin {
     fn new(config: &str) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(home.path()).unwrap();
-        let jj = root.join("config").join("jj");
-        std::fs::create_dir_all(&jj).unwrap();
-        std::fs::create_dir_all(root.join("home")).unwrap();
-        std::fs::write(
-            jj.join("config.toml"),
-            format!(
-                "user.name = \"Person\"\nuser.email = \"{PERSON}\"\n\
-                 signing.backend = \"test\"\n{config}"
-            ),
-        )
-        .unwrap();
-        let bare = root.join("origin.git");
+        let world = IsolatedWorld::with_config(&format!(
+            "user.name = \"Person\"\nuser.email = \"{PERSON}\"\n\
+             signing.backend = \"test\"\n{config}"
+        ));
+        let bare = world.root.join("origin.git");
         std::fs::create_dir_all(&bare).unwrap();
         git(&bare, &["init", "--quiet", "--bare"]);
-        let work = root.join("work");
+        let work = world.root.join("work");
         std::fs::create_dir_all(&work).unwrap();
         git(&work, &["init", "--quiet"]);
         git(
@@ -71,33 +63,25 @@ impl Origin {
         git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
         git(&work, &["push", "--quiet", "origin", "HEAD:main"]);
         let url = format!("file://{}", bare.display());
-        let identity = Self::identity_in(&root, PERSON);
+        let identity = Self::identity_in(&world, PERSON);
         let checkout =
-            CheckoutRepo::clone(&url, None, root.join("p"), identity).unwrap();
+            CheckoutRepo::clone(&url, None, world.root.join("p"), identity)
+                .unwrap();
         Self {
-            _home: home,
-            root,
+            world,
             bare,
             url,
             checkout,
         }
     }
 
-    fn identity_in(root: &std::path::Path, email: &str) -> Identity {
-        Identity {
-            env: JjEnv {
-                config_dir: Some(root.join("config")),
-                home_dir: Some(root.join("home")),
-                vars: [("JJ_EMAIL".to_owned(), email.to_owned())].into(),
-                ..JjEnv::default()
-            },
-            ..Identity::default()
-        }
+    fn identity_in(world: &IsolatedWorld, email: &str) -> Identity {
+        world.identity_with(None, &[("JJ_EMAIL", email.to_owned())])
     }
 
     /// The workspace at `dir`, writing as `email`.
     fn vcs_as(&self, dir: PathBuf, email: &str) -> Vcs {
-        block_on(Vcs::open(dir, Self::identity_in(&self.root, email))).unwrap()
+        block_on(Vcs::open(dir, Self::identity_in(&self.world, email))).unwrap()
     }
 
     fn remote(&self) -> Remote {
@@ -108,14 +92,7 @@ impl Origin {
     }
 
     fn origin_ref(&self, name: &str) -> Option<String> {
-        let output = std::process::Command::new("git")
-            .args(["rev-parse", "--verify", "--quiet", name])
-            .current_dir(&self.bare)
-            .output()
-            .unwrap();
-        output.status.success().then(|| {
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        })
+        git_rev_parse(&self.bare, name)
     }
 
     /// The commits `range` names on the remote, oldest first: subject,
@@ -403,7 +380,7 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
     let ids = commit_all(&origin, &dir, "heiko/chat", "c", &commits);
     let parent = on.map_or(onto.clone(), |k| ids[k].clone());
     let (operation, aside) = unpublished(&dir, &parent);
-    let config = origin.root.join("config").join("jj").join("config.toml");
+    let config = origin.world.jj_dir().join("config.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str(&format!(
         "git.private-commits = 'at_operation({operation}, ::{aside})'\n"
@@ -412,7 +389,7 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
     // The config is read when a checkout opens.
     let checkout = CheckoutRepo::open(
         origin.checkout.root(),
-        Origin::identity_in(&origin.root, PERSON),
+        Origin::identity_in(&origin.world, PERSON),
     )
     .unwrap();
     let branch = "refs/heads/heiko/chat";

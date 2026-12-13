@@ -32,7 +32,7 @@ impl Run<'_> {
     }
 
     fn head(&self) -> heiko_vcs::Head {
-        heiko_vcs::Head::Run(heiko_agent::tool::RunId(self.name.into()))
+        common::run_head(self.name)
     }
 
     /// Ends a turn; returns the commit that holds it.
@@ -48,12 +48,7 @@ impl Run<'_> {
 fn block<T>(
     future: impl std::future::Future<Output = Result<T, VcsError>>,
 ) -> T {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future)
-        .unwrap()
+    heiko_testing::block_on_io(future).unwrap()
 }
 
 fn run<'a>(
@@ -101,25 +96,16 @@ fn conflicts_stay_on_the_stack_until_resolved() {
 /// and leaving it behind.
 #[test]
 fn a_described_working_copy_moves_with_the_landing() {
-    use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
     let home = tempfile::tempdir().unwrap();
     let (checkout, trunk) = checkout(home.path());
     let parent = run(&checkout, "parent", &trunk);
     let child = run(&checkout, "child", &trunk);
-    let describe = heiko_vcs::VcsPlugin::new(parent.vcs.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_describe")
-        .unwrap();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(describe.call(
-            serde_json::json!({"message": "wip: next"}),
-            ToolCtx::detached(),
-        ))
-        .unwrap();
+    common::call_plugin_details(
+        &heiko_vcs::VcsPlugin::new(parent.vcs.clone()),
+        "vcs_describe",
+        serde_json::json!({"message": "wip: next"}),
+    )
+    .unwrap();
     child.write("b.txt", "child\n");
     let child_head = child.turn();
     let landed = block(parent.vcs.land(&child_head, parent.head(), true));
