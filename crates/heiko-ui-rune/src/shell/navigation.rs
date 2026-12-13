@@ -259,6 +259,7 @@ fn destination(
         | Effect::Search(_)
         | Effect::PluginDirectory(_)
         | Effect::RunHeader(_)
+        | Effect::IssuesBoard(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

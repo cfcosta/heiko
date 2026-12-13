@@ -360,6 +360,7 @@ export type Window = {
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
     read issues_graph: IssueGraph?,
+    read issues_board: IssuesBoard?,
     read agent_form: AgentForm?,
     read models_page: ModelsPage?,
     read inbox: InboxList?,
@@ -417,6 +418,7 @@ export type Navigation = {
     read search: (SearchAction) -> Action,
     read plugin_directory: (PluginDirectoryAction) -> Action,
     read run_header: (RunHeaderAction) -> Action,
+    read issues_board: (IssuesBoardAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -543,6 +545,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         source.push_str(definition);
     }
     source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
+    source.push_str(heiko_ui_client::issues_board::LUAU_TYPES);
     if pins.values().any(|pin| {
         pin.commands
             .values()

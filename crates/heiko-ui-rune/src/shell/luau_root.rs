@@ -50,6 +50,7 @@ use crate::RuneShellState;
 
 mod inbox_list;
 mod inbox_preview;
+mod issues_board;
 
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
     use heiko_ui_client::plan::Node;
@@ -367,6 +368,7 @@ struct NativeMounts {
     inbox_preview_body: MountId,
     inbox_preview_reply: MountId,
     inbox_plugins: MountId,
+    issues_moves: MountId,
     repository_add: MountId,
 }
 
@@ -394,6 +396,8 @@ impl NativeMounts {
                 .expect("Inbox preview reply mount"),
             inbox_plugins: MountId::allocate()
                 .expect("Inbox plugin rows mount"),
+            issues_moves: MountId::allocate()
+                .expect("Issues proposed moves mount"),
             repository_add: MountId::allocate()
                 .expect("repository add actions mount"),
         }
@@ -404,6 +408,7 @@ impl NativeMounts {
 struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
+    issues_board: Option<issues_board::IssuesBoard>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -593,6 +598,7 @@ impl Input {
         };
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let inbox_preview = inbox_preview::Preview::capture(state, compact);
+        let issues_board = issues_board::IssuesBoard::capture(state);
         let key = if compact {
             sidebar::DRAWER_KEY
         } else {
@@ -685,6 +691,7 @@ impl Input {
             Self {
                 navigation,
                 issues_graph,
+                issues_board,
                 run_header,
                 run_chrome,
                 workspace_repositories,
@@ -803,6 +810,14 @@ impl Input {
             mounts
                 .insert(inbox_list::PLUGIN_ROWS.into(), sidebar.inbox_plugins);
         }
+        if self
+            .issues_board
+            .as_ref()
+            .is_some_and(|board| board.view.has_moves)
+        {
+            mounts
+                .insert(issues_board::MOVES_SLOT.into(), sidebar.issues_moves);
+        }
         if self.repository_rows.is_some() {
             mounts.insert(repository_rows::ADD.into(), sidebar.repository_add);
         }
@@ -824,6 +839,10 @@ impl Input {
         if let Some(graph) = &self.issues_graph {
             props["issues_graph"] = serde_json::to_value(graph)
                 .expect("validated graph projection");
+        }
+        if let Some(board) = &self.issues_board {
+            props["issues_board"] =
+                serde_json::to_value(&board.view).expect("native issues board");
         }
         if let Some(header) = &self.run_header {
             props["run_header"] =
@@ -1745,6 +1764,14 @@ impl Live {
                             },
                         );
                     }
+                    if *mount == self.native_mounts.issues_moves {
+                        return self
+                            .input
+                            .as_ref()?
+                            .issues_board
+                            .as_ref()?
+                            .draw_moves(frame.theme);
+                    }
                     if *mount == self.native_mounts.models {
                         let accounts =
                             self.input.as_ref()?.model_accounts.as_ref()?;
@@ -2396,6 +2423,16 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     header.apply(state, binding);
+                }
+                return;
+            }
+            Effect::IssuesBoard(binding) => {
+                let board = issues_board::IssuesBoard::capture(state);
+                if let Some(board) = board
+                    && board.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    board.apply(state, binding);
                 }
                 return;
             }
@@ -4035,6 +4072,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod issues_board;
     mod mcp_summary;
     mod native_surfaces;
     mod overlay_focus;

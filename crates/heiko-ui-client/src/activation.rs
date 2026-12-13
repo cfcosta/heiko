@@ -93,6 +93,7 @@ pub enum Effect {
     Search(crate::search::Binding),
     PluginDirectory(crate::plugin_directory::Binding),
     RunHeader(crate::run_header::Binding),
+    IssuesBoard(crate::issues_board::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

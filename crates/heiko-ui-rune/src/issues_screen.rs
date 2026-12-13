@@ -283,6 +283,20 @@ fn view_toggle_btn(
         )
 }
 
+pub(crate) fn proposed_moves_view(
+    plugin: &'static str,
+    proj_id: &str,
+    moves: &[ProposedMove],
+    t: &Theme,
+) -> El {
+    let mut moves_col = col().w_full().min_w(0.0).gap(sp(2.0));
+    for proposed in moves {
+        moves_col =
+            moves_col.child(proposed_move_card(plugin, proj_id, proposed, t));
+    }
+    moves_col
+}
+
 fn proposed_move_card(
     plugin: &'static str,
     proj_id: &str,

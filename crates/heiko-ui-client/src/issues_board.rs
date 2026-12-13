@@ -1,0 +1,283 @@
+//! Bounded Issues board, list, filters, counts, and contributed view switcher
+//! for one project.
+
+use serde::{Deserialize, Serialize};
+
+pub const LUAU_TYPES: &str = concat!(
+    "export type IssuesBoardMode = \"board\" | \"list\"\n",
+    "export type IssuesBoardColumn = {\n",
+    "    read id: string,\n",
+    "    read title: string,\n",
+    "    read count: number,\n",
+    "    read selected: boolean,\n",
+    "}\n",
+    "export type IssuesBoardFilter = {\n",
+    "    read id: string,\n",
+    "    read label: string,\n",
+    "    read active: boolean,\n",
+    "}\n",
+    "export type IssuesBoardView = {\n",
+    "    read id: string,\n",
+    "    read label: string,\n",
+    "    read selected: boolean,\n",
+    "}\n",
+    "export type IssuesBoardItem = {\n",
+    "    read id: string,\n",
+    "    read revision: string,\n",
+    "    read title: string,\n",
+    "    read column: string,\n",
+    "    read column_title: string,\n",
+    "    read priority: string,\n",
+    "    read runs: number,\n",
+    "}\n",
+    "export type IssuesBoard = {\n",
+    "    read revision: string,\n",
+    "    read controls_revision: string,\n",
+    "    read project: string,\n",
+    "    read mode: IssuesBoardMode,\n",
+    "    read has_book: boolean,\n",
+    "    read has_moves: boolean,\n",
+    "    read total_count: number,\n",
+    "    read filtered_count: number,\n",
+    "    read selected_column: string?,\n",
+    "    read columns: { read [number]: IssuesBoardColumn },\n",
+    "    read filters: { read [number]: IssuesBoardFilter },\n",
+    "    read views: { read [number]: IssuesBoardView },\n",
+    "    read issues: { read [number]: IssuesBoardItem },\n",
+    "}\n",
+    "export type IssuesBoardAction =\n",
+    "    | { read kind: \"mode\", read mode: IssuesBoardMode }\n",
+    "    | { read kind: \"column\", read column: string }\n",
+    "    | { read kind: \"filter\", read filter: string }\n",
+    "    | { read kind: \"open_view\", read view: string }\n",
+    "    | { read kind: \"open_issue\", read issue: string }\n",
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Board,
+    List,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    pub id: String,
+    pub title: String,
+    pub count: usize,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Filter {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContributedView {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueItem {
+    pub id: String,
+    pub revision: String,
+    pub title: String,
+    pub column: String,
+    pub column_title: String,
+    pub priority: String,
+    pub runs: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    pub revision: String,
+    pub controls_revision: String,
+    pub project: String,
+    pub mode: Mode,
+    pub has_book: bool,
+    pub has_moves: bool,
+    pub total_count: usize,
+    pub filtered_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_column: Option<String>,
+    pub columns: Vec<Column>,
+    pub filters: Vec<Filter>,
+    pub views: Vec<ContributedView>,
+    pub issues: Vec<IssueItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Mode { mode: Mode },
+    Column { column: String },
+    Filter { filter: String },
+    OpenView { view: String },
+    OpenIssue { issue: String },
+}
+
+pub type Binding = crate::RevisionBinding<Action>;
+
+impl View {
+    pub fn bind(&self, action: Action) -> Option<Binding> {
+        let revision = match &action {
+            Action::Mode { .. } => &self.controls_revision,
+            Action::Column { column } => {
+                self.columns.iter().find(|entry| entry.id == *column)?;
+                &self.controls_revision
+            }
+            Action::Filter { filter } => {
+                self.filters.iter().find(|entry| entry.id == *filter)?;
+                &self.controls_revision
+            }
+            Action::OpenView { view } => {
+                self.views.iter().find(|entry| entry.id == *view)?;
+                &self.controls_revision
+            }
+            Action::OpenIssue { issue } => {
+                &self
+                    .issues
+                    .iter()
+                    .find(|entry| entry.id == *issue)?
+                    .revision
+            }
+        };
+        Some(Binding {
+            action,
+            revision: revision.clone(),
+        })
+    }
+
+    pub fn admits(&self, binding: &Binding) -> bool {
+        self.bind(binding.action.clone()).as_ref() == Some(binding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_view() -> View {
+        View {
+            revision: "rev-1".into(),
+            controls_revision: "ctrl-1".into(),
+            project: "work".into(),
+            mode: Mode::Board,
+            has_book: true,
+            has_moves: false,
+            total_count: 2,
+            filtered_count: 2,
+            selected_column: Some("ready".into()),
+            columns: vec![
+                Column {
+                    id: "ready".into(),
+                    title: "Ready".into(),
+                    count: 1,
+                    selected: true,
+                },
+                Column {
+                    id: "in_progress".into(),
+                    title: "In progress".into(),
+                    count: 1,
+                    selected: false,
+                },
+            ],
+            filters: vec![Filter {
+                id: "p0".into(),
+                label: "P0".into(),
+                active: false,
+            }],
+            views: vec![ContributedView {
+                id: "graph".into(),
+                label: "Graph".into(),
+                selected: false,
+            }],
+            issues: vec![IssueItem {
+                id: "is-1".into(),
+                revision: "item-1".into(),
+                title: "First issue".into(),
+                column: "ready".into(),
+                column_title: "Ready".into(),
+                priority: "P0".into(),
+                runs: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn issues_board_binds_valid_actions_and_rejects_stale_or_missing_targets() {
+        let view = sample_view();
+        let mode = view.bind(Action::Mode { mode: Mode::List }).unwrap();
+        let col = view
+            .bind(Action::Column {
+                column: "in_progress".into(),
+            })
+            .unwrap();
+        let filter = view
+            .bind(Action::Filter {
+                filter: "p0".into(),
+            })
+            .unwrap();
+        let contrib = view
+            .bind(Action::OpenView {
+                view: "graph".into(),
+            })
+            .unwrap();
+        let issue = view
+            .bind(Action::OpenIssue {
+                issue: "is-1".into(),
+            })
+            .unwrap();
+
+        assert!(view.admits(&mode));
+        assert!(view.admits(&col));
+        assert!(view.admits(&filter));
+        assert!(view.admits(&contrib));
+        assert!(view.admits(&issue));
+
+        assert!(
+            view.bind(Action::Column {
+                column: "missing".into()
+            })
+            .is_none()
+        );
+        assert!(
+            view.bind(Action::Filter {
+                filter: "missing".into()
+            })
+            .is_none()
+        );
+        assert!(
+            view.bind(Action::OpenView {
+                view: "missing".into()
+            })
+            .is_none()
+        );
+        assert!(
+            view.bind(Action::OpenIssue {
+                issue: "missing".into()
+            })
+            .is_none()
+        );
+
+        let mut withdrawn = view.clone();
+        withdrawn.controls_revision = "ctrl-2".into();
+        withdrawn.views.clear();
+        assert!(!withdrawn.admits(&contrib));
+        assert!(!withdrawn.admits(&mode));
+
+        let mut changed_issue = view;
+        changed_issue.issues[0].revision = "item-2".into();
+        assert!(!changed_issue.admits(&issue));
+    }
+}

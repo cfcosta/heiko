@@ -1,5 +1,6 @@
 local heiko = require("heiko")
 local issues_graph = require("issues_graph")
+local issues_board = require("issues-board")
 local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
@@ -60,6 +61,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			start = function() return navigation.agent_form({ kind = "start" }) end,
 			select = navigation.agent_form,
 		})
+	end
+	if window.issues_board then
+		return issues_board.render(window.issues_board, window, navigation, children)
 	end
 	if type(window.issues_graph) == "table" then
 		return issues_graph.render(window.issues_graph, window.viewport.width, navigation)
