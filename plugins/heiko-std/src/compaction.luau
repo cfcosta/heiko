@@ -8,19 +8,15 @@ heiko.compaction = compaction
 local DEFAULT_RESULT_CHARS = 2000
 local DEFAULT_MAX_BACKOFF = 32
 
+local function positive(value)
+	value = heiko.values.opt(value)
+	return type(value) == "number" and value > 0 and value or nil
+end
+
 -- Effective context window: `settings.window` when positive, else `view.window`
 -- when positive, else nil.
 function compaction.window_of(view, settings)
-	local opt = heiko.values.opt
-	local configured = settings and opt(settings.window) or nil
-	if type(configured) == "number" and configured > 0 then
-		return configured
-	end
-	local from_view = view and opt(view.window) or nil
-	if type(from_view) == "number" and from_view > 0 then
-		return from_view
-	end
-	return nil
+	return positive(settings and settings.window) or positive(view and view.window)
 end
 
 -- Whether `tokens` exceeds `max(window - reserve, 0)` (false when `window` is
@@ -167,18 +163,16 @@ function compaction.transcript(messages, opts)
 			if text ~= "" then
 				table.insert(parts, assistant_label .. text)
 			end
+			local calls = {}
+			for _, call in ipairs(message.calls or {}) do
+				table.insert(calls, call.name .. "(" .. compaction.format_call_args(call) .. ")")
+			end
 			if per_call_label ~= nil then
-				for _, call in ipairs(message.calls or {}) do
-					table.insert(parts, per_call_label .. call.name .. "(" .. compaction.format_call_args(call) .. ")")
+				for _, formatted in ipairs(calls) do
+					table.insert(parts, per_call_label .. formatted)
 				end
-			else
-				local calls = {}
-				for _, call in ipairs(message.calls or {}) do
-					table.insert(calls, call.name .. "(" .. compaction.format_call_args(call) .. ")")
-				end
-				if #calls > 0 then
-					table.insert(parts, calls_label .. table.concat(calls, "; "))
-				end
+			elseif #calls > 0 then
+				table.insert(parts, calls_label .. table.concat(calls, "; "))
 			end
 		elseif text ~= "" then
 			table.insert(parts, result_label .. truncate_result(text, result_chars, format_more))

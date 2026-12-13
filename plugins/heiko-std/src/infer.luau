@@ -3,6 +3,17 @@
 
 return function(heiko)
 
+local function unwrap_answer(answer)
+	if not answer.ok then
+		return { ok = false, error = answer.error }
+	end
+	local envelope = (answer.values or {})[1]
+	if type(envelope) ~= "table" then
+		return { ok = false, error = "the model gave no answer" }
+	end
+	return envelope
+end
+
 -- The model's answer to `request`, as `{ ok, value, error, reason }`:
 -- `value` when `ok`, else `error`, and the `reason` it was refused for
 -- when it was. With `tools` in the request, `value` is `{ text, calls }`
@@ -17,15 +28,7 @@ function heiko.infer(request)
 	end
 	-- `heiko.all` keeps why an answer was refused; `heiko.await` only its
 	-- error.
-	local answer = heiko.all({ heiko.cmd.infer(request) })[1]
-	if not answer.ok then
-		return { ok = false, error = answer.error }
-	end
-	local envelope = (answer.values or {})[1]
-	if type(envelope) ~= "table" then
-		return { ok = false, error = "the model gave no answer" }
-	end
-	return envelope
+	return unwrap_answer(heiko.all({ heiko.cmd.infer(request) })[1])
 end
 
 -- Batches a list of single-shot `requests` in parallel via `heiko.all`,
@@ -45,16 +48,7 @@ function heiko.infer_all(requests)
 	local answers = heiko.all(cmds)
 	local out = array({})
 	for i, answer in ipairs(answers) do
-		if not answer.ok then
-			out[i] = { ok = false, error = answer.error }
-		else
-			local envelope = (answer.values or {})[1]
-			if type(envelope) ~= "table" then
-				out[i] = { ok = false, error = "the model gave no answer" }
-			else
-				out[i] = envelope
-			end
-		end
+		out[i] = unwrap_answer(answer)
 	end
 	return out
 end

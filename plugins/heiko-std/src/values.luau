@@ -16,15 +16,13 @@ function values.count(map)
 	return n
 end
 
--- A copy of `value`, however deep: changing one changes nothing of the
--- other. A list stays a list.
-function values.copy(value)
+local function copy_table(value, deep)
 	if type(value) ~= "table" then
 		return value
 	end
 	local out = {}
 	for key, item in pairs(value) do
-		out[key] = values.copy(item)
+		out[key] = deep and copy_table(item, true) or item
 	end
 	local meta = getmetatable(value)
 	if type(meta) == "table" then
@@ -34,6 +32,12 @@ function values.copy(value)
 		return array(out)
 	end
 	return out
+end
+
+-- A copy of `value`, however deep: changing one changes nothing of the
+-- other. A list stays a list.
+function values.copy(value)
+	return copy_table(value, true)
 end
 
 local function same_with(a, b, strict)
@@ -122,20 +126,7 @@ end
 -- A shallow copy of `value` preserving `array({})` metatables; safe even when
 -- `value` carries a locked metatable from `json.decode` (unlike `table.clone`).
 function values.shallow_copy(value)
-	if type(value) ~= "table" then
-		return value
-	end
-	local out = {}
-	for key, item in pairs(value) do
-		out[key] = item
-	end
-	local meta = getmetatable(value)
-	if type(meta) == "table" then
-		return setmetatable(out, meta)
-	elseif meta ~= nil then
-		return array(out)
-	end
-	return out
+	return copy_table(value, false)
 end
 
 -- Recursively converts `json.null` to `nil` (omitting null object fields and

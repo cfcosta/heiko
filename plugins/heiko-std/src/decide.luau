@@ -25,16 +25,9 @@ function decide.ask(request)
 	return answers, type(cost) == "number" and cost or 0
 end
 
--- [`decide.ask`] for questions answered with a probability: the
--- probability of each of `ids`, in their order, and what it cost; or nil
--- and why, when the decider failed, left one out, or answered out of range.
-function decide.scores(request, ids)
-	local answers, cost = decide.ask(request)
-	if answers == nil then
-		return nil, cost
-	end
+local function extract_scores(answers, ids)
 	local scores = array({})
-	for at, id in ipairs(ids) do
+	for at, id in ipairs(ids or {}) do
 		local answer = answers[id]
 		if type(answer) ~= "table" or type(answer.probability) ~= "number" then
 			return nil, "The decider gave no answer to " .. tostring(id)
@@ -43,6 +36,21 @@ function decide.scores(request, ids)
 			return nil, "The decider gave an out-of-range answer to " .. tostring(id)
 		end
 		scores[at] = answer.probability
+	end
+	return scores, nil
+end
+
+-- [`decide.ask`] for questions answered with a probability: the
+-- probability of each of `ids`, in their order, and what it cost; or nil
+-- and why, when the decider failed, left one out, or answered out of range.
+function decide.scores(request, ids)
+	local answers, cost = decide.ask(request)
+	if answers == nil then
+		return nil, cost
+	end
+	local scores, err = extract_scores(answers, ids)
+	if scores == nil then
+		return nil, err
 	end
 	return scores, cost
 end
@@ -70,29 +78,8 @@ function decide.scores_all(items)
 			if type(answers) ~= "table" then
 				out[i] = { scores = nil, cost = cost, error = "The decider gave no answer" }
 			else
-				local scores = array({})
-				local err = nil
-				for at, id in ipairs(items[i].ids or {}) do
-					local ans = answers[id]
-					if type(ans) ~= "table" or type(ans.probability) ~= "number" then
-						err = "The decider gave no answer to " .. tostring(id)
-						break
-					end
-					if not decide.valid_p(ans.probability) then
-						err = "The decider gave an out-of-range answer to " .. tostring(id)
-						break
-					end
-					scores[at] = ans.probability
-				end
-				if err ~= nil then
-					out[i] = { scores = nil, cost = cost, error = err }
-				else
-					out[i] = {
-						scores = scores,
-						cost = cost,
-						error = nil,
-					}
-				end
+				local scores, err = extract_scores(answers, items[i].ids)
+				out[i] = { scores = scores, cost = cost, error = err }
 			end
 		end
 	end

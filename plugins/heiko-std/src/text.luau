@@ -145,26 +145,11 @@ end
 function text.clip(s, head, tail)
 	head = head or 0
 	tail = tail or 0
-	local count = utf8.len(s)
-	if count == nil then
-		if #s <= head + tail then
-			return s
-		end
-		if head <= 0 then
-			return "…" .. string.sub(s, #s - tail + 1)
-		elseif tail <= 0 then
-			return string.sub(s, 1, head) .. "…"
-		end
-		return string.sub(s, 1, head) .. " … " .. string.sub(s, #s - tail + 1)
-	end
-	if count <= head + tail then
+	if (utf8.len(s) or #s) <= head + tail then
 		return s
 	end
 	if head <= 0 then
-		if tail <= 0 then
-			return ""
-		end
-		return "…" .. text.tail(s, tail)
+		return tail <= 0 and "" or ("…" .. text.tail(s, tail))
 	elseif tail <= 0 then
 		return (text.prefix(s, head)) .. "…"
 	end
@@ -176,26 +161,17 @@ end
 -- empty line.
 function text.lines(s)
 	local out = array({})
-	if s == "" then
-		return out
-	end
-	local pos = 1
-	local n = #s
+	local pos, n = 1, #s
 	while pos <= n do
 		local nl = string.find(s, "\n", pos, true)
-		if nl == nil then
-			local line = string.sub(s, pos)
-			if string.sub(line, -1) == "\r" then
-				line = string.sub(line, 1, -2)
-			end
-			table.insert(out, line)
-			break
-		end
-		local line = string.sub(s, pos, nl - 1)
+		local line = string.sub(s, pos, nl and (nl - 1) or n)
 		if string.sub(line, -1) == "\r" then
 			line = string.sub(line, 1, -2)
 		end
 		table.insert(out, line)
+		if nl == nil then
+			break
+		end
 		pos = nl + 1
 	end
 	return out

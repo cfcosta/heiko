@@ -4,6 +4,22 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 
+local function store_get(run, key)
+	return run:call(function()
+		return heiko.store.get(key)
+	end)
+end
+
+local function transact(run, fn, opts)
+	return run:call(function()
+		return heiko.store.transact(fn, opts)
+	end)
+end
+
+local function decide_run(ask)
+	return t.run({ decide = { ask = ask } })
+end
+
 t.case("the store reads what it wrote, once the step ended", function()
 	local run = t.run({})
 	run:call(function()
@@ -11,12 +27,8 @@ t.case("the store reads what it wrote, once the step ended", function()
 		heiko.store.put("a/2", { n = 2 })
 		heiko.store.put("b/1", "other")
 	end)
-	t.equal(run:call(function()
-		return heiko.store.get("a/1")
-	end), { n = 1 })
-	t.equal(run:call(function()
-		return heiko.store.get("nothing")
-	end), nil)
+	t.equal(store_get(run, "a/1"), { n = 1 })
+	t.equal(store_get(run, "nothing"), nil)
 	local listed = run:call(function()
 		return heiko.store.list("a/")
 	end)
@@ -25,9 +37,7 @@ t.case("the store reads what it wrote, once the step ended", function()
 	run:call(function()
 		heiko.store.delete("a/1")
 	end)
-	t.equal(run:call(function()
-		return heiko.store.get("a/1")
-	end), nil)
+	t.equal(store_get(run, "a/1"), nil)
 end)
 
 t.case("get_many, range list, search, and store.app work together", function()
@@ -76,9 +86,7 @@ t.case("bump counts each change, from none", function()
 		run:call(function()
 			heiko.store.bump()
 		end)
-		t.equal(run:call(function()
-			return heiko.store.get("rev")
-		end), n)
+		t.equal(store_get(run, "rev"), n)
 	end
 end)
 
@@ -100,23 +108,17 @@ t.property("the store holds the last value put under each key", function(draw)
 			end)
 		end
 		for _, name in ipairs({ "a", "b", "c" }) do
-			t.equal(run:call(function()
-				return heiko.store.get(name)
-			end), model[name], name)
+			t.equal(store_get(run, name), model[name], name)
 		end
 	end
 end)
 
 t.case("The decider's answers come with what they cost", function()
 	local asked
-	local run = t.run({
-		decide = {
-			ask = function(request)
-				asked = request
-				return { met = { probability = 0.9 } }, 0.002
-			end,
-		},
-	})
+	local run = decide_run(function(request)
+		asked = request
+		return { met = { probability = 0.9 } }, 0.002
+	end)
 	local request = { state = { x = 1 }, questions = { met = { kind = "predicate", question = "Is it met?" } } }
 	t.equal(run:call(function()
 		return { heiko.decide.ask(request) }
@@ -125,29 +127,21 @@ t.case("The decider's answers come with what they cost", function()
 end)
 
 t.case("The decider failing is nil and why, not an error", function()
-	local run = t.run({
-		decide = {
-			ask = function()
-				error("The decider answered 503", 0)
-			end,
-		},
-	})
+	local run = decide_run(function()
+		error("The decider answered 503", 0)
+	end)
 	local got = run:call(function()
 		local answers, why = heiko.decide.ask({ questions = {} })
 		return { answers == nil, why }
 	end)
 	t.equal(got[1], true)
-	t.equal(string.find(got[2], "503", 1, true) ~= nil, true, got[2])
+	t.contains(got[2], "503")
 end)
 
 t.case("scores are each question's probability, in the order asked", function()
-	local run = t.run({
-		decide = {
-			ask = function()
-				return { a = { probability = 0.25 }, b = { probability = 0.75 } }, 0.001
-			end,
-		},
-	})
+	local run = decide_run(function()
+		return { a = { probability = 0.25 }, b = { probability = 0.75 } }, 0.001
+	end)
 	t.equal(run:call(function()
 		return { heiko.decide.scores({ questions = {} }, { "b", "a" }) }
 	end), { { 0.75, 0.25 }, 0.001 })
@@ -245,55 +239,45 @@ end)
 
 t.case("store.transact handles in-place mutation, cached nil reads, and read-your-writes list", function()
 	local run = t.run({ store = { ["item/1"] = { done = false, tags = array({}) }, ["item/2"] = { done = false } } })
-	local listed = run:call(function()
-		return heiko.store.transact(function(tx)
-			-- Mutating the table returned by tx.get in place must not corrupt CAS expect.
-			local first = tx.get("item/1")
-			first.done = true
-			table.insert(first.tags, "urgent")
-			tx.put("item/1", first)
-			-- Repeated absent read stays nil without corrupting expect.
-			t.equal(tx.get("item/missing"), nil)
-			t.equal(tx.get("item/missing"), nil)
-			-- Buffered puts and deletes appear in tx.list in sorted key order.
-			tx.put("item/3", { done = true })
-			tx.delete("item/2")
-			local entries = tx.list("item/")
-			t.equal(heiko.values.is_array(entries), true)
-			return entries
-		end)
+	local listed = transact(run, function(tx)
+		-- Mutating the table returned by tx.get in place must not corrupt CAS expect.
+		local first = tx.get("item/1")
+		first.done = true
+		table.insert(first.tags, "urgent")
+		tx.put("item/1", first)
+		-- Repeated absent read stays nil without corrupting expect.
+		t.equal(tx.get("item/missing"), nil)
+		t.equal(tx.get("item/missing"), nil)
+		-- Buffered puts and deletes appear in tx.list in sorted key order.
+		tx.put("item/3", { done = true })
+		tx.delete("item/2")
+		local entries = tx.list("item/")
+		t.equal(heiko.values.is_array(entries), true)
+		return entries
 	end)
 	t.equal(listed, {
 		{ key = "item/1", value = { done = true, tags = array({ "urgent" }) } },
 		{ key = "item/3", value = { done = true } },
 	})
-	t.equal(run:call(function()
-		return heiko.store.get("item/1")
-	end), { done = true, tags = array({ "urgent" }) })
-	t.equal(run:call(function()
-		return heiko.store.get("item/2")
-	end), nil)
-	t.equal(run:call(function()
-		return heiko.store.get("item/3")
-	end), { done = true })
+	t.equal(store_get(run, "item/1"), { done = true, tags = array({ "urgent" }) })
+	t.equal(store_get(run, "item/2"), nil)
+	t.equal(store_get(run, "item/3"), { done = true })
 end)
 
 t.case("store.transact retries cleanly on concurrent writes and rejects infer_all with tools", function()
 	local shared = { counter = { n = 1 } }
 	local r1 = t.run({ store = shared })
 	local attempts = 0
-	local got = r1:call(function()
-		return heiko.store.transact(function(tx)
-			attempts += 1
-			local cur = tx.get("counter")
-			if attempts == 1 then
-				-- Simulate a concurrent commit updating the key before ours.
-				shared.counter = { n = 10 }
-			end
-			cur.n += 1
-			tx.put("counter", cur)
-			return cur.n
-		end)
+	local got = transact(r1, function(tx)
+		attempts += 1
+		local cur = tx.get("counter")
+		if attempts == 1 then
+			-- Simulate a concurrent commit updating the key before ours.
+			shared.counter = { n = 10 }
+		end
+		cur.n += 1
+		tx.put("counter", cur)
+		return cur.n
 	end)
 	t.equal(attempts, 2)
 	t.equal(got, 11)
@@ -301,26 +285,20 @@ t.case("store.transact retries cleanly on concurrent writes and rejects infer_al
 
 	-- infer_all must fail loudly when given a `tools` request instead of silently
 	-- bypassing the multi-round tool loop.
-	local ok, err = pcall(function()
+	t.errors(function()
 		r1:call(function()
 			return heiko.infer_all({ { task = "x", tools = { "foo" } } })
 		end)
-	end)
-	t.equal(ok, false)
-	t.equal(string.find(tostring(err), "tools", 1, true) ~= nil, true, tostring(err))
+	end, "tools")
 end)
 
 t.case("decide.scores and scores_all reject out-of-range probabilities and preserve array/cost", function()
-	local run = t.run({
-		decide = {
-			ask = function(req)
-				if req.state and req.state.bad then
-					return { q = { probability = 1.5 } }, 0.02
-				end
-				return {}, 0.01
-			end,
-		},
-	})
+	local run = decide_run(function(req)
+		if req.state and req.state.bad then
+			return { q = { probability = 1.5 } }, 0.02
+		end
+		return {}, 0.01
+	end)
 	-- Empty ids list still returns an array-marked table.
 	local empty_scores = run:call(function()
 		local s = heiko.decide.scores({ state = {}, questions = {} }, {})
@@ -333,7 +311,7 @@ t.case("decide.scores and scores_all reject out-of-range probabilities and prese
 		return { s == nil, why }
 	end)
 	t.equal(bad[1], true)
-	t.equal(string.find(bad[2], "out-of-range", 1, true) ~= nil, true, bad[2])
+	t.contains(bad[2], "out-of-range")
 	local batch = run:call(function()
 		return heiko.decide.scores_all({
 			{ request = { state = { bad = true }, questions = {} }, ids = { "q" } },
@@ -341,7 +319,7 @@ t.case("decide.scores and scores_all reject out-of-range probabilities and prese
 	end)
 	t.equal(batch[1].scores, nil)
 	t.equal(batch[1].cost, 0.02)
-	t.equal(string.find(batch[1].error, "out-of-range", 1, true) ~= nil, true, batch[1].error)
+	t.contains(batch[1].error, "out-of-range")
 end)
 
 t.property("store.transact matches a pure table oracle across reads, in-place edits, deletes, and prefix lists", function(draw)
@@ -355,26 +333,24 @@ t.property("store.transact matches a pure table oracle across reads, in-place ed
 		val = g.integers({ min = 0, max = 9 }),
 	}), { min = 1, max = 10 }))
 
-	local tx_lists = run:call(function()
-		return heiko.store.transact(function(tx)
-			local seen_lists = {}
-			for i, op in ipairs(ops) do
-				if op.kind == "get_mut" then
-					local cur = tx.get(op.key)
-					if cur ~= nil then
-						cur.n = op.val
-						tx.put(op.key, cur)
-					end
-				elseif op.kind == "put" then
-					tx.put(op.key, { n = op.val })
-				elseif op.kind == "delete" then
-					tx.delete(op.key)
-				elseif op.kind == "list" then
-					seen_lists[i] = tx.list(op.prefix)
+	local tx_lists = transact(run, function(tx)
+		local seen_lists = {}
+		for i, op in ipairs(ops) do
+			if op.kind == "get_mut" then
+				local cur = tx.get(op.key)
+				if cur ~= nil then
+					cur.n = op.val
+					tx.put(op.key, cur)
 				end
+			elseif op.kind == "put" then
+				tx.put(op.key, { n = op.val })
+			elseif op.kind == "delete" then
+				tx.delete(op.key)
+			elseif op.kind == "list" then
+				seen_lists[i] = tx.list(op.prefix)
 			end
-			return seen_lists
-		end)
+		end
+		return seen_lists
 	end)
 
 	for i, op in ipairs(ops) do
@@ -397,9 +373,7 @@ t.property("store.transact matches a pure table oracle across reads, in-place ed
 		end
 	end
 	for _, k in ipairs(keys) do
-		t.equal(run:call(function()
-			return heiko.store.get(k)
-		end), oracle[k], "final " .. k)
+		t.equal(store_get(run, k), oracle[k], "final " .. k)
 	end
 end, { cases = 60 })
 
@@ -407,33 +381,22 @@ t.case("store.transact handles tx.delete before tx.get and errors when attempts 
 	local run = t.run({ store = { k = 10 } })
 	-- Deleting a key before reading it in the same transaction sees nil and
 	-- deletes it on commit.
-	local saw = run:call(function()
-		return heiko.store.transact(function(tx)
-			tx.delete("k")
-			return tx.get("k")
-		end)
+	local saw = transact(run, function(tx)
+		tx.delete("k")
+		return tx.get("k")
 	end)
 	t.equal(saw, nil)
-	t.equal(run:call(function()
-		return heiko.store.get("k")
-	end), nil)
+	t.equal(store_get(run, "k"), nil)
 
 	-- Exhausting attempts raises a clear conflict error.
-	local ok, err = pcall(function()
-		run:call(function()
-			local orig_commit = heiko.store.commit
-			-- Use a custom hook that always conflicts via opts.attempts = 2
-			-- by writing directly through the underlying store inside fn.
-			return heiko.store.transact(function(tx)
-				local cur = tx.get("race") or 0
-				-- Simulate a concurrent writer advancing `race` before commit.
-				heiko.store.put("race", cur + 100)
-				tx.put("race", cur + 1)
-			end, { attempts = 2 })
-		end)
-	end)
-	t.equal(ok, false, "must fail when CAS attempts exhaust")
-	t.equal(string.find(tostring(err), "conflicted after 2 attempts", 1, true) ~= nil, true, tostring(err))
+	t.errors(function()
+		transact(run, function(tx)
+			local cur = tx.get("race") or 0
+			-- Simulate a concurrent writer advancing `race` before commit.
+			heiko.store.put("race", cur + 100)
+			tx.put("race", cur + 1)
+		end, { attempts = 2 })
+	end, "conflicted after 2 attempts", "must fail when CAS attempts exhaust")
 end)
 
 -- Found by the issues' store model: the person confirmed a move as a
@@ -447,38 +410,32 @@ t.case("store.transact runs again, rather than fail, when what it read changed u
 	}
 	local run = t.run({ store = shared })
 	local attempts = 0
-	local got = run:call(function()
-		return heiko.store.transact(function(tx)
-			attempts += 1
-			local moves = tx.list("move/")
-			if attempts == 1 then
-				-- Another hook deletes the issue, and its move with it.
-				shared["issue/is-a"] = nil
-				shared["move/is-a"] = nil
-			end
-			if #moves == 0 then
-				return "no move"
-			end
-			if tx.get("issue/" .. moves[1].value.issue) == nil then
-				error("there is no issue " .. moves[1].value.issue, 0)
-			end
-			return "confirmed"
-		end)
+	local got = transact(run, function(tx)
+		attempts += 1
+		local moves = tx.list("move/")
+		if attempts == 1 then
+			-- Another hook deletes the issue, and its move with it.
+			shared["issue/is-a"] = nil
+			shared["move/is-a"] = nil
+		end
+		if #moves == 0 then
+			return "no move"
+		end
+		if tx.get("issue/" .. moves[1].value.issue) == nil then
+			error("there is no issue " .. moves[1].value.issue, 0)
+		end
+		return "confirmed"
 	end)
 	t.equal(got, "no move")
 	t.equal(attempts, 2)
 
 	-- An error from reads that still hold is the transaction's own.
-	local ok, err = pcall(function()
-		run:call(function()
-			return heiko.store.transact(function(tx)
-				tx.get("issue/is-a")
-				error("there is no issue is-a", 0)
-			end)
+	t.errors(function()
+		transact(run, function(tx)
+			tx.get("issue/is-a")
+			error("there is no issue is-a", 0)
 		end)
-	end)
-	t.equal(ok, false)
-	t.equal(string.find(tostring(err), "there is no issue is-a", 1, true) ~= nil, true, tostring(err))
+	end, "there is no issue is-a")
 end)
 
 -- Another hook keeps `pair/a` and `pair/b` equal, writing both between
@@ -493,37 +450,35 @@ t.property("store.transact only ever answers from a store that was", function(dr
 	local raises = draw(g.booleans())
 	local attempts = 0
 	local ok, got = pcall(function()
-		return run:call(function()
-			return heiko.store.transact(function(tx)
-				attempts += 1
-				local seen = {}
-				for i, read in ipairs(reads) do
-					if attempts == 1 and i == at then
-						shared["pair/a"] += 1
-						shared["pair/b"] += 1
+		return transact(run, function(tx)
+			attempts += 1
+			local seen = {}
+			for i, read in ipairs(reads) do
+				if attempts == 1 and i == at then
+					shared["pair/a"] += 1
+					shared["pair/b"] += 1
+				end
+				if read == "list" then
+					for _, entry in ipairs(tx.list("pair/")) do
+						seen[entry.key] = entry.value
 					end
-					if read == "list" then
-						for _, entry in ipairs(tx.list("pair/")) do
-							seen[entry.key] = entry.value
-						end
-					else
-						seen["pair/" .. read] = tx.get("pair/" .. read)
-					end
+				else
+					seen["pair/" .. read] = tx.get("pair/" .. read)
 				end
-				local a, b = seen["pair/a"], seen["pair/b"]
-				if a ~= nil and b ~= nil and a ~= b then
-					error("torn: " .. a .. " and " .. b, 0)
-				end
-				local n = a or b
-				if raises then
-					error("refused at " .. n, 0)
-				end
-				if writes then
-					tx.put("pair/a", n + 10)
-					tx.put("pair/b", n + 10)
-				end
-				return n
-			end)
+			end
+			local a, b = seen["pair/a"], seen["pair/b"]
+			if a ~= nil and b ~= nil and a ~= b then
+				error("torn: " .. a .. " and " .. b, 0)
+			end
+			local n = a or b
+			if raises then
+				error("refused at " .. n, 0)
+			end
+			if writes then
+				tx.put("pair/a", n + 10)
+				tx.put("pair/b", n + 10)
+			end
+			return n
 		end)
 	end)
 	if raises then
@@ -553,10 +508,7 @@ t.hooks("concurrent store.bump calls are linearizable under interleaving", {
 		end,
 	},
 	invariant = function(world)
-		local n = world.run:call(function()
-			return heiko.store.get("n")
-		end) or 0
-		t.equal(n, world.bumps or 0, "final counter equals total completed bumps")
+		t.equal(store_get(world.run, "n") or 0, world.bumps or 0, "final counter equals total completed bumps")
 	end,
 	steps = 15,
 }, { cases = 40 })
@@ -606,7 +558,7 @@ t.case("heiko.try, heiko.files, heiko.http, heiko.time, and heiko.now_ms work en
 	t.equal(http_got.ok, true)
 	t.equal(http_got.err1, nil)
 	t.equal(http_got.bad, nil)
-	t.equal(string.find(http_got.err2, "network down", 1, true) ~= nil, true, http_got.err2)
+	t.contains(http_got.err2, "network down")
 end)
 
 t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, and store.projects lists projects", function()
@@ -657,7 +609,6 @@ t.case("t.run shallow-merges partial settings over plugin.settings.default", fun
 end)
 
 t.property("partial settings merge preserves unspecified defaults and overrides specified keys", function(draw)
-	local g = t.gen
 	local override_alpha = draw(g.booleans())
 	local override_beta = draw(g.booleans())
 	local alpha = draw(g.integers({ min = -50, max = 50 }))
@@ -678,15 +629,12 @@ end, { cases = 40 })
 
 t.case("decide.valid_p, find_model, files.normalize_remote, and pure time helpers cover edge cases", function()
 	-- decide.valid_p
-	t.equal(heiko.decide.valid_p(0), true)
-	t.equal(heiko.decide.valid_p(0.5), true)
-	t.equal(heiko.decide.valid_p(1), true)
-	t.equal(heiko.decide.valid_p(0 / 0), false)
-	t.equal(heiko.decide.valid_p(math.huge), false)
-	t.equal(heiko.decide.valid_p(-math.huge), false)
-	t.equal(heiko.decide.valid_p(-0.01), false)
-	t.equal(heiko.decide.valid_p(1.01), false)
-	t.equal(heiko.decide.valid_p("0.5"), false)
+	for _, v in ipairs({ 0, 0.5, 1 }) do
+		t.equal(heiko.decide.valid_p(v), true)
+	end
+	for _, v in ipairs({ 0 / 0, math.huge, -math.huge, -0.01, 1.01, "0.5" }) do
+		t.equal(heiko.decide.valid_p(v), false)
+	end
 
 	-- heiko.find_model bidirectional family <-> tier matching
 	local models = {

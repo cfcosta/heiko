@@ -27,6 +27,14 @@ for _, name in ipairs({
 	end
 end
 
+local function valid_port(port)
+	if port == "" then
+		return true
+	end
+	local n = string.match(port, "^%d+$") and tonumber(port)
+	return n ~= nil and n >= 1 and n <= 65535
+end
+
 local function extract_host(host_port)
 	if host_port == "" then
 		return nil, true
@@ -43,14 +51,8 @@ local function extract_host(host_port)
 		local tail = string.sub(host_port, close + 1)
 		if tail ~= "" then
 			local port = string.match(tail, "^:(%d*)$")
-			if port == nil then
+			if port == nil or not valid_port(port) then
 				return nil, false
-			end
-			if port ~= "" then
-				local n = tonumber(port)
-				if n == nil or n < 1 or n > 65535 then
-					return nil, false
-				end
 			end
 		end
 		return "[" .. string.lower(inner) .. "]", true
@@ -61,14 +63,8 @@ local function extract_host(host_port)
 	end
 	local host, port = string.match(host_port, "^([^:]*):(.*)$")
 	if host ~= nil then
-		if port ~= "" then
-			if not string.match(port, "^%d+$") then
-				return nil, false
-			end
-			local n = tonumber(port)
-			if n == nil or n < 1 or n > 65535 then
-				return nil, false
-			end
+		if not valid_port(port) then
+			return nil, false
 		end
 		return string.lower(host), true
 	end
