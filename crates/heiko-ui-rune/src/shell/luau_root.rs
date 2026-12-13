@@ -52,7 +52,9 @@ mod native_diff;
 mod overlays;
 mod phone_navigation;
 mod plugin_directory;
+mod scoped_plugin;
 mod settings;
+mod setup;
 mod sidebar;
 
 const NAVIGATION_LISTS: [&str; 4] = [
@@ -103,12 +105,14 @@ pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
     true
 }
 
-pub(crate) fn accepts_settings_fetch(
+pub(crate) fn accepts_scoped_plugin_fetch(
     state: &RuneShellState,
     plugin: &str,
     key: &str,
 ) -> bool {
-    if !settings::scoped_key(key) {
+    if !key.starts_with(settings::FETCH_PREFIX)
+        && !key.starts_with(setup::FETCH_PREFIX)
+    {
         return true;
     }
     let ActiveRoot::Installed {
@@ -119,9 +123,32 @@ pub(crate) fn accepts_settings_fetch(
     };
     live.try_lock().ok().is_some_and(|live| {
         live.settings
-            .as_ref()
-            .is_some_and(|mounted| mounted.accepts(state, plugin, key))
+            .iter()
+            .chain(&live.setup_provider)
+            .any(|mounted| mounted.accepts(state, plugin, key))
     })
+}
+
+pub(crate) fn accepts_setup_reply(
+    state: &RuneShellState,
+    plugin: &str,
+    scope: &str,
+) -> bool {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    else {
+        return false;
+    };
+    live.try_lock().ok().is_some_and(|live| {
+        live.setup_provider.as_ref().is_some_and(|mounted| {
+            mounted.accepts_setup_reply(state, plugin, scope)
+        })
+    })
+}
+
+pub(crate) fn is_setup_input(key: &str) -> bool {
+    key.starts_with(setup::FETCH_PREFIX)
 }
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
@@ -129,7 +156,9 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         client: Some(live), ..
     } = &state.window_root
     {
-        live.lock().expect("client root").suspend_overlays();
+        let mut live = live.lock().expect("client root");
+        live.suspend_overlays();
+        live.setup_provider = None;
     }
 }
 
@@ -248,7 +277,7 @@ pub(super) fn prepare_release(
     live.native_mounts = native_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
-    live.reconcile_settings(state);
+    live.reconcile_native_plugins(state);
     Ok((identity, live.into_prepared()))
 }
 
@@ -258,6 +287,7 @@ struct NativeMounts {
     project_name: MountId,
     client_releases: MountId,
     settings: MountId,
+    setup: MountId,
 }
 
 impl NativeMounts {
@@ -270,6 +300,7 @@ impl NativeMounts {
             client_releases: MountId::allocate()
                 .expect("client releases mount"),
             settings: MountId::allocate().expect("settings body mount"),
+            setup: MountId::allocate().expect("setup provider mount"),
         }
     }
 }
@@ -290,6 +321,7 @@ struct Input {
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     plugin_directory_releases: bool,
     settings: Option<settings::Page>,
+    setup: Option<setup::Snapshot>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -491,6 +523,7 @@ impl Input {
             &public_slots,
             crate::ShellLayout::from_width(viewport.0),
         );
+        let setup = setup::Snapshot::capture(state, &route, project);
         (
             Self {
                 navigation,
@@ -505,6 +538,7 @@ impl Input {
                 plugin_directory,
                 plugin_directory_releases,
                 settings,
+                setup,
                 search: search::Snapshot::capture(state, if compact {
                     crate::ShellLayout::Phone
                 } else {
@@ -561,6 +595,13 @@ impl Input {
         {
             mounts.insert(settings::SLOT.into(), sidebar.settings);
         }
+        if self
+            .setup
+            .as_ref()
+            .is_some_and(setup::Snapshot::has_provider)
+        {
+            mounts.insert(setup::SLOT.into(), sidebar.setup);
+        }
         mounts
     }
 
@@ -601,6 +642,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(setup) = &self.setup {
+            props["setup"] =
+                serde_json::to_value(&setup.view).expect("setup descriptor");
         }
         if let Some(settings) = &self.settings {
             props["settings"] = serde_json::to_value(&settings.view)
@@ -661,7 +706,8 @@ pub(crate) struct Live {
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
     search_selected: Option<String>,
-    settings: Option<settings::Mounted>,
+    settings: Option<scoped_plugin::Mounted>,
+    setup_provider: Option<scoped_plugin::Mounted>,
 }
 
 struct Rendered {
@@ -705,6 +751,7 @@ impl Live {
             viewport_changed: false,
             search_selected: None,
             settings: None,
+            setup_provider: None,
         }
     }
 
@@ -793,7 +840,7 @@ impl Live {
             self.expire_frame();
         }
         self.input = Some(input);
-        self.reconcile_settings(state);
+        self.reconcile_native_plugins(state);
         self.overlay_changed = false;
         self.viewport_changed = false;
         self.failure = result.as_ref().err().cloned();
@@ -809,6 +856,7 @@ impl Live {
 
     fn expire_frame(&mut self) {
         self.settings = None;
+        self.setup_provider = None;
         self.status_cache.clear();
         self.native_diff = None;
         self.viewports.clear();
@@ -816,6 +864,35 @@ impl Live {
             self.registry.unmount(current.mount);
         }
         self.fields.clear();
+    }
+
+    fn reconcile_native_plugins(&mut self, state: &RuneShellState) {
+        self.reconcile_settings(state);
+        let active = self
+            .input
+            .as_ref()
+            .and_then(|input| input.setup.as_ref())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    rendered
+                        .frame
+                        .children
+                        .values()
+                        .any(|mount| *mount == self.native_mounts.setup)
+                })
+            });
+        match active {
+            Some(setup)
+                if self
+                    .setup_provider
+                    .as_ref()
+                    .is_none_or(|mounted| !setup.matches(mounted)) =>
+            {
+                self.setup_provider = setup.mount(state, self.installation);
+            }
+            None => self.setup_provider = None,
+            Some(_) => {}
+        }
     }
 
     fn reconcile_settings(&mut self, state: &RuneShellState) {
@@ -837,7 +914,7 @@ impl Live {
                 if self
                     .settings
                     .as_ref()
-                    .is_none_or(|mounted| !mounted.matches(page)) =>
+                    .is_none_or(|mounted| !page.matches(mounted)) =>
             {
                 self.settings = page.mount(state, self.installation);
             }
@@ -894,6 +971,17 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && frame
+                .children
+                .values()
+                .any(|mount| *mount == self.native_mounts.setup)
+        {
+            return Err(format!(
+                "{} · the legacy body already owns this setup step",
+                self.root.validation_summary()
+            ));
+        }
         if frame.body.is_some()
             && frame
                 .children
@@ -1078,6 +1166,9 @@ impl Live {
         let Some(current) = &self.rendered else {
             return self.draw_recovery(state, frame.theme, live);
         };
+        if self.uses_legacy_setup(current) {
+            return super::legacy_contents(state, frame);
+        }
         let controller = Arc::clone(live);
         let viewport_owner = Arc::downgrade(live);
         let viewport_epoch = Arc::clone(&current.viewport_epoch);
@@ -1233,12 +1324,20 @@ impl Live {
                                 .child(panel)
                         });
                     }
+                    if *mount == self.native_mounts.setup {
+                        let setup = self.input.as_ref()?.setup.as_ref()?;
+                        return setup.draw(
+                            state,
+                            &child_frame,
+                            self.setup_provider.as_ref()?,
+                        );
+                    }
                     if *mount == self.native_mounts.settings {
                         let page = self.input.as_ref()?.settings.as_ref()?;
                         return page.draw(
                             state,
                             &child_frame,
-                            self.settings.as_ref()?,
+                            self.settings.as_ref(),
                         );
                     }
                     if let Some(native) = self
@@ -1326,6 +1425,14 @@ impl Live {
                 rendered_overlays.push(panel);
             }
             let mut view = base.view.key("luau-window-root").w_full().h_full();
+            if self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.setup.is_some())
+                && current.frame.body.is_none()
+            {
+                view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
+            }
             if agent_form {
                 view = view.px(sp(4.)).py(sp(3.)).scroll(Default::default());
             }
@@ -1871,6 +1978,24 @@ impl Live {
             }
             return;
         }
+        if let Effect::Setup(binding) = effect {
+            if let Some(setup) = setup::Snapshot::capture_current(state)
+                && setup.view.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("setup uses a direct binding"),
+                    )
+                    .is_ok()
+            {
+                setup.apply(state, binding);
+            }
+            return;
+        }
         if let Effect::AgentForm(binding) = effect {
             let valid = state
                 .agent_form_view(&current.owner.package)
@@ -1995,6 +2120,13 @@ impl Live {
             }
             return;
         }
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.setup.is_some())
+        {
+            return;
+        }
         let pages = state
             .client_page_entries()
             .into_iter()
@@ -2010,12 +2142,24 @@ impl Live {
         );
     }
 
+    fn uses_legacy_setup(&self, current: &Rendered) -> bool {
+        current.frame.body.is_some()
+            && self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.setup.is_some())
+    }
+
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
         self.activation_context(state) && !super::shortcuts::has_overlay(state)
     }
 
     fn activation_context(&self, state: &RuneShellState) -> bool {
         !self.overlay_changed
+            && self
+                .rendered
+                .as_ref()
+                .is_none_or(|current| !self.uses_legacy_setup(current))
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
             && state
                 .window_root

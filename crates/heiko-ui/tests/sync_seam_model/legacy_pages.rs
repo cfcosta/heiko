@@ -493,6 +493,7 @@ fn client_legacy_page_actions_are_bound_to_the_rendered_session() {
         plugin: name.to_owned(),
         action: json!({"act":"dismiss","agent":"notes","notice":"row-b"}),
         asker: None,
+        setup_scope: None,
         request: None,
     };
     let raw = Up::Up {

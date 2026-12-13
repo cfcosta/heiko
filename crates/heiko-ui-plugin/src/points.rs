@@ -107,6 +107,7 @@ pub enum SetupAt {
 }
 
 /// A plugin's step in first-run setup ([`SETUP`]).
+#[derive(PartialEq)]
 pub struct SetupView {
     /// The plugin's name for the step, its own among its steps:
     /// `memories`.

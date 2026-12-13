@@ -75,6 +75,7 @@ pub enum Effect {
     LocalWorkspace(crate::workspace_filter::SelectRepository),
     DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
     AgentForm(crate::agent_form::Binding),
+    Setup(crate::setup::Binding),
     IssueForm(crate::issue_form::Binding),
     SecretEntry(crate::secret_entry::Binding),
     Sidebar(crate::sidebar::Binding),

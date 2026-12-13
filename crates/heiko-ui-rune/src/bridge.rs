@@ -124,6 +124,7 @@ pub(crate) fn choose_luau_title_policy(
         plugin: "heiko-luau-plugins".to_owned(),
         action: serde_json::json!({ "act": "set_title_policy", "choice": choice }),
         asker: None,
+        setup_scope: None,
         request: None,
     })
 }

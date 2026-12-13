@@ -1559,9 +1559,11 @@ fn handle_workspace_event(
             action,
             asker,
             request,
+            setup_scope,
         } => {
             let (job_plugin, plugin, action, asker) =
                 (plugin.clone(), plugin.clone(), action.clone(), *asker);
+            let setup_scope = setup_scope.clone();
             let request = request.clone();
             let failed_plugin = plugin.clone();
             let failed_request = request.clone();
@@ -1580,6 +1582,7 @@ fn handle_workspace_event(
                                 plugin: plugin.clone(),
                                 reply,
                                 asker,
+                                setup_scope,
                             },
                         );
                     }
@@ -3320,6 +3323,7 @@ mod tests {
                 plugin: "missing-issues-plugin".into(),
                 action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
                 asker: None,
+                setup_scope: None,
                 request: Some("edit-request".into()),
             },
             &out,

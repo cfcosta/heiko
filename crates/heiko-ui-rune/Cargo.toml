@@ -36,3 +36,7 @@ tempfile.workspace = true
 [[test]]
 name = "tests"
 path = "tests/main.rs"
+
+[[test]]
+name = "client_setup_steps"
+path = "tests/client_setup_steps.rs"

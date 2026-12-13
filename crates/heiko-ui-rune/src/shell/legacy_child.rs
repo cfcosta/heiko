@@ -295,6 +295,7 @@ impl RuneShellState {
             plugins::TreeScope {
                 permits: permitted,
                 fetch_prefix: child.prefix(),
+                setup_scope: None,
             },
         )
     }
@@ -517,7 +518,7 @@ end }}
         });
         assert!(
             matches!(events.as_slice(),
-                [WorkspaceEvent::PluginAct { plugin, action, asker: None, request: None }]
+                [WorkspaceEvent::PluginAct { plugin, action, asker: None, request: None, setup_scope: None }]
                     if plugin == &format!("legacy-{slot}") && action == &expected
             ),
             "{events:?}"

@@ -819,6 +819,8 @@ pub struct RuneShellState {
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) desktop_releases: crate::shell::release_controls::Controls,
     pub(crate) client_consent: crate::client_consent::Consent,
+    pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
+    pub(crate) setup_revision: u64,
     pub(crate) agent_form: crate::shell::agent_form::Form,
     pub(crate) issue_form: crate::shell::issue_form::Form,
     pub(crate) secret_entry: crate::shell::secret_entry::Entry,
@@ -966,6 +968,8 @@ impl RuneShellState {
             client_scope: None,
             desktop_releases: Default::default(),
             client_consent: Default::default(),
+            setup_route: None,
+            setup_revision: 0,
             agent_form: Default::default(),
             issue_form: Default::default(),
             effect_confirmations: Default::default(),
@@ -1161,8 +1165,22 @@ impl RuneShellState {
             };
             events.extend(forge_events);
         }
-        if let HostUpdate::PluginReply { plugin, reply, .. } = update {
-            crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
+        if let HostUpdate::PluginReply {
+            plugin,
+            reply,
+            setup_scope,
+            ..
+        } = update
+            && setup_scope.as_deref().is_none_or(|scope| {
+                crate::shell::accepts_setup_reply(self, plugin, scope)
+            })
+        {
+            crate::plugins::dispatch_plugin_reply(
+                self,
+                plugin,
+                reply.clone(),
+                setup_scope.as_deref(),
+            );
         }
         if let HostUpdate::PluginActionFinished {
             plugin,
@@ -1186,7 +1204,7 @@ impl RuneShellState {
         }
         if let HostUpdate::PluginFetched { plugin, key, reply } = update
             && self.accepts_legacy_child_fetch(plugin, key)
-            && crate::shell::accepts_settings_fetch(self, plugin, key)
+            && crate::shell::accepts_scoped_plugin_fetch(self, plugin, key)
         {
             let decoded = if let Some(err) =
                 reply.get("error").and_then(serde_json::Value::as_str)
@@ -1348,6 +1366,16 @@ impl RuneShellState {
         let ws = ws_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let setup = match ws.route() {
+            Route::Setup(step) => Some(*step),
+            _ => None,
+        };
+        if setup != self.setup_route {
+            self.setup_route = setup;
+            self.setup_revision += 1;
+            self.plugin_inputs
+                .retain(|key, _| !crate::shell::is_setup_input(key));
+        }
         self.reconcile_client_page_editors(
             ws.route(),
             ws.active_project_id().as_ref().map(|id| id.as_str()),
@@ -2496,6 +2524,7 @@ impl RuneShellState {
                                 "enabled": enabled,
                             }),
                             asker: None,
+                            setup_scope: None,
                             request: None,
                         },
                     );

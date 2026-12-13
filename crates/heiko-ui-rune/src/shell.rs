@@ -69,7 +69,11 @@ mod search;
 pub(crate) mod secret_entry;
 mod shortcuts;
 pub use frame::ContentFrame;
-pub(crate) use luau_root::accepts_settings_fetch;
+pub(crate) use luau_root::{
+    accepts_scoped_plugin_fetch,
+    accepts_setup_reply,
+    is_setup_input,
+};
 pub use secret_entry::Submission as SecretEntrySubmission;
 
 /// Top-level Rune view function for Heiko's shell.
@@ -89,7 +93,20 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
 
 fn uses_native_route(state: &RuneShellState) -> bool {
     state.with_workspace(|ws| match ws.route() {
-        Route::Setup(_) => true,
+        Route::Setup(step) => {
+            matches!(
+                step,
+                heiko_ui_state::setup::SetupStep::Repos
+                    | heiko_ui_state::setup::SetupStep::Ready
+            ) || !matches!(
+                &state.window_root,
+                root::ActiveRoot::Installed {
+                    client: Some(_),
+                    ..
+                }
+            )
+        }
+
         Route::Pair(_) => {
             state.client_scope.is_some() || state.phone_client_opt_in
         }

@@ -801,6 +801,7 @@ impl RichDemoBridge {
                     action,
                     asker,
                     request,
+                    setup_scope,
                 } => {
                     let error = match self.host.act(&plugin, action) {
                         Ok(reply) => {
@@ -813,6 +814,7 @@ impl RichDemoBridge {
                                         plugin: plugin.clone(),
                                         reply,
                                         asker,
+                                        setup_scope,
                                     },
                                     now_nanos,
                                 );

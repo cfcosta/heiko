@@ -226,6 +226,8 @@ pub enum HostUpdate {
         /// click asked (ADR 0046).
         #[serde(default)]
         asker: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup_scope: Option<String>,
     },
     /// The result of a plugin action for an interface waiting for completion.
     PluginActionFinished {
@@ -723,6 +725,7 @@ mod tests {
                 plugin,
                 reply: body,
                 asker: None,
+                setup_scope: None,
             },
             10 => HostUpdate::Called {
                 id: 1,

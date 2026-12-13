@@ -9,6 +9,7 @@ local phone_navigation = require("phone-navigation")
 local phone_lists = require("phone-lists")
 local search_palette = require("search-palette")
 local plugin_directory = require("plugin-directory")
+local setup = require("setup")
 
 local layout = {}
 
@@ -69,6 +70,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
+	if window.setup then
+		return setup.render(window, window.setup, navigation, children)
+	end
 	local content = main(window, navigation, body, children)
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil

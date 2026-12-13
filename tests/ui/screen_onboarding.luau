@@ -87,8 +87,8 @@ t.screen("onboarding advances from welcome through model and github skip to repo
 
 	-- GitHub step is optional: clicking Skip for now advances to Setup(Repos).
 	app:open("github")
-	app:assert_visible("setup-skip")
-	app:click("setup-skip")
+	app:assert_visible("Skip for now")
+	app:click("Skip for now")
 	local after_github = app:route()
 	t.equal(
 		after_github ~= 'Setup(Plugin { plugin: "heiko-luau-plugins", step: "heiko-github/sign-in" })',

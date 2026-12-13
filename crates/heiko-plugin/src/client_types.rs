@@ -110,6 +110,21 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type SetupAction =
+    | { read kind: "start" }
+    | { read kind: "select", read step: SetupStep }
+    | { read kind: "skip" }
+    | { read kind: "cancel" }
+export type SetupView = {
+    read current: SetupStep,
+    read revision: string,
+    read stages: { read [number]: string },
+    read active_stage: number?,
+    read providers: { read [number]: { read step: SetupStep, read label: string, read disabled: string? } },
+    read cancel: string?,
+    read skip: string?,
+    read slot: string?,
+}
 export type AgentFormAction =
     { kind: "start" } | { kind: "cancel" } | { kind: "model", id: string }
     | { kind: "cap", value: string } | { kind: "window", value: string } | { kind: "server", name: string }
@@ -219,6 +234,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
+    read setup: SetupView?,
     read issue_form: IssueForm?,
     read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
@@ -247,6 +263,7 @@ export type Navigation = {
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
+    read setup: (SetupAction) -> Action,
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,

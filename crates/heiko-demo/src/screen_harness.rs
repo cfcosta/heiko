@@ -852,6 +852,30 @@ impl RuneSession {
                         .state_mut()
                         .apply(ShellAction::Navigate(ShellRoute::Plugins));
                     true
+                } else if let Some(setup) = screen.strip_prefix("client-setup-")
+                {
+                    self.ensure_packaged_fixture_root()?;
+                    let state = self.runner.state_mut();
+                    use heiko_ui_state::setup::SetupStep;
+                    match setup {
+                        "welcome" => state.update_workspace(|ws| {
+                            (true, ws.start_setup(SetupStep::Welcome))
+                        }),
+                        "removed" => state.update_workspace(|ws| {
+                            (
+                                true,
+                                ws.start_setup(SetupStep::Plugin {
+                                    plugin: "removed-provider",
+                                    step: "removed-sign-in",
+                                }),
+                            )
+                        }),
+                        _ => self.host.as_ref().is_some_and(|host| {
+                            state.update_workspace(|ws| {
+                                (crate::open(setup, ws, host), Vec::new())
+                            })
+                        }),
+                    }
                 } else if screen == "client-settings-bottom" {
                     self.runner.scroll_to_y("plugin-settings-child", 100_000.);
                     true

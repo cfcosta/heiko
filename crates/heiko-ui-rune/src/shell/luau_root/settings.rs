@@ -1,55 +1,34 @@
 //! Settings page metadata and the lifetime of its provider-owned child.
 
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex, Weak},
-};
+use std::sync::Arc;
 
-use heiko_ui_client::{binding::MountId, points::Point};
+use heiko_ui_client::points::Point;
 use heiko_ui_plugin::{
     ENTRY,
     tree::Node,
     wire::{Built, Layout},
 };
 use heiko_ui_state::{
-    pairing::ClientScope,
     plugins::Origin,
     route::{PROJECT_PARAM, Route},
 };
 use rune::{El, col};
 
-use super::{ActiveRoot, ContentFrame, PageEntry, Slot};
+use super::{
+    ContentFrame,
+    PageEntry,
+    Slot,
+    scoped_plugin::{Mounted, Scope},
+};
 use crate::{
     RuneShellState,
     ShellLayout,
-    plugins::{self, TreeScope},
+    plugins,
     screens::{local_plugin_page, plugin_page_width, remote_plugin_page_body},
-    state::FetchedTreeCache,
 };
 
 pub(super) const SLOT: &str = "native/plugin-settings";
-const FETCH_PREFIX: &str = "heiko-settings-child/";
-
-#[derive(Clone, PartialEq, Eq)]
-struct Scope {
-    route: Route,
-    project: Option<String>,
-    peer: Option<ClientScope>,
-}
-
-impl Scope {
-    fn active(&self, state: &RuneShellState) -> bool {
-        self.peer == state.client_scope
-            && state.with_workspace(|workspace| {
-                workspace.route() == &self.route
-                    && workspace
-                        .active_project_id()
-                        .as_ref()
-                        .map(|id| id.as_str())
-                        == self.project.as_deref()
-            })
-    }
-}
+pub(super) const FETCH_PREFIX: &str = "heiko-settings-child/";
 
 #[derive(PartialEq)]
 enum Body {
@@ -94,11 +73,7 @@ impl Page {
         else {
             return None;
         };
-        let scope = Scope {
-            route: route.clone(),
-            project: project.map(str::to_owned),
-            peer: state.client_scope.clone(),
-        };
+        let scope = Scope::new(state, route.clone(), project);
         let entry = pages.iter().find(|entry| {
             entry.address.package.as_str() == plugin
                 && entry.address.page.as_str() == page
@@ -223,23 +198,28 @@ impl Page {
         state: &RuneShellState,
         installation: u64,
     ) -> Option<Mounted> {
-        let prefix = format!("{FETCH_PREFIX}{:?}/", MountId::allocate().ok()?);
-        Some(Mounted {
-            scope: self.scope.clone(),
-            local: matches!(self.body, Some(Body::Local { .. })),
+        let Body::Local { provider, .. } = self.body.as_ref()? else {
+            return None;
+        };
+        Mounted::new(
+            state,
+            self.scope.clone(),
+            provider,
             installation,
-            prefix,
-            token: Arc::new(()),
-            cache: Arc::clone(&state.fetched_trees),
-            queue: Arc::clone(&state.pending_fetches),
-        })
+            FETCH_PREFIX,
+        )
+    }
+
+    pub(super) fn matches(&self, mounted: &Mounted) -> bool {
+        matches!(&self.body, Some(Body::Local { provider, .. })
+            if mounted.matches(&self.scope, provider))
     }
 
     pub(super) fn draw(
         &self,
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
-        mounted: &Mounted,
+        mounted: Option<&Mounted>,
     ) -> Option<El> {
         let Route::Plugin {
             plugin,
@@ -251,13 +231,11 @@ impl Page {
         };
         let body = match self.body.as_ref()? {
             Body::Local { provider, tree } => {
-                let scope = self.scope.clone();
-                let installation = mounted.installation;
-                let token = Arc::downgrade(&mounted.token);
+                let mounted = mounted?;
                 plugins::plugin_tree_scoped(
                     state,
                     provider,
-                    &mounted.prefix,
+                    mounted.key(),
                     tree,
                     Origin {
                         run: None,
@@ -265,12 +243,7 @@ impl Page {
                     },
                     plugin_page_width(state, frame.layout, self.view.framed),
                     Some(frame.mount_modal),
-                    TreeScope {
-                        permits: Rc::new(move |state| {
-                            permitted(state, &scope, installation, &token)
-                        }),
-                        fetch_prefix: mounted.prefix.clone(),
-                    },
+                    mounted.tree_scope(),
                 )
             }
             Body::Remote => {
@@ -297,73 +270,4 @@ impl Page {
                 .child(body),
         )
     }
-}
-
-type Pending = Arc<Mutex<Vec<(String, String, serde_json::Value)>>>;
-
-pub(super) struct Mounted {
-    scope: Scope,
-    local: bool,
-    installation: u64,
-    prefix: String,
-    token: Arc<()>,
-    cache: FetchedTreeCache,
-    queue: Pending,
-}
-
-impl Mounted {
-    pub(super) fn matches(&self, page: &Page) -> bool {
-        self.scope == page.scope
-            && self.local == matches!(page.body, Some(Body::Local { .. }))
-    }
-
-    pub(super) fn accepts(
-        &self,
-        state: &RuneShellState,
-        plugin: &str,
-        key: &str,
-    ) -> bool {
-        self.local
-            && self.scope.active(state)
-            && matches!(&self.scope.route, Route::Plugin { plugin: owner, .. } if owner == plugin)
-            && key.starts_with(&self.prefix)
-            && self
-                .cache
-                .lock()
-                .expect("settings view cache")
-                .get(&(plugin.to_owned(), key.to_owned()))
-                .is_some_and(Option::is_none)
-    }
-}
-
-impl Drop for Mounted {
-    fn drop(&mut self) {
-        self.cache
-            .lock()
-            .expect("settings view cache")
-            .retain(|(_, key), _| !key.starts_with(&self.prefix));
-        self.queue
-            .lock()
-            .expect("settings view queue")
-            .retain(|(_, key, _)| !key.starts_with(&self.prefix));
-    }
-}
-
-pub(super) fn scoped_key(key: &str) -> bool {
-    key.starts_with(FETCH_PREFIX)
-}
-
-fn permitted(
-    state: &RuneShellState,
-    scope: &Scope,
-    installation: u64,
-    token: &Weak<()>,
-) -> bool {
-    token.strong_count() > 0
-        && matches!(&state.window_root, ActiveRoot::Installed { installation: active, .. } if *active == installation)
-        && state.client_consent.offer.is_none()
-        && !state.secret_entry_active()
-        && !super::super::shortcuts::has_overlay(state)
-        && !state.effect_confirmations.is_active()
-        && scope.active(state)
 }

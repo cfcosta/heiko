@@ -286,6 +286,7 @@ pub(crate) fn plugin_tree_with_modals(
 pub(crate) struct TreeScope {
     pub permits: Rc<dyn Fn(&RuneShellState) -> bool>,
     pub fetch_prefix: String,
+    pub setup_scope: Option<String>,
 }
 
 pub(crate) fn plugin_tree_scoped(
@@ -324,12 +325,17 @@ fn draw_plugin_tree(
         state.window_size
     };
     let permits = scope.as_ref().map(|scope| scope.permits.clone());
+    let setup_scope =
+        scope.as_ref().and_then(|scope| scope.setup_scope.clone());
     let on_act = {
         let origin = origin.clone();
         let permits = permits.clone();
+        let setup_scope = setup_scope.clone();
         Rc::new(move |s: &mut RuneShellState, act: Act| {
             if permits.as_ref().is_none_or(|allows| allows(s)) {
+                let before = s.pending_workspace_events.len();
                 handle_plugin_act(s, plugin, &origin, act);
+                stamp_setup_actions(s, before, plugin, setup_scope.as_deref());
             }
         })
     };
@@ -337,7 +343,10 @@ fn draw_plugin_tree(
     let input_hook = |spec: InputSpec<RuneShellState>| -> El {
         let secret = spec.secret;
         let shared = !secret && !spec.local;
-        let field_key = plugin_input_key(plugin, &spec.key, secret);
+        let mut field_key = plugin_input_key(plugin, &spec.key, secret);
+        if secret && let Some(setup_scope) = setup_scope.as_ref() {
+            field_key.insert_str(0, setup_scope);
+        }
         let fallback_edit = if secret {
             TextEdit::new("").secure()
         } else {
@@ -640,6 +649,7 @@ fn queue_plugin_action(
             plugin: plugin.to_owned(),
             action,
             asker: None,
+            setup_scope: None,
             request: request.map(|id| id.to_string()),
         });
 }
@@ -647,10 +657,11 @@ fn queue_plugin_action(
 /// Delivers an asynchronous [`HostUpdate::PluginReply`] to the plugin's
 /// `reply` handler and carries out every [`Request`] it emits (such as
 /// copying a GitHub device code, opening an OAuth URL, or advancing setup).
-pub fn dispatch_plugin_reply(
+pub(crate) fn dispatch_plugin_reply(
     state: &mut RuneShellState,
     plugin: &str,
     reply: Value,
+    setup_scope: Option<&str>,
 ) {
     let Some(erased) = registry().get(plugin) else {
         return;
@@ -666,8 +677,32 @@ pub fn dispatch_plugin_reply(
     erased.reply(reply, &handle);
     let drained: Vec<(&'static str, Request)> =
         requests.borrow_mut().drain(..).collect();
+    let before = state.pending_workspace_events.len();
     for (by, req) in drained {
         apply_plugin_request(state, by, req);
+    }
+    stamp_setup_actions(state, before, plugin, setup_scope);
+}
+
+fn stamp_setup_actions(
+    state: &mut RuneShellState,
+    from: usize,
+    provider: &str,
+    scope: Option<&str>,
+) {
+    let Some(scope) = scope else {
+        return;
+    };
+    for event in state.pending_workspace_events.iter_mut().skip(from) {
+        if let WorkspaceEvent::PluginAct {
+            setup_scope,
+            plugin,
+            ..
+        } = event
+            && plugin == provider
+        {
+            *setup_scope = Some(scope.to_owned());
+        }
     }
 }
 
@@ -824,6 +859,7 @@ pub fn apply_plugin_request(
                     plugin: plugin.to_owned(),
                     action,
                     asker: None,
+                    setup_scope: None,
                     request: Some(request),
                 });
         }
@@ -912,6 +948,7 @@ pub fn apply_plugin_request(
                     plugin: plugin.to_owned(),
                     action,
                     asker: None,
+                    setup_scope: None,
                     request: Some(request),
                 });
         }

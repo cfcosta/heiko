@@ -277,6 +277,11 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let setup = view
+                .get("setup")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let agent_form = view
                 .get("agent_form")
                 .map(|value| serde_json::from_value(value.clone()))
@@ -332,6 +337,7 @@ impl Root {
                     &frame,
                     workspace_repositories,
                     workspace_terminal,
+                    setup,
                     agent_form,
                     issue_form,
                     secret.cloned(),
@@ -749,6 +755,7 @@ fn navigation(
     frame: &Arc<()>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    setup: Option<heiko_ui_client::setup::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
@@ -896,6 +903,25 @@ fn navigation(
                 frame: current.clone(),
                 key,
                 effect: Effect::DesktopWorkspaceTerminal(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "setup",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = setup
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this setup action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("setup:{:?}", binding.action),
+                effect: Effect::Setup(binding),
             })
         })?,
     )?;

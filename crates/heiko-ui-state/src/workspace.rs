@@ -153,6 +153,9 @@ pub enum WorkspaceEvent {
         action: serde_json::Value,
         /// The phone's call that asked, if one did (ADR 0046).
         asker: Option<u64>,
+        /// The native setup contribution that may receive this action's reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup_scope: Option<String>,
         /// An interface waiting for the action to finish, even without a reply.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,

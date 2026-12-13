@@ -386,6 +386,7 @@ mod tests {
                     plugin: "todo".into(),
                     action: json!({}),
                     asker: Some(1),
+                    setup_scope: None,
                     request: None,
                 },
                 true,

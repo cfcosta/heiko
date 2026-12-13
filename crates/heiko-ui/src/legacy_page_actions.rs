@@ -214,6 +214,7 @@ impl Bindings {
             plugin: plugin.clone(),
             action: intent,
             asker: None,
+            setup_scope: None,
             request: None,
         })
     }

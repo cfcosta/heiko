@@ -38,7 +38,13 @@ use rune::{
 };
 
 use crate::{
-    plugins::{plugin_setup_meta, plugin_setup_steps, plugin_tree},
+    plugins::{
+        TreeScope,
+        plugin_setup_meta,
+        plugin_setup_steps,
+        plugin_tree,
+        plugin_tree_scoped,
+    },
     state::RuneShellState,
 };
 
@@ -441,7 +447,7 @@ fn welcome(compact: bool, t: &Theme) -> El {
         .child(action_row(compact, vec![get_started]).mt(sp(7.0)))
 }
 
-fn provider_name(view: &SetupView) -> String {
+pub(crate) fn provider_name(view: &SetupView) -> String {
     view.tab
         .clone()
         .filter(|tab| !tab.is_empty())
@@ -644,20 +650,52 @@ fn plugin_step(
         }
     }
 
-    out = out.child(headline(&view.heading, &view.detail, compact, t));
+    out = out.child(provider_body(
+        s, plugin, step, view, content_w, compact, t, None,
+    ));
+    if !view.required {
+        out = out.child(action_row(compact, vec![skip_btn]));
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn provider_body(
+    s: &RuneShellState,
+    plugin: &'static str,
+    step: &'static str,
+    view: &SetupView,
+    content_w: f32,
+    compact: bool,
+    t: &Theme,
+    scope: Option<(&dyn Fn(El), TreeScope)>,
+) -> El {
+    let mut out = col().w_full().min_w(0.0).child(headline(
+        &view.heading,
+        &view.detail,
+        compact,
+        t,
+    ));
 
     if let Some(card) = link_card(view, t) {
         out = out.child(el().w_full().mt(sp(6.0)).child(card));
     }
 
-    let tree_el = plugin_tree(
-        s,
-        plugin,
-        &format!("{plugin}-setup-{step}"),
-        &view.body,
-        Origin::default(),
-        content_w,
-    );
+    let id = format!("{plugin}-setup-{step}");
+    let tree_el = if let Some((mount, scope)) = scope {
+        plugin_tree_scoped(
+            s,
+            plugin,
+            &id,
+            &view.body,
+            Origin::default(),
+            content_w,
+            Some(mount),
+            scope,
+        )
+    } else {
+        plugin_tree(s, plugin, &id, &view.body, Origin::default(), content_w)
+    };
 
     let mut body_col = col()
         .w_full()
@@ -689,11 +727,48 @@ fn plugin_step(
         body_col = body_col.child(reach_row);
     }
 
-    if !view.required {
-        body_col = body_col.child(action_row(compact, vec![skip_btn]));
-    }
-
     out.child(body_col)
+}
+
+pub(crate) fn scoped_provider_body(
+    state: &RuneShellState,
+    plugin: &'static str,
+    step: &'static str,
+    view: &SetupView,
+    frame: &crate::shell::ContentFrame<'_>,
+    scope: TreeScope,
+) -> El {
+    let compact = frame.layout.is_phone();
+    let width = if view.link.is_some() {
+        WIDTH
+    } else {
+        STEP_WIDTH
+    };
+    let content_w = if compact {
+        (state.screen_width() - sp(8.0)).max(200.0)
+    } else {
+        width.min((state.screen_width() - sp(12.0)).max(240.0))
+    };
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .items_center()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(col().w_full().max_w(width).px(sp(4.0)).pb(sp(8.0)).child(
+            provider_body(
+                state,
+                plugin,
+                step,
+                view,
+                content_w,
+                compact,
+                frame.theme,
+                Some((frame.mount_modal, scope)),
+            ),
+        ))
 }
 
 fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
