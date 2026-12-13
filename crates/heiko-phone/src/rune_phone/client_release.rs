@@ -259,8 +259,7 @@ impl Activation {
                     self.downloading = None;
                     match result {
                         Ok(()) if self.permits(shell, &notice) => {
-                            self.downloaded = Some(notice);
-                            changed = true;
+                            changed |= self.stage_downloaded(notice, ticket);
                         }
                         Err(error) => eprintln!(
                             "heiko-phone: could not download client archive: {error}"
@@ -275,6 +274,33 @@ impl Activation {
             }
         }
         changed
+    }
+
+    fn stage_downloaded(&mut self, notice: Notice, ticket: Ticket) -> bool {
+        let Some(input) = &self.input else {
+            return false;
+        };
+        let Some(scope) = input.scope.clone() else {
+            return false;
+        };
+        if input.history.latest() != Some(&notice)
+            || self.downloaded.as_ref() == Some(&notice)
+        {
+            return false;
+        }
+        let approval = input.offer_approval;
+        self.downloaded = Some(notice.clone());
+        let store = self.store.clone();
+        let dir = self.dir.clone();
+        self.spawn(ticket, async move {
+            // Select the verified archive again under the same activation
+            // ticket. An invalid or missing archive cannot loop into a fetch.
+            Update::Loaded(Box::new(
+                load(&dir, store, scope, Some(notice), approval, false, false)
+                    .await,
+            ))
+        });
+        true
     }
 
     fn stage(

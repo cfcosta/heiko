@@ -1175,6 +1175,16 @@ return ui.contributions({
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
 {
+    release_download(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_release_activate_completed_download_replaces_the_previous_frame()
+ {
+    release_download(false, true).await;
+}
+
+async fn release_download(restart: bool, previous: bool) {
     use heiko_crdt::{canonical, dot::ReplicaId};
     use heiko_remote::{
         Address,
@@ -1330,47 +1340,55 @@ async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
     assert!(cache.installed_notices(&host).unwrap().is_empty());
 
     let mut phone = open(&path, &credentials);
+    if previous {
+        let first = cached(&path, &host, 1, &format!("return {FIRST:?}")).await;
+        announce(&mut phone, first);
+        click(&mut phone, "client-consent-follow");
+        until(&mut phone, |phone| shown(phone, FIRST));
+    }
     announce(&mut phone, notice.clone());
     assert!(!shown(&phone, "Downloaded root"));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            phone.poll();
-            while let Ok(event) = events.try_recv() {
-                match event {
-                    ServerEvent::NeedSnapshot { conn, .. } => {
-                        let update = HostUpdate::catalog(catalog.clone());
-                        server.snapshot(
-                            conn,
-                            vec![Payload::new(
-                                canonical::encode(&update).unwrap(),
-                            )],
-                        );
-                    }
-                    ServerEvent::Up { body, .. } => assert!(
-                        !matches!(
-                            body.decode::<ClientRequest>(),
-                            Ok(ClientRequest::ReleaseChunk { .. })
+    if !previous {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                phone.poll();
+                while let Ok(event) = events.try_recv() {
+                    match event {
+                        ServerEvent::NeedSnapshot { conn, .. } => {
+                            let update = HostUpdate::catalog(catalog.clone());
+                            server.snapshot(
+                                conn,
+                                vec![Payload::new(
+                                    canonical::encode(&update).unwrap(),
+                                )],
+                            );
+                        }
+                        ServerEvent::Up { body, .. } => assert!(
+                            !matches!(
+                                body.decode::<ClientRequest>(),
+                                Ok(ClientRequest::ReleaseChunk { .. })
+                            ),
+                            "an unapproved release requested bytes"
                         ),
-                        "an unapproved release requested bytes"
-                    ),
-                    _ => {}
+                        _ => {}
+                    }
                 }
+                if phone
+                    .client_release
+                    .as_ref()
+                    .unwrap()
+                    .has_release_connection()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
             }
-            if phone
-                .client_release
-                .as_ref()
-                .unwrap()
-                .has_release_connection()
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("the phone negotiated release delivery");
-    assert!(cache.installed_notices(&host).unwrap().is_empty());
-    click(&mut phone, "client-consent-follow");
+        })
+        .await
+        .expect("the phone negotiated release delivery");
+        assert!(cache.installed_notices(&host).unwrap().is_empty());
+        click(&mut phone, "client-consent-follow");
+    }
     let first = fetch(&mut phone, &server, &mut events, &catalog).await;
     assert_eq!(first.2.offset, 0);
     assert_eq!(first.2.length, MAX_CHUNK_BYTES);
@@ -1379,15 +1397,26 @@ async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
     let second = fetch(&mut phone, &server, &mut events, &catalog).await;
     assert_eq!(second.2.offset, u64::from(MAX_CHUNK_BYTES));
     assert!(!shown(&phone, "Downloaded root"));
-    assert!(cache.installed_notices(&host).unwrap().is_empty());
-    checkpoint(&phone, &path);
-    phone.stop();
-
-    let mut restarted = open(&path, &credentials);
-    let resume = fetch(&mut restarted, &server, &mut events, &catalog).await;
-    assert_eq!(resume.2, second.2);
-    assert_ne!(resume.0, second.0);
-    reply(&server, resume, &bytes).await;
+    assert_eq!(shown(&phone, FIRST), previous);
+    assert!(
+        cache
+            .installed_notices(&host)
+            .unwrap()
+            .iter()
+            .all(|cached| cached != &notice)
+    );
+    let (mut restarted, missing) = if restart {
+        checkpoint(&phone, &path);
+        phone.stop();
+        let mut reopened = open(&path, &credentials);
+        let resume = fetch(&mut reopened, &server, &mut events, &catalog).await;
+        assert_eq!(resume.2, second.2);
+        assert_ne!(resume.0, second.0);
+        (reopened, resume)
+    } else {
+        (phone, second)
+    };
+    reply(&server, missing, &bytes).await;
     let last = fetch(&mut restarted, &server, &mut events, &catalog).await;
     assert_eq!(last.2.offset, 2 * u64::from(MAX_CHUNK_BYTES));
     assert_ne!(last.2.length, MAX_CHUNK_BYTES);
@@ -1413,6 +1442,38 @@ async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
             .unwrap()
             .as_bytes(),
         bytes
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            restarted.poll();
+            if shown(&restarted, "Downloaded root") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("completion activates without a new notice or user action");
+    assert_eq!(
+        Store::at(&path)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &notice
+    );
+    let pointer = fs::metadata(path.join("client-active.json")).unwrap();
+    for _ in 0..32 {
+        restarted.poll();
+        assert!(shown(&restarted, "Downloaded root"));
+    }
+    assert_eq!(
+        fs::metadata(path.join("client-active.json"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        pointer.modified().unwrap()
     );
     assert!(Outbox::load(&path).is_empty());
     restarted.stop();
