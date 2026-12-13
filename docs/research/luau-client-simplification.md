@@ -34,7 +34,11 @@ especially submission and result handling.
 the installed CLI passed all 479 shipped UI tests and 199 extra form
 cases. [Changing one Luau button key](https://github.com/cfcosta/heiko/issues/524)
 broke Enter in the same shipped test that passed with the original key.
-The Rust selection there passed 626 of 627. After the
+At `9ed9c14b5` Rust looked up the current action by type. On the
+same five packages, the parent passed 38 of 50 checks and the update
+passed all 50 on each of two seeds.
+
+The Rust selection at `04c75877e` passed 626 of 627. After the
 [overflow test update](https://github.com/cfcosta/heiko/issues/523),
 all 638 selected Rust tests passed at `0b80dc2c8`. That run used the
 ordinary layout. A physical Android launch and the default switch
@@ -429,14 +433,43 @@ Each case checked the digest of the root that actually rendered.
 
 Resolve the live action by type within the authorized mount. Reuse the
 same activation path for a click and Enter. For two eligible Start
-actions, my recommendation is to require an explicit click until the
-ambiguity is resolved. That is a proposed policy. I saw no duplicated
-create operation. The experiment never approved a live creation.
+actions, the experiment required an explicit click. It never approved
+a live creation.
 
 Keep the service-specific validation and freshness checks in the authorized
 path. A package must never be able to set the authority or route a
 receipt to another mount. Compare two independent forms with reversed
 replies before adding another screen-specific driver.
+
+### Replay the same packages after removing the key lookup
+
+I built the parent at `5aa100fcd` and the change at `9ed9c14b5`. The
+five corresponding archives were byte-identical between those builds.
+This matters because several unrelated layouts had changed since
+`04c75877e`. The parent reproduced all the earlier outcomes.
+
+| Input on the five layouts                                          | Parent                   | After the change          |
+| ------------------------------------------------------------------ | ------------------------ | ------------------------- |
+| One or two Enter presses with a unique Start under a different key | Eight missed submissions | Eight single reviews      |
+| One or two Enter presses with two eligible Start controls          | Four reviews             | Four cases with no review |
+| All other input checks                                             | 38 passed                | 38 passed                 |
+
+That is **38 of 50** on the parent and **50 of 50** after the change
+on each seed. The same five layouts ran in both viewports. These checks
+are separate from the 199 form and picker probes on the earlier layout.
+
+The new `unique_agent_start` in `shell/luau_root.rs` looks at the
+exposed controls, their typed actions and whether the active form still
+admits the binding. Exactly one match can proceed to the current mount
+and native activation. The shipped single-target tests now pass with
+renamed controls. They deliberately fail on the two-target experiment
+because they require a review. The independent test for that case
+verifies that Enter leaves the choice to the user.
+
+All 36 selected Rust tests passed at `9ed9c14b5`, with 1,351 skipped.
+The Cargo-built and installed CLIs each passed the same 105 shipped
+New Agent screen tests on their normal layout. Those retained all 104
+earlier cases and added a comparison of click and Enter.
 
 ## Keep the last working bundle
 
