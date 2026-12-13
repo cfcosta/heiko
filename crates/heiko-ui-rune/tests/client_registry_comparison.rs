@@ -1,11 +1,3 @@
-use std::collections::BTreeMap;
-
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    PackageId,
-};
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -20,12 +12,13 @@ use heiko_ui_rune::{
     shell::root::{Catalog as Roots, Choice},
 };
 use heiko_ui_state::{
-    catalog::{Catalog, Project},
     route::Route,
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
 use serde_json::json;
+
+use crate::common::{DESKTOP, has_text, make_catalog, register_luau_root};
 
 fn check_providers(
     registry: &Registry,
@@ -115,32 +108,20 @@ fn client_registry_comparison_checks_provider_and_intent_in_both_root_orders() {
     install(&[PROVIDER], || {
         Registry::new().with(InboxProvider(PROVIDER))
     });
-    let identity = ClientContribution {
-        package: PackageId::new("comparison-root"),
-        contribution: ContributionId::new("window"),
-        api: ApiVersion::V1,
-    };
     let mut roots = Roots::default();
-    roots
-        .register_luau(
-            identity.clone(),
-            1,
-            BTreeMap::from([(
-                "client".into(),
-                r#"
+    let identity = register_luau_root(
+        &mut roots,
+        "comparison-root",
+        r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(view, nav, body)
     return ui.stack({ui.text("Comparison Luau root"), body})
 end }
-"#
-                .into(),
-            )]),
-            "client".into(),
-        )
-        .unwrap();
+"#,
+    );
     let luau = Choice::Installed(identity);
     let project = ProjectId::from("heiko");
-    let viewport = (1440.0, 900.0);
+    let catalog = make_catalog(&[("heiko", "Heiko")]);
     for order in [
         [Choice::Bundled, luau.clone()],
         [luau.clone(), Choice::Bundled],
@@ -149,27 +130,19 @@ end }
         for choice in order {
             check_providers(heiko_ui_state::plugins::registry(), &[PROVIDER])
                 .unwrap();
-            let mut state = RuneShellState::new_workspace(viewport.0);
-            state.apply_host_update(
-                &HostUpdate::catalog(Catalog {
-                    projects: vec![Project::new(project.clone(), "Heiko", [])],
-                    ..Catalog::default()
-                }),
-                1,
-            );
+            let mut state = RuneShellState::new_workspace(DESKTOP.0);
+            state.apply_host_update(&HostUpdate::catalog(catalog.clone()), 1);
             state.select_workspace_project(&project);
             state.navigate_workspace(Route::inbox());
             state.take_workspace_events();
             let mut runner =
-                RuneScreenRunner::with_root(state, viewport, &roots, &choice)
+                RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice)
                     .unwrap();
             assert_eq!(runner.root(), choice);
             assert_eq!(runner.state().attention_count(), 1);
             assert_eq!(
-                runner.elements().iter().any(
-                    |el| el.text.as_deref() == Some("Comparison Luau root")
-                ),
-                choice == luau,
+                has_text(&runner, "Comparison Luau root"),
+                choice == luau
             );
             runner.click("inbox-plugin-act-comparison-0").unwrap();
             let actual = runner.state_mut().take_workspace_events();

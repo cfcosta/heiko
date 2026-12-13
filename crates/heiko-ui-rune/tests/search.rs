@@ -8,16 +8,12 @@ use heiko_ui_state::{
     update::HostUpdate,
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{Key, KeyEvent, Mods};
+use rune::Key;
 
-use crate::launch::{catalog, started};
-
-fn key(key: Key) -> KeyEvent {
-    KeyEvent {
-        key,
-        mods: Mods::default(),
-    }
-}
+use crate::{
+    common::{DESKTOP, key, route, type_str},
+    launch::{catalog, started},
+};
 
 /// A palette open over a workspace with the run `retry-run`.
 fn palette() -> RuneScreenRunner {
@@ -26,18 +22,12 @@ fn palette() -> RuneScreenRunner {
     ws.apply(&started("retry-run", "heiko", None), 2);
     ws.navigate(Route::inbox());
     let mut runner = RuneScreenRunner::new(
-        RuneShellState::from_workspace(ws, 1440.0),
-        (1440.0, 900.0),
+        RuneShellState::from_workspace(ws, DESKTOP.0),
+        DESKTOP,
     );
     runner.state_mut().apply(ShellAction::OpenSearch);
     runner.settle();
     runner
-}
-
-fn type_str(runner: &mut RuneScreenRunner, text: &str) {
-    for ch in text.chars() {
-        runner.send_key(key(Key::Text(ch.to_string())));
-    }
 }
 
 /// The key of the result marked selected, and whether the field still
@@ -53,10 +43,6 @@ fn active(runner: &RuneScreenRunner) -> (Option<String>, bool) {
         .iter()
         .any(|el| el.key.as_deref() == Some("search-input") && el.focused);
     (selected, focused)
-}
-
-fn route(runner: &RuneScreenRunner) -> Route {
-    runner.state().with_workspace(|ws| ws.route().clone())
 }
 
 #[test]

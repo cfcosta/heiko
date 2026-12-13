@@ -1,7 +1,5 @@
 //! Live Rune editor + Class A CRDT draft sync tests covering issues #54-#58.
 
-use std::sync::Arc;
-
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{ProjectId, tree::Node};
@@ -11,58 +9,23 @@ use heiko_ui_rune::{
     state::{RuneShellState, ShellAction, ShellRoute},
 };
 use heiko_ui_state::{
-    catalog::{Catalog, Project},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::Route,
     update::HostUpdate,
-    view::{Item, RunView},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::WorkspaceEvent,
 };
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
-fn key_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        key: Key::Text(ch.to_string()),
-        mods: Mods::default(),
-    }
-}
-
-fn type_str(runner: &mut RuneScreenRunner, s: &str) {
-    for ch in s.chars() {
-        runner.send_key(key_char(ch));
-    }
-}
-
-fn key_backspace() -> KeyEvent {
-    KeyEvent {
-        key: Key::Backspace,
-        mods: Mods::default(),
-    }
-}
-
-fn make_catalog(projects: &[(&str, &str)]) -> Catalog {
-    let mut catalog = Catalog::default();
-    for (id, name) in projects {
-        catalog.projects.push(Project::new(
-            ProjectId::from(*id),
-            (*name).to_owned(),
-            std::iter::empty::<heiko_ui_plugin::RepoId>(),
-        ));
-    }
-    catalog
-}
-
-fn make_waiting_run(id: &str, title: &str, prompt: &str) -> RunView {
-    let mut run = RunView::new(
-        AgentRunId(Arc::from(id)),
-        title.to_owned(),
-        "coder",
-        "gpt-5.4",
-    );
-    run.items.push(Item::User(prompt.to_owned()));
-    run.items.push(Item::Text("Needs your answer.".to_owned()));
-    run
-}
+use crate::common::{
+    key_backspace,
+    key_char,
+    make_catalog,
+    make_waiting_run,
+    make_workspace_runner,
+    new_workspace_state,
+    settle_rt,
+    type_str,
+};
 
 fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
     events
@@ -75,26 +38,6 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
             _ => None,
         })
         .collect()
-}
-
-fn new_workspace_state(width: f32, replica_byte: u8) -> RuneShellState {
-    RuneShellState::from_workspace(
-        HeadlessWorkspace::new(ReplicaId::from_bytes([replica_byte; 16])),
-        width,
-    )
-}
-
-fn make_workspace_runner(
-    replica_byte: u8,
-    viewport: (f32, f32),
-    catalog: &Catalog,
-    route: Route,
-) -> RuneScreenRunner {
-    let mut state = new_workspace_state(viewport.0, replica_byte);
-    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    state.navigate_workspace(route);
-    state.take_workspace_events();
-    RuneScreenRunner::new(state, viewport)
 }
 
 // ── Issue #54: Live composer typing, deletion, paste, host update & convergence ──
@@ -694,12 +637,6 @@ fn plugin_test_view(
             heiko_ui_state::plugins::Origin::default(),
             600.0,
         ))
-}
-
-fn settle_rt(rt: &mut Runtime<RuneShellState>) {
-    rt.frame(0.0);
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
 }
 
 const EDITOR_OWNER: &str = "shared-editor";

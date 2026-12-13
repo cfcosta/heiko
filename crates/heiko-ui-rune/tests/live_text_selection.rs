@@ -7,7 +7,9 @@ use heiko_ui_state::{
     view::{Item, RunView},
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, Runtime};
+
+use crate::common::{cmd_key, settle_rt};
 
 fn chat(width: f32, paragraphs: &[&str]) -> Runtime<RuneShellState> {
     let mut workspace =
@@ -23,9 +25,7 @@ fn chat(width: f32, paragraphs: &[&str]) -> Runtime<RuneShellState> {
     let mut runtime = Runtime::new(state, view, viewport, Env::new(true, 1.0));
     heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
     runtime.on_key = Some(handle_key);
-    runtime.frame(0.0);
-    runtime.settle_all();
-    runtime.frame(1.0 / 60.0);
+    settle_rt(&mut runtime);
     runtime
 }
 
@@ -52,13 +52,7 @@ fn click_at(runtime: &mut Runtime<RuneShellState>, point: (f32, f32)) {
 }
 
 fn copy(runtime: &mut Runtime<RuneShellState>) {
-    runtime.key(KeyEvent {
-        key: Key::Command('c'),
-        mods: Mods {
-            cmd: true,
-            ..Mods::default()
-        },
-    });
+    runtime.key(cmd_key('c'));
     runtime.frame(0.0);
 }
 

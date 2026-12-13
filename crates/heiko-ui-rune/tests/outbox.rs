@@ -10,6 +10,8 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
+use crate::common::{PHONE, box_ids, route};
+
 fn waiting() -> Vec<Waiting> {
     vec![
         Waiting {
@@ -28,25 +30,21 @@ fn waiting() -> Vec<Waiting> {
 }
 
 fn phone(route: Route, unsent: Vec<Waiting>) -> RuneScreenRunner {
-    let mut state = RuneShellState::new_workspace(390.0);
+    let mut state = RuneShellState::new_workspace(PHONE.0);
     state.update_workspace(|ws| {
         ws.pairing.update(PairingUpdate::Unsent(unsent));
         ((), Vec::new())
     });
     state.navigate_workspace(route);
     state.take_workspace_events();
-    RuneScreenRunner::new(state, (390.0, 844.0))
-}
-
-fn ids(runner: &RuneScreenRunner) -> Vec<String> {
-    runner.probed_boxes().into_iter().map(|b| b.id).collect()
+    RuneScreenRunner::new(state, PHONE)
 }
 
 #[test]
 fn the_unreachable_and_paired_screens_list_what_waits() {
     for step in [PairStep::Unreachable, PairStep::Paired] {
         let runner = phone(Route::Pair(step), waiting());
-        let ids = ids(&runner);
+        let ids = box_ids(&runner);
         for key in [
             "outbox",
             "outbox-entry-7",
@@ -60,7 +58,7 @@ fn the_unreachable_and_paired_screens_list_what_waits() {
     }
     // Nothing waits: no list.
     let runner = phone(Route::Pair(PairStep::Paired), Vec::new());
-    assert!(!ids(&runner).iter().any(|id| id == "outbox"));
+    assert!(!box_ids(&runner).iter().any(|id| id == "outbox"));
 }
 
 #[test]
@@ -81,13 +79,10 @@ fn discard_and_send_now_ask_the_remote() {
 #[test]
 fn the_header_marks_what_waits_and_opens_it() {
     let mut runner = phone(Route::inbox(), waiting());
-    assert!(ids(&runner).iter().any(|id| id == "phone-unsent"));
+    assert!(box_ids(&runner).iter().any(|id| id == "phone-unsent"));
     runner.click("phone-unsent").expect("header mark");
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
-        Route::Pair(PairStep::Paired)
-    );
+    assert_eq!(route(&runner), Route::Pair(PairStep::Paired));
 
     let runner = phone(Route::inbox(), Vec::new());
-    assert!(!ids(&runner).iter().any(|id| id == "phone-unsent"));
+    assert!(!box_ids(&runner).iter().any(|id| id == "phone-unsent"));
 }

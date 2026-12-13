@@ -2,6 +2,7 @@
 
 mod active_work;
 mod client_registry_comparison;
+mod common;
 mod draft_sync;
 mod issue_triage;
 mod launch;
@@ -12,8 +13,30 @@ mod search;
 mod shell_observation;
 mod slash_submission;
 
+use common::{
+    DESKTOP,
+    PHONE,
+    apply_update,
+    assert_clean_ui,
+    assert_no_vcs_jargon,
+    cmd_key,
+    ctrl_key,
+    has_box,
+    has_key,
+    key,
+    make_catalog,
+    make_project_catalog,
+    make_run,
+    make_run_runner,
+    make_run_state,
+    make_runner,
+    route,
+    text_of,
+};
 use hegel::{TestCase, generators as gs};
+use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
+use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_rune::{
     MAX_BACK_STACK,
     RuneScreenRunner,
@@ -21,6 +44,13 @@ use heiko_ui_rune::{
     ShellAction,
     ShellLayout,
     ShellRoute,
+};
+use heiko_ui_state::{
+    catalog::{Catalog, Project, Repo},
+    route::Route,
+    update::HostUpdate,
+    view::{Item, RunStatus, RunView},
+    workspace::WorkspaceEvent,
 };
 use rune::{Key, KeyEvent, Mods};
 
@@ -119,20 +149,13 @@ fn chat_text_can_be_drag_selected_and_copied() {
             "drag did not select {expected:?} in {:?}",
             node.rect,
         );
-        runner.send_key(KeyEvent {
-            key: Key::Command('c'),
-            mods: Mods {
-                cmd: true,
-                ..Mods::default()
-            },
-        });
+        runner.send_key(cmd_key('c'));
         assert_eq!(clipboard.content().unwrap().text(), expected);
     }
 }
 
 #[test]
 fn fork_button_opens_only_the_requested_fork_and_hides_an_empty_prompt() {
-    use heiko_agent::tool::RunId;
     use heiko_ui_state::{
         WorkspaceEvent,
         route::Route,
@@ -389,7 +412,7 @@ fn sample_workspace_replies_preserve_drafts_and_decide_navigation_at_delivery(
         runner.state_mut().apply_host_update(&update, 11);
         runner.invalidate();
         runner.settle();
-        assert!(launch::has_key(
+        assert!(common::has_key(
             &runner,
             &format!("launch-reason-{request}")
         ));
@@ -448,7 +471,6 @@ fn finish_sample_launch(
 
 #[test]
 fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
-    use heiko_agent::tool::RunId;
     use heiko_ui_state::{
         route::Route,
         update::HostUpdate,
@@ -548,17 +570,13 @@ fn ctrl_k_and_escape_toggle_search_palette() {
     });
     assert!(runner.state().overlay.is_search());
 
-    runner.send_key(KeyEvent {
-        key: Key::Escape,
-        mods: Mods::default(),
-    });
+    runner.send_key(key(Key::Escape));
     assert!(!runner.state().overlay.is_search());
 }
 
 #[test]
 fn direct_screen_inspection_keeps_route_parameters_and_reads_without_delivery()
 {
-    use heiko_agent::tool::RunId;
     use heiko_ui_rune::ShellEvent;
     use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
 
@@ -572,10 +590,7 @@ fn direct_screen_inspection_keeps_route_parameters_and_reads_without_delivery()
     assert_eq!(runner.viewport(), (900.0, 800.0));
     assert_eq!(runner.state().layout, ShellLayout::Narrow);
     assert!(!runner.state().inspector_visible());
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
-        target
-    );
+    assert_eq!(route(&runner), target);
     assert!(runner.overflow_boxes().is_empty());
     assert!(
         runner
@@ -589,10 +604,7 @@ fn direct_screen_inspection_keeps_route_parameters_and_reads_without_delivery()
     runner.state_mut().take_workspace_events();
     runner.state_mut().take_events();
     runner.click("composer-input").unwrap();
-    runner.send_key(KeyEvent {
-        key: Key::Text("Répondre au deuxième run".into()),
-        mods: Mods::default(),
-    });
+    runner.send_key(key(Key::Text("Répondre au deuxième run".into())));
     assert_eq!(runner.state().composer_text(), "Répondre au deuxième run");
     runner.click("composer-submit").unwrap();
 
@@ -1034,22 +1046,13 @@ fn new_run_composer_image_paste_preview_remove_and_submit() {
     let png = sample_clipboard_png();
     clipboard
         .set_content(rune::ClipboardContent::new("").with_image(png.clone()));
-    runner.send_key(KeyEvent {
-        key: Key::Command('v'),
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
+    runner.send_key(ctrl_key('v'));
     assert_eq!(runner.state().composer_images.len(), 1);
     assert_eq!(runner.state().composer_images[0].label, "Image 1");
     assert_eq!(runner.state().composer_images[0].mime_type, "image/png");
     assert_eq!(runner.state().composer_images[0].dimensions, Some((2, 2)));
     assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-attachment-0")),
+        has_key(&runner, "composer-attachment-0"),
         "expected attachment chip to render above composer"
     );
     assert!(
@@ -1156,19 +1159,10 @@ fn workspace_new_run_and_run_chat_submit_pasted_images() {
         .click("composer-input")
         .expect("focus Run chat composer-input");
     clipboard.set_content(rune::ClipboardContent::new("").with_image(png));
-    runner.send_key(KeyEvent {
-        key: Key::Command('v'),
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
+    runner.send_key(ctrl_key('v'));
     assert_eq!(runner.state().composer_images.len(), 1);
     assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-attachment-0")),
+        has_key(&runner, "composer-attachment-0"),
         "expected attachment chip in Run chat composer"
     );
     runner.set_composer("Check this error");
@@ -1204,13 +1198,7 @@ fn composer_plain_text_paste_image_file_paste_and_clear_command() {
         .click("composer-input")
         .expect("focus composer-input");
     clipboard.set_text("hello from clipboard");
-    runner.send_key(KeyEvent {
-        key: Key::Command('v'),
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
+    runner.send_key(ctrl_key('v'));
     assert_eq!(runner.state().composer_text(), "hello from clipboard");
     assert!(runner.state().composer_images.is_empty());
 
@@ -1244,12 +1232,6 @@ fn composer_plain_text_paste_image_file_paste_and_clear_command() {
 
 #[test]
 fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        route::Route,
-        update::HostUpdate,
-    };
-
     // The sample phone displays the seeded project.
     let mut sample_runner = RuneScreenRunner::sample((390.0, 844.0));
     sample_runner
@@ -1271,18 +1253,12 @@ fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
     runner
         .click("tab-issues")
         .expect("click Issues tab in workspace-backed mode");
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
-        Route::board()
-    );
+    assert_eq!(route(&runner), Route::board());
     assert_eq!(runner.state().route, ShellRoute::Issues);
     assert!(runner.overflow_boxes().is_empty());
 
     runner.click("tab-runs").expect("click Runs tab");
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
-        Route::Runs
-    );
+    assert_eq!(route(&runner), Route::Runs);
     assert_eq!(runner.state().route, ShellRoute::Runs);
     assert!(runner.overflow_boxes().is_empty());
 
@@ -1296,10 +1272,7 @@ fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
     assert!(!runner.state().overlay.is_phone_drawer());
 
     runner.click("tab-inbox").expect("click Inbox tab");
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
-        Route::inbox()
-    );
+    assert_eq!(route(&runner), Route::inbox());
     assert_eq!(runner.state().route, ShellRoute::Inbox);
     assert!(runner.overflow_boxes().is_empty());
 }
@@ -1402,10 +1375,7 @@ fn compare_screen_renders_inline_diffs_and_pr_queues_typed_desktop_action() {
 
         let mut runner = RuneScreenRunner::new(state, viewport);
         assert!(
-            runner
-                .elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("compare-between-diffs")),
+            has_key(&runner, "compare-between-diffs"),
             "expected inline diff container on Compare screen"
         );
         assert!(
@@ -1424,12 +1394,7 @@ fn compare_screen_renders_inline_diffs_and_pr_queues_typed_desktop_action() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(
-            runner
-                .elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("compare-unavailable"))
-        );
+        assert!(has_key(&runner, "compare-unavailable"));
         assert!(runner.overflow_boxes().is_empty());
 
         // Opened PullRequest button queues DesktopAction::OpenUrl.
@@ -1479,9 +1444,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
  {
     use heiko_agent::tool::RunId as AgentRunId;
     use heiko_ui_data::diff::{ChangeKind, parse_files};
-    use heiko_ui_plugin::ProjectId;
     use heiko_ui_state::{
-        catalog::{Catalog, Project, Repo},
         project_workspace::{
             ProjectWorkspaceCombinedFile,
             ProjectWorkspaceConflict,
@@ -1504,18 +1467,11 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
     let run_a = AgentRunId("retry-after".into());
     let run_b = AgentRunId("rotation-jitter".into());
 
-    let mut catalog = Catalog::default();
-    let mut repo_a = Repo::new("heiko-agent", "");
-    repo_a.project = project.clone();
-    let mut repo_b = Repo::new("heiko-plugins", "");
-    repo_b.project = project.clone();
-    catalog.projects.push(Project::new(
+    let catalog = make_project_catalog(
         "heiko-agent",
         "heiko-agent",
-        vec![repo_a.id.clone(), repo_b.id.clone()],
-    ));
-    catalog.repos.push(repo_a);
-    catalog.repos.push(repo_b);
+        &["heiko-agent", "heiko-plugins"],
+    );
 
     let sample_diff = parse_files(
         "--- a/crates/heiko-ai/src/retry.rs\n\
@@ -1647,34 +1603,6 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         ..Default::default()
     };
 
-    let assert_no_vcs_jargon = |runner: &RuneScreenRunner, label: &str| {
-        for b in runner.probed_boxes() {
-            let lower = b.text.to_ascii_lowercase();
-            for banned in [
-                "megamerge",
-                "squash",
-                "rebase",
-                "commit",
-                "queued",
-                "up to date",
-                "in sync",
-            ] {
-                assert!(
-                    !lower.contains(banned),
-                    "{label}: UI leaked VCS jargon or unmotivated default telemetry {banned:?} in {:?}",
-                    b.text
-                );
-            }
-            for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
-                assert_ne!(
-                    word, "jj",
-                    "{label}: UI leaked VCS jargon 'jj' in {:?}",
-                    b.text
-                );
-            }
-        }
-    };
-
     let assert_phone_events_allowed =
         |events: &[WorkspaceEvent], label: &str| {
             for ev in events {
@@ -1686,28 +1614,20 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         };
 
     for (vp_label, viewport) in [
-        ("desktop", (1440.0, 900.0)),
+        ("desktop", DESKTOP),
         ("narrow", (900.0, 800.0)),
-        ("phone", (390.0, 844.0)),
+        ("phone", PHONE),
     ] {
         let is_phone = vp_label == "phone";
-        let mut state = RuneShellState::new_workspace(viewport.0);
-        state.apply_host_update(
-            &HostUpdate::Catalog(Box::new(catalog.clone())),
-            1,
-        );
-        state.navigate_workspace(Route::Workspace);
-        state.take_workspace_events();
-
-        let mut runner = RuneScreenRunner::new(state, viewport);
+        let mut runner =
+            make_runner(viewport, &catalog, None, Route::Workspace);
 
         // 1. Clean state: quiet sidebar indicator, CombinedDiff surface, on-demand file diff load.
-        runner.state_mut().apply_host_update(
+        apply_update(
+            &mut runner,
             &HostUpdate::ProjectWorkspace(Box::new(clean_snap.clone())),
             2,
         );
-        runner.invalidate();
-        runner.settle();
         assert_eq!(
             runner.state().active_workspace_sidebar_indicator(),
             None,
@@ -1776,10 +1696,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 "{vp_label}: opening multi-repo terminal picker must not emit event yet"
             );
             assert!(
-                runner
-                    .probed_boxes()
-                    .iter()
-                    .any(|b| b.id == "ws-terminal-picker"),
+                has_box(&runner, "ws-terminal-picker"),
                 "{vp_label}: expected ws-terminal-picker to open"
             );
             assert!(runner.overflow_boxes().is_empty());
@@ -1800,10 +1717,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 }]
             );
             assert!(
-                !runner
-                    .probed_boxes()
-                    .iter()
-                    .any(|b| b.id == "ws-terminal-picker"),
+                !has_box(&runner, "ws-terminal-picker"),
                 "{vp_label}: terminal picker must close after selection"
             );
 
@@ -1824,12 +1738,11 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         }
 
         // 2. Dirty + dependency-prompt state: Dirty sidebar indicator, routing, discard confirm & fork intents.
-        runner.state_mut().apply_host_update(
+        apply_update(
+            &mut runner,
             &HostUpdate::ProjectWorkspace(Box::new(dirty_snap.clone())),
             4,
         );
-        runner.invalidate();
-        runner.settle();
         assert_eq!(
             runner.state().active_workspace_sidebar_indicator(),
             Some(WorkspaceSidebarIndicator::Dirty)
@@ -1860,10 +1773,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             "{vp_label}: first Discard click must not immediately discard"
         );
         assert!(
-            runner
-                .probed_boxes()
-                .iter()
-                .any(|b| b.id == "ws-discard-confirm"),
+            has_box(&runner, "ws-discard-confirm"),
             "{vp_label}: expected inline discard confirmation strip"
         );
         assert!(
@@ -1878,10 +1788,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .expect("cancel discard confirmation");
         assert!(runner.state_mut().take_workspace_events().is_empty());
         assert!(
-            !runner
-                .probed_boxes()
-                .iter()
-                .any(|b| b.id == "ws-discard-confirm"),
+            !has_box(&runner, "ws-discard-confirm"),
             "{vp_label}: Cancel must close discard confirmation"
         );
 
@@ -1914,7 +1821,8 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             move_request(&events, &project, &run_a, "Clamp retry delay");
 
         // Resolve the pending Move before exercising Fork from dependency.
-        runner.state_mut().apply_host_update(
+        apply_update(
+            &mut runner,
             &HostUpdate::ProjectWorkspaceRejected {
                 project: project.clone(),
                 operation: WorkspaceOperation::Move,
@@ -1923,8 +1831,6 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             },
             4,
         );
-        runner.invalidate();
-        runner.settle();
 
         runner
             .click("ws-dep-fork")
@@ -1942,12 +1848,11 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         )));
 
         // 3. Queued + main-conflicted run state: cancel queued route & Update & resolve.
-        runner.state_mut().apply_host_update(
+        apply_update(
+            &mut runner,
             &HostUpdate::ProjectWorkspace(Box::new(queued_snap.clone())),
             5,
         );
-        runner.invalidate();
-        runner.settle();
         assert!(
             runner.overflow_boxes().is_empty(),
             "{vp_label} queued overflow: {:?}",
@@ -1980,12 +1885,11 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         )));
 
         // 4. Conflict state: Conflict sidebar indicator, Resolve with agent, and Exclude toggle.
-        runner.state_mut().apply_host_update(
+        apply_update(
+            &mut runner,
             &HostUpdate::ProjectWorkspace(Box::new(conflict_snap.clone())),
             6,
         );
-        runner.invalidate();
-        runner.settle();
         assert_eq!(
             runner.state().active_workspace_sidebar_indicator(),
             Some(WorkspaceSidebarIndicator::Conflict)
@@ -1998,18 +1902,12 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         assert_no_vcs_jargon(&runner, &format!("{vp_label}/conflict"));
         if is_phone {
             assert!(
-                !runner
-                    .probed_boxes()
-                    .iter()
-                    .any(|b| b.id == "ws-conflict-open-0"),
+                !has_box(&runner, "ws-conflict-open-0"),
                 "phone conflict screen must omit Open in editor"
             );
         } else {
             assert!(
-                runner
-                    .probed_boxes()
-                    .iter()
-                    .any(|b| b.id == "ws-conflict-open-0"),
+                has_box(&runner, "ws-conflict-open-0"),
                 "{vp_label}: desktop conflict screen should expose Open in editor"
             );
         }
@@ -2049,9 +1947,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
 fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
     use heiko_agent::tool::RunId as AgentRunId;
     use heiko_ui_data::diff::{ChangeKind, parse_files};
-    use heiko_ui_plugin::ProjectId;
     use heiko_ui_state::{
-        catalog::{Catalog, Project, Repo},
         project_workspace::{
             ProjectWorkspaceCombinedFile,
             ProjectWorkspaceDirtyFile,
@@ -2067,18 +1963,11 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
     let project = ProjectId::from("heiko-agent");
     let run_a = AgentRunId("retry-after".into());
 
-    let mut catalog = Catalog::default();
-    let mut repo_a = Repo::new("heiko-agent", "");
-    repo_a.project = project.clone();
-    let mut repo_b = Repo::new("heiko-plugins", "");
-    repo_b.project = project.clone();
-    catalog.projects.push(Project::new(
+    let catalog = make_project_catalog(
         "heiko-agent",
         "heiko-agent",
-        vec![repo_a.id.clone(), repo_b.id.clone()],
-    ));
-    catalog.repos.push(repo_a);
-    catalog.repos.push(repo_b);
+        &["heiko-agent", "heiko-plugins"],
+    );
 
     let make_diff = |path: &str| {
         parse_files(&format!(
@@ -2152,18 +2041,12 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
         ..Default::default()
     };
 
-    let mut state = RuneShellState::new_workspace(390.0);
-    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    state.navigate_workspace(Route::Workspace);
-    state.take_workspace_events();
-
-    let mut runner = RuneScreenRunner::new(state, (390.0, 844.0));
-    runner.state_mut().apply_host_update(
+    let mut runner = make_runner(PHONE, &catalog, None, Route::Workspace);
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(combined_snap)),
         2,
     );
-    runner.invalidate();
-    runner.settle();
 
     assert!(
         runner.overflow_boxes().is_empty(),
@@ -2235,12 +2118,11 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
         dirty_removed: 2,
         ..Default::default()
     };
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(dirty_snap)),
         3,
     );
-    runner.invalidate();
-    runner.settle();
     assert!(
         runner.overflow_boxes().is_empty(),
         "390px dirty diff cards overflow: {:?}",
@@ -2259,17 +2141,13 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
         runs,
         ..Default::default()
     };
-    let mut desk_state = RuneShellState::new_workspace(1440.0);
-    desk_state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    desk_state.navigate_workspace(Route::Workspace);
-    desk_state.take_workspace_events();
-    let mut desk_runner = RuneScreenRunner::new(desk_state, (1440.0, 900.0));
-    desk_runner.state_mut().apply_host_update(
+    let mut desk_runner =
+        make_runner(DESKTOP, &catalog, None, Route::Workspace);
+    apply_update(
+        &mut desk_runner,
         &HostUpdate::ProjectWorkspace(Box::new(single_snap)),
         2,
     );
-    desk_runner.invalidate();
-    desk_runner.settle();
     desk_runner
         .click("ws-primary-terminal")
         .expect("single-repo Open terminal");
@@ -2279,17 +2157,11 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
         WorkspaceEvent::OpenProjectTerminal { project: p, repo: None }
             if p == &project
     )));
-    assert!(
-        !desk_runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-terminal-picker")
-    );
+    assert!(!has_box(&desk_runner, "ws-terminal-picker"));
 }
 
 #[test]
 fn inbox_queue_count_preview_and_composer_stay_scoped_to_selected_project() {
-    use heiko_agent::tool::RunId;
     use heiko_ui_plugin::{
         Declaration,
         Manifest,
@@ -2299,13 +2171,6 @@ fn inbox_queue_count_preview_and_composer_stay_scoped_to_selected_project() {
         RepoId,
         UiPlugin,
         points::{self, AtProject, InboxItem as PluginInboxItem},
-    };
-    use heiko_ui_state::{
-        catalog::{Catalog, Project, Repo},
-        route::Route,
-        update::HostUpdate,
-        view::{Item, RunStatus, RunView},
-        workspace::WorkspaceEvent,
     };
     use serde_json::json;
 
@@ -2504,7 +2369,6 @@ fn inbox_queue_count_preview_and_composer_stay_scoped_to_selected_project() {
 
 #[test]
 fn inbox_waiting_and_done_tabs_work_on_desktop_and_phone() {
-    use heiko_agent::{event::StopReason, tool::RunId};
     use heiko_ui_plugin::{
         Declaration,
         Manifest,
@@ -2513,12 +2377,6 @@ fn inbox_waiting_and_done_tabs_work_on_desktop_and_phone() {
         Registry,
         UiPlugin,
         points::{self, AtProject, InboxItem as PluginInboxItem},
-    };
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        route::Route,
-        update::HostUpdate,
-        view::{Item, RunStatus, RunView},
     };
     use serde_json::json;
 
@@ -2695,36 +2553,22 @@ fn inbox_waiting_and_done_tabs_work_on_desktop_and_phone() {
 
 #[test]
 fn desktop_inbox_row_selects_preview_in_place_and_phone_opens_run() {
-    use heiko_agent::tool::RunId;
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        route::Route,
-        update::HostUpdate,
-        view::{Item, RunStatus, RunView},
-        workspace::WorkspaceEvent,
-    };
+    let catalog = make_catalog(&[("heiko", "Heiko")]);
 
-    let mut catalog = Catalog::default();
-    catalog.projects.push(Project::new("heiko", "Heiko", []));
-
-    let mut run_a = RunView::new(
-        RunId("rotation-jitter".into()),
+    let mut run_a = make_run(
+        "rotation-jitter",
         "Rotation jitter",
-        "coder",
-        "test",
+        "heiko",
+        RunStatus::Running,
     );
-    run_a.project = heiko_ui_plugin::ProjectId::from("heiko");
-    run_a.status = RunStatus::Running;
     run_a.items.push(Item::Text("First waiting item".into()));
 
-    let mut run_b = RunView::new(
-        RunId("mutants-triage".into()),
+    let mut run_b = make_run(
+        "mutants-triage",
         "Mutants triage",
-        "coder",
-        "test",
+        "heiko",
+        RunStatus::Running,
     );
-    run_b.project = heiko_ui_plugin::ProjectId::from("heiko");
-    run_b.status = RunStatus::Running;
     run_b.items.push(Item::Text("Second waiting item".into()));
 
     // Desktop: clicking the second row selects it in place without leaving Inbox.
@@ -2751,7 +2595,7 @@ fn desktop_inbox_row_selects_preview_in_place_and_phone_opens_run() {
         .expect("select second inbox row");
     assert_eq!(runner.state().route, ShellRoute::Inbox);
     assert_eq!(
-        runner.state().with_workspace(|ws| ws.route().clone()),
+        route(&runner),
         Route::Inbox {
             done: false,
             item: Some("inbox-mutants-triage".into()),
@@ -2808,31 +2652,18 @@ fn desktop_inbox_row_selects_preview_in_place_and_phone_opens_run() {
 
 #[test]
 fn details_drawer_opens_closes_and_preserves_state_on_narrow_and_phone() {
-    use heiko_agent::tool::RunId;
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        route::Route,
-        update::HostUpdate,
-        view::{Item, RunStatus, RunView},
-    };
+    let catalog = make_catalog(&[("heiko", "Heiko")]);
 
-    let mut catalog = Catalog::default();
-    catalog.projects.push(Project::new("heiko", "Heiko", []));
-
-    let mut run = RunView::new(
-        RunId("narrow-details-run".into()),
+    let mut run = make_run(
+        "narrow-details-run",
         "Narrow details run",
-        "coder",
-        "test",
+        "heiko",
+        RunStatus::Running,
     );
-    run.project = heiko_ui_plugin::ProjectId::from("heiko");
-    run.status = RunStatus::Running;
     run.items.push(Item::User("Check the inspector".into()));
     run.items.push(Item::Text("Working on it".into()));
 
-    for (label, viewport) in
-        [("narrow", (1000.0, 800.0)), ("phone", (390.0, 844.0))]
-    {
+    for (label, viewport) in [("narrow", (1000.0, 800.0)), ("phone", PHONE)] {
         let mut state = RuneShellState::new_workspace(viewport.0);
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(catalog.clone())),
@@ -2850,10 +2681,7 @@ fn details_drawer_opens_closes_and_preserves_state_on_narrow_and_phone() {
             "{label}: drawer starts closed"
         );
         assert!(
-            runner
-                .probed_boxes()
-                .iter()
-                .any(|b| b.id == "btn-inspector"),
+            has_box(&runner, "btn-inspector"),
             "{label}: Details button must be present"
         );
 
@@ -2883,18 +2711,12 @@ fn details_drawer_opens_closes_and_preserves_state_on_narrow_and_phone() {
             .click("inspector-events-toggle")
             .expect("toggle Events");
         assert!(
-            runner
-                .probed_boxes()
-                .iter()
-                .any(|b| b.id == "inspector-events-list"),
+            has_box(&runner, "inspector-events-list"),
             "{label}: Events list should expand"
         );
 
         // Escape closes the drawer without losing run or composer draft.
-        runner.send_key(KeyEvent {
-            key: Key::Escape,
-            mods: Mods::default(),
-        });
+        runner.send_key(key(Key::Escape));
         assert!(
             !runner.state().inspector_visible(),
             "{label}: Escape must dismiss Details drawer"
@@ -2920,29 +2742,16 @@ fn details_drawer_opens_closes_and_preserves_state_on_narrow_and_phone() {
 
 #[test]
 fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
-    use heiko_agent::{
-        event::{RunEvent, StopReason},
-        tool::RunId,
-    };
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        route::Route,
-        update::HostUpdate,
-        view::{Item, RunStatus, RunView},
-        workspace::WorkspaceEvent,
-    };
+    use heiko_agent::event::RunEvent;
 
-    let mut catalog = Catalog::default();
-    catalog.projects.push(Project::new("heiko", "Heiko", []));
+    let catalog = make_catalog(&[("heiko", "Heiko")]);
 
-    let mut run = RunView::new(
-        RunId("cancel-run".into()),
+    let mut run = make_run(
+        "cancel-run",
         "Long running task",
-        "coder",
-        "test",
+        "heiko",
+        RunStatus::Running,
     );
-    run.project = heiko_ui_plugin::ProjectId::from("heiko");
-    run.status = RunStatus::Running;
     run.items.push(Item::User("Start work".into()));
 
     // 1. Phone geometry: Cancel target >= 44px high and does not overlap neighbors.
@@ -3026,10 +2835,7 @@ fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
     assert!(!phone_runner.state().is_cancelling_active_run());
     assert!(!phone_runner.state().can_cancel_active_run());
     assert!(
-        !phone_runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "run-stop-btn"),
+        !has_box(&phone_runner, "run-stop-btn"),
         "Cancel button must disappear once run is stopped"
     );
     phone_runner.state_mut().apply(ShellAction::StopActiveRun);
@@ -3041,11 +2847,8 @@ fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
 
 #[test]
 fn workspace_screen_audit_issues_121_through_126() {
-    use heiko_agent::tool::RunId;
     use heiko_ui_data::diff::{ChangeKind, DiffKind, FileDiff, Hunk, HunkLine};
-    use heiko_ui_plugin::ProjectId;
     use heiko_ui_state::{
-        catalog::{Catalog, Project, Repo},
         project_workspace::{
             ProjectWorkspaceCombinedFile,
             ProjectWorkspaceDirtyFile,
@@ -3066,18 +2869,11 @@ fn workspace_screen_audit_issues_121_through_126() {
     let project = ProjectId("proj-audit".into());
     let run_a = RunId("run-alpha".into());
     let run_b = RunId("run-beta".into());
-    let mut catalog = Catalog::default();
-    let mut repo_a = Repo::new("repo-a", "");
-    repo_a.project = project.clone();
-    let mut repo_b = Repo::new("repo-b", "");
-    repo_b.project = project.clone();
-    catalog.projects.push(Project::new(
+    let catalog = make_project_catalog(
         "proj-audit",
         "Heiko Audit",
-        vec![repo_a.id.clone(), repo_b.id.clone()],
-    ));
-    catalog.repos.push(repo_a);
-    catalog.repos.push(repo_b);
+        &["repo-a", "repo-b"],
+    );
 
     let runs = vec![
         ProjectWorkspaceRun {
@@ -3128,52 +2924,23 @@ fn workspace_screen_audit_issues_121_through_126() {
         truncated: false,
     };
 
-    let assert_clean_ui = |runner: &RuneScreenRunner, label: &str| {
-        assert!(
-            runner.overflow_boxes().is_empty(),
-            "{label}: overflow {:?}",
-            runner.overflow_boxes()
-        );
-        for b in runner.probed_boxes() {
-            let lower = b.text.to_ascii_lowercase();
-            for banned in [
-                "megamerge",
-                "squash",
-                "rebase",
-                "commit",
-                "queued",
-                "up to date",
-                "in sync",
-            ] {
-                assert!(
-                    !lower.contains(banned),
-                    "{label}: leaked banned term {banned:?} in {:?}",
-                    b.text
-                );
-            }
-        }
-    };
-
     // ── #122: Loading state before first snapshot ─────────────────────────────
-    let mut state = RuneShellState::new_workspace(1440.0);
-    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    state.navigate_workspace(Route::Workspace);
-    let _ = state.take_workspace_events();
-
-    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    let mut runner = make_runner(DESKTOP, &catalog, None, Route::Workspace);
     runner.settle();
     assert_clean_ui(&runner, "122/loading");
-    let boxes = runner.probed_boxes();
     assert!(
-        boxes.iter().any(|b| b.id == "ws-combined-loading"),
+        has_box(&runner, "ws-combined-loading"),
         "expected loading state before first snapshot"
     );
     assert!(
-        !boxes.iter().any(|b| b.text.contains("Matches main.")),
+        !runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.text.contains("Matches main.")),
         "loading state must never claim Matches main."
     );
     assert!(
-        !boxes.iter().any(|b| b.id == "ws-btn-update-main"),
+        !has_box(&runner, "ws-btn-update-main"),
         "loading state must not offer dead Update from main action"
     );
 
@@ -3224,12 +2991,11 @@ fn workspace_screen_audit_issues_121_through_126() {
         }],
         ..Default::default()
     };
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(omitted_only)),
         3,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "122/omitted-only");
     let boxes = runner.probed_boxes();
     assert!(boxes.iter().any(|b| b.id == "ws-omitted-files"));
@@ -3257,12 +3023,11 @@ fn workspace_screen_audit_issues_121_through_126() {
         .collect(),
         ..Default::default()
     };
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(combined_snap)),
         4,
     );
-    runner.invalidate();
-    runner.settle();
 
     runner
         .click("ws-filter-repo-repo-b")
@@ -3271,12 +3036,7 @@ fn workspace_screen_audit_issues_121_through_126() {
     assert!(boxes.iter().any(|b| b.id == "ws-combined-no-matches"));
     assert!(!boxes.iter().any(|b| b.text.contains("Matches main.")));
     runner.click("ws-btn-clear-filters").expect("clear filters");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-combined-file-0")
-    );
+    assert!(has_box(&runner, "ws-combined-file-0"));
 
     // #123: Select combined file -> no-body reply -> Unavailable + Retry ->
     // host error -> Failed + Retry -> success, and stale reply ignored.
@@ -3284,14 +3044,10 @@ fn workspace_screen_audit_issues_121_through_126() {
         .click("ws-combined-file-0")
         .expect("select combined file");
     let _ = runner.state_mut().take_workspace_events();
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-combined-diff-loading")
-    );
+    assert!(has_box(&runner, "ws-combined-diff-loading"));
 
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspaceFileDiff {
             project: project.clone(),
             repo: "repo-a".into(),
@@ -3302,15 +3058,8 @@ fn workspace_screen_audit_issues_121_through_126() {
         },
         5,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "123/unavailable");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-combined-diff-unavailable")
-    );
+    assert!(has_box(&runner, "ws-combined-diff-unavailable"));
 
     runner
         .click("ws-combined-diff-retry")
@@ -3322,7 +3071,8 @@ fn workspace_screen_audit_issues_121_through_126() {
             if repo == "repo-a" && path == "same-name.rs"
     )));
 
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspaceFileDiff {
             project: project.clone(),
             repo: "repo-a".into(),
@@ -3333,15 +3083,8 @@ fn workspace_screen_audit_issues_121_through_126() {
         },
         6,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "123/failed");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-combined-diff-failed")
-    );
+    assert!(has_box(&runner, "ws-combined-diff-failed"));
 
     runner
         .click("ws-combined-diff-retry")
@@ -3372,12 +3115,7 @@ fn workspace_screen_audit_issues_121_through_126() {
     );
     runner.invalidate();
     runner.settle();
-    assert!(
-        !runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-combined-diff-failed")
-    );
+    assert!(!has_box(&runner, "ws-combined-diff-failed"));
 
     // ── #124 + #122 mixed + #121 same-count replacement ───────────────────────
     let dirty_two_same_name = ProjectWorkspaceSnapshot {
@@ -3433,18 +3171,14 @@ fn workspace_screen_audit_issues_121_through_126() {
         .collect(),
         ..Default::default()
     };
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(dirty_two_same_name)),
         9,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "124/your-changes");
     assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-omitted-files"),
+        has_box(&runner, "ws-omitted-files"),
         "mixed edits must warn about omitted files before action"
     );
 
@@ -3499,12 +3233,7 @@ fn workspace_screen_audit_issues_121_through_126() {
     runner
         .click("ws-btn-discard")
         .expect("open discard confirm");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-discard-confirm")
-    );
+    assert!(has_box(&runner, "ws-discard-confirm"));
 
     let one_b = ProjectWorkspaceSnapshot {
         project: project.clone(),
@@ -3522,18 +3251,14 @@ fn workspace_screen_audit_issues_121_through_126() {
         dirty_added: 1,
         ..Default::default()
     };
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(one_b.clone())),
         11,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "121/invalidated");
     assert!(
-        !runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-discard-confirm"),
+        !has_box(&runner, "ws-discard-confirm"),
         "same-count replacement must close stale discard confirmation"
     );
 
@@ -3547,12 +3272,7 @@ fn workspace_screen_audit_issues_121_through_126() {
     let request =
         move_request(&first_move, &project, &run_a, "My move summary");
     assert_clean_ui(&runner, "125/pending-move");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-move-feedback")
-    );
+    assert!(has_box(&runner, "ws-move-feedback"));
     // Repeat click before host ack emits nothing.
     let _ = runner.click("ws-btn-move-to-run");
     assert!(
@@ -3588,9 +3308,7 @@ fn workspace_screen_audit_issues_121_through_126() {
             format!("older-{request}"),
         ),
     ] {
-        runner.state_mut().apply_host_update(&update, 12);
-        runner.invalidate();
-        runner.settle();
+        apply_update(&mut runner, &update, 12);
         assert!(runner.state().with_workspace(|ws| {
             matches!(ws.project_workspace_view_model(&project).move_feedback, Some(heiko_ui_state::project_workspace::WorkspaceMoveFeedback::Pending { .. }))
         }));
@@ -3601,9 +3319,7 @@ fn workspace_screen_audit_issues_121_through_126() {
     // Host failure preserves summary and re-enables Move.
     let original_reply =
         reject(project.clone(), WorkspaceOperation::Move, request.clone());
-    runner.state_mut().apply_host_update(&original_reply, 12);
-    runner.invalidate();
-    runner.settle();
+    apply_update(&mut runner, &original_reply, 12);
     assert_clean_ui(&runner, "125/failed-move");
     assert_eq!(
         runner.state().workspace_commit_title.edit.text,
@@ -3619,9 +3335,7 @@ fn workspace_screen_audit_issues_121_through_126() {
         move_request(&retry, &project, &run_a, "My move summary"),
         request
     );
-    runner.state_mut().apply_host_update(&original_reply, 12);
-    runner.invalidate();
-    runner.settle();
+    apply_update(&mut runner, &original_reply, 12);
     assert!(runner.state().with_workspace(|ws| {
         matches!(ws.project_workspace_view_model(&project).move_feedback, Some(heiko_ui_state::project_workspace::WorkspaceMoveFeedback::Pending { .. }))
     }));
@@ -3634,23 +3348,21 @@ fn workspace_screen_audit_issues_121_through_126() {
         commit_title: "My move summary".into(),
         file_count: 1,
     });
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(queued_snap)),
         13,
     );
-    runner.invalidate();
-    runner.settle();
     assert_clean_ui(&runner, "125/queued-move");
 
     // ── #126: Create run from changes handoff, ordering & unrelated run ───────
     let mut dirty_extract = one_b.clone();
     dirty_extract.revision = 8;
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::ProjectWorkspace(Box::new(dirty_extract)),
         14,
     );
-    runner.invalidate();
-    runner.settle();
     assert!(
         runner
             .probed_boxes()
@@ -3718,18 +3430,8 @@ fn workspace_screen_audit_issues_121_through_126() {
     runner.invalidate();
     runner.settle();
     assert_clean_ui(&runner, "126/handoff-receipt");
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-extract-handoff")
-    );
-    assert!(
-        runner
-            .probed_boxes()
-            .iter()
-            .any(|b| b.id == "ws-extract-open-run")
-    );
+    assert!(has_box(&runner, "ws-extract-handoff"));
+    assert!(has_box(&runner, "ws-extract-open-run"));
 
     // Navigating away before matching RunView arrives preserves navigation.
     let mut dirty_extract2 = one_b;
@@ -3777,7 +3479,6 @@ fn workspace_screen_audit_issues_121_through_126() {
 #[test]
 fn assistant_transcript_links_emit_desktop_open_url_in_prose_and_lists() {
     use heiko_agent::{event::RunEvent, tool::RunId as AgentRunId};
-    use heiko_ui_plugin::{ProjectId, RepoId};
     use heiko_ui_rune::DesktopAction;
     use heiko_ui_state::{
         catalog::{Catalog, Project, Repo},
@@ -3854,8 +3555,6 @@ fn assistant_transcript_links_emit_desktop_open_url_in_prose_and_lists() {
 
 #[test]
 fn details_repositories_property_resolves_only_run_membership() {
-    use hegel::{TestCase, generators as gs};
-    use heiko_ui_plugin::{ProjectId, RepoId};
     use heiko_ui_rune::bridge::resolve_run_repository_names;
     use heiko_ui_state::catalog::Repo;
 
@@ -3908,7 +3607,6 @@ fn details_repositories_property_resolves_only_run_membership() {
 #[test]
 fn details_panel_shows_only_run_repositories_and_handles_zero_and_historical() {
     use heiko_agent::tool::RunId as AgentRunId;
-    use heiko_ui_plugin::{ProjectId, RepoId};
     use heiko_ui_state::{
         catalog::{Catalog, Project, Repo},
         route::Route,
@@ -4017,7 +3715,6 @@ fn details_panel_shows_only_run_repositories_and_handles_zero_and_historical() {
 fn retry_and_stop_formatting_property_preserves_diagnostics() {
     use std::time::Duration;
 
-    use hegel::{TestCase, generators as gs};
     use heiko_agent::event::StopReason;
     use heiko_ui_rune::bridge::{format_retry_label, format_stop_notice};
 
@@ -4057,7 +3754,6 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
         event::{RunEvent, StopReason},
         tool::RunId as AgentRunId,
     };
-    use heiko_ui_plugin::{ProjectId, RepoId};
     use heiko_ui_state::{
         catalog::{Catalog, Project, Repo},
         route::Route,
@@ -4154,10 +3850,7 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
         "missing terminal error text on desktop: {desk_texts:?}"
     );
     assert!(
-        desktop
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("inspector-error-detail")),
+        has_key(&desktop, "inspector-error-detail"),
         "Details inspector should display error detail block"
     );
 
@@ -4193,14 +3886,8 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
 
 #[test]
 fn terminal_endings_property_refuse_submit_without_clearing_draft() {
-    use hegel::{TestCase, generators as gs};
-    use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
-    use heiko_ui_state::{
-        route::Route,
-        update::HostUpdate,
-        view::{Ending, RunStatus as ViewRunStatus, RunView},
-        workspace::WorkspaceEvent,
-    };
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_state::view::{Ending, RunStatus as ViewRunStatus};
 
     hegel::hegel(|tc: TestCase| {
         let draft = tc.draw(
@@ -4222,14 +3909,11 @@ fn terminal_endings_property_refuse_submit_without_clearing_draft() {
         };
 
         let run_id = AgentRunId("run-ended-prop".into());
-        let mut run = RunView::new(run_id.clone(), "Ended", "coder", "gpt-5.4");
+        let mut run = RunView::new(run_id, "Ended", "coder", "gpt-5.4");
         run.status = ViewRunStatus::Finished(StopReason::Stop);
         run.ending = Some(ending);
 
-        let mut state = RuneShellState::new_workspace(1440.0);
-        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
-        state.navigate_workspace(Route::Run(run_id));
-        state.take_workspace_events();
+        let mut state = make_run_state(DESKTOP.0, run);
         state.set_composer_text(draft.clone());
 
         state.apply(ShellAction::SubmitPrompt);
@@ -4250,22 +3934,14 @@ fn terminal_endings_property_refuse_submit_without_clearing_draft() {
 #[test]
 fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_keeps_it()
  {
-    use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
-    use heiko_ui_state::{
-        route::Route,
-        update::HostUpdate,
-        view::{Ending, RunStatus as ViewRunStatus, RunView},
-        workspace::WorkspaceEvent,
-    };
+    use heiko_ui_state::view::Ending;
 
     // 1. Merged via PullRequestMerged while a draft is open: composer replaced, draft preserved.
-    let merged_id = AgentRunId("run-merged-1".into());
+    let merged_id = RunId("run-merged-1".into());
     let mut merged_run =
         RunView::new(merged_id.clone(), "Merged PR", "coder", "gpt-5.4");
-    merged_run.status = ViewRunStatus::Finished(StopReason::Stop);
-    let mut state = RuneShellState::new_workspace(1440.0);
-    state.apply_host_update(&HostUpdate::Run(Box::new(merged_run)), 1);
-    state.navigate_workspace(Route::Run(merged_id.clone()));
+    merged_run.status = RunStatus::Finished(StopReason::Stop);
+    let mut state = make_run_state(DESKTOP.0, merged_run);
     state.set_composer_text("still typing follow-up");
     state.take_workspace_events();
 
@@ -4285,43 +3961,32 @@ fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_kee
     );
     assert_eq!(state.composer.text, "still typing follow-up");
 
-    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    let mut runner = RuneScreenRunner::new(state, DESKTOP);
     runner.settle();
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("run-ended-bar"))
-    );
-    assert!(
-        !runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-input"))
-    );
+    assert!(has_key(&runner, "run-ended-bar"));
+    assert!(!has_key(&runner, "composer-input"));
     runner
         .click("run-ended-new-run-btn")
         .expect("click New run on merged run");
     assert_eq!(runner.state().route, ShellRoute::NewRun);
 
     // 2. Landed run offers Open parent run and navigates to parent.
-    let parent_id = AgentRunId("run-parent-1".into());
-    let child_id = AgentRunId("run-landed-1".into());
+    let parent_id = RunId("run-parent-1".into());
+    let child_id = RunId("run-landed-1".into());
     let parent_run =
         RunView::new(parent_id.clone(), "Parent", "coder", "gpt-5.4");
     let mut child_run =
         RunView::new(child_id.clone(), "Child", "coder", "gpt-5.4");
-    child_run.status = ViewRunStatus::Finished(StopReason::Stop);
+    child_run.status = RunStatus::Finished(StopReason::Stop);
     child_run.ending = Some(Ending::Landed {
         on: parent_id.clone(),
         changes: 1,
     });
-    let mut landed_state = RuneShellState::new_workspace(1440.0);
+    let mut landed_state = RuneShellState::new_workspace(DESKTOP.0);
     landed_state.apply_host_update(&HostUpdate::Run(Box::new(parent_run)), 1);
     landed_state.apply_host_update(&HostUpdate::Run(Box::new(child_run)), 2);
     landed_state.navigate_workspace(Route::Run(child_id));
-    let mut landed_runner =
-        RuneScreenRunner::new(landed_state, (1440.0, 900.0));
+    let mut landed_runner = RuneScreenRunner::new(landed_state, DESKTOP);
     landed_runner.settle();
     landed_runner
         .click("run-ended-open-parent-btn")
@@ -4332,49 +3997,27 @@ fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_kee
     );
 
     // 3. Dropped run replaces composer.
-    let dropped_id = AgentRunId("run-dropped-1".into());
+    let dropped_id = RunId("run-dropped-1".into());
     let mut dropped_run =
-        RunView::new(dropped_id.clone(), "Dropped", "coder", "gpt-5.4");
-    dropped_run.status = ViewRunStatus::Finished(StopReason::Cancelled);
+        RunView::new(dropped_id, "Dropped", "coder", "gpt-5.4");
+    dropped_run.status = RunStatus::Finished(StopReason::Cancelled);
     dropped_run.ending = Some(Ending::Dropped);
-    let mut dropped_state = RuneShellState::new_workspace(1440.0);
-    dropped_state.apply_host_update(&HostUpdate::Run(Box::new(dropped_run)), 1);
-    dropped_state.navigate_workspace(Route::Run(dropped_id));
-    let mut dropped_runner =
-        RuneScreenRunner::new(dropped_state, (1440.0, 900.0));
+    let mut dropped_runner = make_run_runner(DESKTOP, dropped_run);
     dropped_runner.settle();
-    assert!(
-        dropped_runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("run-ended-bar"))
-    );
-    assert!(
-        !dropped_runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-input"))
-    );
+    assert!(has_key(&dropped_runner, "run-ended-bar"));
+    assert!(!has_key(&dropped_runner, "composer-input"));
 
     // 4. Normal finished run (ending: None) keeps composer and sends follow-up.
-    let normal_id = AgentRunId("run-normal-1".into());
+    let normal_id = RunId("run-normal-1".into());
     let mut normal_run =
         RunView::new(normal_id.clone(), "Normal done", "coder", "gpt-5.4");
-    normal_run.status = ViewRunStatus::Finished(StopReason::Stop);
-    let mut normal_state = RuneShellState::new_workspace(1440.0);
-    normal_state.apply_host_update(&HostUpdate::Run(Box::new(normal_run)), 1);
-    normal_state.navigate_workspace(Route::Run(normal_id.clone()));
+    normal_run.status = RunStatus::Finished(StopReason::Stop);
+    let mut normal_state = make_run_state(DESKTOP.0, normal_run);
     normal_state.set_composer_text("continue please");
     normal_state.take_workspace_events();
-    let mut normal_runner =
-        RuneScreenRunner::new(normal_state, (1440.0, 900.0));
+    let mut normal_runner = RuneScreenRunner::new(normal_state, DESKTOP);
     normal_runner.settle();
-    assert!(
-        normal_runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-input"))
-    );
+    assert!(has_key(&normal_runner, "composer-input"));
     normal_runner.state_mut().apply(ShellAction::SubmitPrompt);
     let events = normal_runner.state_mut().take_workspace_events();
     assert!(events.iter().any(|ev| matches!(
@@ -4385,8 +4028,6 @@ fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_kee
 }
 
 fn submit_steering(state: &mut RuneShellState, text: &str) -> String {
-    use heiko_ui_state::workspace::WorkspaceEvent;
-
     state.set_composer_text(text);
     state.apply(ShellAction::SubmitPrompt);
     state
@@ -4404,7 +4045,6 @@ fn submit_steering(state: &mut RuneShellState, text: &str) -> String {
 
 #[test]
 fn steering_delivery_state_machine_property() {
-    use hegel::{TestCase, generators as gs};
     use heiko_agent::{
         event::{RunEvent, StopReason},
         tool::RunId as AgentRunId,
@@ -4642,7 +4282,8 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
     assert!(texts.iter().any(|t| t == "Sending…"));
 
     // 2. Delayed acknowledgment for the first message transitions #1 to Queued, #2 stays Sending.
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::Steered {
             run: run_id.clone(),
             text: "focus on unit tests".to_owned(),
@@ -4650,8 +4291,6 @@ fn steering_messages_visible_through_sending_queued_read_and_stop_recovery() {
         },
         2,
     );
-    runner.invalidate();
-    runner.settle();
     let after_ack1 = runner.state().pending_steers_for("run-steer-ui");
     assert_eq!(after_ack1[0].delivery, SteeringDelivery::Queued);
     assert_eq!(after_ack1[1].delivery, SteeringDelivery::Sending);
@@ -4826,8 +4465,6 @@ fn steering_messages_unread_at_stop_follow_the_host() {
 
 #[test]
 fn tool_card_expand_toggle_property() {
-    use hegel::{TestCase, generators as gs};
-
     hegel::hegel(|tc: TestCase| {
         let mut state = RuneShellState::new_workspace(1440.0);
         let run_id = "run-tool-prop";
@@ -4870,7 +4507,6 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
         points,
         step::{Body, Step},
     };
-    use heiko_ui_state::{route::Route, update::HostUpdate, view::RunView};
     use serde_json::json;
 
     struct TestMcpUi;
@@ -5076,7 +4712,6 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
 
 #[test]
 fn fork_turn_checkpoint_property() {
-    use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId as AgentRunId;
     use heiko_ui_state::{
         route::Route,
@@ -5197,18 +4832,8 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
     runner.settle();
 
     // Both turn checkpoints are exposed in the transcript.
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("fork-turn-1"))
-    );
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("fork-turn-2"))
-    );
+    assert!(has_key(&runner, "fork-turn-1"));
+    assert!(has_key(&runner, "fork-turn-2"));
 
     // Click Turn 1 fork button -> emits WorkspaceEvent::Fork with turn: Some(1).
     runner
@@ -5229,21 +4854,15 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
         .expect("expected WorkspaceEvent::Fork with turn: Some(1)");
 
     // Unavailable checkpoint error from host is surfaced without falling back to latest.
-    runner.state_mut().apply_host_update(
+    apply_update(
+        &mut runner,
         &HostUpdate::LaunchFailed {
             request: req_id.clone(),
             error: "Turn 1 has no commit to fork from".into(),
         },
         6,
     );
-    runner.invalidate();
-    runner.settle();
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("fork-failed-banner"))
-    );
+    assert!(has_key(&runner, "fork-failed-banner"));
     assert!(
         runner
             .elements()
@@ -5304,7 +4923,6 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
 /// a desktop and a phone without overflow.
 #[test]
 fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
-    use heiko_agent::{event::StopReason, tool::RunId};
     use heiko_ui_state::{
         pull_request::{Checks, PrState, PullRequest, Review, Revisions},
         route::Route,
@@ -5316,21 +4934,6 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
     const HEAD: &str = "3f2a91c0d4e18b7a6c55e0f3b2d19a8c7e6f5041";
     const FIRST_PUSH: &str = "5b7c1d9e3f2a4b6c8d0e1f2a3b4c5d6e7f8a9b0c";
     const SECOND_PUSH: &str = "a8d3e6f1b4c7d0e2f5a8b1c4d7e0f3a6b9c2d5e8";
-
-    fn text_of(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-        runner
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .and_then(|el| el.text)
-    }
-
-    fn has(runner: &RuneScreenRunner, key: &str) -> bool {
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some(key))
-    }
 
     let id = RunId("retry-after".into());
     let draft = PullRequest {
@@ -5364,7 +4967,7 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
         pr
     };
 
-    for (width, height) in [(1440.0, 900.0), (390.0, 844.0)] {
+    for (width, height) in [DESKTOP, PHONE] {
         let mut ws = HeadlessWorkspace::new(
             heiko_crdt::dot::ReplicaId::from_bytes([9; 16]),
         );
@@ -5384,15 +4987,14 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
             (width, height),
         );
         let push = |runner: &mut RuneScreenRunner, pr: PullRequest| {
-            runner.state_mut().apply_host_update(
+            apply_update(
+                runner,
                 &HostUpdate::PullRequest {
                     run: id.clone(),
                     pr: Box::new(pr),
                 },
                 3,
             );
-            runner.invalidate();
-            runner.settle();
         };
 
         assert_eq!(
@@ -5414,7 +5016,7 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
         runner.invalidate();
         runner.settle();
         assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Writing"));
-        assert!(!has(&runner, "ship-write"), "sent once");
+        assert!(!has_key(&runner, "ship-write"), "sent once");
 
         push(&mut runner, draft.clone());
         assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Draft"));
@@ -5438,8 +5040,8 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
             text_of(&runner, "ship-freshness-1").as_deref(),
             Some("stale, now a8d3e6f1")
         );
-        assert!(has(&runner, "ship-blocker-0"));
-        assert!(!has(&runner, "ship-merge"));
+        assert!(has_key(&runner, "ship-blocker-0"));
+        assert!(!has_key(&runner, "ship-merge"));
         assert!(runner.overflow_boxes().is_empty(), "{width}: stale");
 
         push(&mut runner, opened(SECOND_PUSH, SECOND_PUSH));
@@ -5454,7 +5056,7 @@ fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(!has(&runner, "ship-merge"), "merge is sent once");
+        assert!(!has_key(&runner, "ship-merge"), "merge is sent once");
         assert!(runner.overflow_boxes().is_empty(), "{width}: merging");
     }
 }

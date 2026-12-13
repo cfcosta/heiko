@@ -13,6 +13,8 @@ use heiko_ui_state::{
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
+use crate::common::{DESKTOP, has_key, make_workspace_runner, route};
+
 pub(crate) fn catalog() -> Catalog {
     Catalog {
         repos: ["heiko", "docbert"]
@@ -31,22 +33,7 @@ pub(crate) fn catalog() -> Catalog {
 }
 
 pub(crate) fn client(byte: u8) -> RuneScreenRunner {
-    let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([byte; 16]));
-    ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.navigate(Route::NewRun);
-    let mut runner = RuneScreenRunner::new(
-        RuneShellState::from_workspace(ws, 1440.0),
-        (1440.0, 900.0),
-    );
-    runner.state_mut().take_workspace_events();
-    runner
-}
-
-pub(crate) fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .iter()
-        .any(|el| el.key.as_deref() == Some(key))
+    make_workspace_runner(byte, DESKTOP, &catalog(), Route::NewRun)
 }
 
 /// Submits `prompt` from the composer and answers the launch's request.
@@ -82,10 +69,6 @@ pub(crate) fn started(
     run.repos = vec![RepoId(format!("org/{project}"))];
     run.fork_request = request.map(str::to_owned);
     HostUpdate::Run(Box::new(run))
-}
-
-fn route(runner: &RuneScreenRunner) -> Route {
-    runner.state().with_workspace(|ws| ws.route().clone())
 }
 
 #[test]

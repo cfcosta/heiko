@@ -14,13 +14,20 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
-    catalog::{Catalog, Project},
     route::Route,
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
-use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
+
+use crate::common::{
+    DESKTOP,
+    PHONE,
+    apply_update,
+    has_box,
+    make_catalog,
+    type_str,
+};
 
 const PLUGIN: &str = "test-issues";
 
@@ -111,10 +118,7 @@ fn with_book(width: f32, book: Value) -> RuneShellState {
     crate::client_registry_comparison::install(&[PLUGIN], || {
         Registry::new().with(Issues)
     });
-    let mut catalog = Catalog::default();
-    catalog
-        .projects
-        .push(Project::new("heiko", "heiko", Vec::new()));
+    let mut catalog = make_catalog(&[("heiko", "heiko")]);
     catalog.plugin_data.insert(
         PLUGIN.to_owned(),
         PluginValue::from_json(json!({ "heiko": book })),
@@ -147,13 +151,9 @@ fn acted(runner: &mut RuneScreenRunner) -> Vec<(String, Value)> {
         .collect()
 }
 
-fn has(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner.probed_boxes().iter().any(|b| b.id == key)
-}
-
 #[test]
 fn priority_and_hand_moves_carry_out_the_plugins_actions() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
         for key in [
@@ -162,10 +162,10 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
             "issue-triage-is-1-done",
             "issue-edit",
         ] {
-            assert!(has(&runner, key), "{key} at {size:?}");
+            assert!(has_box(&runner, key), "{key} at {size:?}");
         }
         // The plugin offers no Ready for a Ready issue: none is drawn.
-        assert!(!has(&runner, "issue-triage-is-1-ready"));
+        assert!(!has_box(&runner, "issue-triage-is-1-ready"));
 
         runner.click("issue-priority-P0").expect("P0");
         assert_eq!(
@@ -192,13 +192,13 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
 
 #[test]
 fn the_edit_form_saves_the_title_and_description_and_closes() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
         runner.click("issue-edit").expect("Edit");
         // Opening the form is synced UI state, not an action of the plugin.
         assert_eq!(acted(&mut runner), Vec::new());
-        assert!(has(&runner, "issue-edit-form"), "{size:?}");
-        assert!(!has(&runner, "issue-triage-bar"));
+        assert!(has_box(&runner, "issue-edit-form"), "{size:?}");
+        assert!(!has_box(&runner, "issue-triage-bar"));
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
         assert!(runner.state().with_workspace(|ws| {
             ws.synced.ui_state.get(PLUGIN, "issue-edit.is-1")
@@ -206,12 +206,7 @@ fn the_edit_form_saves_the_title_and_description_and_closes() {
         }));
 
         runner.click("issue-edit-title").expect("title field");
-        for ch in " now".chars() {
-            runner.send_key(KeyEvent {
-                key: Key::Text(ch.to_string()),
-                mods: Mods::default(),
-            });
-        }
+        type_str(&mut runner, " now");
         runner.state_mut().take_workspace_events();
         runner.click("issue-edit-save").expect("Save");
         let events = runner.state_mut().take_workspace_events();
@@ -236,8 +231,9 @@ fn the_edit_form_saves_the_title_and_description_and_closes() {
                 "description": "The hint wins over our backoff.",
             })
         );
-        assert!(has(&runner, "issue-edit-form"));
-        runner.state_mut().apply_host_update(
+        assert!(has_box(&runner, "issue-edit-form"));
+        apply_update(
+            &mut runner,
             &HostUpdate::PluginActionFinished {
                 plugin: plugin.clone(),
                 request: request.clone(),
@@ -245,10 +241,8 @@ fn the_edit_form_saves_the_title_and_description_and_closes() {
             },
             3,
         );
-        runner.invalidate();
-        runner.settle();
-        assert!(!has(&runner, "issue-edit-form"));
-        assert!(has(&runner, "issue-triage-bar"));
+        assert!(!has_box(&runner, "issue-edit-form"));
+        assert!(has_box(&runner, "issue-triage-bar"));
         assert!(runner.state().with_workspace(|ws| {
             ws.synced.ui_state.get(PLUGIN, "issue-edit.is-1").is_none()
         }));
@@ -257,22 +251,17 @@ fn the_edit_form_saves_the_title_and_description_and_closes() {
 
 #[test]
 fn cancel_closes_the_form_and_sends_nothing() {
-    let mut runner = RuneScreenRunner::new(state(1440.0), (1440.0, 900.0));
+    let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
     runner.click("issue-edit").expect("Edit");
     runner.click("issue-edit-cancel").expect("Cancel");
     assert_eq!(acted(&mut runner), Vec::new());
-    assert!(!has(&runner, "issue-edit-form"));
+    assert!(!has_box(&runner, "issue-edit-form"));
 }
 
 fn edit_title(runner: &mut RuneScreenRunner, suffix: &str) {
     runner.click("issue-edit").unwrap();
     runner.click("issue-edit-title").unwrap();
-    for ch in suffix.chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
-    }
+    type_str(runner, suffix);
     runner.state_mut().take_workspace_events();
 }
 
@@ -294,7 +283,8 @@ fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {
 }
 
 fn update(runner: &mut RuneScreenRunner, request: &str, error: Option<String>) {
-    runner.state_mut().apply_host_update(
+    apply_update(
+        runner,
         &HostUpdate::PluginActionFinished {
             plugin: PLUGIN.to_owned(),
             request: request.to_owned(),
@@ -302,8 +292,6 @@ fn update(runner: &mut RuneScreenRunner, request: &str, error: Option<String>) {
         },
         3,
     );
-    runner.invalidate();
-    runner.settle();
 }
 
 fn open(runner: &mut RuneScreenRunner, issue: &str) {
@@ -322,7 +310,7 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
     second["title"] = json!("Second task");
     fixtures["issues"].as_array_mut().unwrap().push(second);
     let mut runner =
-        RuneScreenRunner::new(with_book(1440.0, fixtures), (1440.0, 900.0));
+        RuneScreenRunner::new(with_book(DESKTOP.0, fixtures), DESKTOP);
 
     edit_title(&mut runner, " tracked-last");
     runner.click("issue-edit-save").unwrap();
@@ -360,15 +348,15 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
     assert_ne!(b, "script-supplied");
 
     update(&mut runner, a, None);
-    assert!(has(&runner, "issue-edit-form"));
+    assert!(has_box(&runner, "issue-edit-form"));
     let _ = runner.click("issue-edit-save");
     assert!(actions(&mut runner).is_empty());
     open(&mut runner, "is-1");
-    assert!(!has(&runner, "issue-edit-form"));
+    assert!(!has_box(&runner, "issue-edit-form"));
     open(&mut runner, "is-2");
     update(&mut runner, b, Some("Provider declined B".to_owned()));
-    assert!(has(&runner, "issue-save-error"));
-    assert!(has(&runner, "issue-edit-form"));
+    assert!(has_box(&runner, "issue-save-error"));
+    assert!(has_box(&runner, "issue-edit-form"));
     runner.click("issue-edit-save").unwrap();
     let retried = actions(&mut runner);
     assert_eq!(retried.len(), 2);
@@ -376,13 +364,13 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
     assert_ne!(retry, a);
     assert_ne!(retry, b);
     update(&mut runner, retry, None);
-    assert!(!has(&runner, "issue-edit-form"));
+    assert!(!has_box(&runner, "issue-edit-form"));
 }
 
 #[test]
 fn client_request_identity_leaves_no_pending_form_after_refusal_or_ambiguity() {
     for suffix in [" refused", " ambiguous"] {
-        let mut runner = RuneScreenRunner::new(state(1440.0), (1440.0, 900.0));
+        let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
         edit_title(&mut runner, suffix);
         runner.click("issue-edit-save").unwrap();
         let events = actions(&mut runner);
@@ -397,9 +385,9 @@ fn client_request_identity_leaves_no_pending_form_after_refusal_or_ambiguity() {
         } else {
             assert!(events.is_empty());
         }
-        assert!(has(&runner, "issue-save-error"));
+        assert!(has_box(&runner, "issue-save-error"));
         runner.click("issue-edit-cancel").unwrap();
-        assert!(!has(&runner, "issue-edit-form"));
+        assert!(!has_box(&runner, "issue-edit-form"));
         assert!(actions(&mut runner).is_empty());
     }
 }

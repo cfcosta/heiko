@@ -5,38 +5,42 @@ use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
-    catalog::{Catalog, Project},
     route::Route,
     update::HostUpdate,
-    view::{RunStatus, RunView},
+    view::RunStatus,
     workspace::WorkspaceEvent,
 };
 
-fn run(id: &str, project: &str, status: RunStatus) -> RunView {
-    let mut run = RunView::new(RunId(id.into()), id, "coder", "test");
-    run.project = ProjectId::from(project);
-    run.status = status;
-    run
-}
+use crate::common::{
+    DESKTOP,
+    PHONE,
+    box_ids,
+    make_catalog,
+    make_run,
+    make_runner,
+    route,
+};
 
 /// Two projects, `heiko` open: a failed docbert run, a working heiko run
 /// and an idle docbert run.
 fn state(width: f32) -> RuneShellState {
-    let mut catalog = Catalog::default();
-    catalog.projects.push(Project::new("heiko", "heiko", []));
-    catalog
-        .projects
-        .push(Project::new("docbert", "docbert", []));
+    let catalog = make_catalog(&[("heiko", "heiko"), ("docbert", "docbert")]);
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
     for view in [
-        run(
+        make_run(
+            "failed",
             "failed",
             "docbert",
             RunStatus::Finished(StopReason::Error("x".into())),
         ),
-        run("working", "heiko", RunStatus::Running),
-        run("idle", "docbert", RunStatus::Finished(StopReason::Stop)),
+        make_run("working", "working", "heiko", RunStatus::Running),
+        make_run(
+            "idle",
+            "idle",
+            "docbert",
+            RunStatus::Finished(StopReason::Stop),
+        ),
     ] {
         state.apply_host_update(&HostUpdate::Run(Box::new(view)), 2);
     }
@@ -46,20 +50,12 @@ fn state(width: f32) -> RuneShellState {
     state
 }
 
-fn ids(runner: &RuneScreenRunner) -> Vec<String> {
-    runner.probed_boxes().into_iter().map(|b| b.id).collect()
-}
-
-fn route(runner: &RuneScreenRunner) -> Route {
-    runner.state().with_workspace(|ws| ws.route().clone())
-}
-
 #[test]
 fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for size in [DESKTOP, PHONE] {
         let runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
-        let ids = ids(&runner);
+        let ids = box_ids(&runner);
         let at = |key: &str| {
             ids.iter()
                 .position(|id| id == key)
@@ -79,7 +75,7 @@ fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
 
 #[test]
 fn a_row_opens_its_run_in_its_own_project() {
-    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+    for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
         runner.click("active-run-failed").expect("row");
         assert_eq!(route(&runner), Route::Run(RunId("failed".into())));
@@ -92,7 +88,7 @@ fn a_row_opens_its_run_in_its_own_project() {
 
 #[test]
 fn stop_cancels_and_close_closes_on_every_device() {
-    let mut runner = RuneScreenRunner::new(state(1440.0), (1440.0, 900.0));
+    let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
     runner.click("active-stop-working").expect("Stop");
     let events = runner.state_mut().take_workspace_events();
     assert!(
@@ -113,13 +109,13 @@ fn stop_cancels_and_close_closes_on_every_device() {
         )),
         "{events:?}"
     );
-    assert!(!ids(&runner).iter().any(|id| id == "active-run-idle"));
-    assert!(!ids(&runner).iter().any(|id| id == "active-lane-idle"));
+    assert!(!box_ids(&runner).iter().any(|id| id == "active-run-idle"));
+    assert!(!box_ids(&runner).iter().any(|id| id == "active-lane-idle"));
 }
 
 #[test]
 fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
-    let mut desk = RuneScreenRunner::new(state(1440.0), (1440.0, 900.0));
+    let mut desk = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
     desk.state_mut().navigate_workspace(Route::inbox());
     desk.click("nav-active").expect("sidebar row");
     assert_eq!(route(&desk), Route::Active);
@@ -129,7 +125,7 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
         1
     );
 
-    let mut phone = RuneScreenRunner::new(state(390.0), (390.0, 844.0));
+    let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
     phone.state_mut().navigate_workspace(Route::More);
     phone.click("more-active").expect("More entry");
     assert_eq!(route(&phone), Route::Active);
@@ -137,11 +133,7 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 
 #[test]
 fn nothing_open_says_so() {
-    let mut catalog = Catalog::default();
-    catalog.projects.push(Project::new("heiko", "heiko", []));
-    let mut state = RuneShellState::new_workspace(390.0);
-    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    state.navigate_workspace(Route::Active);
-    let runner = RuneScreenRunner::new(state, (390.0, 844.0));
-    assert!(ids(&runner).iter().any(|id| id == "active-empty"));
+    let catalog = make_catalog(&[("heiko", "heiko")]);
+    let runner = make_runner(PHONE, &catalog, None, Route::Active);
+    assert!(box_ids(&runner).iter().any(|id| id == "active-empty"));
 }

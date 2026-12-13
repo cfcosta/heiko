@@ -1,11 +1,6 @@
-use std::collections::BTreeMap;
+mod common;
 
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    PackageId,
-};
+use common::{DESKTOP, apply_update, has_text, key, register_luau_root, route};
 use heiko_ui_plugin::{
     Declaration,
     Handle,
@@ -28,7 +23,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
-use rune::{Key, KeyEvent, Mods};
+use rune::Key;
 use serde_json::{Value, json};
 
 const FIRST: &str = "setup-first";
@@ -138,17 +133,14 @@ fn quiet(runner: &mut RuneScreenRunner) {
     assert!(runner.state_mut().take_desktop_actions().is_empty());
 }
 
-fn route(runner: &RuneScreenRunner) -> Route {
-    runner.state().with_workspace(|ws| ws.route().clone())
-}
-
 fn reply(
     runner: &mut RuneScreenRunner,
     provider: &str,
     scope: &str,
     payload: Value,
 ) {
-    runner.state_mut().apply_host_update(
+    apply_update(
+        runner,
         &HostUpdate::PluginReply {
             plugin: provider.into(),
             reply: payload,
@@ -157,8 +149,6 @@ fn reply(
         },
         1,
     );
-    runner.invalidate();
-    runner.settle();
 }
 
 fn connect(runner: &mut RuneScreenRunner, expected: &str) -> String {
@@ -187,13 +177,11 @@ fn client_setup_steps_retires_replies_and_secret_drafts_and_rejects_unknown_ids(
     heiko_ui_state::plugins::install(
         Registry::new().with(Provider(FIRST)).with(Provider(SECOND)),
     );
-    let identity = ClientContribution {
-        package: PackageId::new("setup-test"),
-        contribution: ContributionId::new("window"),
-        api: ApiVersion::V1,
-    };
     let mut roots = Catalog::default();
-    roots.register_luau(identity.clone(), 1, BTreeMap::from([("client".into(), r#"
+    let identity = register_luau_root(
+        &mut roots,
+        "setup-test",
+        r#"
 local ui = require("heiko").ui
 local unknown = { kind = "plugin", package = "setup-first", step = "unknown" }
 return ui.root { id = "window", render = function(window, nav, body, children)
@@ -207,60 +195,36 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     local child = if setup.slot then children[setup.slot] else ui.text("Contribution removed")
     return ui.with_header(ui.stack(bar), child)
 end }
-"#.into())]), "client".into()).unwrap();
-
-    let invalid = ClientContribution {
-        package: PackageId::new("unknown-setup-test"),
-        ..identity.clone()
-    };
-    roots
-        .register_luau(
-            invalid.clone(),
-            1,
-            BTreeMap::from([(
-                "client".into(),
-                r#"
+"#,
+    );
+    let invalid = register_luau_root(
+        &mut roots,
+        "unknown-setup-test",
+        r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)
     return ui.button("Unknown", nav.setup({kind = "select", step = {
         kind = "plugin", package = "setup-first", step = "unknown"
     }}), "unknown")
 end }
-"#
-                .into(),
-            )]),
-            "client".into(),
-        )
-        .unwrap();
-
-    let legacy = ClientContribution {
-        package: PackageId::new("legacy-setup-test"),
-        ..identity.clone()
-    };
-    roots
-        .register_luau(
-            legacy.clone(),
-            1,
-            BTreeMap::from([(
-                "client".into(),
-                r#"
+"#,
+    );
+    let legacy = register_luau_root(
+        &mut roots,
+        "legacy-setup-test",
+        r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav, body)
     return ui.stack({ui.text("Outer chrome"), body})
 end }
-"#
-                .into(),
-            )]),
-            "client".into(),
-        )
-        .unwrap();
+"#,
+    );
 
-    let viewport = (1440., 900.);
-    let mut state = RuneShellState::new_workspace(viewport.0);
+    let mut state = RuneShellState::new_workspace(DESKTOP.0);
     state.navigate_workspace(setup(FIRST));
     let choice = Choice::Installed(identity);
     let mut runner =
-        RuneScreenRunner::with_root(state, viewport, &roots, &choice).unwrap();
+        RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice).unwrap();
     assert!(
         runner
             .choose_root(&roots, &Choice::Installed(invalid))
@@ -282,10 +246,7 @@ end }
             .iter()
             .any(|el| el.key.as_deref() == Some(INPUT) && el.focused)
     );
-    runner.send_key(KeyEvent {
-        key: Key::Text("old-secret".into()),
-        mods: Mods::default(),
-    });
+    runner.send_key(key(Key::Text("old-secret".into())));
     click(&mut runner, SECOND);
     assert_eq!(route(&runner), setup(SECOND));
     quiet(&mut runner);
@@ -301,10 +262,7 @@ end }
     reply(&mut runner, FIRST, &old, late.clone());
     quiet(&mut runner);
     click(&mut runner, INPUT);
-    runner.send_key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::default(),
-    });
+    runner.send_key(key(Key::Enter));
     quiet(&mut runner);
     assert_eq!(route(&runner), setup(FIRST));
 
@@ -318,12 +276,7 @@ end }
     reply(&mut runner, FIRST, &current, late);
     quiet(&mut runner);
     assert_eq!(route(&runner), setup(FIRST));
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| el.text.as_deref() == Some("Contribution removed"))
-    );
+    assert!(has_text(&runner, "Contribution removed"));
     click(&mut runner, "Continue");
     assert_ne!(route(&runner), setup(FIRST));
 

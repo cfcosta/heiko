@@ -17,7 +17,8 @@ use heiko_ui_state::{
     update::HostUpdate,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::{Key, KeyEvent, Mods};
+
+use crate::common::{apply_update, has_key, text_of, type_str};
 
 const BODY: &str = "Retries 429s.\n\nHonors Retry-After, capped at a minute.";
 const WEB_BODY: &str = "Shows the wait.\n\nNo retry button while it waits.";
@@ -62,21 +63,6 @@ fn screen() -> RuneScreenRunner {
     runner
 }
 
-fn text_of(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    runner
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some(key))
-        .and_then(|el| el.text.or(el.label))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .iter()
-        .any(|el| el.key.as_deref() == Some(key))
-}
-
 fn creates(runner: &mut RuneScreenRunner) -> Vec<WorkspaceEvent> {
     runner
         .state_mut()
@@ -87,12 +73,11 @@ fn creates(runner: &mut RuneScreenRunner) -> Vec<WorkspaceEvent> {
 }
 
 fn host(runner: &mut RuneScreenRunner, state: PrState, now: u64) {
-    runner.state_mut().apply_host_update(
+    apply_update(
+        runner,
         &HostUpdate::PullRequestState { run: run(), state },
         now,
     );
-    runner.invalidate();
-    runner.settle();
 }
 
 #[test]
@@ -111,12 +96,7 @@ fn every_repo_shows_its_whole_draft_and_an_edit_reaches_only_its_repo() {
     }
 
     runner.click("pr-body-org/web").expect("description field");
-    for ch in " Screenshots.".chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
-    }
+    type_str(&mut runner, " Screenshots.");
     let shown = runner
         .state()
         .with_workspace(|ws| ws.pull_request_text(&run(), "org/web"))
