@@ -119,6 +119,7 @@ struct Input {
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
+    workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
     public_slots: Vec<Slot>,
@@ -138,6 +139,7 @@ impl Input {
             issues_graph,
             run_header,
             workspace_repositories,
+            workspace_terminal,
             project_pages,
             legacy_slots,
             public_slots,
@@ -188,6 +190,10 @@ impl Input {
                 graph,
                 run_header,
                 workspace.client_repository_filter(),
+                state
+                    .supports_client_workspace_terminal()
+                    .then(|| workspace.client_workspace_terminal())
+                    .flatten(),
                 pages,
                 slots,
                 public_slots,
@@ -204,6 +210,7 @@ impl Input {
             issues_graph,
             run_header,
             workspace_repositories,
+            workspace_terminal,
             project_pages,
             legacy_slots,
             public_slots,
@@ -242,6 +249,10 @@ impl Input {
             props["workspace_repositories"] =
                 serde_json::to_value(repositories)
                     .expect("native workspace repositories");
+        }
+        if let Some(terminal) = &self.workspace_terminal {
+            props["workspace_terminal"] = serde_json::to_value(terminal)
+                .expect("native workspace terminal");
         }
         if let Some(fields) = &self.fields {
             props["text_fields"] =
@@ -1841,4 +1852,5 @@ end}
     mod shared_fields;
     mod theme_tokens;
     mod workspace_repositories;
+    mod workspace_terminal;
 }

@@ -114,6 +114,10 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read run_header: RunHeaderRead?,
+    read workspace_terminal: {
+        read project: string, read revision: string,
+        read repositories: { read [number]: string }, read picker_open: boolean,
+    }?,
     read workspace_repositories: {
         read project: string, read revision: string,
         read repositories: { read [number]: string }, read selected: string?,
@@ -122,6 +126,8 @@ export type Window = {
     read slots: { read [number]: { read name: string, read point: "run_status" | "project_page" | "composer", read owner: { read api: number, read package: string, read contribution: string } } },
     read text_fields: { read [number]: string }?,
 }
+export type WorkspaceTerminalAction =
+    { kind: "open" } | { kind: "cancel" } | { kind: "launch", repository: string? }
 export type Navigation = {
     read back: () -> Action,
     read run: (string) -> Action,
@@ -131,6 +137,7 @@ export type Navigation = {
     read open_overlay: (string) -> Action,
     read dismiss_overlay: (string) -> Action,
     read workspace_repository: (string?) -> Action,
+    read workspace_terminal: (WorkspaceTerminalAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -804,6 +811,30 @@ end }
             dir.path(),
             &source
                 .replace("filter.repositories[1]", "{kind = 'open_terminal'}"),
+            false,
+        );
+    }
+
+    #[test]
+    fn client_terminal_launch_sdk_describes_only_desktop_picker_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local ui = require("./client").ui
+return ui.root { id = "root", render = function(window, nav, body)
+    local terminal = window.workspace_terminal
+    if not terminal then return body end
+    return ui.button("Terminal", nav.workspace_terminal({kind = "launch", repository = terminal.repositories[1]}), "terminal")
+end }
+"#;
+        check(dir.path(), source, true);
+        check(dir.path(), &source.replace("launch", "execute"), false);
+        check(
+            dir.path(),
+            &source.replace("terminal.repositories[1]", "11"),
             false,
         );
     }

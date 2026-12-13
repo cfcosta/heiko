@@ -167,9 +167,20 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+
+            let workspace_terminal = view
+                .get("workspace_terminal")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let value = render.call((
                 snapshot(lua, view)?,
-                navigation(lua, &frame, workspace_repositories)?,
+                navigation(
+                    lua,
+                    &frame,
+                    workspace_repositories,
+                    workspace_terminal,
+                )?,
                 sealed,
                 slots,
             ))?;
@@ -423,6 +434,7 @@ fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
+    workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -528,6 +540,39 @@ fn navigation(
                 frame: current.clone(),
                 key,
                 effect: Effect::LocalWorkspace(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "workspace_terminal",
+        lua.create_function(move |lua, action: Value| {
+            use heiko_ui_client::workspace_terminal::Action;
+
+            let action: Action = serde_json::from_value(output(lua, action)?)
+                .map_err(Error::external)?;
+            let binding = workspace_terminal
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "this workspace terminal action is unavailable",
+                    )
+                })?;
+            let key = match &binding.action {
+                Action::Open {} => "workspace-terminal:open".to_owned(),
+                Action::Cancel {} => "workspace-terminal:cancel".to_owned(),
+                Action::Launch {
+                    repository: Some(repo),
+                } => format!("workspace-terminal:repo:{repo}"),
+                Action::Launch { repository: None } => {
+                    "workspace-terminal:root".to_owned()
+                }
+            };
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key,
+                effect: Effect::DesktopWorkspaceTerminal(binding),
             })
         })?,
     )?;

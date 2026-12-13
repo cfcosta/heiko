@@ -523,6 +523,17 @@ The filter works from a cached workspace while disconnected and sends no
 host command. Shared text fields and service commands use their own
 native bindings.
 
+## Open the desktop workspace terminal
+
+`window.workspace_terminal` lists the available repository names and tells
+the root whether the native picker is open. Use `nav.workspace_terminal`
+with `{ kind = "open" }` to open the picker in a multi-repository workspace
+or launch directly in a single-repository workspace. Use
+`{ kind = "cancel" }` to close the picker. While it is open, a
+`{ kind = "launch", repository = name }` action selects a listed repository.
+Omit `repository` to select the workspace root. The host resolves the
+directory and chooses how to open its terminal.
+
 ## The edit loop
 
 Map `require("heiko")` to a generated module per role. A client sees UI,

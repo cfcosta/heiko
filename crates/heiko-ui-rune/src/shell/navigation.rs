@@ -29,6 +29,13 @@ pub enum Error {
 }
 
 impl RuneShellState {
+    pub(super) fn supports_client_workspace_terminal(&self) -> bool {
+        !cfg!(any(target_os = "android", target_os = "ios"))
+            && !self.phone_preview
+            && !self.layout.is_phone()
+            && self.remote_legacy_pages.is_none()
+    }
+
     /// Pointer, keyboard and accessibility capture the same native handle.
     /// The resulting route and history stay available when the host is offline.
     pub fn activate_navigation(
@@ -52,6 +59,7 @@ impl RuneShellState {
             .filter(|entry| !entry.disabled)
             .map(|entry| entry.step)
             .collect();
+        let desktop_terminal = self.supports_client_workspace_terminal();
         let accepted = dispatcher
             .activate(
                 registry,
@@ -59,8 +67,15 @@ impl RuneShellState {
                 input,
                 |effect| {
                     self.with_workspace(|workspace| {
-                        destination(workspace, owner, pages, &setup, effect)
-                            .is_some()
+                        destination(
+                            workspace,
+                            owner,
+                            pages,
+                            &setup,
+                            desktop_terminal,
+                            effect,
+                        )
+                        .is_some()
                     })
                 },
                 update,
@@ -68,7 +83,14 @@ impl RuneShellState {
             .map_err(Error::Activation)?;
         let navigation = self
             .with_workspace(|workspace| {
-                destination(workspace, owner, pages, &setup, &accepted.effect)
+                destination(
+                    workspace,
+                    owner,
+                    pages,
+                    &setup,
+                    desktop_terminal,
+                    &accepted.effect,
+                )
             })
             .ok_or(Error::ChangedScope)?;
         match navigation {
@@ -78,6 +100,17 @@ impl RuneShellState {
                 self.apply(ShellAction::SelectProject(project))
             }
             Navigation::Tab(tab) => self.switch_workspace_tab(tab),
+            Navigation::WorkspaceTerminal(binding) => {
+                if !self.update_workspace(|workspace| {
+                    match workspace.dispatch_client_workspace_terminal(&binding)
+                    {
+                        Some(events) => (true, events),
+                        None => (false, Vec::new()),
+                    }
+                }) {
+                    return Err(Error::ChangedScope);
+                }
+            }
             Navigation::WorkspaceFilter(binding) => {
                 if !self.dispatch_client_workspace_filter(&binding) {
                     return Err(Error::ChangedScope);
@@ -101,6 +134,7 @@ enum Navigation {
     Project(String),
     Tab(Tab),
     WorkspaceFilter(heiko_ui_client::workspace_filter::SelectRepository),
+    WorkspaceTerminal(heiko_ui_client::workspace_terminal::Terminal),
 }
 
 fn destination(
@@ -108,6 +142,7 @@ fn destination(
     owner: &Owner,
     pages: &KnownPages,
     setup: &[SetupStep],
+    desktop_terminal: bool,
     effect: &Effect,
 ) -> Option<Navigation> {
     let active = workspace.active_project_id();
@@ -183,7 +218,14 @@ fn destination(
         {
             Navigation::WorkspaceFilter(binding.clone())
         }
+        Effect::DesktopWorkspaceTerminal(binding)
+            if desktop_terminal
+                && workspace.accepts_client_workspace_terminal(binding) =>
+        {
+            Navigation::WorkspaceTerminal(binding.clone())
+        }
         Effect::LocalWorkspace(_)
+        | Effect::DesktopWorkspaceTerminal(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

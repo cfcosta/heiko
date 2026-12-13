@@ -20,6 +20,7 @@ pub mod route;
 pub mod run_header;
 pub mod type_names;
 pub mod workspace_filter;
+pub mod workspace_terminal;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 

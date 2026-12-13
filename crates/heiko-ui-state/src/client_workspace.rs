@@ -175,6 +175,92 @@ impl HeadlessWorkspace {
     }
 }
 
+impl HeadlessWorkspace {
+    pub fn client_workspace_terminal(
+        &self,
+    ) -> Option<heiko_ui_client::workspace_terminal::View> {
+        use crate::{project_workspace::ProjectWorkspaceSurface, route::Route};
+
+        if !matches!(self.route(), Route::Workspace) {
+            return None;
+        }
+        let project = self.active_project_id()?;
+        let snapshot = self.project_workspace(&project)?;
+        if !matches!(
+            snapshot.surface(),
+            ProjectWorkspaceSurface::CombinedDiff
+                | ProjectWorkspaceSurface::YourChanges
+        ) || snapshot.repo_names.is_empty()
+            || snapshot.repo_names.len() > 128
+            || snapshot.repo_names.iter().any(|name| {
+                name.trim().is_empty()
+                    || name.len() > 1024
+                    || name.chars().any(char::is_control)
+            })
+        {
+            return None;
+        }
+        let picker_open = snapshot.repo_names.len() > 1
+            && self
+                .project_workspace_view(&project)
+                .is_some_and(|view| view.terminal_picker_open);
+        Some(heiko_ui_client::workspace_terminal::View {
+            project: project.0,
+            revision: snapshot.revision.to_string(),
+            repositories: snapshot.repo_names.clone(),
+            picker_open,
+        })
+    }
+
+    fn terminal_intent(
+        &self,
+        terminal: &heiko_ui_client::workspace_terminal::Terminal,
+    ) -> Option<crate::project_workspace::ProjectWorkspaceIntent> {
+        use heiko_ui_client::workspace_terminal::Action;
+
+        use crate::project_workspace::ProjectWorkspaceIntent;
+
+        let view = self.client_workspace_terminal()?;
+        if view.bind(terminal.action.clone()).as_ref() != Some(terminal) {
+            return None;
+        }
+        Some(match &terminal.action {
+            Action::Open {} if view.repositories.len() > 1 => {
+                ProjectWorkspaceIntent::ToggleTerminalPicker
+            }
+            Action::Open {} => {
+                ProjectWorkspaceIntent::ClickOpenTerminal { repo: None }
+            }
+            Action::Cancel {} => ProjectWorkspaceIntent::CloseTerminalPicker,
+            Action::Launch { repository } => {
+                ProjectWorkspaceIntent::ClickOpenTerminal {
+                    repo: repository.clone(),
+                }
+            }
+        })
+    }
+
+    pub fn accepts_client_workspace_terminal(
+        &self,
+        terminal: &heiko_ui_client::workspace_terminal::Terminal,
+    ) -> bool {
+        self.terminal_intent(terminal).is_some()
+    }
+
+    pub fn dispatch_client_workspace_terminal(
+        &mut self,
+        terminal: &heiko_ui_client::workspace_terminal::Terminal,
+    ) -> Option<Vec<crate::WorkspaceEvent>> {
+        let intent = self.terminal_intent(terminal)?;
+        Some(
+            self.project_workspace_intent(
+                terminal.project.as_str().into(),
+                intent,
+            ),
+        )
+    }
+}
+
 #[derive(PartialEq, Eq)]
 struct Selection {
     key: QueryKey,
@@ -687,5 +773,130 @@ mod repository_filter_tests {
                 .select(Some("api".to_owned()))
                 .is_none()
         );
+    }
+    #[hegel::test(test_cases = 32)]
+    fn client_terminal_launch_matches_the_native_picker_across_workspace_changes(
+        tc: TestCase,
+    ) {
+        use heiko_ui_client::workspace_terminal::Action;
+
+        let project = ProjectId("work".to_owned());
+        let mut native = fixture();
+        let mut client = fixture();
+        let mut version = 10;
+        let mut retained = None;
+        let schedule =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(8)).max_size(40));
+        for step in [0, 1, 0, 2, 0, 3, 0, 4, 5, 6, 7, 8]
+            .into_iter()
+            .chain(schedule)
+        {
+            let command = match step {
+                0 => Action::Open {},
+                1 => Action::Cancel {},
+                2 => Action::Launch { repository: None },
+                3 => Action::Launch {
+                    repository: Some("api".to_owned()),
+                },
+                4 => Action::Launch {
+                    repository: Some("../elsewhere".to_owned()),
+                },
+                5 => {
+                    version += 1;
+                    for workspace in [&mut native, &mut client] {
+                        refresh(workspace, version, &["ui"]);
+                    }
+                    if let Some(former) = &retained {
+                        assert_eq!(
+                            client.dispatch_client_workspace_terminal(former),
+                            None
+                        );
+                    }
+                    continue;
+                }
+                6 => {
+                    version += 1;
+                    for workspace in [&mut native, &mut client] {
+                        refresh(workspace, version, &["ui", "api"]);
+                    }
+                    if let Some(former) = &retained {
+                        assert_eq!(
+                            client.dispatch_client_workspace_terminal(former),
+                            None
+                        );
+                    }
+                    continue;
+                }
+                7 => {
+                    for workspace in [&mut native, &mut client] {
+                        workspace.select_project(&"elsewhere".into());
+                    }
+                    if let Some(former) = &retained {
+                        assert_eq!(
+                            client.dispatch_client_workspace_terminal(former),
+                            None
+                        );
+                    }
+                    continue;
+                }
+                8 => {
+                    for workspace in [&mut native, &mut client] {
+                        workspace.select_project(&project);
+                        workspace.navigate(Route::Workspace);
+                    }
+                    continue;
+                }
+                _ => unreachable!(),
+            };
+            let snapshot = native.project_workspace(&project).unwrap();
+            let valid_surface = matches!(native.route(), Route::Workspace)
+                && native.active_project_id().as_ref() == Some(&project);
+            let picker_open = native
+                .project_workspace_view_model(&project)
+                .terminal_picker_open;
+            let expected = valid_surface
+                .then(|| match &command {
+                    Action::Open {} if snapshot.repo_names.len() > 1 => {
+                        Some(ProjectWorkspaceIntent::ToggleTerminalPicker)
+                    }
+                    Action::Open {} => {
+                        Some(ProjectWorkspaceIntent::ClickOpenTerminal {
+                            repo: None,
+                        })
+                    }
+                    Action::Cancel {} if picker_open => {
+                        Some(ProjectWorkspaceIntent::CloseTerminalPicker)
+                    }
+                    Action::Launch { repository }
+                        if picker_open
+                            && repository.as_ref().is_none_or(|repo| {
+                                snapshot.repo_names.contains(repo)
+                            }) =>
+                    {
+                        Some(ProjectWorkspaceIntent::ClickOpenTerminal {
+                            repo: repository.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .flatten();
+            let binding = client
+                .client_workspace_terminal()
+                .and_then(|view| view.bind(command));
+            assert_eq!(binding.is_some(), expected.is_some());
+            if let (Some(binding), Some(expected)) = (binding, expected) {
+                let native_events =
+                    native.project_workspace_intent(project.clone(), expected);
+                assert_eq!(
+                    client.dispatch_client_workspace_terminal(&binding),
+                    Some(native_events)
+                );
+                retained = Some(binding);
+            }
+            assert_eq!(
+                client.project_workspace_view(&project),
+                native.project_workspace_view(&project)
+            );
+        }
     }
 }

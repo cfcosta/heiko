@@ -73,6 +73,7 @@ pub enum Effect {
     OpenOverlay(crate::plan::NodeKey),
     DismissOverlay(crate::plan::NodeKey),
     LocalWorkspace(crate::workspace_filter::SelectRepository),
+    DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
