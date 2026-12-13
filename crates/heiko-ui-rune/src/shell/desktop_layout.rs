@@ -1,6 +1,7 @@
 //! Trusted desktop choices for verified, locally approved presentation archives.
 
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{self, Read},
     num::NonZeroU64,
@@ -9,7 +10,7 @@ use std::{
 };
 
 use heiko_ui_client::{
-    bundle::Verified,
+    bundle::{Verified, bundle_digest},
     release::{FORMAT, Notice, Release, required_grants},
 };
 use heiko_ui_client_luau::{
@@ -587,6 +588,16 @@ enum Role {
     Composer,
 }
 
+fn layout_control_key(role: Role, identity: &Identity) -> String {
+    let role = match role {
+        Role::Root => "root",
+        Role::Composer => "composer",
+    };
+    let encoded =
+        serde_json::to_vec(identity).expect("serializable layout identity");
+    format!("desktop-layout-{role}-{}", bundle_digest(&encoded))
+}
+
 fn unavailable_reason(
     state: &RuneShellState,
     notice: &Notice,
@@ -647,18 +658,21 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
         col().w_full().gap(sp(1.5)).max_h(220.0).scroll(ScrollSpec {
             stick_bottom: false,
         });
+    let mut seen = BTreeSet::new();
     for notice in layouts.all_notices() {
         let Some(identity) = Identity::from_notice(notice) else {
             continue;
         };
-        let key =
-            format!("{}-{}", identity.package.as_str(), &identity.digest[..12]);
+        let root_key = layout_control_key(Role::Root, &identity);
+        if !seen.insert(root_key.clone()) {
+            continue;
+        }
         let unavailable = if layouts.exact_local(&identity).is_some() {
             None
         } else {
             unavailable_reason(state, notice)
         };
-        let selector = |name, role, selected, suffix| {
+        let selector = |name, role, selected, key| {
             let title = if selected { "Selected" } else { name };
             let select = if unavailable.is_none() && !selected {
                 let identity = identity.clone();
@@ -675,7 +689,7 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
                     theme,
                 )
             };
-            select.key(format!("desktop-layout-{suffix}-{key}"))
+            select.key(key)
         };
         let mut release = row()
             .w_full()
@@ -694,13 +708,13 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
                 "Use root",
                 Role::Root,
                 layouts.chosen.root.as_ref() == Some(&identity),
-                "root",
+                root_key,
             ))
             .child(selector(
                 "Use composer",
                 Role::Composer,
                 layouts.chosen.composer.as_ref() == Some(&identity),
-                "composer",
+                layout_control_key(Role::Composer, &identity),
             ));
         if let Some(reason) = unavailable {
             release = release.child(text(reason));
@@ -971,13 +985,12 @@ end }
     }
 
     fn pick(runner: &mut RuneScreenRunner, kind: &str, identity: &Identity) {
-        runner
-            .click(&format!(
-                "desktop-layout-{kind}-{}-{}",
-                identity.package.as_str(),
-                &identity.digest[..12]
-            ))
-            .unwrap();
+        let role = match kind {
+            "root" => Role::Root,
+            "composer" => Role::Composer,
+            _ => panic!("unknown role {kind}"),
+        };
+        runner.click(&layout_control_key(role, identity)).unwrap();
     }
 
     #[test]
@@ -1359,5 +1372,164 @@ end}
             .unwrap(),
             Choice::default()
         );
+    }
+    #[tokio::test]
+    async fn client_desktop_selection_distinguishes_equal_local_and_cached_artifacts()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let cached =
+            plain(dir, "twin", 1, ROOT, Some(ConsentChoice::Follow)).await;
+        let (_, bytes) =
+            archive("twin", 1, ROOT, BTreeMap::new(), &Resolutions::new());
+        let installed = InstalledPresentation {
+            archive: Verified::verify(&bytes, &cached.digest).unwrap(),
+            byte_len: bytes.len() as u64,
+            pins: BTreeMap::new(),
+        };
+        let mut state = workspace(dir, Route::NewRun);
+        assert!(state.update_installed_presentations(vec![installed.clone()]));
+        let layout = state.desktop_layouts.as_mut().unwrap();
+        let local = Identity::from_notice(&layout.local[0].notice).unwrap();
+        assert_ne!(local, cached);
+        assert_eq!(local.digest, cached.digest);
+        layout.notices.push(layout.notices[0].clone());
+        let mut window = RuneScreenRunner::new(state, (1280.0, 900.0));
+        window.click("desktop-layout-settings").unwrap();
+        let keys = [&local, &cached]
+            .into_iter()
+            .flat_map(|identity| {
+                [Role::Root, Role::Composer]
+                    .map(|role| layout_control_key(role, identity))
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            keys.len(),
+            4,
+            "both roles require a distinct key for each publisher"
+        );
+        for key in &keys {
+            assert_eq!(
+                window
+                    .elements()
+                    .iter()
+                    .filter(|el| !el.exiting && el.key.as_ref() == Some(key))
+                    .count(),
+                1
+            );
+        }
+        assert!(see(&window, "twin · Installed locally"));
+        assert!(see(&window, "twin · release 1"));
+        for identity in [&local, &cached] {
+            pick(&mut window, "root", identity);
+            pick(&mut window, "composer", identity);
+            let chosen = Choice {
+                root: Some(identity.clone()),
+                composer: Some(identity.clone()),
+            };
+            let saved = DesktopLayouts::read_choice(
+                &dir.join("client-desktop-layout.json"),
+            )
+            .unwrap();
+            assert_eq!(saved, chosen);
+            assert_eq!(
+                window.state().desktop_layouts.as_ref().unwrap().chosen,
+                chosen
+            );
+            let mut reopened = workspace(dir, Route::NewRun);
+            reopened.update_installed_presentations(vec![installed.clone()]);
+            let reopened = RuneScreenRunner::new(reopened, (1280.0, 900.0));
+            assert_eq!(
+                reopened.state().desktop_layouts.as_ref().unwrap().chosen,
+                chosen
+            );
+            assert!(see(&reopened, "Approved new_run"));
+            assert!(see(&reopened, "From root package"));
+        }
+        assert!(
+            window
+                .state_mut()
+                .update_installed_presentations(Vec::new())
+        );
+        window.invalidate();
+        window.settle();
+        assert!(
+            window
+                .click(&layout_control_key(Role::Root, &local))
+                .is_err()
+        );
+        assert_eq!(
+            window
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .chosen
+                .root
+                .as_ref(),
+            Some(&cached)
+        );
+    }
+
+    #[hegel::test(test_cases = 48)]
+    fn client_desktop_selection_keys_cover_every_field_and_role(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let a = tc.draw(gs::integers::<u16>());
+        let b = tc.draw(gs::integers::<u16>());
+        let generation = NonZeroU64::new(u64::from(a) + 1).unwrap();
+        let digest = format!("08182a72ba00{:052x}", b);
+        let first = Identity {
+            host: format!("host-{a}-{b}"),
+            publisher: format!("pub-{b}_x"),
+            package: PackageId::new(format!("fixture-{a}--_.{b}")),
+            generation,
+            digest: digest.clone(),
+        };
+        let choices = [
+            first.clone(),
+            Identity {
+                host: format!("{}-other", first.host),
+                ..first.clone()
+            },
+            Identity {
+                publisher: format!("{}-other", first.publisher),
+                ..first.clone()
+            },
+            Identity {
+                package: PackageId::new(format!(
+                    "{}-other",
+                    first.package.as_str()
+                )),
+                ..first.clone()
+            },
+            Identity {
+                generation: NonZeroU64::new(generation.get() + 1).unwrap(),
+                ..first.clone()
+            },
+            Identity {
+                digest: format!(
+                    "{}{}",
+                    &digest[..63],
+                    if digest.ends_with('a') { 'b' } else { 'a' }
+                ),
+                ..first.clone()
+            },
+        ];
+        let key = |identity: &Identity| {
+            [Role::Root, Role::Composer]
+                .map(|role| layout_control_key(role, identity))
+        };
+        let mapped = choices.iter().flat_map(key).collect::<BTreeSet<_>>();
+        assert_eq!(mapped.len(), 2 * choices.len());
+        let reverse =
+            choices.iter().rev().flat_map(key).collect::<BTreeSet<_>>();
+        assert_eq!(mapped, reverse);
+        for control in mapped {
+            assert!(!control.contains(&first.host));
+            assert!(!control.contains(&first.publisher));
+        }
     }
 }
