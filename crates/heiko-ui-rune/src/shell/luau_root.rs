@@ -55,6 +55,7 @@ mod plugin_directory;
 mod scoped_plugin;
 mod settings;
 mod setup;
+mod setup_ready;
 mod setup_repos;
 mod sidebar;
 
@@ -291,6 +292,7 @@ struct NativeMounts {
     setup: MountId,
     setup_name: MountId,
     setup_filter: MountId,
+    setup_task: MountId,
 }
 
 impl NativeMounts {
@@ -307,6 +309,7 @@ impl NativeMounts {
             setup_name: MountId::allocate().expect("setup project name mount"),
             setup_filter: MountId::allocate()
                 .expect("setup repository filter mount"),
+            setup_task: MountId::allocate().expect("setup first task mount"),
         }
     }
 }
@@ -329,6 +332,7 @@ struct Input {
     settings: Option<settings::Page>,
     setup: Option<setup::Snapshot>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
+    setup_ready: Option<heiko_ui_client::setup_ready::View>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -531,6 +535,21 @@ impl Input {
             crate::ShellLayout::from_width(viewport.0),
         );
         let setup = setup::Snapshot::capture(state, &route, project);
+        let setup_ready = if matches!(
+            route,
+            heiko_ui_state::route::Route::Setup(
+                heiko_ui_state::setup::SetupStep::Ready
+            )
+        ) {
+            let model = state.active_model_choice();
+            state.with_workspace(|workspace| {
+                setup_ready::Snapshot::capture(state, workspace, &model).map(
+                    |snapshot| snapshot.view(viewport_for(setup_ready::LIST)),
+                )
+            })
+        } else {
+            None
+        };
         let setup_repos = state.with_workspace(|workspace| {
             setup_repos::Index::capture(state, workspace)
                 .map(|index| index.view(viewport_for(setup_repos::KEY)))
@@ -551,6 +570,7 @@ impl Input {
                 settings,
                 setup,
                 setup_repos,
+                setup_ready,
                 search: search::Snapshot::capture(state, if compact {
                     crate::ShellLayout::Phone
                 } else {
@@ -620,6 +640,9 @@ impl Input {
                 mounts.insert(setup_repos::NAME.into(), sidebar.setup_name);
             }
         }
+        if self.setup_ready.is_some() {
+            mounts.insert(setup_ready::TASK.into(), sidebar.setup_task);
+        }
         mounts
     }
 
@@ -660,6 +683,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(ready) = &self.setup_ready {
+            props["setup_ready"] = serde_json::to_value(ready)
+                .expect("setup first task descriptor");
         }
         if let Some(repos) = &self.setup_repos {
             props["setup_repos"] = serde_json::to_value(repos)
@@ -999,6 +1026,7 @@ impl Live {
                     self.native_mounts.setup,
                     self.native_mounts.setup_name,
                     self.native_mounts.setup_filter,
+                    self.native_mounts.setup_task,
                 ]
                 .contains(mount)
             })
@@ -1349,6 +1377,24 @@ impl Live {
                                 .scroll(Default::default())
                                 .child(panel)
                         });
+                    }
+                    if *mount == self.native_mounts.setup_task {
+                        let window = Arc::downgrade(&controller);
+                        let owner = current.mount;
+                        return Some(crate::setup_screen::first_task_field(
+                            state,
+                            frame.layout.is_phone(),
+                            frame.theme,
+                            move |state, tx| {
+                                if let Some(window) = window.upgrade() {
+                                    window
+                                        .lock()
+                                        .expect("client first task")
+                                        .submit_setup_task(state, owner);
+                                    tx.instant();
+                                }
+                            },
+                        ));
                     }
                     if *mount == self.native_mounts.setup_name {
                         return Some(crate::setup_screen::setup_project_name(
@@ -1856,6 +1902,32 @@ impl Live {
         }
     }
 
+    fn submit_setup_task(
+        &mut self,
+        state: &mut RuneShellState,
+        owner: MountId,
+    ) {
+        let Some(current) = self
+            .rendered
+            .as_ref()
+            .filter(|current| current.mount == owner)
+        else {
+            return;
+        };
+        let mut starts = current.overlays.exposed(&current.frame).iter().filter(|control| {
+            matches!(current.frame.targets.get(*control), Some(Effect::SetupReady(binding))
+                if matches!(binding.action, heiko_ui_client::setup_ready::Action::Start {}))
+        });
+        let Some(control) = starts.next() else {
+            return;
+        };
+        if starts.next().is_none()
+            && let Some(handle) = self.registry.handle(owner, control)
+        {
+            self.activate(state, handle, Source::Keyboard);
+        }
+    }
+
     fn activate(
         &mut self,
         state: &mut RuneShellState,
@@ -2013,6 +2085,30 @@ impl Live {
                     .is_ok()
             {
                 target.apply(state, toggle);
+            }
+            return;
+        }
+        if let Effect::SetupReady(binding) = effect {
+            let model = state.active_model_choice();
+            let active = state.with_workspace(|workspace| {
+                setup_ready::Snapshot::capture(state, workspace, &model)
+            });
+            if let Some(snapshot) = active
+                && snapshot.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!("the first task uses a direct binding")
+                        },
+                    )
+                    .is_ok()
+            {
+                snapshot.apply(state, binding);
             }
             return;
         }

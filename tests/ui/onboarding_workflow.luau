@@ -36,8 +36,8 @@ t.screen_property("onboarding workflow launches once after both clones unless sk
 	clone(app, "heiko-agent", true)
 	app:click("setup-first-task")
 	app:type("check retry policy")
-	if keyboard then app:key("enter") else app:click("first-run") end
-	app:assert_visible("first-run-waiting")
+	if keyboard then app:key("enter") else app:click("Start run") end
+	app:assert_text("Waiting:")
 	launches(app, 0)
 	app:assert_hittable("Retry clone")
 	app:click("Retry clone")
@@ -45,10 +45,10 @@ t.screen_property("onboarding workflow launches once after both clones unless sk
 	local first = reverse and "docbert" or "heiko-agent"
 	local last = reverse and "heiko-agent" or "docbert"
 	clone(app, first, false)
-	app:assert_visible("first-run-waiting")
+	app:assert_text("Starts once")
 	launches(app, 0)
 	if phone then app:desktop() else app:phone() end
-	if skip then app:click("setup-ready-skip") end
+	if skip then app:click("Skip to app") end
 	clone(app, last, false)
 	launches(app, skip and 0 or 1)
 	clone(app, last, false)

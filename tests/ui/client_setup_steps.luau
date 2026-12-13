@@ -99,7 +99,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 			owner(app)
 			app:open("ready")
 			app:assert_route("Setup(Ready)")
-			t.equal(app:root().kind, "native")
+			owner(app)
 		end
 		if app:root().platform == "desktop" then
 			app:reset()

@@ -45,7 +45,7 @@ local function setup(app, name)
 		click(app, "get-started")
 		app:assert_route('Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })')
 	elseif name == "ready" then
-		click(app, "setup-ready-skip")
+		click(app, "Skip to app")
 		app:assert_route("Inbox { done: false, item: None }")
 	elseif name == "repos" or name == "new-project" then
 		local before = selection(app)

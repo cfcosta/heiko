@@ -18,8 +18,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("ready")
 		app:click("setup-first-task")
 		app:type("draft")
-		app:click("first-run")
-		app:assert_visible("first-run-waiting")
+		app:click("Start run")
+		app:assert_text("Starts once")
 		app:click("setup-first-task")
 		for _ = 1, 5 do app:key("backspace") end
 		app:assert_visible("setup-first-task")
@@ -43,8 +43,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		} } })
 		app:click("setup-first-task")
 		app:type("draft")
-		app:click("first-run")
-		app:assert_visible("first-run-waiting")
+		app:click("Start run")
+		app:assert_text("Starts once")
 		app:click("setup-first-task")
 		app:type(" revised")
 		local revised
@@ -52,13 +52,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			if el.id == "setup-first-task" then revised = el.text end
 		end
 		t.equal(revised ~= "draft", true)
-		t.equal(pcall(function() app:assert_present("first-run-waiting") end), false)
+		t.equal(pcall(function() app:assert_text("Starts once") end), false)
 
 		ready(app, "docbert")
 		t.equal(#launches(app), 0)
 		app:click("setup-first-task")
 		app:key("enter")
-		app:assert_visible("first-run-waiting")
+		app:assert_text("Starts once")
 		ready(app, "heiko-agent")
 		local started = launches(app)
 		t.equal(#started, 1)

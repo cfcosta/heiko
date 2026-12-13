@@ -657,6 +657,10 @@ pub struct FirstRun {
     pub model: crate::models::ModelChoice,
     /// Where the repositories went: the project the run starts in.
     pub into: AddTo,
+    /// Ordered repositories from the setup that armed this task.
+    repositories: Vec<String>,
+    /// The exact destination if it was already listed on submission.
+    project: Option<ProjectId>,
 }
 
 /// Why the first run waits.
@@ -1635,58 +1639,97 @@ impl HeadlessWorkspace {
         }
         self.fields.first_task.set_text(prompt.clone());
         let into = self.adding_into().unwrap_or_else(|| self.adding_to.clone());
+        let repositories = self
+            .setup
+            .clones
+            .iter()
+            .map(|clone| clone.name.clone())
+            .collect();
+        let project = match &into {
+            AddTo::Project(project) => Some(project.clone()),
+            AddTo::New(name) => self.first_run_named_project(name),
+            AddTo::Own => None,
+        };
         self.first_run = Some(FirstRun {
             prompt,
             model,
             into,
+            repositories,
+            project,
         });
         self.dispatch_first_run(now)
     }
 
-    /// The project the first run starts in, once it is listed: the one
-    /// its repositories were cloned into, or the new one by its name.
+    fn first_run_named_project(&self, name: &str) -> Option<ProjectId> {
+        let mut matching = self
+            .synced
+            .catalog
+            .listed_projects()
+            .filter(|project| project.name == name);
+        let project = matching.next()?;
+        matching.next().is_none().then(|| project.id.clone())
+    }
+
+    /// The exact project the first task was queued for.
     pub fn first_run_project(&self) -> Option<ProjectId> {
         let first = self.first_run.as_ref()?;
         let catalog = &self.synced.catalog;
-        let cloned = || {
-            self.setup.clones.iter().find_map(|clone| {
-                clone
-                    .id
-                    .as_ref()
-                    .and_then(|id| catalog.repo_by_id(id))
-                    .map(|repo| repo.project.clone())
-            })
-        };
-        match &first.into {
-            AddTo::Project(id) => {
-                catalog.is_listed_project(id).then(|| id.clone())
+        let clone_project = |name: &str| {
+            let clone =
+                self.setup.clones.iter().find(|clone| clone.name == name)?;
+            let repo = catalog.repo_by_id(clone.id.as_ref()?)?;
+            if repo.hidden
+                || repo.forge.as_deref().is_some_and(|forge| forge != name)
+            {
+                return None;
             }
-            AddTo::New(name) => cloned().or_else(|| {
-                catalog
-                    .listed_projects()
-                    .find(|project| project.name == *name)
-                    .map(|project| project.id.clone())
-            }),
-            AddTo::Own => cloned(),
+            catalog
+                .is_listed_project(&repo.project)
+                .then_some(&repo.project)
+        };
+        let project = match (&first.into, &first.project) {
+            (_, Some(project)) => project.clone(),
+            (AddTo::New(name), None) => self.first_run_named_project(name)?,
+            (AddTo::Own, None) => {
+                clone_project(first.repositories.first()?)?.clone()
+            }
+            (AddTo::Project(_), None) => return None,
+        };
+        if !catalog.is_listed_project(&project) {
+            return None;
         }
-        .filter(|id| catalog.is_listed_project(id))
+        if !matches!(first.into, AddTo::Own)
+            && first
+                .repositories
+                .iter()
+                .any(|name| clone_project(name) != Some(&project))
+        {
+            return None;
+        }
+        Some(project)
     }
 
     /// Why the first run has not started: `None` when it is not waiting.
     pub fn first_run_wait(&self) -> Option<FirstRunWait> {
-        self.first_run.as_ref()?;
-        for clone in &self.setup.clones {
-            match &clone.state {
-                CloneState::Failed(why) => {
+        let first = self.first_run.as_ref()?;
+        for name in &first.repositories {
+            let state = self
+                .setup
+                .clones
+                .iter()
+                .find(|clone| &clone.name == name)
+                .map(|clone| &clone.state);
+            match state {
+                Some(CloneState::Failed(why)) => {
                     return Some(FirstRunWait::CloneFailed(
-                        clone.name.clone(),
+                        name.clone(),
                         why.clone(),
                     ));
                 }
-                CloneState::Cloning { .. } => {
-                    return Some(FirstRunWait::Cloning(clone.name.clone()));
+                Some(CloneState::Cloning { .. }) | None => {
+                    return Some(FirstRunWait::Cloning(name.clone()));
                 }
-                CloneState::Ready => {}
+                Some(CloneState::Ready) => {}
             }
         }
         self.first_run_project()

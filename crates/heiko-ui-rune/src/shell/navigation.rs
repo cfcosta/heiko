@@ -242,6 +242,7 @@ fn destination(
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::Setup(_)
         | Effect::SetupRepos(_)
+        | Effect::SetupReady(_)
         | Effect::AgentForm(_)
         | Effect::IssueForm(_)
         | Effect::SecretEntry(_)

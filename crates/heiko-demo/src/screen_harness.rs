@@ -864,6 +864,12 @@ impl RuneSession {
                         "repos-new" => state.update_workspace(|ws| {
                             (true, ws.start_setup(SetupStep::Repos))
                         }),
+                        "ready-fixture" => state.update_workspace(|ws| {
+                            let events = ws.start_setup(SetupStep::Ready);
+                            ws.setup.clones.clear();
+                            ws.set_project_name("fresh");
+                            (true, events)
+                        }),
                         "removed" => state.update_workspace(|ws| {
                             (
                                 true,

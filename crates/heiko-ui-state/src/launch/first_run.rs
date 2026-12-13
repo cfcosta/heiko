@@ -268,3 +268,41 @@ fn the_first_run_starts_once_in_the_project_being_set_up(tc: TestCase) {
     .steps(30)
     .run(tc);
 }
+
+#[test]
+fn pending_first_run_rejects_a_clone_from_another_project() {
+    let mut ws = onboarding();
+    let _ = ws.navigate(Route::Setup(crate::setup::SetupStep::Ready));
+    let initial = ws.start_first_run(TASK.into(), ModelChoice::default(), 3);
+    assert!(new_runs(&initial).is_empty());
+
+    let foreign = HostUpdate::Setup(SetupUpdate::Clone(RepoClone {
+        name: "org/web".into(),
+        state: CloneState::Ready,
+        id: Some(RepoId("org/old".into())),
+    }));
+    let applied = ws.apply(&foreign, 4);
+    assert!(
+        new_runs(&applied.events).is_empty(),
+        "foreign clone started the task: {:?}",
+        applied.events
+    );
+    assert_eq!(ws.fields.first_task.text(), TASK);
+
+    let unrelated = HostUpdate::Setup(SetupUpdate::Clone(RepoClone {
+        name: "org/unrelated".into(),
+        state: CloneState::Failed("unrelated failure".into()),
+        id: None,
+    }));
+    assert!(new_runs(&ws.apply(&unrelated, 5).events).is_empty());
+    assert!(
+        new_runs(&ws.apply(&HostUpdate::Catalog(Box::new(after())), 6).events)
+            .is_empty()
+    );
+    let correct = clone(CloneState::Ready, true);
+    assert_eq!(
+        new_runs(&ws.apply(&correct, 7).events),
+        [("p-fresh".into(), TASK.into())]
+    );
+    assert!(new_runs(&ws.apply(&correct, 8).events).is_empty());
+}

@@ -110,6 +110,26 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type SetupReadyAction =
+    | { read kind: "retry", read row: string }
+    | { read kind: "start" }
+    | { read kind: "skip" }
+export type SetupCloneState =
+    | { read kind: "ready" }
+    | { read kind: "progress", read detail: string, read percent: number }
+    | { read kind: "failed", read message: string }
+export type SetupClone = { read id: string, read revision: string, read name: string, read state: SetupCloneState }
+export type SetupReady = {
+    read revision: string,
+    read clone_revision: string,
+    read count: number,
+    read start: number,
+    read anchor_index: number?,
+    read clones: { read [number]: SetupClone },
+    read model: string,
+    read waiting: string?,
+    read can_start: boolean,
+}
 export type SetupReposAction =
     | { read kind: "toggle", read row: string }
     | { read kind: "retry" }
@@ -269,6 +289,7 @@ export type Window = {
     read agent_form: AgentForm?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
+    read setup_ready: SetupReady?,
     read issue_form: IssueForm?,
     read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
@@ -299,6 +320,7 @@ export type Navigation = {
     read agent_form: (AgentFormAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,
+    read setup_ready: (SetupReadyAction) -> Action,
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,

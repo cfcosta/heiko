@@ -94,9 +94,8 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
 fn uses_native_route(state: &RuneShellState) -> bool {
     state.with_workspace(|ws| match ws.route() {
         Route::Setup(step) => {
-            matches!(step, heiko_ui_state::setup::SetupStep::Ready)
-                || matches!(step, heiko_ui_state::setup::SetupStep::Repos)
-                    && !ws.project_add_clones.is_empty()
+            matches!(step, heiko_ui_state::setup::SetupStep::Repos)
+                && !ws.project_add_clones.is_empty()
                 || !matches!(
                     &state.window_root,
                     root::ActiveRoot::Installed {

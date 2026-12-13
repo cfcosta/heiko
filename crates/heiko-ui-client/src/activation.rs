@@ -77,6 +77,7 @@ pub enum Effect {
     AgentForm(crate::agent_form::Binding),
     Setup(crate::setup::Binding),
     SetupRepos(crate::setup_repos::Binding),
+    SetupReady(crate::setup_ready::Binding),
     IssueForm(crate::issue_form::Binding),
     SecretEntry(crate::secret_entry::Binding),
     Sidebar(crate::sidebar::Binding),

@@ -48,12 +48,7 @@ impl Snapshot {
         route: &Route,
         project: Option<&str>,
     ) -> Option<Self> {
-        let Route::Setup(
-            current @ (SetupStep::Welcome
-            | SetupStep::Repos
-            | SetupStep::Plugin { .. }),
-        ) = *route
-        else {
+        let Route::Setup(current) = *route else {
             return None;
         };
         let contributions = plugin_setup_steps(state);

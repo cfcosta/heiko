@@ -1142,7 +1142,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
 /// Starts the first run in the project being set up (issue #109): at
 /// once when it is cloned, else once it is; the task stays typed while
 /// it waits.
-fn submit_first_run(state: &mut RuneShellState) {
+pub(crate) fn submit_first_run(state: &mut RuneShellState) {
     let prompt = state.setup_first_task.text().to_owned();
     let model = state.active_model_choice();
     let now = heiko_ui_state::class_a::now_nanos();
@@ -1151,8 +1151,12 @@ fn submit_first_run(state: &mut RuneShellState) {
 
 /// What the first run waits on, in words.
 fn first_run_waiting(s: &RuneShellState) -> Option<String> {
-    let wait = s.with_workspace(|ws| ws.first_run_wait())?;
-    Some(match wait {
+    s.with_workspace(|ws| ws.first_run_wait())
+        .map(first_run_wait_text)
+}
+
+pub(crate) fn first_run_wait_text(wait: FirstRunWait) -> String {
+    match wait {
         FirstRunWait::Project => {
             "Starts once the new project is created.".to_owned()
         }
@@ -1163,7 +1167,7 @@ fn first_run_waiting(s: &RuneShellState) -> Option<String> {
             "Waiting: {name} did not clone. Retry the clone; your task \
              is kept."
         ),
-    })
+    }
 }
 
 fn clone_progress(clones: Vec<RepoClone>, t: &Theme) -> El {
@@ -1253,6 +1257,32 @@ fn clone_progress(clones: Vec<RepoClone>, t: &Theme) -> El {
     clone_group
 }
 
+pub(crate) fn first_task_field(
+    s: &RuneShellState,
+    compact: bool,
+    t: &Theme,
+    on_submit: impl Fn(&mut RuneShellState, &mut rune::Tx) + 'static,
+) -> El {
+    text_input(&s.setup_first_task.edit, text_style(Type::COMPOSER_LARGE))
+            .key("setup-first-task")
+            .color(t.text)
+            .placeholder(
+                "Describe the task, for example: honor Retry-After on 429s and add tests.",
+                t.dim,
+            )
+            .w_full()
+            .min_w(0.0)
+            .min_h(if compact { 64.0 } else { 72.0 })
+            .on_edit(edit_access(|st: &mut RuneShellState| {
+                &mut st.setup_first_task.edit
+            }))
+            .on_input_change(|state: &mut RuneShellState, _tx| {
+                // An edit must disarm the launch before clone/catalog replies.
+                state.update_workspace(|_| ((), Vec::new()));
+            })
+            .on_submit(on_submit)
+}
+
 fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     let (clones, model_name) = s.with_workspace(|ws| {
         let clones = ws.setup.clones.clone();
@@ -1278,26 +1308,7 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     }
 
     let first_input =
-        text_input(&s.setup_first_task.edit, text_style(Type::COMPOSER_LARGE))
-            .key("setup-first-task")
-            .color(t.text)
-            .placeholder(
-                "Describe the task, for example: honor Retry-After on 429s and add tests.",
-                t.dim,
-            )
-            .w_full()
-            .min_w(0.0)
-            .min_h(if compact { 64.0 } else { 72.0 })
-            .on_edit(edit_access(|st: &mut RuneShellState| {
-                &mut st.setup_first_task.edit
-            }))
-            .on_input_change(|state: &mut RuneShellState, _tx| {
-                // An edit must disarm the launch before clone/catalog replies.
-                state.update_workspace(|_| ((), Vec::new()));
-            })
-            .on_submit(|state: &mut RuneShellState, _tx| {
-                submit_first_run(state);
-            });
+        first_task_field(s, compact, t, |state, _| submit_first_run(state));
 
     let start_btn =
         pieces::btn("Start run", BtnKind::Primary, BtnSize::Medium, t)

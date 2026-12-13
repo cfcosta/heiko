@@ -277,6 +277,9 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let setup_ready = view.get("setup_ready")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let setup_repos = view.get("setup_repos")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
@@ -342,6 +345,7 @@ impl Root {
                     workspace_terminal,
                     setup,
                     setup_repos,
+                    setup_ready,
                     agent_form,
                     issue_form,
                     secret.cloned(),
@@ -761,6 +765,7 @@ fn navigation(
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     setup: Option<heiko_ui_client::setup::View>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
+    setup_ready: Option<heiko_ui_client::setup_ready::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
@@ -948,6 +953,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("setup-repos:{:?}", binding.action),
                 effect: Effect::SetupRepos(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "setup_ready",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = setup_ready
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this first task action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("setup-ready:{:?}", binding.action),
+                effect: Effect::SetupReady(binding),
             })
         })?,
     )?;

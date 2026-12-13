@@ -760,6 +760,27 @@ fn setup_at(ws: &mut HeadlessWorkspace, step: SetupStep) {
     ws.setup = setup(step);
     if step == SetupStep::Ready {
         ws.set_project_name("heiko");
+        // The Ready fixture shows two clones going into one new project.
+        let catalog = &mut ws.synced.catalog;
+        let additional = heiko_ui_plugin::RepoId("docbert".into());
+        if let Some(project) = catalog
+            .projects
+            .iter_mut()
+            .find(|project| project.id.as_str() == "heiko-agent")
+        {
+            project.name = "heiko".into();
+            if !project.repos.contains(&additional) {
+                project.repos.push(additional.clone());
+            }
+        }
+        if let Some(repo) =
+            catalog.repos.iter_mut().find(|repo| repo.id == additional)
+        {
+            repo.project = "heiko-agent".into();
+        }
+        catalog
+            .projects
+            .retain(|project| project.id.as_str() != "docbert");
     }
     let _ = ws.navigate(Route::Setup(step));
 }
