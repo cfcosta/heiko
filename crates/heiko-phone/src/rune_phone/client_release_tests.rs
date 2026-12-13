@@ -31,7 +31,7 @@ use heiko_ui_state::{
 };
 
 use super::{
-    client_phone_vm_tests::{archive, visible},
+    client_phone_vm_tests::{archive, archive_with_entry, visible},
     client_scope_tests::{credentials, operation},
     *,
 };
@@ -55,7 +55,16 @@ async fn cached(
     generation: u64,
     helper: &str,
 ) -> Notice {
-    let (bytes, digest) = archive(1, helper);
+    cached_archive(path, host, generation, archive(1, helper)).await
+}
+
+async fn cached_archive(
+    path: &Path,
+    host: &str,
+    generation: u64,
+    archive: (Vec<u8>, String),
+) -> Notice {
+    let (bytes, digest) = archive;
     let notice = Notice {
         format: FORMAT,
         host: host.to_owned(),
@@ -1046,4 +1055,119 @@ fn phone_client_submission_matches_scoped_outbox_across_save_retry_and_forget(
         assert_eq!(row.frozen(), Some(operation));
         assert_eq!(durable.client_operations(&next_scope).count(), 0);
     }
+}
+
+#[tokio::test]
+async fn client_release_activate_stages_approved_phone_children_and_restores_offline()
+ {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::{catalog::Project, route::Route, view::RunView};
+    use rune::Ime;
+
+    const ROOT_WITH_CHILDREN: &str = r#"
+local title = require("title")
+local ui = require("heiko").ui
+return ui.contributions({
+    ui.root { id = "window", render = function(view, _, _, children)
+        local items = {ui.text(title)}
+        for _, slot in ipairs(view.slots) do table.insert(items, children[slot.name]) end
+        return ui.stack(items)
+    end },
+    ui.run_status { id = "tip", render = function() return ui.status_line("Matched status") end },
+    ui.replace.composer { id = "composer", render = function(_, base)
+        return ui.stack({ui.text("Matched composer"), base})
+    end },
+})
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let desk = credentials(7, &"d".repeat(22));
+    let host = desk.host_id.to_string();
+    let scope = ClientScope::from(&desk);
+    let mut outbox = Outbox::load(path);
+    outbox.bind_host(desk.host_id);
+    outbox.bind_client_scope(&scope);
+    assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
+    outbox.store(path).unwrap();
+    follow(path, &host).await;
+    let notice = cached_archive(
+        path,
+        &host,
+        1,
+        archive_with_entry(1, ROOT_WITH_CHILDREN, "return 'Matched root'"),
+    )
+    .await;
+    let run = RunId("active".into());
+    let route = Route::Run(run.clone());
+    let mut phone = open(path, &desk);
+    let mut catalog = Catalog {
+        projects: vec![Project::new("work", "Work", [])],
+        ..Catalog::default()
+    };
+    catalog.set_client_release(&host, Some(notice.clone()));
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(catalog)));
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::Run(Box::new(
+        RunView::new(run, "Active", "coder", "model")
+            .in_project("work", "Work"),
+    ))));
+    phone.shell.select_workspace_project(&"work".into());
+    phone.shell.navigate_workspace(route.clone());
+    assert!(!shown(&phone, "Matched root"));
+    click(&mut phone, "client-consent-follow");
+    until(&mut phone, |phone| shown(phone, "Matched root"));
+    assert_eq!(
+        Store::at(path)
+            .reopen(&host)
+            .await
+            .unwrap()
+            .unwrap()
+            .notice(),
+        &notice
+    );
+
+    let markers = |runner: &RuneScreenRunner| {
+        for marker in [
+            "Matched root",
+            "Matched status",
+            "Matched composer",
+            "composer-input",
+        ] {
+            assert_eq!(
+                runner
+                    .elements()
+                    .iter()
+                    .filter(|el| !el.exiting
+                        && (el.text.as_deref() == Some(marker)
+                            || el.key.as_deref() == Some(marker)))
+                    .count(),
+                1,
+                "{marker}"
+            );
+        }
+    };
+    let mut runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+    markers(&runner);
+    runner.click("composer-input").unwrap();
+    runner.ime(Ime::Commit("Keep the native draft".into()));
+    std::mem::swap(runner.state_mut(), &mut phone.shell);
+    assert_eq!(phone.shell.composer_text(), "Keep the native draft");
+    checkpoint(&phone, path);
+    phone.stop();
+
+    let mut restarted = open(path, &desk);
+    restarted.shell.select_workspace_project(&"work".into());
+    restarted.shell.navigate_workspace(route);
+    until(&mut restarted, |phone| shown(phone, "Matched root"));
+    let restored =
+        RuneScreenRunner::new(restarted.shell.clone(), PHONE_VIEWPORT);
+    markers(&restored);
+    assert_eq!(restored.state().composer_text(), "Keep the native draft");
+
+    click(&mut restarted, "phone-client-recover");
+    until(&mut restarted, |phone| !shown(phone, "Matched root"));
+    assert!(!shown(&restarted, "Matched status"));
+    assert!(!shown(&restarted, "Matched composer"));
+    assert!(shown(&restarted, "composer-input"));
+    assert_eq!(restarted.shell.composer_text(), "Keep the native draft");
+    restarted.stop();
 }

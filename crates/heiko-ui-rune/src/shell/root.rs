@@ -21,7 +21,10 @@ use heiko_ui_client_luau::{
     contributions::Collection,
     root::Root,
 };
-use heiko_ui_state::pairing::ClientScope;
+use heiko_ui_state::{
+    client_release_selection::Identity,
+    pairing::ClientScope,
+};
 use rune::{El, KeyEvent};
 
 use super::{ContentFrame, client_children::Children, luau_root::Live};
@@ -222,6 +225,7 @@ pub(crate) enum ActiveRoot {
 pub(crate) struct ReleaseOwner {
     pub(super) notice: Notice,
     pub(super) peer: Option<ClientScope>,
+    manages_children: bool,
 }
 
 impl ActiveRoot {
@@ -234,7 +238,10 @@ impl ActiveRoot {
 }
 
 /// A root that has rendered its first frame without gaining live callbacks.
-pub struct StagedRelease(ActiveRoot);
+pub struct StagedRelease {
+    root: ActiveRoot,
+    children: Option<Children>,
+}
 
 impl RuneShellState {
     pub fn stage_release_root(
@@ -242,11 +249,16 @@ impl RuneShellState {
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
     ) -> Result<StagedRelease, String> {
-        self.stage_release_root_with_children(
-            verified,
-            notice,
-            &self.public_children,
-        )
+        let mut children = self.public_children.clone();
+        if let Some(previous) = self.release_children_owner() {
+            children.unmount_release(&previous);
+        }
+        children.mount_release(verified, notice, self.client_scope.as_ref())?;
+        let mut staged = self.stage_release_root_with_children(
+            verified, notice, &children, true,
+        )?;
+        staged.children = Some(children);
+        Ok(staged)
     }
 
     pub(super) fn stage_release_root_with_children(
@@ -254,6 +266,7 @@ impl RuneShellState {
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
         children: &Children,
+        manages_children: bool,
     ) -> Result<StagedRelease, String> {
         use heiko_ui_client::release::Release;
         let Release::Published {
@@ -276,18 +289,22 @@ impl RuneShellState {
                 installation,
                 children,
             )?;
-        Ok(StagedRelease(ActiveRoot::Installed {
-            id,
-            digest: Some(verified.digest().to_owned()),
-            release: Some(Arc::new(ReleaseOwner {
-                notice: notice.clone(),
-                peer: self.client_scope.clone(),
-            })),
-            render,
-            client,
-            shortcuts: None,
-            installation,
-        }))
+        Ok(StagedRelease {
+            root: ActiveRoot::Installed {
+                id,
+                digest: Some(verified.digest().to_owned()),
+                release: Some(Arc::new(ReleaseOwner {
+                    notice: notice.clone(),
+                    peer: self.client_scope.clone(),
+                    manages_children,
+                })),
+                render,
+                client,
+                shortcuts: None,
+                installation,
+            },
+            children: None,
+        })
     }
 
     pub fn publish_staged_release(&mut self, root: StagedRelease) {
@@ -296,7 +313,10 @@ impl RuneShellState {
     }
 
     pub fn publish_staged_root(&mut self, root: StagedRelease) {
-        self.window_root = root.0;
+        if let Some(children) = root.children {
+            self.public_children = children;
+        }
+        self.window_root = root.root;
         self.packaged_root_recovery = false;
     }
 
@@ -307,8 +327,18 @@ impl RuneShellState {
         }
     }
 
+    fn release_children_owner(&self) -> Option<Identity> {
+        self.window_root
+            .release_owner()
+            .filter(|owner| owner.manages_children)
+            .and_then(|owner| Identity::from_notice(&owner.notice))
+    }
+
     /// Returns to the trusted native root and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
+        if let Some(owner) = self.release_children_owner() {
+            self.public_children.unmount_release(&owner);
+        }
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
     }

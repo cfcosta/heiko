@@ -24,6 +24,14 @@ end })
 const MARKER: &str = "Local phone layout";
 
 pub(super) fn archive(api: u32, helper: &str) -> (Vec<u8>, String) {
+    archive_with_entry(api, ROOT, helper)
+}
+
+pub(super) fn archive_with_entry(
+    api: u32,
+    entry: &str,
+    helper: &str,
+) -> (Vec<u8>, String) {
     fn field(output: &mut Vec<u8>, value: &[u8]) {
         output.extend_from_slice(&(value.len() as u64).to_be_bytes());
         output.extend_from_slice(value);
@@ -42,7 +50,7 @@ pub(super) fn archive(api: u32, helper: &str) -> (Vec<u8>, String) {
     field(&mut output, b"{}");
     field(&mut output, &2u64.to_be_bytes());
     for (path, source) in
-        [("src/client.luau", ROOT), ("src/title.luau", helper)]
+        [("src/client.luau", entry), ("src/title.luau", helper)]
     {
         let hash = bundle_digest(source.as_bytes());
         let hash: Vec<_> = (0..hash.len())

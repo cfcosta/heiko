@@ -559,7 +559,7 @@ impl RuneShellState {
         let root = root
             .map(|(notice, archive)| {
                 let staged = self.stage_release_root_with_children(
-                    &archive, &notice, &children,
+                    &archive, &notice, &children, false,
                 )?;
                 let changed =
                     self.window_root.release_owner().is_none_or(|owner| {
