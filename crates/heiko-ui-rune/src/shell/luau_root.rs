@@ -50,6 +50,31 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
     }
 }
 
+#[cfg(test)]
+pub(super) fn capture_installed_root_press(
+    state: &RuneShellState,
+) -> (u64, impl Fn(&mut RuneShellState, Source) + use<>) {
+    let ActiveRoot::Installed {
+        client: Some(live),
+        installation,
+        ..
+    } = &state.window_root
+    else {
+        panic!("expected an installed client root")
+    };
+    let client = Arc::clone(live);
+    let captured = {
+        let client = client.lock().unwrap();
+        let rendered = client.rendered.as_ref().unwrap();
+        assert_eq!(rendered.frame.bindings.len(), 1);
+        let key = rendered.frame.bindings.values().next().unwrap();
+        client.registry.handle(rendered.mount, key).unwrap()
+    };
+    (*installation, move |state, source| {
+        client.lock().unwrap().activate(state, captured, source);
+    })
+}
+
 pub(super) fn prepare(
     state: &RuneShellState,
     root: Root,
@@ -842,6 +867,10 @@ impl Live {
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
         !self.overlay_changed
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
+            && state
+                .window_root
+                .release_owner()
+                .is_none_or(|owner| owner.peer == state.client_scope)
             && state.client_consent.offer.is_none()
             && !super::uses_native_route(state)
             && !super::shortcuts::has_overlay(state)
@@ -1440,6 +1469,7 @@ end }
         state.window_root = ActiveRoot::Installed {
             id,
             digest: None,
+            release: None,
             render: Arc::new(|_, _| rune::text("Previous root")),
             shortcuts: None,
             client: None,
@@ -1631,6 +1661,7 @@ end}
         state.window_root = ActiveRoot::Installed {
             id,
             digest: None,
+            release: None,
             render: Live::renderer(Arc::clone(&live)),
             shortcuts: None,
             client: None,

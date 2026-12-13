@@ -53,6 +53,7 @@ fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>, FieldChanges) {
     state.window_root = ActiveRoot::Installed {
         id,
         digest: None,
+        release: None,
         installation: 701,
         render: prepared.render,
         shortcuts: None,

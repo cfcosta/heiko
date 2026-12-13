@@ -490,8 +490,6 @@ impl RuneShellState {
         revert_root: bool,
     ) -> Result<Self, String> {
         let mut candidate = self.clone();
-        let does_root_change = self.root_archive_digest()
-            != choice.root.as_ref().map(|root| root.digest.as_str());
         for previous in [
             layouts.chosen.root.as_ref(),
             layouts.chosen.composer.as_ref(),
@@ -526,21 +524,16 @@ impl RuneShellState {
             );
         }
 
-        for (notice, archive) in root.iter().chain(composer.iter()) {
-            let Release::Published {
-                digest, services, ..
-            } = &notice.release
-            else {
-                return Err("The installed layout has been withdrawn".into());
-            };
-            candidate.mount_client_child_package(
-                archive,
-                &ArchiveApproval {
-                    package: &notice.package,
-                    digest,
-                    pins: services,
-                },
-            )?;
+        for (notice, archive) in root
+            .iter()
+            .filter(|(notice, _)| {
+                composer.as_ref().is_none_or(|(composer, _)| {
+                    composer.package != notice.package
+                })
+            })
+            .chain(composer.iter())
+        {
+            candidate.mount_client_release_children(archive, notice)?;
         }
         if let Some((notice, _)) = &composer {
             candidate.stage_client_composer_override(&notice.package)?;
@@ -550,7 +543,9 @@ impl RuneShellState {
         match &root {
             Some((notice, archive)) => {
                 let staged = candidate.stage_release_root(archive, notice)?;
-                if does_root_change {
+                if self.window_root.release_owner().is_none_or(|owner| {
+                    owner.notice != *notice || owner.peer != self.client_scope
+                }) {
                     candidate.publish_staged_root(staged);
                 }
             }
@@ -659,14 +654,20 @@ impl RuneShellState {
             return roles_changed;
         }
         if let Some(root) = &root {
-            if self.root_archive_digest() == Some(root.digest.as_str()) {
+            if self
+                .window_root
+                .release_owner()
+                .and_then(|owner| Identity::from_notice(&owner.notice))
+                .as_ref()
+                == Some(root)
+            {
                 self.recover_client_release(false);
             }
-            self.unmount_client_child_package(&root.package);
+            self.unmount_client_release_children(root);
         }
         if let Some(composer) = &composer {
             let _ = self.set_client_composer_override(None);
-            self.unmount_client_child_package(&composer.package);
+            self.unmount_client_release_children(composer);
         }
         let layouts = self.desktop_layouts.as_mut().expect("desktop options");
         if root.is_some() {
@@ -2252,5 +2253,122 @@ end) }
         assert!(!dir.join("client-desktop-layout.json").exists());
         assert_eq!(runner.root(), root::Choice::Bundled);
         assert!(!see(&runner, "From override package"));
+    }
+
+    #[tokio::test]
+    async fn client_desktop_selection_retires_actions_when_equal_bytes_change_owner()
+     {
+        use heiko_ui_client::activation::Source;
+
+        use crate::shell::luau_root::capture_installed_root_press;
+
+        const SOURCE: &str = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, nav)
+    return ui.button("Visit active", nav.run("active"))
+end }
+"#;
+        for (same_source, same_bytes, fail_write, retained) in [
+            (true, true, false, true),
+            (false, false, false, false),
+            (false, true, false, false),
+            (false, true, true, true),
+        ] {
+            for delivery in
+                [Source::Pointer, Source::Keyboard, Source::Accessibility]
+            {
+                let directory = tempfile::tempdir().unwrap();
+                let dir = directory.path();
+                let cached =
+                    plain(dir, "twin", 1, SOURCE, Some(ConsentChoice::Follow))
+                        .await;
+                let source = if same_bytes {
+                    SOURCE.to_owned()
+                } else {
+                    format!("{SOURCE}\n-- different archive")
+                };
+                let (notice, bytes) = archive(
+                    "twin",
+                    1,
+                    &source,
+                    BTreeMap::new(),
+                    &Resolutions::new(),
+                );
+                let Release::Published {
+                    digest, services, ..
+                } = notice.release
+                else {
+                    unreachable!()
+                };
+                let installed = InstalledPresentation {
+                    archive: Verified::verify(&bytes, &digest).unwrap(),
+                    byte_len: bytes.len() as u64,
+                    pins: services,
+                };
+                let mut state = workspace(dir, Route::inbox());
+                state.update_installed_presentations(vec![installed]);
+                let local = Identity::from_notice(
+                    &state.desktop_layouts.as_ref().unwrap().local[0].notice,
+                )
+                .unwrap();
+                assert_ne!(local.publisher, cached.publisher);
+                assert_eq!(local.digest == cached.digest, same_bytes);
+                state.select_desktop_layout(Role::Root, Some(cached.clone()));
+                let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
+                let (before, old) =
+                    capture_installed_root_press(runner.state());
+                let selected = if same_source { cached.clone() } else { local };
+
+                if fail_write {
+                    let preferences = dir.join("client-desktop-layout.json");
+                    std::fs::remove_file(&preferences).unwrap();
+                    std::fs::create_dir(&preferences).unwrap();
+                }
+                runner
+                    .state_mut()
+                    .select_desktop_layout(Role::Root, Some(selected.clone()));
+                runner.invalidate();
+                runner.settle();
+                let (after, fresh) =
+                    capture_installed_root_press(runner.state());
+                let choice = runner.state().desktop_layouts.as_ref().unwrap();
+                assert_eq!(
+                    choice.chosen.root.as_ref(),
+                    Some(if fail_write { &cached } else { &selected })
+                );
+                assert_eq!(
+                    before == after,
+                    retained,
+                    "owner={same_source}, bytes={same_bytes}, failed={fail_write}"
+                );
+                assert_eq!(
+                    runner.state().with_workspace(|ws| ws.route().clone()),
+                    Route::inbox()
+                );
+
+                old(runner.state_mut(), delivery);
+                let active = Route::Run(RunId("active".into()));
+                let route = |runner: &RuneScreenRunner| {
+                    runner.state().with_workspace(|ws| ws.route().clone())
+                };
+                assert_eq!(
+                    route(&runner),
+                    if retained {
+                        active.clone()
+                    } else {
+                        Route::inbox()
+                    }
+                );
+                if !retained {
+                    assert!(
+                        runner.state_mut().take_workspace_events().is_empty()
+                    );
+                    old(runner.state_mut(), delivery);
+                    assert_eq!(route(&runner), Route::inbox());
+                    fresh(runner.state_mut(), delivery);
+                    assert_eq!(route(&runner), active);
+                }
+            }
+        }
     }
 }

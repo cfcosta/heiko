@@ -13,6 +13,7 @@ use heiko_ui_client::{
     ApiVersion,
     ClientContribution,
     points::{Availability, Contribution, Point, Registry},
+    release::Notice,
 };
 use heiko_ui_client_luau::{
     Cancellation,
@@ -20,6 +21,7 @@ use heiko_ui_client_luau::{
     contributions::Collection,
     root::Root,
 };
+use heiko_ui_state::pairing::ClientScope;
 use rune::{El, KeyEvent};
 
 use super::{ContentFrame, luau_root::Live};
@@ -192,6 +194,7 @@ impl Catalog {
                 Ok(ActiveRoot::Installed {
                     id: id.clone(),
                     digest: None,
+                    release: None,
                     render,
                     client,
                     shortcuts: entry.shortcuts.clone(),
@@ -208,11 +211,26 @@ pub(crate) enum ActiveRoot {
     Installed {
         id: ClientContribution,
         digest: Option<String>,
+        release: Option<Arc<ReleaseOwner>>,
         render: Render,
         client: Option<Arc<Mutex<Live>>>,
         shortcuts: Option<Shortcuts>,
         installation: u64,
     },
+}
+
+pub(crate) struct ReleaseOwner {
+    pub(super) notice: Notice,
+    pub(super) peer: Option<ClientScope>,
+}
+
+impl ActiveRoot {
+    pub(super) fn release_owner(&self) -> Option<&ReleaseOwner> {
+        match self {
+            Self::Installed { release, .. } => release.as_deref(),
+            Self::Bundled => None,
+        }
+    }
 }
 
 /// A root that has rendered its first frame without gaining live callbacks.
@@ -222,7 +240,7 @@ impl RuneShellState {
     pub fn stage_release_root(
         &self,
         verified: &heiko_ui_client::bundle::Verified,
-        notice: &heiko_ui_client::release::Notice,
+        notice: &Notice,
     ) -> Result<StagedRelease, String> {
         use heiko_ui_client::release::Release;
         let Release::Published {
@@ -247,6 +265,10 @@ impl RuneShellState {
         Ok(StagedRelease(ActiveRoot::Installed {
             id,
             digest: Some(verified.digest().to_owned()),
+            release: Some(Arc::new(ReleaseOwner {
+                notice: notice.clone(),
+                peer: self.client_scope.clone(),
+            })),
             render,
             client,
             shortcuts: None,
@@ -293,6 +315,7 @@ impl RuneShellState {
         self.window_root = ActiveRoot::Installed {
             id,
             digest: Some(verified.digest().to_owned()),
+            release: None,
             render,
             client,
             shortcuts: None,

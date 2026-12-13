@@ -9,6 +9,7 @@ use heiko_ui_client::{
     bundle::Verified,
     plan::NodeKey,
     points::{Availability, Contribution, Point, Preference, Registry},
+    release::{Notice, Release},
 };
 use heiko_ui_client_luau::{
     Cancellation,
@@ -19,6 +20,7 @@ use heiko_ui_client_luau::{
 };
 use heiko_ui_data::theme::Palette;
 use heiko_ui_state::{
+    client_release_selection::Identity,
     pairing::ClientScope,
     route::Route,
     workspace::headless::HeadlessWorkspace,
@@ -35,6 +37,7 @@ struct Package {
     id: PackageId,
     digest: String,
     peer: Option<ClientScope>,
+    notice: Option<Arc<Notice>>,
     entries: Vec<Entry>,
 }
 
@@ -128,6 +131,7 @@ impl Package {
         verified: &Verified,
         approval: &Approval<'_>,
         peer: Option<ClientScope>,
+        notice: Option<Arc<Notice>>,
     ) -> Result<Self, String> {
         let collection =
             load_contributions(verified, approval, &Cancellation::default())
@@ -137,6 +141,7 @@ impl Package {
             id: approval.package.clone(),
             digest: verified.digest().to_owned(),
             peer,
+            notice,
             entries,
         })
     }
@@ -188,18 +193,64 @@ impl RuneShellState {
         verified: &Verified,
         approval: &Approval<'_>,
     ) -> Result<(), String> {
+        self.mount_child_package(verified, approval, None)
+    }
+
+    pub(super) fn mount_client_release_children(
+        &mut self,
+        verified: &Verified,
+        notice: &Notice,
+    ) -> Result<(), String> {
+        let Release::Published {
+            digest, services, ..
+        } = &notice.release
+        else {
+            return Err("The installed layout has been withdrawn".into());
+        };
+        self.mount_child_package(
+            verified,
+            &Approval {
+                package: &notice.package,
+                digest,
+                pins: services,
+            },
+            Some(notice),
+        )
+    }
+
+    fn mount_child_package(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+        notice: Option<&Notice>,
+    ) -> Result<(), String> {
         if approval.package == &native_composer().package {
             return Err("the native package owns the base composer".to_owned());
         }
-        let package =
-            Package::load(verified, approval, self.client_scope.clone())?;
-        if let Some(current) = self
+        let current = self
             .public_children
             .packages
             .iter_mut()
-            .find(|installed| installed.id == package.id)
+            .find(|installed| &installed.id == approval.package);
+        if notice.is_some()
+            && current.as_ref().is_some_and(|installed| {
+                installed.digest == verified.digest()
+                    && installed.peer == self.client_scope
+                    && installed.notice.as_deref() == notice
+            })
         {
-            if current.digest != package.digest || current.peer != package.peer
+            return Ok(());
+        }
+        let package = Package::load(
+            verified,
+            approval,
+            self.client_scope.clone(),
+            notice.cloned().map(Arc::new),
+        )?;
+        if let Some(current) = current {
+            if current.digest != package.digest
+                || current.peer != package.peer
+                || current.notice != package.notice
             {
                 *current = package;
             }
@@ -207,6 +258,20 @@ impl RuneShellState {
             self.public_children.packages.push(package);
         }
         Ok(())
+    }
+
+    pub(super) fn unmount_client_release_children(
+        &mut self,
+        identity: &Identity,
+    ) {
+        self.public_children.packages.retain(|installed| {
+            installed
+                .notice
+                .as_deref()
+                .and_then(Identity::from_notice)
+                .as_ref()
+                != Some(identity)
+        });
     }
 
     pub fn unmount_client_child_package(&mut self, package: &PackageId) {
@@ -745,6 +810,73 @@ mod tests {
                 pins: &BTreeMap::new(),
             },
         )
+    }
+
+    #[hegel::test(test_cases = 32)]
+    fn client_child_slots_track_the_exact_approved_source(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        use heiko_crdt::dot::ReplicaId;
+        use heiko_ui_client::release::FORMAT;
+
+        let bytes = archive("child-alpha", ALPHA);
+        let first = Notice {
+            format: FORMAT,
+            host: "host".into(),
+            publisher: "first".into(),
+            package: bytes.metadata().package.clone(),
+            generation: 1.try_into().unwrap(),
+            release: Release::Published {
+                digest: bytes.digest().to_owned(),
+                bytes: 1,
+                api: ApiVersion::V1,
+                services: BTreeMap::new(),
+                grants: Vec::new(),
+            },
+        };
+        let mut state = RuneShellState::new_workspace(1200.0);
+        let initial_scope = ClientScope {
+            host: ReplicaId([1; 16]),
+            pairing: "first".into(),
+        };
+        state.client_scope = Some(initial_scope.clone());
+        let mut last_notice = first.clone();
+        let mut last_scope = initial_scope.clone();
+        state.mount_client_release_children(&bytes, &first).unwrap();
+        let mount = |state: &RuneShellState| {
+            assert_eq!(state.public_children.packages.len(), 1);
+            state.public_children.packages[0].entries[0].mount
+        };
+        let mut previous_mount = mount(&state);
+        let steps =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(7)).max_size(12));
+        for step in steps {
+            let mut notice = first.clone();
+            let mut scope = initial_scope.clone();
+            if step & 1 != 0 {
+                notice.publisher = "second".into();
+            }
+            if step & 2 != 0 {
+                notice.generation = 2.try_into().unwrap();
+            }
+            if step & 4 != 0 {
+                notice.host = "other-host".into();
+                scope.host = ReplicaId([2; 16]);
+                scope.pairing = "other-pairing".into();
+            }
+            state.client_scope = Some(scope.clone());
+            state
+                .mount_client_release_children(&bytes, &notice)
+                .unwrap();
+            let next_mount = mount(&state);
+            let same = last_notice.publisher == notice.publisher
+                && last_notice.generation == notice.generation
+                && last_notice.host == notice.host
+                && last_scope == scope;
+            assert_eq!(previous_mount == next_mount, same);
+            previous_mount = next_mount;
+            last_notice = notice;
+            last_scope = scope;
+        }
     }
 
     const ALPHA: &str = r#"
