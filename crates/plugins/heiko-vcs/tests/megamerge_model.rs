@@ -210,16 +210,13 @@ fn retain_same_materializations(
     seen: &Tree,
     candidate: &mut Tree,
 ) {
-    for path in PATHS {
-        let old = get(seen, path);
-        if old.value().is_none()
-            && let Some(value) = old.materialized()
-            && get(candidate, path).value() == Some(value)
-        {
-            tc.event("markerless conflict retains conflict on identical bytes");
-            set(candidate, path, old);
-        }
-    }
+    common::merge::retain_same_materializations(
+        tc,
+        &PATHS,
+        seen,
+        candidate,
+        "markerless conflict retains conflict on identical bytes",
+    );
 }
 
 fn tree_ancestors(commits: &[ModelCommit], mut at: usize) -> Vec<usize> {

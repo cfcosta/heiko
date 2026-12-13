@@ -1,71 +1,15 @@
 //! Every vcs tool end to end, on a real jj repository in a temporary
 //! directory (`docs/reference/vcs.md`).
 
-use std::{path::Path, sync::Arc};
-
 use heiko_agent::{
     plugin::Plugin,
-    tool::{AgentTool, ExecutionMode, ToolCtx},
+    tool::{ExecutionMode, ToolCtx},
 };
-use heiko_ai::message::InputBlock;
 use heiko_testing::block_on;
 use heiko_vcs::{Identity, VcsPlugin};
 use serde_json::{Value, json};
 
-struct Repo {
-    dir: tempfile::TempDir,
-    tools: Vec<Arc<dyn AgentTool>>,
-}
-
-impl Repo {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let vcs = heiko_testing::block_on_io(heiko_vcs::Vcs::init(
-            dir.path(),
-            Identity::default(),
-        ))
-        .unwrap();
-        let tools = VcsPlugin::new(vcs).tools();
-        Self { dir, tools }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn write(&self, name: &str, content: &str) {
-        let path = self.path().join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
-    }
-
-    fn read(&self, name: &str) -> Option<String> {
-        std::fs::read_to_string(self.path().join(name)).ok()
-    }
-
-    /// Calls `name`; the text and details, or the error's text.
-    fn call(&self, name: &str, args: Value) -> Result<(String, Value), String> {
-        let tool = self
-            .tools
-            .iter()
-            .find(|tool| tool.name() == name)
-            .unwrap_or_else(|| panic!("no tool {name}"));
-        block_on(tool.call(args, ToolCtx::detached()))
-            .map(|output| {
-                let text = match &output.content[0] {
-                    InputBlock::Text(text) => text.text.clone(),
-                    other => panic!("expected text, got {other:?}"),
-                };
-                (text, output.details.unwrap())
-            })
-            .map_err(|err| err.to_string())
-    }
-
-    fn ok(&self, name: &str, args: Value) -> (String, Value) {
-        self.call(name, args)
-            .unwrap_or_else(|err| panic!("{name} failed: {err}"))
-    }
-}
+use crate::common::TempVcsRepo as Repo;
 
 /// The plugin offers the ten tools, read ones first, all sequential;
 /// `read_only` keeps the first four.

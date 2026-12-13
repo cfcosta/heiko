@@ -358,35 +358,10 @@ fn a_push_runs_the_configured_git() {
 fn unpublished(main: &Path, parent: &str) -> (String, String) {
     use jj_lib::{
         backend::CommitId,
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
         object_id::ObjectId as _,
         repo::Repo as _,
-        settings::UserSettings,
     };
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "Other").unwrap();
-    user.set_value("user.email", OTHER).unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        main,
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    let repo =
-        pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap();
+    let repo = crate::common::load_jj_repo_as(main, "Other", OTHER);
     let parent = CommitId::try_from_hex(parent).unwrap();
     let tree = repo.store().get_commit(&parent).unwrap().tree();
     let mut tx = repo.start_transaction();

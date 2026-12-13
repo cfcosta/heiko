@@ -20,12 +20,11 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs::{Identity, JjEnv, Vcs, VcsPlugin};
 use serde_json::json;
 
-use crate::common::jj_cli;
+use crate::common::{call_plugin_details as call, jj_cli};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
 enum Writer {
@@ -116,21 +115,6 @@ impl World {
         assert!(output.status.success(), "jj {args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap()
     }
-}
-
-fn call(
-    tools: &VcsPlugin,
-    name: &str,
-    args: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let tool = tools
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == name)
-        .unwrap();
-    block_on(tool.call(args, ToolCtx::detached()))
-        .map(|output| output.details.unwrap())
-        .map_err(|error| error.to_string())
 }
 
 /// The workspace's history, newest first, as heiko's `vcs_log` shows it

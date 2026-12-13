@@ -10,12 +10,10 @@ use std::{collections::HashSet, path::Path};
 
 use heiko_vcs::{DESCRIPTION_PREFIX, HEIKO_OP_ATTRIBUTE, is_heikos};
 use jj_lib::{
-    config::{ConfigLayer, ConfigSource, StackedConfig},
     default_backend_factories::default_backend_factories,
     op_store::OperationId,
     operation::Operation,
     repo::RepoLoader,
-    settings::UserSettings,
 };
 use pollster::block_on;
 
@@ -28,13 +26,7 @@ pub struct OpLog {
 
 impl OpLog {
     pub fn open(repo_path: &Path) -> Self {
-        let mut config = StackedConfig::with_defaults();
-        let mut user = ConfigLayer::empty(ConfigSource::User);
-        user.set_value("user.name", "reader").unwrap();
-        user.set_value("user.email", "reader@localhost").unwrap();
-        config.add_layer(user);
-        let settings =
-            UserSettings::from_config_and_home_dir(config, None).unwrap();
+        let settings = super::jj_user_settings("reader", "reader@localhost");
         let loader = RepoLoader::init_from_file_system(
             &settings,
             repo_path,

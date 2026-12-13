@@ -27,26 +27,16 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin as _,
-    tool::{AgentTool, RunId, ToolCtx},
-};
 use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs::{CheckoutRepo, Head, Identity, UpdateFrom, Vcs, VcsPlugin};
+use heiko_vcs::{CheckoutRepo, Identity, UpdateFrom, Vcs};
 use serde_json::{Value, json};
 
-use crate::{common, common::jj_cli};
+use crate::common::{self, ToolHarness, jj_cli, run_head};
 
 const RUNS: usize = 3;
-
-fn run_head(run: &str) -> Head {
-    Head::Run(RunId(run.into()))
-}
 
 fn run_name(run: usize) -> String {
     format!("r{run}")
@@ -55,40 +45,28 @@ fn run_name(run: usize) -> String {
 /// The jj CLI in `main`, with a home and config of its own and no
 /// other variable of this process. Fails the test unless it succeeds.
 fn jj(jj: &Path, home: &Path, main: &Path, args: &[&str]) -> String {
-    std::fs::create_dir_all(home.join("config")).unwrap();
-    let output = Command::new(jj)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("JJ_USER", "Person")
-        .env("JJ_EMAIL", "person@localhost")
-        .current_dir(main)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "jj {args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap()
+    let config = home.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    jj_cli::run_isolated(jj, home, &config, main, args)
 }
 
 /// A run's workspace's vcs, and its tools.
-struct Tools {
-    vcs: Vcs,
-    tools: Vec<Arc<dyn AgentTool>>,
+struct Tools(ToolHarness);
+
+impl std::ops::Deref for Tools {
+    type Target = ToolHarness;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Tools {
     fn new(vcs: Vcs) -> Self {
-        let tools = VcsPlugin::new(vcs.clone()).tools();
-        Self { vcs, tools }
+        Self(ToolHarness::new(vcs))
     }
 
     fn call(&self, name: &str, args: Value) -> Value {
-        let tool = self.tools.iter().find(|tool| tool.name() == name).unwrap();
-        block_on(tool.call(args, ToolCtx::detached()))
-            .unwrap_or_else(|error| panic!("{name}: {error}"))
-            .details
-            .unwrap_or(Value::Null)
+        self.0.ok_details(name, args)
     }
 }
 

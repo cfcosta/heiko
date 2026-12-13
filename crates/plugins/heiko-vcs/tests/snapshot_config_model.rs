@@ -35,7 +35,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io;
 use heiko_vcs::{Identity, JjEnv, Vcs};
 
-use crate::common::jj_cli;
+use crate::common::{jj_cli, toml_quoted as quoted, write_file as write};
 
 const DIRS: [&str; 6] = ["", "src", "src/deep", "docs", "target", "src/target"];
 const NAMES: [&str; 5] = ["a.rs", "b.txt", "keep.txt", "big.bin", "c.md"];
@@ -422,11 +422,6 @@ fn fileset_text(set: &Fileset) -> String {
     }
 }
 
-/// A TOML basic string: JSON's escapes are TOML's too.
-fn quoted(text: &str) -> String {
-    serde_json::to_string(text).unwrap()
-}
-
 fn aliases_text((wanted, picked): &(Fileset, Fileset)) -> String {
     format!(
         "[fileset-aliases]\nwanted = {}\n'picked()' = {{ definition = {} }}\n",
@@ -442,11 +437,6 @@ fn size_text(size: &Size) -> String {
         Size::Bytes(n) => quoted(&format!("{n}B")),
         Size::KiB(k) => quoted(&format!("{k}KiB")),
     }
-}
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
 }
 
 fn append(path: &Path, text: &str) {

@@ -43,65 +43,22 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
-use common::merge::*;
+use common::{
+    ToolHarness as Workspace,
+    listed_changes as listed,
+    merge::*,
+    path_under as under,
+    run_head,
+    stored_description as stored,
+};
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_ai::message::InputBlock;
 use heiko_testing::{block_on, git::git};
-use heiko_vcs::{
-    CheckoutRepo,
-    Identity,
-    MAIN_WORKSPACE,
-    UpdateFrom,
-    Vcs,
-    VcsPlugin,
-};
+use heiko_vcs::{CheckoutRepo, Identity, MAIN_WORKSPACE, UpdateFrom};
 use serde_json::{Value, json};
 
 use crate::common;
-
-/// One workspace's handle and its tools.
-struct Workspace {
-    vcs: Vcs,
-    tools: Vec<Arc<dyn AgentTool>>,
-}
-
-impl Workspace {
-    fn new(vcs: Vcs) -> Self {
-        let tools = VcsPlugin::new(vcs.clone()).tools();
-        Self { vcs, tools }
-    }
-
-    /// Calls `name`; the text and details, or the error's text.
-    fn call(&self, name: &str, args: Value) -> Result<(String, Value), String> {
-        let tool = self
-            .tools
-            .iter()
-            .find(|tool| tool.name() == name)
-            .unwrap_or_else(|| panic!("no tool {name}"));
-        block_on(tool.call(args, ToolCtx::detached()))
-            .map(|output| {
-                let text = match &output.content[0] {
-                    InputBlock::Text(text) => text.text.clone(),
-                    other => panic!("expected text, got {other:?}"),
-                };
-                (text, output.details.unwrap_or(Value::Null))
-            })
-            .map_err(|err| err.to_string())
-    }
-
-    fn ok(&self, name: &str, args: Value) -> (String, Value) {
-        let shown = args.to_string();
-        self.call(name, args)
-            .unwrap_or_else(|err| panic!("{name} {shown} failed: {err}"))
-    }
-}
 
 /// A checkout imported from a clone holding `a.txt`, and its main
 /// chat, caught up with trunk as the host has it before its first turn.
@@ -158,20 +115,6 @@ fn changes(from: &Tree, to: &Tree) -> Vec<(String, String)> {
         .collect()
 }
 
-fn listed(details: &Value, key: &str) -> Vec<(String, String)> {
-    details[key]
-        .as_array()
-        .unwrap_or_else(|| panic!("no `{key}` in {details}"))
-        .iter()
-        .map(|change| {
-            (
-                change["path"].as_str().unwrap().to_owned(),
-                change["kind"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
 /// The changed paths a tool listed are the model's. A conflict the
 /// model holds as it was may be listed too: after a few rebases jj can
 /// write the same merge in another form (see `runs_model.rs`).
@@ -192,22 +135,6 @@ fn check_changes(got: &[(String, String)], from: &Tree, to: &Tree, what: &str) {
             );
         }
     }
-}
-
-/// A description as jj stores it: trailing whitespace trimmed, one final
-/// newline unless empty.
-fn stored(message: &str) -> String {
-    let trimmed = message.trim_end();
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("{trimmed}\n")
-    }
-}
-
-/// Whether `path` is `name` or under it (`.` is everything).
-fn under(path: &str, name: &str) -> bool {
-    name == "." || path == name || path.starts_with(&format!("{name}/"))
 }
 
 /// Files written or deleted, in order.
@@ -1634,33 +1561,7 @@ fn a_catch_up_from_another_process_leaves_the_chat_stale() {
 
 /// The repository at its newest operation, loaded through jj-lib.
 fn jj_repo(home: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
-        settings::UserSettings,
-    };
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "host").unwrap();
-    user.set_value("user.email", "host@localhost").unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        &home.join("p").join("main"),
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap()
+    common::load_jj_repo(&home.join("p").join("main"))
 }
 
 /// The same with a file edited between the describe and its undo, and
@@ -1702,11 +1603,6 @@ fn an_undone_describe_with_an_edit_since_stays_undone_after_an_update() {
     );
 }
 
-/// The head of run `run`, whose workspace has its name.
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
-}
-
 /// Issue #47: Running `git commit` inside a managed run worktree of a
 /// Heiko-owned checkout hands off cleanly to Heiko snapshot, commit, and
 /// PR replay with zero `ResetHead` errors and full byte preservation,
@@ -1715,7 +1611,7 @@ fn run_head(run: &str) -> heiko_vcs::Head {
 fn git_commit_in_managed_run_worktree_hands_off_cleanly_to_heiko() {
     let (_home, checkout, _main) = checkout();
     let trunk = checkout.trunk().unwrap();
-    let head = run_head("run-git");
+    let head = common::run_head("run-git");
     let run_vcs = checkout.add_workspace("run-git", &trunk).unwrap();
     let dir = run_vcs.root().to_owned();
     let run = Workspace::new(run_vcs.clone());

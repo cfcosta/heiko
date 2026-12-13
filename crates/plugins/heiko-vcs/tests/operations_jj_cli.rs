@@ -18,29 +18,15 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin as _,
-    tool::{AgentTool, ToolCtx},
-};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs::{
-    CheckoutRepo,
-    DESCRIPTION_PREFIX,
-    Identity,
-    JjEnv,
-    Vcs,
-    VcsPlugin,
-    is_heikos,
-};
+use heiko_vcs::{CheckoutRepo, DESCRIPTION_PREFIX, Vcs, is_heikos};
 use jj_lib::object_id::ObjectId as _;
 use serde_json::{Value, json};
 
-use crate::common::{jj_cli, ops};
+use crate::common::{self, ToolHarness, jj_cli, ops};
 
 /// One turn of heiko's.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
@@ -119,7 +105,7 @@ struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
     checkout: CheckoutRepo,
-    tools: Vec<Arc<dyn AgentTool>>,
+    tools: ToolHarness,
     runs: Vec<String>,
     made: usize,
 }
@@ -130,18 +116,8 @@ impl World {
         let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::create_dir_all(root.join("home")).unwrap();
         std::fs::create_dir_all(root.join("config")).unwrap();
-        let identity = Identity {
-            name: "Heiko".into(),
-            email: "heiko@localhost".into(),
-            env: JjEnv {
-                config_dir: Some(root.join("config")),
-                home_dir: Some(root.join("home")),
-                system_dir: None,
-                hostname: Some("desk".into()),
-                username: Some("person".into()),
-                vars: HashMap::new(),
-            },
-        };
+        let identity =
+            common::isolated_identity(root.join("home"), root.join("config"));
         let checkout = CheckoutRepo::init(
             root.join("p"),
             identity.clone(),
@@ -150,7 +126,7 @@ impl World {
         .unwrap();
         let vcs = block_on(Vcs::open(checkout.main_dir().to_owned(), identity))
             .unwrap();
-        let tools = VcsPlugin::new(vcs).tools();
+        let tools = ToolHarness::new(vcs);
         Self {
             _dir: dir,
             root,
@@ -166,28 +142,21 @@ impl World {
     }
 
     fn call(&self, name: &str, args: Value) {
-        let tool = self.tools.iter().find(|tool| tool.name() == name).unwrap();
         // A refusal (nothing to commit) is a turn too: what it wrote,
         // its snapshot, is still heiko's.
-        let _ = block_on(tool.call(args, ToolCtx::detached()));
+        let _ = self.tools.call(name, args);
     }
 
     /// The CLI in this world, in the main workspace: its home and config
     /// directory, and no other variable of this process.
     fn cli(&self, jj: &Path, args: &[&str]) -> String {
-        let output = Command::new(jj)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
-            .env("JJ_USER", "Person")
-            .env("JJ_EMAIL", "person@localhost")
-            .current_dir(self.main())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "jj {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        jj_cli::run_isolated(
+            jj,
+            &self.root.join("home"),
+            &self.root.join("config"),
+            &self.main(),
+            args,
+        )
     }
 
     fn heiko(&mut self, turn: &Heiko) {

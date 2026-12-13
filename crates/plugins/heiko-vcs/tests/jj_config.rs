@@ -16,12 +16,13 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin, tool::ToolCtx};
 use heiko_testing::{block_on_io, git::git};
 use heiko_vcs::{CheckoutRepo, Identity, JjEnv, Vcs, VcsPlugin};
 use jj_lib::secure_config::SecureConfig;
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
 use serde_json::json;
+
+use crate::common::{toml_quoted as quoted, write_file as write};
 
 /// A made-up person's environment: a home and a config directory,
 /// canonical, as jj sees them.
@@ -70,16 +71,6 @@ impl Person {
     }
 }
 
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
-/// A TOML basic string: JSON's escapes are TOML's too.
-fn quoted(text: &str) -> String {
-    serde_json::to_string(text).unwrap()
-}
-
 fn user(name: &str, email: &str) -> String {
     format!(
         "user.name = {}\nuser.email = {}\n",
@@ -104,17 +95,11 @@ fn author_of_a_commit(vcs: &Vcs) -> (String, String) {
             Some(block_on_io(vcs.commit_all("a change", "work")).unwrap());
     }
     let committed = committed.unwrap();
-    let show = VcsPlugin::new(vcs.clone())
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_show")
-        .unwrap();
-    let details = block_on_io(show.call(
+    let details = crate::common::call_plugin_details(
+        &VcsPlugin::new(vcs.clone()),
+        "vcs_show",
         json!({ "change": committed.commit_id }),
-        ToolCtx::detached(),
-    ))
-    .unwrap()
-    .details
+    )
     .unwrap();
     let author = &details["author"];
     (

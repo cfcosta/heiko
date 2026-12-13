@@ -56,35 +56,12 @@ impl PluginRun for TagOnFinish {
         self.0.working_copy().await.unwrap();
         let dir = self.0.root().to_owned();
         tokio::task::spawn_blocking(move || {
-            use jj_lib::{
-                config::{ConfigLayer, ConfigSource, StackedConfig},
-                default_backend_factories::{
-                    default_backend_factories,
-                    default_working_copy_factories,
-                },
-                op_store::RefTarget,
-                ref_name::RefName,
-                settings::UserSettings,
-            };
-            let mut config = StackedConfig::with_defaults();
-            let mut user = ConfigLayer::empty(ConfigSource::User);
-            user.set_value("user.name", "fixture").unwrap();
-            user.set_value("user.email", "fixture@example.invalid")
-                .unwrap();
-            config.add_layer(user);
-            let settings =
-                UserSettings::from_config_and_home_dir(config, None).unwrap();
-            let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-                &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
+            use jj_lib::{op_store::RefTarget, ref_name::RefName};
+            let workspace = common::load_jj_workspace_as(
                 &dir,
-            )
-            .unwrap()
-            .load(
-                &settings,
-                &default_backend_factories(),
-                &default_working_copy_factories(),
-            )
-            .unwrap();
+                "fixture",
+                "fixture@example.invalid",
+            );
             let repo =
                 pollster::block_on(workspace.repo_loader().load_at_head(None))
                     .unwrap();

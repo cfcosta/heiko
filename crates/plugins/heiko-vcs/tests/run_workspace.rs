@@ -11,37 +11,16 @@
 use std::sync::{Arc, Mutex};
 
 use common::checkout_with;
-use heiko_agent::agent::Agent;
 use heiko_ai::message::{InputBlock, Message};
 use heiko_testing::scripted::ScriptedModel;
-use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
-    vcs::{Repository as _, RunSpec, RunWorkspace},
+    vcs::{Repository as _, RunSpec},
 };
 use heiko_vcs::{Head, Identity, JjRepository, SUB_AGENTS_DO_NOT_LAND};
 use serde_json::json;
 
-use crate::common;
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-/// The coding agent on `workspace`, with the VCS's parts after the
-/// coding tools, as the host builds a run.
-fn coder(llm: ScriptedModel, workspace: &dyn RunWorkspace) -> Agent {
-    let agent = Agent::new(llm)
-        .name("coder")
-        .plugin(CodingTools::new(Root::new(workspace.dir())));
-    workspace
-        .agent_plugins()
-        .into_iter()
-        .fold(agent, Agent::boxed_plugin)
-}
+use crate::common::{self, coder_in as coder, runtime};
 
 /// What a tool result says, and whether it failed.
 fn result_of(message: Option<&Message>) -> (String, bool) {

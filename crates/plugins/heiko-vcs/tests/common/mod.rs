@@ -14,16 +14,21 @@ pub mod jj_cli;
 pub mod merge;
 pub mod ops;
 
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
     plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
-    tool::RunId,
+    tool::{AgentTool, RunId, ToolCtx},
 };
+use heiko_ai::message::InputBlock;
 use heiko_sub_agents::{ChildFuture, ChildModel, Ending, SubAgents};
-use heiko_testing::{git::git, scripted::ScriptedModel};
+use heiko_testing::{block_on_io, git::git, scripted::ScriptedModel};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
@@ -31,12 +36,16 @@ use heiko_ui_plugin::{
 };
 use heiko_vcs::{
     CheckoutRepo,
+    Head,
     Identity,
+    JjEnv,
     JjRunWorkspace,
     JjVcs,
     RunWorkspace,
+    Vcs,
     VcsPlugin,
 };
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 /// A run's workspace as the kernel holds it.
@@ -279,4 +288,435 @@ pub fn links(entries: &[(i64, String)]) -> Vec<(i64, Link)> {
         .iter()
         .filter_map(|(seq, body)| Link::parse(body).map(|link| (*seq, link)))
         .collect()
+}
+
+/// A run's head ref for `run`.
+pub fn run_head(run: &str) -> Head {
+    Head::Run(RunId(run.into()))
+}
+
+/// Creates parent directories and writes `bytes` to `path`.
+pub fn write_file(path: &Path, bytes: impl AsRef<[u8]>) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// A multi-threaded tokio runtime for synchronous property tests.
+pub fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A TOML basic string: JSON's escapes are TOML's too.
+pub fn toml_quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
+}
+
+/// A description as jj stores it: trailing whitespace trimmed, one final
+/// newline unless empty.
+pub fn stored_description(message: &str) -> String {
+    let trimmed = message.trim_end();
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}\n")
+    }
+}
+
+/// Whether `path` is `name` or under it (`.` is everything).
+pub fn path_under(path: &str, name: &str) -> bool {
+    name == "." || path == name || path.starts_with(&format!("{name}/"))
+}
+
+/// `(path, kind)` pairs from a tool's `details[key]` array.
+pub fn listed_changes(details: &Value, key: &str) -> Vec<(String, String)> {
+    details[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `{key}` in {details}"))
+        .iter()
+        .map(|change| {
+            (
+                change["path"].as_str().unwrap().to_owned(),
+                change["kind"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// An isolated [`Identity`] whose jj config and home live under `home`
+/// and `config`, with no host system config.
+pub fn isolated_identity(home: PathBuf, config: PathBuf) -> Identity {
+    Identity {
+        name: "Heiko".into(),
+        email: "heiko@localhost".into(),
+        env: JjEnv {
+            config_dir: Some(config),
+            home_dir: Some(home),
+            system_dir: None,
+            hostname: Some("desk".into()),
+            username: Some("person".into()),
+            vars: HashMap::new(),
+        },
+    }
+}
+
+/// `jj_lib::settings::UserSettings` with defaults and a single user layer.
+pub fn jj_user_settings(
+    name: &str,
+    email: &str,
+) -> jj_lib::settings::UserSettings {
+    use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
+    let mut config = StackedConfig::with_defaults();
+    let mut user = ConfigLayer::empty(ConfigSource::User);
+    user.set_value("user.name", name).unwrap();
+    user.set_value("user.email", email).unwrap();
+    config.add_layer(user);
+    jj_lib::settings::UserSettings::from_config_and_home_dir(config, None)
+        .unwrap()
+}
+
+/// Loads a jj-lib [`jj_lib::workspace::Workspace`] at `dir` with `settings`.
+pub fn load_jj_workspace_with_settings(
+    dir: &Path,
+    settings: &jj_lib::settings::UserSettings,
+) -> jj_lib::workspace::Workspace {
+    use jj_lib::default_backend_factories::{
+        default_backend_factories,
+        default_working_copy_factories,
+    };
+    jj_lib::workspace::WorkspaceLoaderFactory::create(
+        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
+        dir,
+    )
+    .unwrap()
+    .load(
+        settings,
+        &default_backend_factories(),
+        &default_working_copy_factories(),
+    )
+    .unwrap()
+}
+
+/// Loads a jj-lib [`jj_lib::workspace::Workspace`] at `dir` as `name <email>`.
+pub fn load_jj_workspace_as(
+    dir: &Path,
+    name: &str,
+    email: &str,
+) -> jj_lib::workspace::Workspace {
+    let settings = jj_user_settings(name, email);
+    load_jj_workspace_with_settings(dir, &settings)
+}
+
+/// Loads a jj-lib [`jj_lib::workspace::Workspace`] at `dir` as `host <host@localhost>`.
+pub fn load_jj_workspace(dir: &Path) -> jj_lib::workspace::Workspace {
+    load_jj_workspace_as(dir, "host", "host@localhost")
+}
+
+/// Loads the jj-lib [`jj_lib::repo::ReadonlyRepo`] at head for `dir` as `name <email>`.
+pub fn load_jj_repo_as(
+    dir: &Path,
+    name: &str,
+    email: &str,
+) -> Arc<jj_lib::repo::ReadonlyRepo> {
+    let workspace = load_jj_workspace_as(dir, name, email);
+    pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap()
+}
+
+/// Loads the jj-lib [`jj_lib::repo::ReadonlyRepo`] at head for `dir` as `host <host@localhost>`.
+pub fn load_jj_repo(dir: &Path) -> Arc<jj_lib::repo::ReadonlyRepo> {
+    load_jj_repo_as(dir, "host", "host@localhost")
+}
+
+/// Calls tool `name` in `tools` with `args`, returning `(text, details)`
+/// or the error's text.
+pub fn call_tool(
+    tools: &[Arc<dyn AgentTool>],
+    name: &str,
+    args: Value,
+) -> Result<(String, Value), String> {
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name() == name)
+        .unwrap_or_else(|| panic!("no tool {name}"));
+    block_on_io(tool.call(args, ToolCtx::detached()))
+        .map(|output| {
+            let text = match &output.content[0] {
+                InputBlock::Text(text) => text.text.clone(),
+                other => panic!("expected text, got {other:?}"),
+            };
+            (text, output.details.unwrap_or(Value::Null))
+        })
+        .map_err(|err| err.to_string())
+}
+
+/// Calls tool `name` on `plugin`, returning its `details` or error text.
+pub fn call_plugin_details(
+    plugin: &VcsPlugin,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let tools = plugin.tools();
+    call_tool(&tools, name, args).map(|(_, details)| details)
+}
+
+/// One workspace's [`Vcs`] handle and its tools.
+pub struct ToolHarness {
+    pub vcs: Vcs,
+    pub tools: Vec<Arc<dyn AgentTool>>,
+}
+
+impl ToolHarness {
+    pub fn new(vcs: Vcs) -> Self {
+        let tools = VcsPlugin::new(vcs.clone()).tools();
+        Self { vcs, tools }
+    }
+
+    pub fn find(&self, name: &str) -> Arc<dyn AgentTool> {
+        self.tools
+            .iter()
+            .find(|tool| tool.name() == name)
+            .unwrap_or_else(|| panic!("no tool {name}"))
+            .clone()
+    }
+
+    pub fn call(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> Result<(String, Value), String> {
+        call_tool(&self.tools, name, args)
+    }
+
+    pub fn ok(&self, name: &str, args: Value) -> (String, Value) {
+        let shown = args.to_string();
+        self.call(name, args)
+            .unwrap_or_else(|err| panic!("{name} {shown} failed: {err}"))
+    }
+
+    pub fn details(&self, name: &str, args: Value) -> Result<Value, String> {
+        self.call(name, args).map(|(_, details)| details)
+    }
+
+    pub fn ok_details(&self, name: &str, args: Value) -> Value {
+        self.ok(name, args).1
+    }
+}
+
+/// A fresh temporary jj repository initialized with [`Vcs::init`] and its tools.
+pub struct TempVcsRepo {
+    pub dir: tempfile::TempDir,
+    pub harness: ToolHarness,
+}
+
+impl std::ops::Deref for TempVcsRepo {
+    type Target = ToolHarness;
+    fn deref(&self) -> &Self::Target {
+        &self.harness
+    }
+}
+
+impl TempVcsRepo {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let vcs =
+            block_on_io(Vcs::init(dir.path(), Identity::default())).unwrap();
+        let harness = ToolHarness::new(vcs);
+        Self { dir, harness }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn write(&self, name: &str, content: &str) {
+        write_file(&self.path().join(name), content);
+    }
+
+    pub fn read(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.path().join(name)).ok()
+    }
+
+    pub fn call(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> Result<(String, Value), String> {
+        self.harness.call(name, args)
+    }
+
+    pub fn ok(&self, name: &str, args: Value) -> (String, Value) {
+        self.harness.ok(name, args)
+    }
+
+    pub fn details(&self, name: &str, args: Value) -> Result<Value, String> {
+        self.harness.details(name, args)
+    }
+
+    pub fn ok_details(&self, name: &str, args: Value) -> Value {
+        self.harness.ok_details(name, args)
+    }
+}
+
+/// Small 3-file tree fixture helpers shared by turn/repo model tests.
+pub mod small_tree {
+    use super::*;
+
+    pub const PATHS: [&str; 3] = ["a.txt", "b.txt", "dir/c.txt"];
+    pub const VALUES: [&str; 3] = ["", "one\n", "two\n"];
+    pub type Tree = BTreeMap<&'static str, &'static str>;
+
+    pub fn trunk_tree() -> Tree {
+        Tree::from([("a.txt", "one\n")])
+    }
+
+    pub fn value(text: &[u8]) -> &'static str {
+        VALUES
+            .iter()
+            .find(|v| v.as_bytes() == text)
+            .unwrap_or_else(|| panic!("unexpected contents {text:?}"))
+    }
+
+    pub fn files(dir: &Path) -> Tree {
+        PATHS
+            .iter()
+            .filter_map(|path| {
+                let bytes = std::fs::read(dir.join(path)).ok()?;
+                Some((*path, value(&bytes)))
+            })
+            .collect()
+    }
+
+    pub fn at_commit(checkout: &CheckoutRepo, commit: &str) -> Tree {
+        PATHS
+            .iter()
+            .filter_map(|path| {
+                let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
+                Some((*path, value(&bytes)))
+            })
+            .collect()
+    }
+
+    pub fn changed_paths(from: &Tree, to: &Tree) -> Vec<String> {
+        PATHS
+            .iter()
+            .filter(|path| from.get(*path) != to.get(*path))
+            .map(|path| (*path).to_owned())
+            .collect()
+    }
+}
+
+/// An isolated person's home and config directory for git/jj CLI tests.
+pub struct Person {
+    pub root: PathBuf,
+    git_global_config: bool,
+}
+
+impl Person {
+    /// Creates `home/` and `config/<sub_dir>/` under `root`.
+    /// When `git_global_config` is true, `git` reads the person's global
+    /// config under `HOME` / `XDG_CONFIG_HOME` instead of `/dev/null`.
+    pub fn new(root: &Path, sub_dir: &str, git_global_config: bool) -> Self {
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::fs::create_dir_all(root.join("config").join(sub_dir)).unwrap();
+        Self {
+            root: root.to_owned(),
+            git_global_config,
+        }
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config")
+    }
+
+    pub fn identity(&self) -> Identity {
+        Identity {
+            env: JjEnv {
+                config_dir: Some(self.config()),
+                home_dir: Some(self.home()),
+                vars: [(
+                    "XDG_CONFIG_HOME".to_owned(),
+                    self.config().display().to_string(),
+                )]
+                .into(),
+                ..JjEnv::default()
+            },
+            ..Identity::default()
+        }
+    }
+
+    pub fn git_command(&self, dir: &Path) -> std::process::Command {
+        let mut command = heiko_testing::git::command(dir);
+        if self.git_global_config {
+            command.env_remove("GIT_CONFIG_GLOBAL");
+        }
+        command
+            .env("HOME", self.home())
+            .env("XDG_CONFIG_HOME", self.config());
+        command
+    }
+
+    pub fn git_output(
+        &self,
+        dir: &Path,
+        args: &[&str],
+    ) -> std::process::Output {
+        self.git_command(dir).args(args).output().expect("git runs")
+    }
+
+    /// `git args` in `dir`, which must succeed; what it printed, trimmed.
+    pub fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let output = self.git_output(dir, args);
+        assert!(
+            output.status.success(),
+            "git {args:?} in {dir:?}: {output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// `git args` in `dir`, when it succeeds.
+    pub fn try_git(&self, dir: &Path, args: &[&str]) -> Option<String> {
+        let output = self.git_output(dir, args);
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// The jj CLI as this person runs it in `dir`.
+    pub fn jj(
+        &self,
+        jj: &Path,
+        dir: &Path,
+        args: &[&str],
+    ) -> std::process::Output {
+        std::process::Command::new(jj)
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home())
+            .env("XDG_CONFIG_HOME", self.config())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("jj runs")
+    }
+
+    /// `jj args` in `dir`, which must succeed; what it printed.
+    pub fn run_jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
+        let output = self.jj(jj, dir, args);
+        assert!(
+            output.status.success(),
+            "jj {args:?} in {dir:?}: {output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
 }

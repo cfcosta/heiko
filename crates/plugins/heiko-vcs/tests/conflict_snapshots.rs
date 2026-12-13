@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::checkout_with;
+use common::{checkout_with, run_head};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
@@ -458,7 +458,7 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
             None => assert!(!dir.join(&case.path).exists()),
         }
     }
-    let head = checkout.head(&run_head("parent")).unwrap().unwrap();
+    let head = checkout.head(&common::run_head("parent")).unwrap().unwrap();
     for case in &conflicts {
         assert_eq!(
             checkout.file_at(&head, &case.path).unwrap(),
@@ -467,9 +467,4 @@ fn snapshots_keep_conflicts_until_changed_or_explicitly_resolved(tc: TestCase) {
                 .map(|bytes| (bytes.clone(), false))
         );
     }
-}
-
-/// The head of run `run` (`Head::Run`).
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
 }

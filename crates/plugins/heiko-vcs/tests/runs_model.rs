@@ -531,16 +531,13 @@ fn retain_same_materializations(
     seen: &Tree,
     candidate: &mut Tree,
 ) {
-    for path in PATHS {
-        let old = get(seen, path);
-        if old.value().is_none()
-            && let Some(value) = old.materialized()
-            && get(candidate, path).value() == Some(value)
-        {
-            tc.event("same final materialized bytes keep the conflict");
-            set(candidate, path, old);
-        }
-    }
+    common::merge::retain_same_materializations(
+        tc,
+        &PATHS,
+        seen,
+        candidate,
+        "same final materialized bytes keep the conflict",
+    );
 }
 
 /// Listed paths follow the independent tree model exactly. Cancelling

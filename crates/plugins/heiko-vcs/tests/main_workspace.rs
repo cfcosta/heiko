@@ -29,9 +29,8 @@
 )]
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use hegel::{
@@ -41,12 +40,8 @@ use hegel::{
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs::{CheckoutRepo, Head, Identity, JjEnv, MAIN_WORKSPACE, Vcs};
+use heiko_vcs::{CheckoutRepo, Head, Identity, MAIN_WORKSPACE, Vcs};
 use jj_lib::{
-    default_backend_factories::{
-        default_backend_factories,
-        default_working_copy_factories,
-    },
     object_id::ObjectId as _,
     ref_name::{WorkspaceName, WorkspaceNameBuf},
     simple_workspace_store::SimpleWorkspaceStore,
@@ -55,7 +50,7 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use crate::common::{jj_cli, ops};
+use crate::common::{self, jj_cli, ops};
 
 const DEFAULT: &str = "default";
 const PATHS: [&str; 3] = ["a.txt", "c.txt", "dir/b.txt"];
@@ -81,18 +76,8 @@ impl World {
         std::fs::write(src.join("dir/b.txt"), "two\n").unwrap();
         git(&src, &["add", "."]);
         git(&src, &["commit", "--quiet", "-m", "first"]);
-        let identity = Identity {
-            name: "Heiko".into(),
-            email: "heiko@localhost".into(),
-            env: JjEnv {
-                config_dir: Some(root.join("config")),
-                home_dir: Some(root.join("home")),
-                system_dir: None,
-                hostname: Some("desk".into()),
-                username: Some("person".into()),
-                vars: HashMap::new(),
-            },
-        };
+        let identity =
+            common::isolated_identity(root.join("home"), root.join("config"));
         Self {
             _dir: dir,
             root,
@@ -132,20 +117,13 @@ impl World {
     /// The jj CLI in `dir`, with this world's home and config and no
     /// other variable of this process; it must succeed.
     fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
-        let output = Command::new(jj)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("JJ_USER", "Person")
-            .env("JJ_EMAIL", "person@localhost")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "jj {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        jj_cli::run_isolated(
+            jj,
+            &self.root.join("home"),
+            &self.root.join("config"),
+            dir,
+            args,
+        )
     }
 
     /// The main workspace at `main`, loaded with this world's settings.
@@ -156,17 +134,7 @@ impl World {
             &main.join(".jj").join("repo"),
         )
         .unwrap();
-        jj_lib::workspace::WorkspaceLoaderFactory::create(
-            &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-            main,
-        )
-        .unwrap()
-        .load(
-            &settings,
-            &default_backend_factories(),
-            &default_working_copy_factories(),
-        )
-        .unwrap()
+        common::load_jj_workspace_with_settings(main, &settings)
     }
 
     /// The view's working-copy commits by workspace, as jj-lib reads

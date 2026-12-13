@@ -14,6 +14,8 @@ use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{CheckoutRepo, Identity, UpdateFrom};
 
+use crate::common::{self, run_head};
+
 /// A Git repository with one commit on `main`, and that commit's id.
 fn source(dir: &Path) -> String {
     git(dir, &["init", "--quiet"]);
@@ -390,33 +392,7 @@ fn check_diff_counts(fixture: &DiffFixture, files: &[Sides]) {
 /// Loads the checkout's jj repository at `root`, as the host would, to
 /// rewrite commits behind the tools' backs.
 fn repo_at(root: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
-        settings::UserSettings,
-    };
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "host").unwrap();
-    user.set_value("user.email", "host@localhost").unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        &root.join("main"),
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap()
+    common::load_jj_repo(&root.join("main"))
 }
 
 /// A link follows its change when the commit is rewritten, and refuses
@@ -529,11 +505,6 @@ fn the_main_chats_workspace_is_heiko_main() {
     assert!(dir.join(".jj").is_dir(), "it stays");
     // The checkout still opens.
     assert_eq!(checkout.trunk().unwrap(), head);
-}
-
-/// The head of run `run` (`Head::Run`).
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
 }
 
 /// What a crash inside making a `.jj` leaves: the mark it is born with,

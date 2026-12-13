@@ -83,33 +83,11 @@ fn trunk_tree() -> Tree {
 
 /// The checkout's repository at its head, read with jj-lib.
 fn load(home: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
-        settings::UserSettings,
-    };
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "model").unwrap();
-    user.set_value("user.email", "model@localhost").unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
+    common::load_jj_repo_as(
         &home.join("p").join("main"),
+        "model",
+        "model@localhost",
     )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap()
 }
 
 /// The paths jj holds in conflict at `commit` (a full hex id).

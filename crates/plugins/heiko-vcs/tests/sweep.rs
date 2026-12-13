@@ -9,20 +9,12 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use heiko_agent::tool::RunId;
 use heiko_testing::block_on_io as block_on;
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE, Vcs};
-use jj_lib::{
-    backend::ChangeId,
-    default_backend_factories::{
-        default_backend_factories,
-        default_working_copy_factories,
-    },
-    repo::Repo as _,
-};
+use heiko_vcs::{CheckoutRepo, MAIN_WORKSPACE, Vcs};
+use jj_lib::{backend::ChangeId, repo::Repo as _};
 
-use crate::common;
+use crate::common::{self, run_head as head};
 
 /// A run's workspace `name` on trunk, with `file` committed under the
 /// run's head. Returns the commit's change id.
@@ -41,29 +33,9 @@ fn run_with_commit(
     (vcs, committed.change_id)
 }
 
-fn head(run: &str) -> Head {
-    Head::Run(RunId(run.into()))
-}
-
 /// Whether a visible commit holds the change `change` (reverse hex).
 fn visible(checkout: &CheckoutRepo, change: &str) -> bool {
-    let settings = jj_lib::settings::UserSettings::from_config_and_home_dir(
-        jj_lib::config::StackedConfig::with_defaults(),
-        None,
-    )
-    .unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        checkout.main_dir(),
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    let repo = block_on(workspace.repo_loader().load_at_head(None)).unwrap();
+    let repo = common::load_jj_repo(checkout.main_dir());
     let change = ChangeId::try_from_reverse_hex(change).unwrap();
     block_on(repo.resolve_change_id(&change))
         .unwrap()

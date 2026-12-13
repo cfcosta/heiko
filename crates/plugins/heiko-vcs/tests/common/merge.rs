@@ -215,6 +215,27 @@ pub fn conflicts(tree: &Tree) -> Vec<String> {
         .collect()
 }
 
+/// Keeps a markerless conflict in `candidate` when `seen`'s materialized
+/// bytes match `candidate`'s resolved bytes for any path in `paths`.
+pub fn retain_same_materializations(
+    tc: &hegel::TestCase,
+    paths: &[&'static str],
+    seen: &Tree,
+    candidate: &mut Tree,
+    event: &str,
+) {
+    for &path in paths {
+        let old = get(seen, path);
+        if old.value().is_none()
+            && let Some(value) = old.materialized()
+            && get(candidate, path).value() == Some(value)
+        {
+            tc.event(event);
+            set(candidate, path, old);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};

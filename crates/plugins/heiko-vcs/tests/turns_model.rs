@@ -28,68 +28,31 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use common::{checkout, coder, links};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{agent::Checkpoint, limits::Limits};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs::{CheckoutRepo, Head, Identity, RunWorkspace};
+use heiko_vcs::{Head, Identity, RunWorkspace};
 use serde_json::json;
 
-use crate::common;
+use crate::common::{
+    self,
+    small_tree::{
+        PATHS,
+        Tree,
+        VALUES,
+        at_commit,
+        changed_paths,
+        files,
+        trunk_tree,
+    },
+};
 
-const PATHS: [&str; 3] = ["a.txt", "b.txt", "dir/c.txt"];
-const VALUES: [&str; 3] = ["", "one\n", "two\n"];
 /// What `vcs_restore` names: a file, or everything.
 const RESTORE: [&str; 4] = ["a.txt", "b.txt", "dir/c.txt", "."];
-
-type Tree = BTreeMap<&'static str, &'static str>;
-
-fn trunk_tree() -> Tree {
-    Tree::from([("a.txt", "one\n")])
-}
-
-fn value(text: &[u8]) -> &'static str {
-    VALUES
-        .iter()
-        .find(|v| v.as_bytes() == text)
-        .unwrap_or_else(|| panic!("unexpected contents {text:?}"))
-}
-
-fn files(dir: &Path) -> Tree {
-    PATHS
-        .iter()
-        .filter_map(|path| {
-            let bytes = std::fs::read(dir.join(path)).ok()?;
-            Some((*path, value(&bytes)))
-        })
-        .collect()
-}
-
-fn at_commit(checkout: &CheckoutRepo, commit: &str) -> Tree {
-    PATHS
-        .iter()
-        .filter_map(|path| {
-            let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
-            Some((*path, value(&bytes)))
-        })
-        .collect()
-}
-
-/// The paths whose contents differ between two trees.
-fn changed_paths(from: &Tree, to: &Tree) -> Vec<String> {
-    PATHS
-        .iter()
-        .filter(|path| from.get(*path) != to.get(*path))
-        .map(|path| (*path).to_owned())
-        .collect()
-}
 
 /// What a turn's model does, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

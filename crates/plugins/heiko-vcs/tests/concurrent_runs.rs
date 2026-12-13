@@ -50,22 +50,11 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
-use heiko_vcs::{
-    CheckoutRepo,
-    Head,
-    Identity,
-    MAIN_WORKSPACE,
-    UpdateFrom,
-    Vcs,
-};
+use heiko_vcs::{CheckoutRepo, Identity, MAIN_WORKSPACE, UpdateFrom, Vcs};
 
-/// The head of chat `name`, whose run is named after its workspace.
-fn run_head(name: &str) -> Head {
-    Head::Run(RunId(name.into()))
-}
+use crate::common::{self, run_head};
 
 /// A file's contents; `None` is no file.
 type Val = Option<&'static str>;
@@ -1466,43 +1455,16 @@ fn a_chat_started_on_a_rewritten_commit_starts_where_it_is_now() {
 /// the chat's work, so the tools stop rather than check out one of them.
 #[test]
 fn a_divergent_working_copy_is_stale() {
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
-        ref_name::WorkspaceNameBuf,
-        repo::Repo as _,
-        settings::UserSettings,
-    };
+    use jj_lib::{ref_name::WorkspaceNameBuf, repo::Repo as _};
     let repo = Repo::new();
     let trunk = repo.checkout.trunk().unwrap();
     let chat = repo.checkout.add_workspace("c0", &trunk).unwrap();
     let dir = repo.checkout.workspace_dir("c0");
     write(&dir, "chat0.txt", Some("x\n"));
 
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "other").unwrap();
-    user.set_value("user.email", "other@localhost").unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        &repo.main_dir(),
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
     // The other program's operation starts here.
     let before =
-        pollster::block_on(workspace.repo_loader().load_at_head(None)).unwrap();
+        common::load_jj_repo_as(&repo.main_dir(), "other", "other@localhost");
 
     block_on(chat.end_turn(run_head("c0"), None)).unwrap();
 

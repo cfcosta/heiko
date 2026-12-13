@@ -36,13 +36,9 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_vcs::{
-    Identity,
-    JjEnv,
-    local::{self, Found, Kind, Origin, Refusal, Trunk, TrunkFrom},
-};
+use heiko_vcs::local::{self, Found, Kind, Origin, Refusal, Trunk, TrunkFrom};
 
-use crate::common::jj_cli;
+use crate::common::{jj_cli, write_file as write};
 
 /// Files the worlds commit and change, some of whose names `git status`
 /// would quote.
@@ -423,82 +419,19 @@ fn world(tc: &TestCase) -> World {
 
 /// A person: their home and config directory, which `git` and the
 /// inspection read.
-struct Person {
-    root: PathBuf,
+struct Person(crate::common::Person);
+
+impl std::ops::Deref for Person {
+    type Target = crate::common::Person;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Person {
     fn new(root: &Path) -> Self {
-        for dir in ["home", "config/git"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        Self {
-            root: root.to_owned(),
-        }
+        Self(crate::common::Person::new(root, "git", true))
     }
-
-    fn home(&self) -> PathBuf {
-        self.root.join("home")
-    }
-
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
-    }
-
-    fn identity(&self) -> Identity {
-        Identity {
-            env: JjEnv {
-                config_dir: Some(self.config()),
-                home_dir: Some(self.home()),
-                vars: [(
-                    "XDG_CONFIG_HOME".to_owned(),
-                    self.config().display().to_string(),
-                )]
-                .into(),
-                ..JjEnv::default()
-            },
-            ..Identity::default()
-        }
-    }
-
-    /// `git` as this person runs it in `dir`: their global config and
-    /// excludes, no system config.
-    fn git_command(&self, dir: &Path) -> Command {
-        let mut command = heiko_testing::git::command(dir);
-        command
-            .env_remove("GIT_CONFIG_GLOBAL")
-            .env("HOME", self.home())
-            .env("XDG_CONFIG_HOME", self.config());
-        command
-    }
-
-    fn output(&self, dir: &Path, args: &[&str]) -> Output {
-        self.git_command(dir).args(args).output().expect("git runs")
-    }
-
-    /// `git args` in `dir`, which must succeed; what it printed, trimmed.
-    fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let output = self.output(dir, args);
-        assert!(
-            output.status.success(),
-            "git {args:?} in {dir:?}: {output:?}"
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
-
-    /// `git args` in `dir`, when it succeeds.
-    fn try_git(&self, dir: &Path, args: &[&str]) -> Option<String> {
-        let output = self.output(dir, args);
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }
-}
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
 }
 
 fn lines(indices: &[usize]) -> String {
@@ -942,7 +875,7 @@ fn git_submodules(person: &Person, root: &Path) -> Option<Vec<String>> {
 /// `git status --porcelain`'s paths in `root`, renames off, without
 /// refreshing the index.
 fn git_status(person: &Person, root: &Path) -> Vec<String> {
-    let output = person.output(
+    let output = person.git_output(
         root,
         &[
             "--no-optional-locks",

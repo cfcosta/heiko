@@ -20,38 +20,12 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use crate::common::ops;
+use crate::common::{self, ops};
 
 /// The repository at its head, loaded as another program loads it,
 /// which merges a forked log.
 fn load(checkout: &CheckoutRepo) -> Arc<ReadonlyRepo> {
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource, StackedConfig},
-        default_backend_factories::{
-            default_backend_factories,
-            default_working_copy_factories,
-        },
-        settings::UserSettings,
-    };
-    let mut config = StackedConfig::with_defaults();
-    let mut user = ConfigLayer::empty(ConfigSource::User);
-    user.set_value("user.name", "person").unwrap();
-    user.set_value("user.email", "person@localhost").unwrap();
-    config.add_layer(user);
-    let settings =
-        UserSettings::from_config_and_home_dir(config, None).unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        checkout.main_dir(),
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
-    block_on(workspace.repo_loader().load_at_head(None)).unwrap()
+    common::load_jj_repo_as(checkout.main_dir(), "person", "person@localhost")
 }
 
 /// An operation from `base` that adds a commit on the root, tagged as

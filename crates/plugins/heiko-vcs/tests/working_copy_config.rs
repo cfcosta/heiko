@@ -24,6 +24,8 @@ use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_vcs::{CheckoutRepo, Identity, JjEnv, VcsPlugin};
 use serde_json::json;
 
+use crate::common::run_head;
+
 /// A made-up person whose jj config is `config`, and a checkout imported
 /// with their identity from a Git repository holding `files`.
 struct World {
@@ -272,9 +274,4 @@ fn a_diff_shows_the_configured_context(tc: TestCase) {
         "{}",
         diff[0].text
     );
-}
-
-/// The head of run `run` (`Head::Run`).
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
 }

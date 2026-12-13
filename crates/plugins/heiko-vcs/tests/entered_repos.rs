@@ -31,7 +31,6 @@
 )]
 
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -77,63 +76,25 @@ use serde::Deserialize;
 const ENTER_REPOSITORY: &str = "enter_repository";
 use serde_json::json;
 
-use crate::common;
+use crate::common::{
+    self,
+    runtime,
+    small_tree::{
+        PATHS,
+        Tree,
+        VALUES,
+        at_commit,
+        changed_paths,
+        files,
+        trunk_tree,
+    },
+};
 
 /// The run's workspace, in every checkout it works in.
 const RUN: &str = "run";
 /// The repositories beside the home, as the project lists them, and
 /// their ids.
 const OTHERS: [(&str, &str); 2] = [("docs", "repo-docs"), ("lib", "repo-lib")];
-const PATHS: [&str; 3] = ["a.txt", "b.txt", "dir/c.txt"];
-const VALUES: [&str; 3] = ["", "one\n", "two\n"];
-
-type Tree = BTreeMap<&'static str, &'static str>;
-
-fn trunk_tree() -> Tree {
-    Tree::from([("a.txt", "one\n")])
-}
-
-fn value(text: &[u8]) -> &'static str {
-    VALUES
-        .iter()
-        .find(|v| v.as_bytes() == text)
-        .unwrap_or_else(|| panic!("unexpected contents {text:?}"))
-}
-
-fn files(dir: &Path) -> Tree {
-    PATHS
-        .iter()
-        .filter_map(|path| {
-            let bytes = std::fs::read(dir.join(path)).ok()?;
-            Some((*path, value(&bytes)))
-        })
-        .collect()
-}
-
-fn at_commit(checkout: &CheckoutRepo, commit: &str) -> Tree {
-    PATHS
-        .iter()
-        .filter_map(|path| {
-            let (bytes, _) = checkout.file_at(commit, path).unwrap()?;
-            Some((*path, value(&bytes)))
-        })
-        .collect()
-}
-
-fn changed_paths(from: &Tree, to: &Tree) -> Vec<String> {
-    PATHS
-        .iter()
-        .filter(|path| from.get(*path) != to.get(*path))
-        .map(|path| (*path).to_owned())
-        .collect()
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
 
 /// A project's checkouts as one process has them: the home's first,
 /// then [`OTHERS`]'.

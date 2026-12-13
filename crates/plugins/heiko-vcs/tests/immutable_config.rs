@@ -21,25 +21,21 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs::{Identity, JjEnv, Vcs, VcsPlugin};
 use jj_lib::{
     backend::CommitId,
-    config::StackedConfig,
-    default_backend_factories::{
-        default_backend_factories,
-        default_working_copy_factories,
-    },
     object_id::ObjectId as _,
     op_store::{RefTarget, RemoteRef, RemoteRefState},
     ref_name::{RefName, RemoteName},
-    settings::UserSettings,
-    workspace::Workspace,
 };
 use serde_json::json;
 
-use crate::common::jj_cli;
+use crate::common::{
+    call_plugin_details as call,
+    jj_cli,
+    load_jj_workspace as load,
+};
 
 /// What marks a commit.
 #[derive(
@@ -217,36 +213,6 @@ impl Disk {
     }
 }
 
-/// Loads the workspace at `dir` with jj's defaults alone, as another
-/// program would.
-fn load(dir: &Path) -> Workspace {
-    let settings = UserSettings::from_config_and_home_dir(
-        {
-            let mut config = StackedConfig::with_defaults();
-            let mut user = jj_lib::config::ConfigLayer::empty(
-                jj_lib::config::ConfigSource::User,
-            );
-            user.set_value("user.name", "host").unwrap();
-            user.set_value("user.email", "host@localhost").unwrap();
-            config.add_layer(user);
-            config
-        },
-        None,
-    )
-    .unwrap();
-    jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        dir,
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap()
-}
-
 fn working_copy(dir: &Path) -> CommitId {
     let workspace = load(dir);
     let repo = block_on(workspace.repo_loader().load_at_head(None)).unwrap();
@@ -307,21 +273,6 @@ fn mark(dir: &Path, world: &World, ids: &[CommitId]) {
         }
     }
     block_on(tx.commit("mark")).unwrap();
-}
-
-fn call(
-    tools: &VcsPlugin,
-    name: &str,
-    args: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let tool = tools
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == name)
-        .unwrap();
-    block_on(tool.call(args, ToolCtx::detached()))
-        .map(|output| output.details.unwrap())
-        .map_err(|error| error.to_string())
 }
 
 /// Each commit's immutable flag, by commit id, as `vcs_log` shows it.

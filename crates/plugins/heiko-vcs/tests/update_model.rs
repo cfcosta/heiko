@@ -31,15 +31,12 @@ use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
 use heiko_vcs::{CheckoutRepo, Head, Identity, UpdateFrom, Vcs};
 
+use crate::common::run_head;
+
 const BRANCHES: [&str; 5] = ["main", "master", "trunk", "feature", "feat/x"];
 const TAGS: [&str; 2] = ["v1", "v2"];
 /// jj's root commit, in a Git-backed repository.
 const ROOT: &str = "0000000000000000000000000000000000000000";
-
-/// The head of the chat whose workspace is `name`.
-fn run_head(name: &str) -> Head {
-    Head::Run(RunId(name.into()))
-}
 
 /// The refs under `prefix` in the repository at `dir`, by short name,
 /// each with the object it names (a tag's own object, unpeeled), as

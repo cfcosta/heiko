@@ -47,7 +47,7 @@ use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
 use heiko_vcs::{CheckoutRepo, Head};
 use serde_json::{Value, json};
 
-use crate::common;
+use crate::common::{self, runtime};
 
 fn commit(message: &str) -> serde_json::Value {
     json!({ "message": message })
@@ -79,13 +79,6 @@ fn spawn_all(t: TurnBuilder, tasks: &[Value]) -> TurnBuilder {
     tasks
         .iter()
         .fold(t, |t, task| t.tool_call("spawn", task.clone()))
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
 }
 
 fn caller(checkout: &CheckoutRepo) -> Workspace {

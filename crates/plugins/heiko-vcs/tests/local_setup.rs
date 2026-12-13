@@ -38,22 +38,19 @@ use std::{
     collections::BTreeMap,
     ops::ControlFlow,
     path::{Path, PathBuf},
-    process::{Command, Output},
 };
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io;
 use heiko_vcs::{
     CheckoutRepo,
-    Identity,
-    JjEnv,
     Layout,
     Vcs,
     VcsError,
     local::{self, Found, Kind, State, Step},
 };
 
-use crate::common::jj_cli;
+use crate::common::{jj_cli, write_file as write};
 
 const FILES: [&str; 6] =
     ["a", "b.txt", "dir/c", "dir/sub/d", "with space", "ünï.md"];
@@ -62,26 +59,18 @@ const BRANCHES: [&str; 4] = ["main", "feature", "release/1.x", "fix"];
 const TAGS: [&str; 2] = ["v1", "v2"];
 const REMOTES: [&str; 2] = ["origin", "upstream"];
 
-struct Person {
-    root: PathBuf,
+struct Person(crate::common::Person);
+
+impl std::ops::Deref for Person {
+    type Target = crate::common::Person;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Person {
     fn new(root: &Path) -> Self {
-        for dir in ["home", "config/jj"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        Self {
-            root: root.to_owned(),
-        }
-    }
-
-    fn home(&self) -> PathBuf {
-        self.root.join("home")
-    }
-
-    fn config(&self) -> PathBuf {
-        self.root.join("config")
+        Self(crate::common::Person::new(root, "jj", false))
     }
 
     /// Writes the person's jj config.
@@ -97,75 +86,6 @@ impl Person {
         }
         std::fs::write(self.config().join("jj").join("config.toml"), text)
             .unwrap();
-    }
-
-    fn identity(&self) -> Identity {
-        Identity {
-            env: JjEnv {
-                config_dir: Some(self.config()),
-                home_dir: Some(self.home()),
-                vars: [(
-                    "XDG_CONFIG_HOME".to_owned(),
-                    self.config().display().to_string(),
-                )]
-                .into(),
-                ..JjEnv::default()
-            },
-            ..Identity::default()
-        }
-    }
-
-    fn git_output(&self, dir: &Path, args: &[&str]) -> Output {
-        heiko_testing::git::command(dir)
-            .env("HOME", self.home())
-            .env("XDG_CONFIG_HOME", self.config())
-            .args(args)
-            .output()
-            .expect("git runs")
-    }
-
-    /// `git args` in `dir`, which must succeed; what it printed, trimmed.
-    fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let output = self.git_output(dir, args);
-        assert!(
-            output.status.success(),
-            "git {args:?} in {dir:?}: {output:?}"
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
-
-    /// `git args` in `dir`, when it succeeds.
-    fn try_git(&self, dir: &Path, args: &[&str]) -> Option<String> {
-        let output = self.git_output(dir, args);
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }
-
-    /// The jj CLI as this person runs it in `dir`.
-    fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> Output {
-        Command::new(jj)
-            .args(args)
-            .current_dir(dir)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home())
-            .env("XDG_CONFIG_HOME", self.config())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("NO_COLOR", "1")
-            .output()
-            .expect("jj runs")
-    }
-
-    /// `jj args` in `dir`, which must succeed; what it printed.
-    fn run_jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
-        let output = self.jj(jj, dir, args);
-        assert!(
-            output.status.success(),
-            "jj {args:?} in {dir:?}: {output:?}"
-        );
-        String::from_utf8(output.stdout).unwrap()
     }
 }
 
@@ -325,11 +245,6 @@ fn world(tc: &TestCase, jj: bool, auto_track: bool) -> World {
         auto_track: auto_track && tc.draw(gs::booleans()),
         jj: jj_plan,
     }
-}
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
 }
 
 /// Builds `world`'s folder under `base` with the git CLI, and the jj CLI

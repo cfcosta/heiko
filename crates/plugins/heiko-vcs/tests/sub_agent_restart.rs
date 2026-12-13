@@ -14,6 +14,7 @@ use common::{
     heard_sub_agents,
     notes,
     ready_child,
+    run_head,
 };
 use heiko_sub_agents::{ChildModel, Ending, Spawn};
 use heiko_testing::scripted::ScriptedModel;
@@ -103,9 +104,4 @@ fn a_sub_agent_starts_on_its_caller_after_a_restart() {
             "the earlier process's commit is in the sub-agent's work"
         );
     });
-}
-
-/// The head of run `run` (`Head::Run`).
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
 }

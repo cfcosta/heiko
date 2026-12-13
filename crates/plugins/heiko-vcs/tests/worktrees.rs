@@ -41,31 +41,18 @@
 )]
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin as _,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_ai::message::InputBlock;
 use heiko_testing::{block_on_io, git::git};
-use heiko_vcs::{CheckoutRepo, Identity, JjEnv, UpdateFrom, Vcs, VcsPlugin};
-use jj_lib::{
-    default_backend_factories::{
-        default_backend_factories,
-        default_working_copy_factories,
-    },
-    object_id::ObjectId as _,
-};
+use heiko_vcs::{CheckoutRepo, Identity, UpdateFrom, Vcs};
+use jj_lib::object_id::ObjectId as _;
 use pollster::block_on;
 use serde_json::{Value, json};
 
-use crate::common::jj_cli;
+use crate::common::{self, ToolHarness, jj_cli};
 
 /// The paths runs edit. The main chat and upstream write files of
 /// their own, so these are the same in every commit but a run's.
@@ -106,18 +93,8 @@ impl World {
         std::fs::write(src.join("a.txt"), "one\n").unwrap();
         git(&src, &["add", "."]);
         git(&src, &["commit", "--quiet", "-m", "first"]);
-        let identity = Identity {
-            name: "Heiko".into(),
-            email: "heiko@localhost".into(),
-            env: JjEnv {
-                config_dir: Some(root.join("config")),
-                home_dir: Some(root.join("home")),
-                system_dir: None,
-                hostname: Some("desk".into()),
-                username: Some("person".into()),
-                vars: HashMap::new(),
-            },
-        };
+        let identity =
+            common::isolated_identity(root.join("home"), root.join("config"));
         Self {
             _dir: dir,
             root,
@@ -160,46 +137,33 @@ impl World {
     /// The jj CLI in `dir`, with this world's home and config and no
     /// other variable of this process; it must succeed.
     fn jj(&self, jj: &Path, dir: &Path, args: &[&str]) -> String {
-        let output = Command::new(jj)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.root.join("home"))
-            .env("XDG_CONFIG_HOME", self.root.join("config"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("JJ_USER", "Person")
-            .env("JJ_EMAIL", "person@localhost")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "jj {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        jj_cli::run_isolated(
+            jj,
+            &self.root.join("home"),
+            &self.root.join("config"),
+            dir,
+            args,
+        )
     }
 }
 
 /// One workspace's handle and its tools.
-struct Tools {
-    vcs: Vcs,
-    tools: Vec<Arc<dyn AgentTool>>,
+struct Tools(ToolHarness);
+
+impl std::ops::Deref for Tools {
+    type Target = ToolHarness;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Tools {
     fn new(vcs: Vcs) -> Self {
-        let tools = VcsPlugin::new(vcs.clone()).tools();
-        Self { vcs, tools }
+        Self(ToolHarness::new(vcs))
     }
 
     fn ok(&self, name: &str, args: Value) -> Value {
-        let tool = self
-            .tools
-            .iter()
-            .find(|tool| tool.name() == name)
-            .unwrap_or_else(|| panic!("no tool {name}"));
-        let shown = args.to_string();
-        let output = block_on_io(tool.call(args, ToolCtx::detached()))
-            .unwrap_or_else(|err| panic!("{name} {shown} failed: {err}"));
-        assert!(matches!(output.content[0], InputBlock::Text(_)));
-        output.details.unwrap_or(Value::Null)
+        self.0.ok_details(name, args)
     }
 
     /// `@-`'s commit id, from `vcs_status`.
@@ -349,17 +313,7 @@ fn view_heads(world: &World, main: &Path) -> BTreeMap<String, String> {
         &main.join(".jj").join("repo"),
     )
     .unwrap();
-    let workspace = jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        main,
-    )
-    .unwrap()
-    .load(
-        &settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-    .unwrap();
+    let workspace = common::load_jj_workspace_with_settings(main, &settings);
     let repo = block_on(workspace.repo_loader().load_at_head(None)).unwrap();
     repo.view()
         .wc_commit_ids()

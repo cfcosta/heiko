@@ -27,7 +27,6 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_vcs::{CheckoutRepo, Identity, JjEnv, Vcs, VcsPlugin};
 use jj_lib::{
@@ -284,15 +283,13 @@ impl Person {
 }
 
 fn show(tools: &VcsPlugin, commit: &str) -> bool {
-    let tool = tools
-        .tools()
-        .into_iter()
-        .find(|tool| tool.name() == "vcs_show")
-        .unwrap();
-    let output =
-        block_on(tool.call(json!({ "change": commit }), ToolCtx::detached()))
-            .unwrap_or_else(|error| panic!("vcs_show {commit}: {error}"));
-    output.details.unwrap()["change"]["immutable"]
+    crate::common::call_plugin_details(
+        tools,
+        "vcs_show",
+        json!({ "change": commit }),
+    )
+    .unwrap_or_else(|error| panic!("vcs_show {commit}: {error}"))["change"]
+        ["immutable"]
         .as_bool()
         .unwrap()
 }

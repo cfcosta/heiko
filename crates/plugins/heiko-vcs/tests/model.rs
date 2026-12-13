@@ -24,14 +24,18 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_ai::message::InputBlock;
+use heiko_agent::{plugin::Plugin, tool::AgentTool};
 use heiko_testing::block_on;
 use heiko_vcs::{Identity, Vcs, VcsPlugin};
 use serde_json::{Value, json};
+
+use crate::common::{
+    self,
+    listed_changes as listed,
+    path_under as under,
+    run_head,
+    stored_description as stored,
+};
 
 /// The files a test touches: nested, so a directory can be restored as
 /// a whole, and one name that is not ASCII.
@@ -98,22 +102,6 @@ struct Machine {
     ops: Vec<Op>,
 }
 
-/// A description as jj stores it: trailing whitespace trimmed, one final
-/// newline unless empty.
-fn stored(message: &str) -> String {
-    let trimmed = message.trim_end();
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("{trimmed}\n")
-    }
-}
-
-/// Whether `path` is `name` or under it (`.` is everything).
-fn under(path: &str, name: &str) -> bool {
-    name == "." || path == name || path.starts_with(&format!("{name}/"))
-}
-
 /// `(path, kind)` for every path that differs from `from` to `to`, in
 /// path order, as the tools list changes.
 fn changes(from: &Tree, to: &Tree) -> Vec<(String, &'static str)> {
@@ -127,20 +115,6 @@ fn changes(from: &Tree, to: &Tree) -> Vec<(String, &'static str)> {
             (Some(_), None) => Some((path.clone(), "removed")),
             (Some(a), Some(b)) if a != b => Some((path.clone(), "modified")),
             _ => None,
-        })
-        .collect()
-}
-
-fn listed(details: &Value, key: &str) -> Vec<(String, String)> {
-    details[key]
-        .as_array()
-        .unwrap_or_else(|| panic!("no `{key}` in {details}"))
-        .iter()
-        .map(|change| {
-            (
-                change["path"].as_str().unwrap().to_owned(),
-                change["kind"].as_str().unwrap().to_owned(),
-            )
         })
         .collect()
 }
@@ -229,20 +203,7 @@ impl Machine {
     }
 
     fn call(&self, name: &str, args: Value) -> Result<(String, Value), String> {
-        let tool = self
-            .tools
-            .iter()
-            .find(|tool| tool.name() == name)
-            .unwrap_or_else(|| panic!("no tool {name}"));
-        block_on(tool.call(args, ToolCtx::detached()))
-            .map(|output| {
-                let text = match &output.content[0] {
-                    InputBlock::Text(text) => text.text.clone(),
-                    other => panic!("expected text, got {other:?}"),
-                };
-                (text, output.details.unwrap_or(Value::Null))
-            })
-            .map_err(|err| err.to_string())
+        common::call_tool(&self.tools, name, args)
     }
 
     fn ok(&self, name: &str, args: Value) -> (String, Value) {
@@ -957,9 +918,4 @@ fn a_diff_keeps_a_lone_carriage_return_in_its_line() {
         "{}",
         status["diff"]
     );
-}
-
-/// The head of run `run` (`Head::Run`).
-fn run_head(run: &str) -> heiko_vcs::Head {
-    heiko_vcs::Head::Run(heiko_agent::tool::RunId(run.into()))
 }

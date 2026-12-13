@@ -32,7 +32,7 @@ use heiko_vcs::{Identity, JjEnv, jj_settings};
 use jj_lib::secure_config::SecureConfig;
 use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng as _};
 
-use crate::common::jj_cli;
+use crate::common::{jj_cli, toml_quoted as quoted};
 
 /// The keys every world sets somewhere: who commits, and one that only
 /// the environment's editor variables and the files set.
@@ -250,11 +250,6 @@ fn expected(world: &World) -> [Option<String>; 3] {
 }
 
 // The world on disk.
-
-/// A TOML basic string: JSON's escapes are TOML's too.
-fn quoted(text: &str) -> String {
-    serde_json::to_string(text).unwrap()
-}
 
 fn assignments(values: &[Option<String>; 3]) -> String {
     KEYS.iter()

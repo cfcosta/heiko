@@ -2,50 +2,37 @@
 //! (`docs/reference/vcs.md`, "Scoping rules"): ids only, and paths
 //! inside the workspace, each checked against the rule as written.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    plugin::Plugin,
-    tool::{AgentTool, ToolCtx},
-};
-use heiko_testing::block_on;
-use heiko_vcs::{Identity, VcsPlugin};
 use serde_json::{Value, json};
 
-struct Repo {
-    dir: tempfile::TempDir,
-    tools: Vec<Arc<dyn AgentTool>>,
+use crate::common::TempVcsRepo;
+
+struct Repo(TempVcsRepo);
+
+impl std::ops::Deref for Repo {
+    type Target = TempVcsRepo;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Repo {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let vcs = heiko_testing::block_on_io(heiko_vcs::Vcs::init(
-            dir.path(),
-            Identity::default(),
-        ))
-        .unwrap();
-        let tools = VcsPlugin::new(vcs).tools();
-        Self { dir, tools }
+        Self(TempVcsRepo::new())
     }
 
     fn write(&self, name: &str, content: &str) {
-        let path = self.dir.path().join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
+        self.0.write(name, content);
     }
 
     fn call(&self, name: &str, args: Value) -> Result<Value, String> {
-        let tool = self.tools.iter().find(|t| t.name() == name).unwrap();
-        block_on(tool.call(args, ToolCtx::detached()))
-            .map(|output| output.details.unwrap_or(Value::Null))
-            .map_err(|err| err.to_string())
+        self.0.details(name, args)
     }
 
     fn ok(&self, name: &str, args: Value) -> Value {
-        self.call(name, args.clone())
-            .unwrap_or_else(|err| panic!("{name} {args} failed: {err}"))
+        self.0.ok_details(name, args)
     }
 
     /// Every change `vcs_log` lists, newest first.
