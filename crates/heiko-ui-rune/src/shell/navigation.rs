@@ -264,6 +264,7 @@ fn destination(
         | Effect::Inspector(_)
         | Effect::WorkspaceRail(_)
         | Effect::ReviewStatus(_)
+        | Effect::ActiveWork(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

@@ -18,7 +18,7 @@ use crate::{
 
 /// The mark a row of Active work is drawn with: the sidebar's own, so
 /// a run looks the same in both.
-fn active_state(s: &RuneShellState, row: &ActiveRun) -> State {
+pub(crate) fn active_state(s: &RuneShellState, row: &ActiveRun) -> State {
     s.runs
         .iter()
         .find(|run| run.id == row.run.0.as_ref())

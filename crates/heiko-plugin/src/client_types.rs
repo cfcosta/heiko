@@ -387,6 +387,7 @@ export type Window = {
     }?,
     read workspace_rail: WorkspaceRail?,
     read review_status: ReviewStatus?,
+    read active_work: ActiveWork?,
     read project_pages: { read [number]: { read address: PageAddress, read title: string } },
     read slots: { read [number]: { read name: string, read point: "run_status" | "project_page" | "composer", read owner: { read api: number, read package: string, read contribution: string } } },
     read text_fields: { read [number]: string }?,
@@ -427,6 +428,7 @@ export type Navigation = {
     read inspector: (InspectorAction) -> Action,
     read workspace_rail: (WorkspaceRailAction) -> Action,
     read review_status: (ReviewStatusAction) -> Action,
+    read active_work: (ActiveWorkAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -558,6 +560,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     source.push_str(heiko_ui_client::inspector::LUAU_TYPES);
     source.push_str(heiko_ui_client::workspace_rail::LUAU_TYPES);
     source.push_str(heiko_ui_client::review_status::LUAU_TYPES);
+    source.push_str(heiko_ui_client::active_work::LUAU_TYPES);
     if pins.values().any(|pin| {
         pin.commands
             .values()

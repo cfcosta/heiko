@@ -2,6 +2,7 @@
 
 use std::fmt;
 pub mod activation;
+pub mod active_work;
 pub mod agent_form;
 pub mod binding;
 pub mod bundle;

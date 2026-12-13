@@ -108,6 +108,7 @@ fn display_capped(text: &str, limit: usize) -> String {
     text.truncate(text.floor_char_boundary(limit));
     text
 }
+mod active_work;
 mod models_page;
 mod native_diff;
 mod overlays;
@@ -433,6 +434,7 @@ struct Input {
     inspector: Option<inspector::Inspector>,
     workspace_rail: Option<workspace_rail::WorkspaceRail>,
     review_status: Option<review_status::ReviewStatus>,
+    active_work: Option<active_work::ActiveWork>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -566,6 +568,7 @@ impl Input {
             mcp_summary,
             native_diff,
             review_status,
+            active_work,
             project_pages,
             legacy_slots,
             public_slots,
@@ -659,6 +662,8 @@ impl Input {
                 review_selected_repo,
                 native_diff.is_some(),
             );
+            let active_work =
+                active_work::ActiveWork::capture(state, workspace);
             (
                 navigation,
                 workspace.route().clone(),
@@ -675,6 +680,7 @@ impl Input {
                 super::mcp_summary::capture(state, workspace),
                 native_diff,
                 review_status,
+                active_work,
                 pages,
                 slots,
                 public_slots,
@@ -809,6 +815,7 @@ impl Input {
                 inspector,
                 workspace_rail,
                 review_status,
+                active_work,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -1013,6 +1020,10 @@ impl Input {
         if let Some(review) = &self.review_status {
             props["review_status"] = serde_json::to_value(&review.view)
                 .expect("native review status");
+        }
+        if let Some(active) = &self.active_work {
+            props["active_work"] =
+                serde_json::to_value(&active.view).expect("native active work");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -2918,6 +2929,18 @@ impl Live {
                 }
                 return;
             }
+            Effect::ActiveWork(binding) => {
+                let active = state.with_workspace(|workspace| {
+                    active_work::ActiveWork::capture(state, workspace)
+                });
+                if let Some(active) = active
+                    && active.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    active.apply(state, binding);
+                }
+                return;
+            }
             Effect::Inspector(binding) => {
                 let viewport = self
                     .input
@@ -4588,6 +4611,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod active_work;
     mod inspector;
     mod issues_board;
     mod mcp_summary;

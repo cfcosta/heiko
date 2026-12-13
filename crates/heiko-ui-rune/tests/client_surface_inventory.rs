@@ -407,8 +407,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::active",
-        compat("active work rendered through legacy-root-body adapter"),
-        compat("active work rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(
