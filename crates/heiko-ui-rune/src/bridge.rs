@@ -320,8 +320,6 @@ pub(crate) fn project_workspace_into_shell(
         .collect();
     shell.inbox = inbox;
     shell.inbox_done_items = inbox_done_items;
-    shell.inbox_done =
-        matches!(workspace.route(), Route::Inbox { done: true, .. });
     shell.cancelling_runs.retain(|run_id| {
         workspace
             .synced

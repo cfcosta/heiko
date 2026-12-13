@@ -325,7 +325,6 @@ fn sidebar_nav_and_back_button_navigate_between_routes() {
 fn submitting_new_run_from_sample_workspace_opens_only_the_matching_reply() {
     for viewport in [(1440.0, 900.0), (900.0, 800.0), (390.0, 844.0)] {
         let mut runner = RuneScreenRunner::sample(viewport);
-        assert!(runner.state().workspace_backed);
         assert_eq!(runner.state().with_workspace(|ws| ws.synced.runs.len()), 3);
         runner.open(ShellRoute::NewRun);
         runner.state_mut().take_workspace_events();
@@ -447,6 +446,78 @@ fn finish_sample_launch(
             .count(),
         1
     );
+}
+
+#[test]
+fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        workspace::WorkspaceEvent,
+    };
+
+    let snapshot =
+        RuneShellState::sample().with_workspace(|ws| ws.synced.clone());
+    for width in [1440.0, 900.0, 390.0] {
+        let mut state = RuneShellState::new(width);
+        assert!(state.projects.is_empty());
+        assert!(state.runs.is_empty());
+        assert!(state.active_workspace_project_id().is_none());
+        assert!(state.active_model_choice().model.is_empty());
+
+        state.navigate_workspace(Route::NewRun);
+        state.set_composer_text("before the catalog arrives");
+        state.take_workspace_events();
+        state.apply(ShellAction::SubmitPrompt);
+        assert!(state.take_workspace_events().is_empty());
+        assert_eq!(state.composer_text(), "before the catalog arrives");
+        assert!(state.runs.is_empty());
+
+        let missing = RunId("missing-run".into());
+        state.navigate_workspace(Route::Run(missing));
+        state.set_composer_text("keep this draft");
+        state.take_workspace_events();
+        state.apply(ShellAction::SubmitPrompt);
+        assert!(state.take_workspace_events().is_empty());
+        assert_eq!(state.composer_text(), "keep this draft");
+        assert!(state.active_run().is_none());
+
+        state.apply_host_update(
+            &HostUpdate::Snapshot(Box::new(snapshot.clone())),
+            1,
+        );
+        assert_eq!(state.route, ShellRoute::Inbox);
+        assert!(state.active_run().is_none());
+        let own = RunId("run-2".into());
+        state.navigate_workspace(Route::Run(own.clone()));
+        state.set_composer_text("send to the restored run");
+        state.take_workspace_events();
+        state.apply_host_update(
+            &HostUpdate::LaunchFailed {
+                request: "old-launch".into(),
+                error: "stale refusal".into(),
+            },
+            2,
+        );
+        assert_eq!(state.composer_text(), "send to the restored run");
+        state.apply(ShellAction::SubmitPrompt);
+        let events = state.take_workspace_events();
+        let sends = events
+            .iter()
+            .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                sends.as_slice(),
+                [WorkspaceEvent::Say { run, text, request: Some(_), .. }]
+                    if run == &own && text == "send to the restored run"
+            ),
+            "{events:?}"
+        );
+        assert!(state.take_workspace_events().is_empty());
+        assert!(state.drain_commands().is_empty());
+    }
 }
 
 #[test]
@@ -879,6 +950,7 @@ fn new_run_composer_image_paste_preview_remove_and_submit() {
 #[test]
 fn workspace_new_run_and_run_chat_submit_pasted_images() {
     use heiko_ui_state::{
+        catalog::{Catalog, Project},
         route::Route,
         update::HostUpdate,
         view::RunView,
@@ -887,6 +959,11 @@ fn workspace_new_run_and_run_chat_submit_pasted_images() {
 
     let mut ws =
         HeadlessWorkspace::new(heiko_crdt::dot::ReplicaId::from_bytes([7; 16]));
+    let catalog = Catalog {
+        projects: vec![Project::new("heiko", "Heiko", [])],
+        ..Catalog::default()
+    };
+    ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 0);
     let run_id = heiko_agent::tool::RunId("run-img-1".into());
     let mut run = RunView::new(
         run_id.clone(),
