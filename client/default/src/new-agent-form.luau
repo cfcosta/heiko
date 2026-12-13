@@ -75,7 +75,11 @@ local function add_choice(
 	selected: boolean
 )
 	local caption = if selected then "✓ " .. label else label
-	table.insert(children, ui.button(caption, controls.select(action), "new-agent-" .. action.kind .. "-" .. value))
+	local control = ui.button(caption, controls.select(action), "new-agent-" .. action.kind .. "-" .. value)
+	if action.kind == "server" then
+		control = ui.style(control, { accessible_name = caption })
+	end
+	table.insert(children, control)
 end
 
 local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece

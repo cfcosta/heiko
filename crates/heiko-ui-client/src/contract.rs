@@ -13,7 +13,12 @@ use crate::{ContractError, RecordId, decode_json, read::FieldValue};
 
 mod arguments;
 
-pub use arguments::{ArgumentType, MAX_SERVER_NAME_BYTES, MAX_SERVER_NAMES};
+pub use arguments::{
+    ArgumentType,
+    MAX_SERVER_NAME_BYTES,
+    MAX_SERVER_NAMES,
+    valid_server_name,
+};
 
 pub const MAX_QUERY_LIMIT: u32 = 1000;
 const MAX_QUERY_FILTER_BYTES: usize = 16 * 1024;

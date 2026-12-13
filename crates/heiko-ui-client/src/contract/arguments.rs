@@ -8,6 +8,14 @@ use super::MAX_COMMAND_ARGUMENT_BYTES;
 pub const MAX_SERVER_NAMES: usize = 32;
 pub const MAX_SERVER_NAME_BYTES: usize = 128;
 
+pub fn valid_server_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_SERVER_NAME_BYTES
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArgumentType {
@@ -80,12 +88,7 @@ fn server_names(value: &Value) -> Result<usize, &'static str> {
     let mut bytes = 0;
     for name in names {
         let name = name.as_str().ok_or("server name must be a string")?;
-        if name.is_empty()
-            || name.len() > MAX_SERVER_NAME_BYTES
-            || !name.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
-            })
-        {
+        if !valid_server_name(name) {
             return Err("invalid server name");
         }
         if !unique.insert(name) {

@@ -6,6 +6,7 @@ use std::{
 use heiko_ui_client::{
     agent_form::{Action, Binding, Phase, View},
     binding::{MountId, Owner},
+    contract::valid_server_name,
     operation::{
         OperationId,
         SubmittedFields,
@@ -574,7 +575,9 @@ impl crate::RuneShellState {
                     .flatten()
                     .filter(|server| server["enabled"].as_bool() != Some(false))
                     .filter_map(|server| {
-                        server["name"].as_str().filter(|name| name.len() <= 100)
+                        server["name"]
+                            .as_str()
+                            .filter(|name| valid_server_name(name))
                     })
                     .take(32)
                     .map(str::to_owned)

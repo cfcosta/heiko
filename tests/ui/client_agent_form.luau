@@ -380,3 +380,78 @@ for _, width in {390, 1440} do
 		end)
 	end
 end
+
+local function server_inventory(app, servers)
+	local empty = json.decode("[]")
+	app:host_update({ Catalog = {
+		agent = "coder", plugins = empty,
+		projects = {{ id = "heiko-agent", name = "Heiko", repos = empty }},
+		plugin_data = { ["heiko-mcp"] = { servers = servers } },
+		repos = empty, open_projects = empty, closed_runs = empty,
+		store = { path = "", size = "", sample_query = "" },
+		pull_requests = false, checkout = "Unknown",
+		models = { options = empty, settings = { hidden = empty }, agents = empty,
+			access = { label = "", signed_in = false } },
+	} })
+end
+
+local function assert_servers(pending, expected)
+	local actual = pending.request.arguments.servers
+	assert(#actual == #expected, "unexpected MCP server count " .. #actual)
+	for i, server in expected do
+		assert(actual[i] == server, "review used a different MCP server at " .. i)
+	end
+end
+
+for _, width in {390, 1440} do
+	for _, length in {64, 99, 100, 101, 127, 128} do
+		t.screen("client_agent_form server_name_limit keeps " .. length .. " bytes at " .. width, function(app)
+			window(app, tostring(width) .. "-" .. length)
+			app:resize(width, if width == 390 then 844 else 900)
+			seed_models(app)
+			open(app)
+			type_into(app, "What it should do", "Check service status")
+			local name = string.rep("s", length)
+			server_inventory(app, {{ name = name, enabled = true, command = "private-fixture" }})
+			press(app, name)
+			assert(button(app, "✓ " .. name))
+			press(app, "Start it")
+			local pending = review(app)
+			assert_servers(pending, {name})
+			assert(not string.find(json.encode(pending), "private-fixture", 1, true))
+			decide(app, pending, false)
+		end)
+	end
+
+	t.screen("client_agent_form server_name_limit keeps exact shared-prefix names at " .. width, function(app)
+		window(app, "shared-prefix-" .. width)
+		app:resize(width, if width == 390 then 844 else 900)
+		seed_models(app)
+		open(app)
+		type_into(app, "What it should do", "Check service status")
+		local prefix = string.rep("s", 100)
+		local a, b = prefix .. string.rep("A", 28), prefix .. string.rep("_", 28)
+		local rows = {{name = a, enabled = true}, {name = b, enabled = true}}
+		local malformed = { "", "bad.name", "run/one", "a b", "é", string.rep("s", 129) }
+		for n, name in malformed do
+			table.insert(rows, {name = name, enabled = true})
+		end
+		table.insert(rows, {name = "disabled-long-name", enabled = false})
+		server_inventory(app, rows)
+		for _, name in malformed do assert(not button(app, name), "invalid name was selectable") end
+		assert(not button(app, "disabled-long-name"))
+		press(app, a)
+		assert(button(app, "✓ " .. a) and button(app, b))
+		press(app, b)
+		assert(button(app, "✓ " .. a) and button(app, "✓ " .. b))
+		app:agent_form("leave")
+		app:agent_form("open")
+		assert(button(app, "✓ " .. a) and button(app, "✓ " .. b))
+		press(app, "✓ " .. a)
+		focus(app, "Name")
+		app:key("enter")
+		local pending = review(app)
+		assert_servers(pending, {b})
+		decide(app, pending, false)
+	end)
+end

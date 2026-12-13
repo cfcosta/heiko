@@ -287,6 +287,37 @@ mod tests {
     }
 
     #[test]
+    fn client_effect_shape_round_trips_the_picker_server_name_boundary() {
+        let pin = pin("agents-provider");
+        for length in 0..=130 {
+            for alphabet in ['s', '-', '_', 'Z', '9', '.', 'é'] {
+                let name = alphabet.to_string().repeat(length);
+                let mut arguments = arguments();
+                arguments.insert("servers".into(), json!([name]));
+                let result = Frozen::submit(
+                    OperationId::new(),
+                    &pin,
+                    "create",
+                    &arguments,
+                    &SubmittedFields::new(),
+                );
+                let eligible = (1..=128).contains(&length)
+                    && alphabet != '.'
+                    && alphabet != 'é';
+                assert_eq!(result.is_ok(), eligible, "{alphabet:?} × {length}");
+                if let Ok(frozen) = result {
+                    let decoded =
+                        Frozen::decode_for(frozen.bytes(), &pin).unwrap();
+                    assert_eq!(
+                        decoded.request().arguments["servers"],
+                        json!([name])
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn client_effect_shape_freezes_host_creation_and_retains_the_row_encoding()
     {
         let current = pin("agents-provider");
