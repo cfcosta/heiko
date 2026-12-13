@@ -952,6 +952,7 @@ impl Registry {
 
     /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
+        let _allowing = self.0.allowing.lock().await;
         let prefs = read_disabled(&self.0.disabled_path).await;
         let loaded = self
             .0
@@ -1998,7 +1999,13 @@ impl Registry {
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
         let prefs = read_disabled(&self.0.disabled_path).await;
-        let (before, before_presentations, prev_disabled, prev_confirmed) = {
+        let (
+            before,
+            before_presentations,
+            prev_disabled,
+            prev_confirmed,
+            loaded_built_in,
+        ) = {
             let held = self.0.state.read().expect("not poisoned");
             let before = held
                 .active
@@ -2012,6 +2019,7 @@ impl Registry {
                 held.presentations.clone(),
                 held.disabled.clone(),
                 held.disabled_confirmed,
+                held.built_in.clone(),
             )
         };
         let (disabled, disabled_confirmed, preferences_error) =
@@ -2032,6 +2040,7 @@ impl Registry {
             disabled: disabled.clone(),
             disabled_confirmed,
             preferences_error,
+            built_in: loaded_built_in,
             ..State::default()
         };
         let built_in: Vec<&str> = self
@@ -2171,6 +2180,10 @@ impl Registry {
             .expect("not poisoned")
             .selected_providers
             .clone();
+        // Resolve against the same eligible providers an installed read sees.
+        // Presentation-only sources already claim their trunk names but do
+        // not start an actor or add services during the following pass.
+        merge_built_in(&mut state);
         let providers = client_installed::inventory(&state, &selected);
         for (name, paths, files, is_built_in) in layout_sources {
             let data = self.client_data();
@@ -2275,7 +2288,6 @@ impl Registry {
         }
         write_allowed(&path, &allowed).await;
         let mut held = self.0.state.write().expect("not poisoned");
-        state.built_in = std::mem::take(&mut held.built_in);
         state.app = None;
         state.project_data.clear();
         merge_built_in(&mut state);
@@ -3102,7 +3114,9 @@ fn merge_built_in(state: &mut State) {
                 new_active.push(active);
             }
             new_plugins.push(entry);
-        } else {
+        } else if !state.trunk.contains_key(name) {
+            // A staged presentation override can claim this name before
+            // its overview entry has been evaluated.
             let mut entry = shipped_entry.clone();
             if is_disabled {
                 entry.standing = Standing::Disabled;

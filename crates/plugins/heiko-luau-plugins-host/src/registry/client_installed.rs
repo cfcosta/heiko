@@ -322,3 +322,208 @@ impl Registry {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_luau_plugins::{Entry, Standing};
+    use heiko_testing::block_on_io;
+
+    use super::*;
+    use crate::{
+        registry::{Active, merge_built_in},
+        runtime::{PLUGIN, load},
+    };
+
+    async fn provider(name: &str, limit: u32) -> Active {
+        let files = Files::from_paths(
+            &[
+                (
+                    "heiko.toml".to_owned(),
+                    format!(
+                        "name = {name:?}\nversion = \"1.0.0\"\ndescription = \"fixture\"\ncontract = \"src/contract.luau\"\n[client]\napi = 1"
+                    )
+                    .into_bytes(),
+                ),
+                (
+                    "src/contract.luau".to_owned(),
+                    format!(
+                        "return {{ tasks = {{ version = 1, scope = 'project', row = {{ title = 'string' }}, queries = {{ list = {{ returns = 'rows', limit = {limit} }} }} }} }}"
+                    )
+                    .into_bytes(),
+                ),
+                (
+                    "src/plugin.luau".to_owned(),
+                    b"local h = require('heiko'); return h.plugin { uses = { store = true }, services = { tasks = { records = { prefix = 'task/' }, queries = { list = h.records.list } } } }".to_vec(),
+                ),
+                (
+                    "src/client.luau".to_owned(),
+                    b"local ui = require('heiko').ui; return ui.root { id = 'window', render = function(_, _, body) return body end }".to_vec(),
+                ),
+            ],
+            PLUGIN,
+        )
+        .unwrap();
+        let loaded = load(name, files).await.unwrap();
+        let settings = loaded.declaration.default_settings();
+        Active { loaded, settings }
+    }
+
+    fn entry(provider: &Active, overrides: bool, standing: Standing) -> Entry {
+        let declaration = provider.loaded.declaration.clone();
+        Entry {
+            name: declaration.name.clone(),
+            description: declaration.description.clone(),
+            version: provider.loaded.files.manifest.version.clone(),
+            standing,
+            declaration: Some(declaration),
+            tests: Vec::new(),
+            keeps_earlier: false,
+            built_in: true,
+            overrides_built_in: overrides,
+            app: None,
+        }
+    }
+
+    fn project(
+        state: &State,
+        selected: &BTreeMap<String, PackageId>,
+    ) -> BTreeMap<String, (String, u32)> {
+        inventory(state, selected)
+            .into_iter()
+            .map(|service| {
+                (
+                    service.name,
+                    (
+                        service.provider.as_str().to_owned(),
+                        service.schema.queries["list"].limit.into(),
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn client_desktop_install_models_eligible_providers_across_reload_order(
+        tc: TestCase,
+    ) {
+        let reversed = tc.draw(gs::booleans());
+        let schedule =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(8)).max_size(24));
+        block_on_io(async move {
+            let builtin = provider("primary", 10).await;
+            let alternate = provider("alternate", 20).await;
+            let replacement = provider("primary", 30).await;
+            let mut shipped = vec![
+                (entry(&builtin, false, Standing::Active), builtin),
+                (entry(&alternate, false, Standing::Active), alternate),
+            ];
+            if reversed {
+                shipped.reverse();
+            }
+
+            let mut disabled = false;
+            let mut confirmed = true;
+            let mut preferred = false;
+            let mut installed = 0; // shipped, pending actor, approved actor, staged layout
+            let required = "primary.tasks".to_owned();
+            for step in
+                [8, 1, 2, 3, 4, 4, 5, 6, 7, 0].into_iter().chain(schedule)
+            {
+                match step {
+                    0..=3 => installed = step,
+                    4 => disabled = !disabled,
+                    5 => confirmed = false,
+                    6 => confirmed = true,
+                    7 => preferred = !preferred,
+                    8 => {}
+                    _ => unreachable!(),
+                }
+                let selected = if preferred {
+                    BTreeMap::from([(
+                        required.clone(),
+                        PackageId::new("alternate"),
+                    )])
+                } else {
+                    BTreeMap::new()
+                };
+                let mut expected = BTreeMap::new();
+                if confirmed {
+                    expected.insert(
+                        "alternate.tasks".to_owned(),
+                        ("alternate".to_owned(), 20),
+                    );
+                    if preferred {
+                        expected.insert(
+                            required.clone(),
+                            ("alternate".to_owned(), 20),
+                        );
+                    } else if !disabled && matches!(installed, 0 | 2) {
+                        expected.insert(
+                            required.clone(),
+                            (
+                                "primary".to_owned(),
+                                if installed == 0 { 10 } else { 30 },
+                            ),
+                        );
+                    }
+                }
+                let mut staged = State {
+                    disabled: disabled
+                        .then(|| "primary".into())
+                        .into_iter()
+                        .collect(),
+                    disabled_confirmed: confirmed,
+                    preferences_error: (!confirmed)
+                        .then(|| "preferences unavailable".to_owned()),
+                    built_in: shipped.clone(),
+                    ..State::default()
+                };
+                if installed != 0 {
+                    staged
+                        .trunk
+                        .insert("primary".to_owned(), "trunk".to_owned());
+                }
+                if installed == 1 {
+                    staged.overview.plugins.push(entry(
+                        &replacement,
+                        true,
+                        Standing::Waiting {
+                            grown: vec!["approval".into()],
+                        },
+                    ));
+                }
+                if installed == 2 {
+                    staged.active.push(replacement.clone());
+                    staged.overview.plugins.push(entry(
+                        &replacement,
+                        true,
+                        Standing::Active,
+                    ));
+                }
+
+                merge_built_in(&mut staged);
+                assert_eq!(
+                    project(&staged, &selected),
+                    expected,
+                    "during preparation, step {step}"
+                );
+                if installed == 3 {
+                    staged.overview.plugins.push(entry(
+                        &replacement,
+                        true,
+                        Standing::Waiting {
+                            grown: vec!["presentation".into()],
+                        },
+                    ));
+                }
+                merge_built_in(&mut staged);
+                assert_eq!(
+                    project(&staged, &selected),
+                    expected,
+                    "after publication, step {step}"
+                );
+            }
+        });
+    }
+}

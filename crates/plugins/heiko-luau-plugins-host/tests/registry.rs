@@ -2956,6 +2956,21 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
 
 #[test]
 fn client_desktop_install_admits_a_tested_layout_without_a_provider_actor() {
+    client_desktop_install_fixture(false, false)
+}
+
+#[test]
+fn client_desktop_install_resolves_the_same_service_from_a_builtin_provider() {
+    client_desktop_install_fixture(true, false)
+}
+
+#[test]
+fn client_desktop_install_checks_live_provider_precedence_before_approval_and_read()
+ {
+    client_desktop_install_fixture(true, true)
+}
+
+fn client_desktop_install_fixture(as_built_in: bool, check_policy: bool) {
     use std::{collections::BTreeMap, fs, path::Path};
 
     use heiko_luau_plugins_host::{
@@ -3089,18 +3104,38 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
                 .role,
             packages::Role::Layout
         );
-        let provider = packages::install(&tracker, &data, &*vcs).await.unwrap();
+        let (provider, shipped) = if as_built_in {
+            let loaded = heiko_luau_plugins_host::runtime::load(
+                "tracker",
+                packages::read(&tracker).unwrap(),
+            )
+            .await
+            .unwrap();
+            (None, vec![loaded])
+        } else {
+            (
+                Some(packages::install(&tracker, &data, &*vcs).await.unwrap()),
+                Vec::new(),
+            )
+        };
         let installed = packages::install(&panel, &data, &*vcs).await.unwrap();
-        assert_eq!(provider.repository, installed.repository);
+        if let Some(provider) = provider {
+            assert_eq!(provider.repository, installed.repository);
+        }
         let repo = vcs
             .open(&installed.repository, Open::Existing)
             .await
             .unwrap();
-        let registry = Registry::at(
-            installed.repository.clone(),
-            data.join("allowed.json"),
-            || {},
-        );
+        let registry_at = || {
+            Registry::at(
+                installed.repository.clone(),
+                data.join("allowed.json"),
+                || {},
+            )
+            .with_built_in(shipped.clone())
+        };
+        let registry = registry_at();
+        registry.load_built_in().await;
         registry.reload(&*repo, &installed.commit).await;
         let approve =
             |name: &str, overview: heiko_luau_plugins::Overview| match overview
@@ -3113,11 +3148,16 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
                 Standing::Waiting { grown } => grown,
                 other => panic!("expected a review for {name}, got {other:?}"),
             };
-        registry
-            .allow("tracker", &approve("tracker", registry.overview().await))
-            .await
-            .unwrap();
-        registry.reload(&*repo, &installed.commit).await;
+        if !as_built_in {
+            registry
+                .allow(
+                    "tracker",
+                    &approve("tracker", registry.overview().await),
+                )
+                .await
+                .unwrap();
+            registry.reload(&*repo, &installed.commit).await;
+        }
         let scope = approve("desk-panel", registry.overview().await);
         assert_eq!(scope, ["read tracker.tasks.list through tracker"]);
         assert!(registry.installed_presentations().is_empty());
@@ -3140,11 +3180,8 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         assert!(archive.file("tests/panel.luau").is_none());
         let digest = archive.digest().to_owned();
 
-        let reopened = Registry::at(
-            installed.repository.clone(),
-            data.join("allowed.json"),
-            || {},
-        );
+        let reopened = registry_at();
+        reopened.load_built_in().await;
         reopened.reload(&*repo, &installed.commit).await;
         assert_eq!(reopened.active().await.len(), 1);
         let layouts = reopened.installed_presentations();
@@ -3192,6 +3229,217 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
             )
             .await;
         assert!(denied.is_err());
+
+        if check_policy {
+            use heiko_luau_plugins_host::registry::client_authority::Policy;
+
+            let entry = |overview: heiko_luau_plugins::Overview, name: &str| {
+                overview
+                    .plugins
+                    .into_iter()
+                    .find(|entry| entry.name == name)
+                    .unwrap()
+            };
+            let layout_error = |overview: heiko_luau_plugins::Overview| {
+                let layout = entry(overview, "desk-panel");
+                let Standing::Broken { error } = layout.standing else {
+                    panic!(
+                        "the layout could still prepare: {:?}",
+                        layout.standing
+                    );
+                };
+                assert!(layout.keeps_earlier);
+                error
+            };
+            reopened.set_enabled("tracker", false).await.unwrap();
+            reopened.reload(&*repo, &installed.commit).await;
+            assert!(matches!(
+                entry(reopened.overview().await, "tracker").standing,
+                Standing::Disabled
+            ));
+            assert!(
+                layout_error(reopened.overview().await).contains("Missing")
+            );
+            assert!(
+                port.read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_err()
+            );
+            reopened.set_enabled("tracker", true).await.unwrap();
+            reopened.reload(&*repo, &installed.commit).await;
+            assert!(
+                port.read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_ok()
+            );
+
+            let preferences = data.join("disabled.json");
+            let saved = fs::read(&preferences).unwrap();
+            fs::write(&preferences, b"{invalid").unwrap();
+            let cold = registry_at();
+            cold.load_built_in().await;
+            cold.reload(&*repo, &installed.commit).await;
+            assert!(cold.preferences_error().is_some());
+            assert!(cold.active().await.is_empty());
+            assert!(cold.installed_presentations().is_empty());
+            fs::write(&preferences, saved).unwrap();
+
+            let widened = CONTRACT.replace("limit = 10", "limit = 11");
+            write(&tracker, "src/contract.luau", &widened);
+            let override_install =
+                packages::install(&tracker, &data, &*vcs).await.unwrap();
+            reopened.reload(&*repo, &override_install.commit).await;
+            let pending = approve("tracker", reopened.overview().await);
+            assert!(
+                pending
+                    .iter()
+                    .any(|entry| entry.contains("overriding the built-in"))
+            );
+            assert!(
+                layout_error(reopened.overview().await).contains("Missing")
+            );
+            assert!(
+                port.read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_err()
+            );
+            reopened.allow("tracker", &pending).await.unwrap();
+            reopened.reload(&*repo, &override_install.commit).await;
+            assert!(matches!(
+                entry(reopened.overview().await, "tracker").standing,
+                Standing::Active
+            ));
+            assert!(
+                layout_error(reopened.overview().await)
+                    .contains("public schema changed at the same version")
+            );
+            assert!(
+                port.read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_err()
+            );
+            assert!(reopened.installed_presentations().is_empty());
+            let restored = repo
+                .commit_folder_on_trunk(
+                    "tracker",
+                    &[],
+                    "Restore shipped provider",
+                )
+                .await
+                .unwrap();
+            reopened.reload(&*repo, &restored).await;
+            assert_eq!(
+                reopened.installed_presentations()[0].archive.digest(),
+                digest
+            );
+            assert!(
+                port.read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_ok()
+            );
+
+            write(&tracker, "src/contract.luau", CONTRACT);
+            let alternative_manifest =
+                fs::read_to_string(tracker.join("heiko.toml")).unwrap();
+            write(
+                &tracker,
+                "heiko.toml",
+                &alternative_manifest
+                    .replace(r#"name = "tracker""#, r#"name = "alternate""#),
+            );
+            let alternate =
+                load("alternate", packages::read(&tracker).unwrap())
+                    .await
+                    .unwrap();
+            let registry = Registry::at(
+                installed.repository.clone(),
+                data.join("allowed.json"),
+                || {},
+            )
+            .with_built_in(
+                shipped.iter().cloned().chain([alternate]).collect(),
+            );
+            registry.load_built_in().await;
+            registry.lists_projects(&[ProjectCtx {
+                id: "work".into(),
+                name: "Work".into(),
+                repos: Vec::new(),
+            }]);
+            let selected = BTreeMap::from([(
+                "tracker.tasks".to_owned(),
+                PackageId::new("alternate"),
+            )]);
+            registry.set_client_service_policy(Policy {
+                selected_providers: selected.clone(),
+                ..Policy::default()
+            });
+            registry.reload(&*repo, &restored).await;
+            assert!(
+                layout_error(registry.overview().await)
+                    .contains("public schema pins changed")
+            );
+            let alternative_port = registry.client_service_port();
+            assert!(
+                alternative_port
+                    .read_installed(origin.clone(), read.clone())
+                    .await
+                    .is_err()
+            );
+
+            let provider = packages::read(&tracker)
+                .unwrap()
+                .public_contract()
+                .unwrap()
+                .unwrap();
+            let available = [PublishedService {
+                provider: PackageId::new("alternate"),
+                name: "tracker.tasks".into(),
+                schema: provider.schema.0["tasks"].clone(),
+            }];
+            let pins = resolve(
+                &PackageId::new("desk-panel"),
+                &[],
+                &available,
+                &selected,
+                imports.clone(),
+                &Resolutions::new(),
+            )
+            .unwrap();
+            write(
+                &panel,
+                PIN_FILE,
+                &serde_json::to_string(&SchemaPins::from_resolutions(&pins))
+                    .unwrap(),
+            );
+            let rebound =
+                packages::install(&panel, &data, &*vcs).await.unwrap();
+            registry.reload(&*repo, &rebound.commit).await;
+            let requested = approve("desk-panel", registry.overview().await);
+            assert_eq!(
+                requested,
+                ["read tracker.tasks.list through alternate"]
+            );
+            registry.allow("desk-panel", &requested).await.unwrap();
+            assert_eq!(registry.active().await.len(), 2);
+            let layout = &registry.installed_presentations()[0];
+            let edited_store =
+                registry.stores().of("alternate", "work").await.unwrap();
+            let mut session = edited_store.session().await;
+            session.put("task/rebound", serde_json::json!({"id":"rebound","revision":"r2","title":"Alternative row"}));
+            session.commit().await.unwrap();
+            let accepted = alternative_port
+                .read_installed(
+                    origin,
+                    Read {
+                        pin: layout.pins["tasks"].clone(),
+                        ..read
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(accepted.rows()[0].reference.id.as_str(), "rebound");
+            return;
+        }
 
         write(
             &panel,
@@ -3279,11 +3527,8 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
             reopened.installed_presentations()[0].archive.digest(),
             digest
         );
-        let cold = Registry::at(
-            installed.repository.clone(),
-            data.join("allowed.json"),
-            || {},
-        );
+        let cold = registry_at();
+        cold.load_built_in().await;
         cold.reload(&*repo, &widened.commit).await;
         assert_eq!(cold.installed_presentations()[0].archive.digest(), digest);
         cold.lists_projects(&[ProjectCtx {
