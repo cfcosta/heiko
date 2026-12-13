@@ -1157,6 +1157,7 @@ fn draw_text_field(
     let edit_live = Arc::downgrade(live);
     let change_live = edit_live.clone();
     let restore_live = edit_live.clone();
+    let layout_live = edit_live.clone();
     let mut input = text_input(&edit, text_style(Type::BODY))
         .key(key)
         .label(label)
@@ -1172,6 +1173,18 @@ fn draw_text_field(
                 && authorized_field(&restore_live, state, &resumed).is_some()
             {
                 state.client_editors.restore_preedit(&resumed);
+            }
+        })
+        .on_layout_tx({
+            let field = field.clone();
+            move |state: &mut RuneShellState, _, tx| {
+                if state.client_editors.wants_shared_focus(&field)
+                    && authorized_field(&layout_live, state, &field).is_some()
+                {
+                    state.client_editors.restore_shared_focus(&field);
+                    tx.focus_when_shown(field.key(), true);
+                    tx.live_only();
+                }
             }
         })
         .on_input_change({

@@ -2328,9 +2328,7 @@ impl Host {
         origin.principal
             == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
             && (origin.host == self.replica_id().to_string()
-                || (origin.package.as_str()
-                    == heiko_ui_client::agent_form::BUNDLED_PACKAGE
-                    && origin.host == self.effect_host.to_string()))
+                || origin.host == self.effect_host.to_string())
     }
 
     pub fn watch_cached_client_read(

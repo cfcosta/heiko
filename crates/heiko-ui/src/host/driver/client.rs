@@ -49,6 +49,36 @@ impl HostEventsTx {
         ))
     }
 
+    /// Resolves the exact editor contract imported by the active approved layout.
+    pub fn installed_issue_edit(
+        &self,
+        package: &heiko_ui_client::PackageId,
+        digest: &str,
+    ) -> Option<(Origin, PublicPin)> {
+        let host = self.host.upgrade()?;
+        let services = port(&host).ok()?;
+        let expected = services.bundled_issue_edit_pin()?;
+        let approved =
+            services
+                .installed_presentations()
+                .into_iter()
+                .any(|candidate| {
+                    candidate.archive.digest() == digest
+                        && &candidate.archive.metadata().package == package
+                        && candidate.pins.values().any(|pin| pin == &expected)
+                });
+        approved.then(|| {
+            (
+                Origin {
+                    host: host.effect_host.to_string(),
+                    principal: client_services::INSTALLED_PRINCIPAL.into(),
+                    package: package.clone(),
+                },
+                expected,
+            )
+        })
+    }
+
     /// `origin` is supplied by the trusted local window when it mounts a package.
     pub fn client(&self, origin: Origin) -> LocalClient {
         LocalClient {
@@ -377,8 +407,8 @@ impl LocalClient {
                         Ok(service) if installed => {
                             if !host.accepts_installed_origin(&origin) {
                                 Ok(Submission::Refused(Outcome::Denied))
-                            } else if origin.package.as_str()
-                                == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+                            } else if origin.host
+                                == host.effect_host.to_string()
                                 && host.save_crdt().await.is_err()
                             {
                                 Err(Error::Storage)

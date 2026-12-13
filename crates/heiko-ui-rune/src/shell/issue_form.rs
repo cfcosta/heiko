@@ -170,12 +170,61 @@ impl RuneShellState {
         &mut self,
         connection: Option<Connection>,
     ) -> bool {
-        if self.issue_form.connection != connection {
-            self.detach_issue_form();
-            self.issue_form.connection = connection;
-            return true;
+        let owner = self.client_text_field_owner();
+        let connection = connection.filter(|candidate| {
+            self.remote_page_connection().is_none()
+                && owner.as_ref().is_some_and(|owner| {
+                    owner.package == candidate.origin.package
+                })
+        });
+        if self.issue_form.connection == connection
+            && self
+                .issue_form
+                .editor
+                .as_ref()
+                .is_none_or(|editor| Some(&editor.owner) == owner.as_ref())
+        {
+            return false;
         }
-        false
+        let compatible = self
+            .issue_form
+            .connection
+            .as_ref()
+            .zip(connection.as_ref())
+            .is_some_and(|(previous, next)| {
+                previous.origin.host == next.origin.host
+                    && previous.origin.principal == next.origin.principal
+                    && previous.pin == next.pin
+            });
+        self.issue_form.connection = connection;
+        if compatible
+            && let Some(owner) = owner
+            && let Some(previous) = self.issue_form.editor.as_ref()
+            && self.issue_form_on_route(previous)
+            && let Ok(mount) = MountId::allocate()
+        {
+            let mut editor = previous.clone();
+            let session = (editor.phase != Phase::Denied)
+                .then(|| editor.session.clone())
+                .flatten();
+            let saved_focus = session.as_ref().and_then(|session| {
+                self.client_editors.capture_shared_focus(session)
+            });
+            self.detach_issue_form();
+            editor.owner = owner;
+            editor.mount = mount;
+            editor.instance = OperationId::new().to_string();
+            if editor.pending.take().is_some() {
+                editor.phase = Phase::Editing;
+            }
+            self.issue_form.editor = Some(editor);
+            if let Some(session) = session {
+                self.bind_issue_draft_fields(session, saved_focus);
+            }
+        } else {
+            self.detach_issue_form();
+        }
+        true
     }
 
     pub(crate) fn open_client_issue_form(
@@ -183,14 +232,14 @@ impl RuneShellState {
         project: &str,
         id: &str,
     ) -> bool {
-        if !self.uses_bundled_issue_form() {
-            return false;
-        }
+        let supported = self.issue_form.connection.is_some()
+            || self.uses_bundled_issue_form();
         if let (Some(connection), Some(owner), Ok(mount)) = (
             self.issue_form.connection.clone(),
             self.client_text_field_owner(),
             MountId::allocate(),
-        ) && owner.project.as_deref() == Some(project)
+        ) && owner.package == connection.origin.package
+            && owner.project.as_deref() == Some(project)
             && self.with_workspace(|workspace| {
                 matches!(workspace.route(), Route::Issue { issue } if issue == id)
             })
@@ -230,22 +279,38 @@ impl RuneShellState {
                 pending: None,
             });
         }
-        true
+        supported
+    }
+
+    fn issue_form_on_route(&self, editor: &Editor) -> bool {
+        self.with_workspace(|workspace| {
+            workspace.active_project_id().as_ref().map(|id| id.as_str())
+                == Some(editor.scope.project.as_str())
+                && matches!(workspace.route(), Route::Issue { issue } if issue == editor.scope.entity.as_str())
+        })
     }
 
     fn active_issue_form(&self) -> Option<&Editor> {
         let editor = self.issue_form.editor.as_ref()?;
-        (self.uses_bundled_issue_form()
+        (self.remote_page_connection().is_none()
+            && self
+                .issue_form
+                .connection
+                .as_ref()
+                .is_some_and(|connection| {
+                    connection.origin.package == editor.owner.package
+                })
             && self.client_text_field_owner().as_ref() == Some(&editor.owner)
-            && self.with_workspace(|workspace| {
-                matches!(workspace.route(), Route::Issue { issue } if issue == editor.scope.entity.as_str())
-            }))
+            && self.issue_form_on_route(editor))
         .then_some(editor)
     }
 
     pub(crate) fn sync_issue_form(&mut self) {
-        if self.issue_form.editor.is_some()
-            && self.active_issue_form().is_none()
+        if self
+            .issue_form
+            .editor
+            .as_ref()
+            .is_some_and(|editor| !self.issue_form_on_route(editor))
         {
             self.detach_issue_form();
         }
@@ -418,8 +483,22 @@ impl RuneShellState {
     }
 
     fn join_issue_draft(&mut self, session: Session) {
+        let base = session.base().clone();
+        if self.bind_issue_draft_fields(session, None)
+            && let Some(editor) = self.issue_form.editor.as_mut()
+        {
+            editor.base = Some(base);
+            editor.phase = Phase::Editing;
+        }
+    }
+
+    fn bind_issue_draft_fields(
+        &mut self,
+        session: Session,
+        focus: Option<super::client_fields::SharedFocus>,
+    ) -> bool {
         let Some(editor) = self.active_issue_form() else {
-            return;
+            return false;
         };
         let grant = Grant::new(
             editor.owner.clone(),
@@ -440,14 +519,16 @@ impl RuneShellState {
             })
             .is_ok();
         let Some(editor) = self.issue_form.editor.as_mut() else {
-            return;
+            return false;
         };
         editor.choices.clear();
-        editor.phase = if bound { Phase::Editing } else { Phase::Denied };
         if bound {
-            editor.base = Some(session.base().clone());
             editor.session = Some(session);
+            self.client_editors.request_shared_focus(focus);
+        } else {
+            editor.phase = Phase::Denied;
         }
+        bound
     }
 
     pub(super) fn apply_issue_form(&mut self, binding: Binding) {

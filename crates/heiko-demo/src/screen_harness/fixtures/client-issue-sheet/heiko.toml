@@ -1,0 +1,12 @@
+name = "client-issue-sheet"
+version = "1.0.0"
+description = "A window layout with a sheet for the public Issues editor."
+
+[client]
+api = 1
+
+[client.imports.issues]
+service = "heiko-issues.issue_edit"
+version = 1
+queries = ["read"]
+commands = ["edit"]

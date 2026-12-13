@@ -490,14 +490,19 @@ impl LiveBridge {
                 self.host.installed_client_presentations(),
             );
         }
-        let issue_connection = state
-            .uses_bundled_issue_form()
-            .then(|| self.events_tx.bundled_issue_edit())
-            .flatten()
-            .map(|(origin, pin)| heiko_ui_rune::shell::IssueFormConnection {
-                origin,
-                pin,
-            });
+        let issue_connection = if state.uses_bundled_issue_form() {
+            self.events_tx.bundled_issue_edit()
+        } else if let heiko_ui_rune::shell::root::Choice::Installed(id) =
+            state.selected_root()
+            && let Some(digest) = state.root_archive_digest()
+        {
+            self.events_tx.installed_issue_edit(&id.package, digest)
+        } else {
+            None
+        }
+        .map(|(origin, pin)| {
+            heiko_ui_rune::shell::IssueFormConnection { origin, pin }
+        });
         changed |= state.connect_issue_form(issue_connection);
         changed |= self.poll_installed_reads(state, catalog_changed);
         changed |= self.poll_client_releases(state);

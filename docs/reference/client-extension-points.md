@@ -111,6 +111,11 @@ the selected draft. `navigation.issue_form` binds the available draft choice,
 cancel and save actions for the displayed form. A save targets the original
 issue and project, and later typing stays in the draft when the save finishes.
 
+A locally approved root can import `heiko-issues.issue_edit` version 1 with
+query `read` and command `edit`. The window binds that root to the same
+editor when the user opens the issue. A compatible root change keeps the
+shared draft and restores focus to the same field when it becomes visible.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

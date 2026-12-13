@@ -272,6 +272,13 @@ pub(crate) struct LocalEditors {
     editors: BTreeMap<FieldId, Editor>,
     replicated: BTreeMap<String, String>,
     ignored: TextEdit,
+    shared_focus: Option<SharedFocus>,
+}
+
+#[derive(Clone)]
+pub(super) struct SharedFocus {
+    field: FieldId,
+    native: TextEdit,
 }
 
 impl LocalEditors {
@@ -285,6 +292,7 @@ impl LocalEditors {
     ) {
         self.editors.clear();
         self.replicated.clear();
+        self.shared_focus = None;
         self.context = Some(Context(Arc::new(ContextData {
             route,
             grant,
@@ -298,6 +306,7 @@ impl LocalEditors {
         self.context = None;
         self.editors.clear();
         self.replicated.clear();
+        self.shared_focus = None;
     }
 
     pub(crate) fn reconcile(&mut self, state: &ClassAState) {
@@ -357,6 +366,46 @@ impl LocalEditors {
 
     pub(super) fn has_focused_editor(&self) -> bool {
         self.editors.values().any(|editor| editor.native.focused)
+    }
+
+    pub(super) fn capture_shared_focus(
+        &self,
+        session: &Session,
+    ) -> Option<SharedFocus> {
+        let context = self.context.as_ref()?;
+        if !matches!(&context.0.target, Target::Shared(current) if current == session)
+        {
+            return None;
+        }
+        self.editors
+            .iter()
+            .find(|(_, editor)| editor.native.focused)
+            .map(|(field, editor)| SharedFocus {
+                field: field.clone(),
+                native: editor.native.clone(),
+            })
+    }
+
+    pub(super) fn request_shared_focus(&mut self, focus: Option<SharedFocus>) {
+        self.shared_focus = focus;
+    }
+
+    pub(super) fn wants_shared_focus(&self, field: &Control) -> bool {
+        self.shared_focus
+            .as_ref()
+            .is_some_and(|focus| focus.field == field.identity)
+    }
+
+    pub(super) fn restore_shared_focus(&mut self, field: &Control) {
+        if self.wants_shared_focus(field)
+            && let Some(focus) = self.shared_focus.take()
+        {
+            let native = self.edit(field);
+            if native.text == focus.native.text {
+                *native = focus.native;
+            }
+            native.focused = false;
+        }
     }
 
     /// Rune normally commits preedit on focus loss. Opening a client modal

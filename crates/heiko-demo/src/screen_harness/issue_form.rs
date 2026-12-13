@@ -9,10 +9,11 @@ use heiko_luau_plugins_host::{
     store::Stores,
 };
 use heiko_ui_client::{
+    ContributionId,
     PackageId,
     RecordId,
     operation::{OperationId, Outcome},
-    read::{FieldValue, ReadState},
+    read::{FieldValue, Page, ReadState},
 };
 use heiko_ui_plugin::{
     PluginValue,
@@ -26,9 +27,13 @@ use heiko_ui_plugin::{
         Submission as Admission,
     },
 };
-use heiko_ui_rune::shell::{
-    IssueFormConnection,
-    client_page::{CommandReport, Submission},
+use heiko_ui_rune::{
+    RuneScreenRunner,
+    RuneShellState,
+    shell::{
+        IssueFormConnection,
+        client_page::{CommandReport, Submission},
+    },
 };
 use heiko_ui_state::{
     catalog::{Catalog, Project},
@@ -42,6 +47,8 @@ use serde_json::{Value, json};
 
 use super::{RuneSession, ScreenProfile, ScreenRoot, client_graph};
 
+mod sheet;
+
 const PROVIDER: &str = "heiko-issues";
 const PROJECTS: [&str; 2] = ["edit-work", "edit-home"];
 
@@ -49,7 +56,14 @@ pub(super) struct Fixture {
     runtime: tokio::runtime::Runtime,
     registry: Registry,
     operations: BTreeMap<OperationId, (Submission, Option<Outcome>)>,
+    isolated: Option<Isolated>,
     _dir: tempfile::TempDir,
+}
+
+struct Isolated {
+    active: String,
+    windows: BTreeMap<String, RuneScreenRunner>,
+    cached: Page,
 }
 
 impl Fixture {
@@ -98,6 +112,7 @@ impl Fixture {
             runtime,
             registry,
             operations: BTreeMap::new(),
+            isolated: None,
             _dir: dir,
         })
     }
@@ -181,25 +196,27 @@ impl Fixture {
         Ok(outcome)
     }
 
+    fn cached_issue(&self, project: &str, issue: &str) -> Result<Page, String> {
+        let connection = self.connection()?;
+        let read = Read {
+            pin: connection.pin,
+            project: project.into(),
+            method: "read".into(),
+            arguments: [("id".into(), FieldValue::String(issue.into()))].into(),
+            cursor: None,
+        };
+        self.runtime
+            .block_on(self.port().read_installed(connection.origin, read))
+            .map_err(error)
+    }
+
     fn independent_drafts(
         &self,
         project: &str,
         issue: &str,
     ) -> Result<Vec<HostUpdate>, String> {
         let connection = self.connection()?;
-        let read = Read {
-            pin: connection.pin.clone(),
-            project: project.into(),
-            method: "read".into(),
-            arguments: [("id".into(), FieldValue::String(issue.into()))].into(),
-            cursor: None,
-        };
-        let page = self
-            .runtime
-            .block_on(
-                self.port().read_installed(connection.origin.clone(), read),
-            )
-            .map_err(error)?;
+        let page = self.cached_issue(project, issue)?;
         let row = page
             .rows()
             .first()
@@ -292,6 +309,130 @@ impl RuneSession {
                     .as_mut()
                     .ok_or("issue editor fixture is inactive")?;
                 match action {
+                    "isolate" => {
+                        let name = required(args, "window")?;
+                        let replica = match name {
+                            "first" => 51,
+                            "second" => 52,
+                            "main" => 0,
+                            _ => {
+                                return Err(
+                                    "unknown isolated issue window".into()
+                                );
+                            }
+                        };
+                        let connection = fixture.connection()?;
+                        if fixture.isolated.is_none() {
+                            fixture.isolated = Some(Isolated {
+                                active: "main".into(),
+                                windows: BTreeMap::new(),
+                                cached: fixture
+                                    .cached_issue("edit-work", "42")?,
+                            });
+                        }
+                        let isolated = fixture
+                            .isolated
+                            .as_mut()
+                            .expect("issue windows initialized");
+                        if isolated.active != name {
+                            let next = if let Some(window) =
+                                isolated.windows.remove(name)
+                            {
+                                window
+                            } else {
+                                let mut workspace = HeadlessWorkspace::new(
+                                    ReplicaId::from_bytes([replica; 16]),
+                                );
+                                let catalog =
+                                    self.runner.state().with_workspace(
+                                        |source| source.synced.catalog.clone(),
+                                    );
+                                workspace
+                                    .apply(&HostUpdate::catalog(catalog), 1);
+                                let mut state = RuneShellState::from_workspace(
+                                    workspace, self.width,
+                                );
+                                state.window_size = (self.width, self.height);
+                                ScreenProfile {
+                                    platform: self.profile.platform,
+                                    root: ScreenRoot::Packaged(
+                                        client_graph::packaged()?,
+                                    ),
+                                }
+                                .activate(&mut state)?;
+                                state.connect_issue_form(Some(connection));
+                                RuneScreenRunner::new(
+                                    state,
+                                    (self.width, self.height),
+                                )
+                            };
+                            let previous =
+                                std::mem::replace(&mut self.runner, next);
+                            let old = std::mem::replace(
+                                &mut isolated.active,
+                                name.to_owned(),
+                            );
+                            isolated.windows.insert(old, previous);
+                            self.pairing_events_seen = 0;
+                            self.typed_pairing = None;
+                        }
+                    }
+                    "merge" => {
+                        let isolated = fixture
+                            .isolated
+                            .as_ref()
+                            .filter(|windows| windows.active == "main")
+                            .ok_or("select the receiving issue window first")?;
+                        for source in isolated.windows.values() {
+                            let delta =
+                                source.state().with_workspace(|workspace| {
+                                    workspace.synced.crdt.clone()
+                                });
+                            self.runner.state_mut().apply_host_update(
+                                &HostUpdate::ClassADelta(Box::new(delta)),
+                                3,
+                            );
+                        }
+                    }
+                    "layout" => {
+                        let mut connection = fixture.connection()?;
+                        let root = match required(args, "name")? {
+                            "inline" => {
+                                ScreenRoot::Packaged(client_graph::packaged()?)
+                            }
+                            variant @ ("sheet" | "private") => {
+                                let installed =
+                                    fixture.sheet(variant == "private")?;
+                                if installed.pins.get("issues")
+                                    != Some(&connection.pin)
+                                {
+                                    return Err("the independent package resolved a different Issues contract".into());
+                                }
+                                connection.origin.package = installed
+                                    .archive
+                                    .metadata()
+                                    .package
+                                    .clone();
+                                ScreenRoot::Archive {
+                                    verified: installed.archive,
+                                    contribution: ContributionId::new("window"),
+                                }
+                            }
+                            _ => {
+                                return Err(
+                                    "unknown fixture issue layout".into()
+                                );
+                            }
+                        };
+                        ScreenProfile {
+                            platform: self.profile.platform,
+                            root,
+                        }
+                        .activate(self.runner.state_mut())?;
+                        self.runner
+                            .state_mut()
+                            .connect_issue_form(Some(connection));
+                    }
                     "go" | "reorder" => {
                         let state = self.runner.state_mut();
                         let catalog = state.with_workspace(|workspace| {
@@ -323,12 +464,20 @@ impl RuneSession {
                         let (_, (mount, origin, read)) = state
                             .active_desktop_client_read()
                             .ok_or("no active issue read")?;
-                        let loaded = match fixture.runtime.block_on(
-                            fixture.port().read_installed(origin, read),
-                        ) {
-                            Ok(page) => ReadState::Ready(page),
-                            Err(ClientError::Denied) => ReadState::Denied,
-                            Err(problem) => return Err(error(problem)),
+                        let loaded = if let Some(isolated) = fixture
+                            .isolated
+                            .as_ref()
+                            .filter(|windows| windows.active != "main")
+                        {
+                            ReadState::Ready(isolated.cached.clone())
+                        } else {
+                            match fixture.runtime.block_on(
+                                fixture.port().read_installed(origin, read),
+                            ) {
+                                Ok(page) => ReadState::Ready(page),
+                                Err(ClientError::Denied) => ReadState::Denied,
+                                Err(problem) => return Err(error(problem)),
+                            }
                         };
                         response =
                             json!(state.apply_issue_form_read(mount, &loaded));
