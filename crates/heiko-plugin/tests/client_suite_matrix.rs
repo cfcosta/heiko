@@ -967,3 +967,111 @@ fn client_nav_ownership_matrix_matches_both_roots() {
         );
     }
 }
+
+fn assert_gate_matrix_matches_both_roots(
+    filter: &str,
+    expected_tests: usize,
+    gate_label: &str,
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = pack_default_bundle(dir.path());
+
+    let matrix_out = run_heiko_plugin(
+        &[
+            "test",
+            "tests/ui",
+            "--screen-root-matrix",
+            "native,packaged",
+            "--filter",
+            filter,
+            "--seed",
+            "20261212",
+            "--json",
+        ],
+        Some(&bundle),
+    );
+    assert!(matrix_out.status.success(), "{}", output_text(&matrix_out));
+    let report: MatrixReport =
+        serde_json::from_slice(&matrix_out.stdout).expect("parse MatrixReport");
+
+    assert!(
+        report.passed,
+        "{gate_label} failures: {:?}",
+        report.failures
+    );
+    assert_eq!(
+        report.accounting.selected_tests, expected_tests,
+        "{gate_label}: expected {expected_tests} selected tests"
+    );
+    assert_eq!(report.roots.len(), 2);
+
+    let native = &report.roots[0];
+    let packaged = &report.roots[1];
+    assert_eq!(native.root, "native");
+    assert_eq!(packaged.root, "packaged");
+    assert_eq!(native.passed_tests, expected_tests);
+    assert_eq!(packaged.passed_tests, expected_tests);
+    for idx in 0..expected_tests {
+        assert_eq!(
+            native.results[idx].trace.portable_projection(),
+            packaged.results[idx].trace.portable_projection(),
+            "{gate_label}: portable trace diverged on test {idx}"
+        );
+        assert!(
+            !packaged.results[idx].trace.observed_owners.is_empty(),
+            "{gate_label}: packaged root must record observed owners"
+        );
+        for owner in &packaged.results[idx].trace.observed_owners {
+            assert_eq!(
+                owner.kind, "luau",
+                "{gate_label}: expected luau owner, got {owner:?}"
+            );
+            assert_eq!(
+                owner.package.as_deref(),
+                Some("heiko-default-root"),
+                "{gate_label}: expected heiko-default-root package, got {owner:?}"
+            );
+            assert_eq!(
+                owner.body_adapter,
+                Some(false),
+                "{gate_label}: journey must never use legacy-root-body, got {owner:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_setup_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_setup_ownership",
+        2,
+        "gate #405 setup/pairing/models/repos",
+    );
+}
+
+#[test]
+fn client_issues_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_issues_ownership",
+        1,
+        "gate #407 issues ownership",
+    );
+}
+
+#[test]
+fn client_workspace_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_workspace_ownership",
+        1,
+        "gate #409 workspace ownership",
+    );
+}
+
+#[test]
+fn client_review_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_review_ownership",
+        1,
+        "gate #410 plan/compare/review ownership",
+    );
+}

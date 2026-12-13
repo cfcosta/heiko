@@ -1484,3 +1484,423 @@ end }
         }
     }
 }
+
+#[test]
+fn client_setup_ownership_inventory_distinguishes_recovery_from_legacy_fallback()
+ {
+    let policy = default_policy();
+    for (route_name, expected_bootstrap) in [
+        ("route::setup", "native-setup-bootstrap"),
+        ("route::pair", "native-pairing-bootstrap"),
+        ("route::models", "native-bundled-shell"),
+        ("route::repositories", "native-bundled-shell"),
+    ] {
+        let entry = policy
+            .routes
+            .get(route_name)
+            .unwrap_or_else(|| panic!("missing policy for {route_name}"));
+        assert_eq!(entry.installed_desktop, SurfaceDecision::LuauPackageOwned);
+        assert_eq!(entry.installed_phone, SurfaceDecision::LuauPackageOwned);
+        assert_eq!(entry.bundled_primitive, expected_bootstrap);
+    }
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed.clone());
+
+    let routes = [
+        Route::Setup(SetupStep::Welcome),
+        Route::Setup(SetupStep::Repos),
+        Route::Setup(SetupStep::Ready),
+        Route::Pair(PairStep::Welcome),
+        Route::Pair(PairStep::Address),
+        Route::Models,
+        Route::Repositories,
+    ];
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in &routes {
+            let state = build_state(platform, route.clone());
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &choice,
+            )
+            .unwrap_or_else(|e| {
+                panic!("mount {route:?} ({platform:?}) failed: {e:?}")
+            });
+            runner.settle();
+            let keys: BTreeSet<String> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|el| el.key)
+                .collect();
+            assert!(
+                keys.contains("luau-window-root"),
+                "{route:?} ({platform:?}) must mount luau-window-root"
+            );
+            assert!(
+                !keys.contains("legacy-root-body"),
+                "{route:?} ({platform:?}) must never mount legacy-root-body"
+            );
+        }
+    }
+
+    // Recovery surfaces must stay explicit native recovery primitives, never
+    // silent fallback or legacy-root-body.
+    let registry = Registry::new().with(AlphaPlugin).with(DesktopOnlyPlugin);
+    let report =
+        collect_and_validate(&roots, &installed, &registry, &[], &[], &policy)
+            .expect("baseline surface inventory must pass");
+    for (surface, expected_primitive) in [
+        ("recovery::desktop_release_failure", "native-recovery-shell"),
+        (
+            "recovery::phone_invalid_bundle",
+            "native-phone-recovery-bootstrap",
+        ),
+    ] {
+        let entry = report
+            .entries
+            .iter()
+            .find(|e| e.surface == surface)
+            .unwrap_or_else(|| panic!("missing recovery entry {surface}"));
+        assert_eq!(
+            entry.actual_owner,
+            Owner::NativePrimitive {
+                primitive: expected_primitive.to_owned(),
+            }
+        );
+        assert_ne!(
+            entry.actual_owner,
+            Owner::NativeAdapter {
+                adapter: "legacy-root-body".to_owned(),
+            }
+        );
+        assert_ne!(
+            entry.actual_owner,
+            Owner::NativePrimitive {
+                primitive: "native-silent-fallback".to_owned(),
+            }
+        );
+    }
+
+    // Negative faults: faulted root returning `body` is rejected on setup,
+    // pair, models, and repositories; empty-stack root is rejected on pair.
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "setup-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+    let empty_fault = common::register_luau_root(
+        &mut roots,
+        "pair-empty-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, _)
+    return ui.stack({})
+end }
+"#,
+    );
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in [
+            Route::Setup(SetupStep::Welcome),
+            Route::Pair(PairStep::Welcome),
+            Route::Models,
+            Route::Repositories,
+        ] {
+            let state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            ) else {
+                panic!(
+                    "body-fault root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "setup, pairing, models, and repository routes cannot fall back to the legacy body"
+                ),
+                "unexpected rejection on {route:?} ({platform:?}): {summary}"
+            );
+        }
+
+        let pair_state = build_state(platform, Route::Pair(PairStep::Welcome));
+        let Err(err) = RuneScreenRunner::with_root(
+            pair_state,
+            platform.viewport(),
+            &roots,
+            &Choice::Installed(empty_fault.clone()),
+        ) else {
+            panic!(
+                "empty-stack root must be rejected on Route::Pair ({platform:?})"
+            );
+        };
+        let summary = format!("{err:?}");
+        assert!(
+            summary.contains(
+                "setup, pairing, models, and repository routes cannot fall back to the legacy body"
+            ),
+            "unexpected empty-stack rejection on Route::Pair ({platform:?}): {summary}"
+        );
+    }
+}
+
+#[test]
+fn client_issues_ownership_inventory_enforces_all_views_luau_owned() {
+    let policy = default_policy();
+    for route_name in ["route::issues", "route::issue"] {
+        let entry = policy
+            .routes
+            .get(route_name)
+            .unwrap_or_else(|| panic!("missing policy for {route_name}"));
+        assert_eq!(entry.installed_desktop, SurfaceDecision::LuauPackageOwned);
+        assert_eq!(entry.installed_phone, SurfaceDecision::LuauPackageOwned);
+    }
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed);
+    let issues_routes = [
+        Route::Issues {
+            view: IssuesView::Board,
+            column: None,
+            filters: BTreeSet::new(),
+        },
+        Route::Issues {
+            view: IssuesView::List,
+            column: None,
+            filters: BTreeSet::new(),
+        },
+        Route::Issues {
+            view: IssuesView::Page(0),
+            column: None,
+            filters: BTreeSet::new(),
+        },
+        Route::Issue {
+            issue: "issue-1".to_owned(),
+        },
+    ];
+
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "issues-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in &issues_routes {
+            let state = build_state(platform, route.clone());
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &choice,
+            )
+            .unwrap_or_else(|e| {
+                panic!("mount {route:?} ({platform:?}) failed: {e:?}")
+            });
+            runner.settle();
+            let keys: BTreeSet<String> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|el| el.key)
+                .collect();
+            assert!(
+                keys.contains("luau-window-root"),
+                "{route:?} ({platform:?}) must mount luau-window-root"
+            );
+            assert!(
+                !keys.contains("legacy-root-body"),
+                "{route:?} ({platform:?}) must never mount legacy-root-body"
+            );
+
+            let fault_state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                fault_state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            ) else {
+                panic!(
+                    "body-fault root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "issues routes cannot fall back to the legacy body"
+                ),
+                "unexpected rejection on {route:?} ({platform:?}): {summary}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_workspace_ownership_inventory_forbids_legacy_workspace_body() {
+    let policy = default_policy();
+    let entry = policy
+        .routes
+        .get("route::workspace")
+        .expect("missing policy for route::workspace");
+    assert_eq!(entry.installed_desktop, SurfaceDecision::LuauPackageOwned);
+    assert_eq!(entry.installed_phone, SurfaceDecision::LuauPackageOwned);
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed);
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "workspace-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+
+    for platform in [Platform::Desktop, Platform::Phone] {
+        let state = build_state(platform, Route::Workspace);
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            platform.viewport(),
+            &roots,
+            &choice,
+        )
+        .unwrap_or_else(|e| {
+            panic!("mount Workspace ({platform:?}) failed: {e:?}")
+        });
+        runner.settle();
+        let keys: BTreeSet<String> = runner
+            .elements()
+            .into_iter()
+            .filter_map(|el| el.key)
+            .collect();
+        assert!(
+            keys.contains("luau-window-root"),
+            "Workspace ({platform:?}) must mount luau-window-root"
+        );
+        assert!(
+            !keys.contains("legacy-root-body"),
+            "Workspace ({platform:?}) must never mount legacy-root-body"
+        );
+
+        let fault_state = build_state(platform, Route::Workspace);
+        let Err(err) = RuneScreenRunner::with_root(
+            fault_state,
+            platform.viewport(),
+            &roots,
+            &Choice::Installed(body_fault.clone()),
+        ) else {
+            panic!(
+                "body-fault root must be rejected on Workspace ({platform:?})"
+            );
+        };
+        let summary = format!("{err:?}");
+        assert!(
+            summary.contains(
+                "workspace route cannot fall back to the legacy body"
+            ),
+            "unexpected rejection on Workspace ({platform:?}): {summary}"
+        );
+    }
+}
+
+#[test]
+fn client_review_ownership_inventory_forbids_legacy_review_fallback() {
+    let policy = default_policy();
+    for route_name in ["route::plan", "route::compare", "route::pull_request"] {
+        let entry = policy
+            .routes
+            .get(route_name)
+            .unwrap_or_else(|| panic!("missing policy for {route_name}"));
+        assert_eq!(entry.installed_desktop, SurfaceDecision::LuauPackageOwned);
+        assert_eq!(entry.installed_phone, SurfaceDecision::LuauPackageOwned);
+    }
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed);
+    let review_routes = [
+        Route::Plan(RunId("run-1".into())),
+        Route::Compare {
+            main: RunId("run-1".into()),
+            fork: RunId("run-2".into()),
+        },
+        Route::PullRequest(RunId("run-1".into())),
+    ];
+
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "review-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in &review_routes {
+            let state = build_state(platform, route.clone());
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &choice,
+            )
+            .unwrap_or_else(|e| {
+                panic!("mount {route:?} ({platform:?}) failed: {e:?}")
+            });
+            runner.settle();
+            let keys: BTreeSet<String> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|el| el.key)
+                .collect();
+            assert!(
+                keys.contains("luau-window-root"),
+                "{route:?} ({platform:?}) must mount luau-window-root"
+            );
+            assert!(
+                !keys.contains("legacy-root-body"),
+                "{route:?} ({platform:?}) must never mount legacy-root-body"
+            );
+
+            let fault_state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                fault_state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            ) else {
+                panic!(
+                    "body-fault root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "plan, compare, and pull request routes cannot fall back to the legacy body"
+                ),
+                "unexpected rejection on {route:?} ({platform:?}): {summary}"
+            );
+        }
+    }
+}

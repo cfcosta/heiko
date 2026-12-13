@@ -273,7 +273,18 @@ fn expected_screen_decision(name: &str) -> SurfaceDecision {
         | "active"
         | "history"
         | "runs"
-        | "more" => SurfaceDecision::LuauPackageOwned,
+        | "more"
+        | "phones"
+        | "issues"
+        | "issues-board"
+        | "issues-proposed"
+        | "issues-list"
+        | "issue"
+        | "issue-pr"
+        | "issue-empty"
+        | "issue-edit"
+        | "plan"
+        | "compare" => SurfaceDecision::LuauPackageOwned,
 
         // Rendered through `legacy-root-body` compatibility adapter under `heiko-default-root`.
         _ => compat(
@@ -338,7 +349,7 @@ fn production_policy() -> Policy {
         &mut plugin_pages,
         "heiko-phones",
         "phones",
-        compat("native plugin page tree"),
+        SurfaceDecision::LuauPackageOwned,
         computer_only("heiko-phones declares computer_only reach"),
     );
     add_page(

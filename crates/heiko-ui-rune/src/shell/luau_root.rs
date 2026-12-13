@@ -1892,17 +1892,47 @@ impl Live {
         self.install(input, frame)
     }
 
+    fn legacy_body_prohibition(input: &Input) -> Option<&'static str> {
+        use heiko_ui_client::route::Route;
+        match &input.navigation.route {
+            Route::Active | Route::History | Route::Runs | Route::More => Some(
+                "navigation and discovery routes cannot fall back to the legacy body",
+            ),
+            Route::Setup { .. }
+            | Route::Pair { .. }
+            | Route::Models
+            | Route::Repositories => Some(
+                "setup, pairing, models, and repository routes cannot fall back to the legacy body",
+            ),
+            Route::Plugin { address }
+                if input.phone_navigation.is_none()
+                    && address.package.as_str() == "heiko-phones"
+                    && address.page.as_str() == "phones" =>
+            {
+                Some(
+                    "setup, pairing, models, and repository routes cannot fall back to the legacy body",
+                )
+            }
+            Route::Issues { .. } | Route::Issue { .. } => {
+                Some("issues routes cannot fall back to the legacy body")
+            }
+            Route::Workspace => {
+                Some("workspace route cannot fall back to the legacy body")
+            }
+            Route::Plan { .. }
+            | Route::Compare { .. }
+            | Route::PullRequest { .. } => Some(
+                "plan, compare, and pull request routes cannot fall back to the legacy body",
+            ),
+            _ => None,
+        }
+    }
+
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
         if frame.body.is_some() {
-            if matches!(
-                input.navigation.route,
-                heiko_ui_client::route::Route::Active
-                    | heiko_ui_client::route::Route::History
-                    | heiko_ui_client::route::Route::Runs
-                    | heiko_ui_client::route::Route::More
-            ) {
+            if let Some(reason) = Self::legacy_body_prohibition(input) {
                 return Err(format!(
-                    "{} · navigation and discovery routes cannot fall back to the legacy body",
+                    "{} · {reason}",
                     self.root.validation_summary(),
                 ));
             }
@@ -1975,6 +2005,20 @@ impl Live {
             return Err(format!(
                 "{} · the legacy body already contains this slot",
                 self.root.validation_summary()
+            ));
+        }
+        if input.pair_flow.is_some()
+            && !self
+                .native_mounts
+                .contains_any(&frame, &[pair_flow::CONTROLS])
+            && !frame
+                .targets
+                .values()
+                .any(|effect| matches!(effect, Effect::PairFlow(_)))
+        {
+            return Err(format!(
+                "{} · setup, pairing, models, and repository routes cannot fall back to the legacy body",
+                self.root.validation_summary(),
             ));
         }
         let shortcut_failure =
@@ -2109,18 +2153,8 @@ impl Live {
         status_input: Option<&StatusInput>,
     ) -> El {
         let Some(current) = &self.rendered else {
-            if self
-                .input
-                .as_ref()
-                .is_some_and(|input| input.pair_flow.is_some())
-            {
-                return super::legacy_contents(state, frame);
-            }
             return self.draw_recovery(state, frame.theme, live);
         };
-        if self.uses_legacy_flow(current) {
-            return super::legacy_contents(state, frame);
-        }
         let controller = Arc::clone(live);
         let viewport_owner = Arc::downgrade(live);
         let viewport_epoch = Arc::clone(&current.viewport_epoch);
@@ -2326,15 +2360,12 @@ impl Live {
             }),
             child: &|token| {
                 if current.frame.body == Some(token) {
-                    if self.input.as_ref().is_some_and(|input| {
-                        matches!(
-                            input.navigation.route,
-                            heiko_ui_client::route::Route::Active
-                                | heiko_ui_client::route::Route::History
-                                | heiko_ui_client::route::Route::Runs
-                                | heiko_ui_client::route::Route::More
-                        )
-                    }) {
+                    if self
+                        .input
+                        .as_ref()
+                        .and_then(Self::legacy_body_prohibition)
+                        .is_some()
+                    {
                         return None;
                     }
                     let owns_run_header = self
@@ -4083,34 +4114,12 @@ impl Live {
             .reconcile(state);
     }
 
-    fn uses_legacy_flow(&self, current: &Rendered) -> bool {
-        let Some(input) = &self.input else {
-            return false;
-        };
-        if input.pair_flow.is_some() {
-            // Older packages can ignore pairing and retain the native flow.
-            return !self
-                .native_mounts
-                .contains_any(&current.frame, &[pair_flow::CONTROLS])
-                && !current
-                    .frame
-                    .targets
-                    .values()
-                    .any(|effect| matches!(effect, Effect::PairFlow(_)));
-        }
-        current.frame.body.is_some() && input.setup.is_some()
-    }
-
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
         self.activation_context(state) && !super::shortcuts::has_overlay(state)
     }
 
     fn activation_context(&self, state: &RuneShellState) -> bool {
         !self.overlay_changed
-            && self
-                .rendered
-                .as_ref()
-                .is_none_or(|current| !self.uses_legacy_flow(current))
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
             && state
                 .window_root
@@ -5433,6 +5442,7 @@ end}
     mod issue_detail;
     mod issue_triage;
     mod issues_board;
+    mod issues_ownership;
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
@@ -5446,8 +5456,10 @@ end}
     mod review_draft;
     mod review_merge;
     mod review_open;
+    mod review_ownership;
     mod review_status;
     mod run_header;
+    mod setup_ownership;
     mod shared_fields;
     mod sidebar;
     mod theme_tokens;
@@ -5458,6 +5470,7 @@ end}
     mod workspace_discard;
     mod workspace_extract;
     mod workspace_move;
+    mod workspace_ownership;
     mod workspace_rail;
     mod workspace_repositories;
     mod workspace_terminal;
