@@ -113,7 +113,7 @@ impl ScriptedDemoHost {
     /// and applies any queued effects back onto `state`.
     pub fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
         let events = state.take_workspace_events();
-        let _ = state.drain_commands();
+
         let _ = state.take_events();
         if events.is_empty() {
             return self.flush(state, now_nanos);
@@ -419,7 +419,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_demo_seeds_catalog_runs_and_handles_interactive_events() {
+    fn single_workspace_delivery_scripted_demo_handles_the_workspace_intents() {
         let mut state = RuneShellState::new_workspace(1440.0);
         let mut host =
             ScriptedDemoHost::default_demo().expect("default demo loads");
@@ -445,6 +445,15 @@ mod tests {
             "Luau host creates demo-3 run"
         );
         assert_eq!(state.route, ShellRoute::Run("demo-3".to_owned()));
+        host.poll(&mut state, 2);
+        assert_eq!(
+            state
+                .runs
+                .iter()
+                .filter(|run| run.id.starts_with("demo-"))
+                .count(),
+            3
+        );
 
         // Steer the run via Say.
         state.set_composer_text("Include edge cases".to_owned());

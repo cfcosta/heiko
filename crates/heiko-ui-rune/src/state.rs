@@ -1,5 +1,5 @@
 //! Pure Rust shell state, responsive layout breakpoints, navigation reducer,
-//! and outgoing command queue for Heiko's Rune interface (ADR 0045, ADR 0075).
+//! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -566,37 +566,6 @@ pub(crate) fn resolve_workspace_project_id(
     ws.active_project_id()
 }
 
-/// Outgoing commands queued by the shell for `Host::drive` / `remote::drive`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "command")]
-pub enum ShellCommand {
-    NewRun {
-        project_id: Option<String>,
-        prompt: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        images: Vec<ComposerImage>,
-    },
-    SendMessage {
-        run_id: RunId,
-        prompt: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        images: Vec<ComposerImage>,
-    },
-    StopRun {
-        run_id: RunId,
-    },
-    OpenRoute {
-        route: ShellRoute,
-    },
-    SelectProject {
-        project_id: String,
-    },
-    RunSlashCommand {
-        name: String,
-        args: String,
-    },
-}
-
 /// Discrete event recorded by the shell reducer for inspection in tests and `RuneScreenRunner`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "event")]
@@ -908,7 +877,6 @@ pub struct RuneShellState {
     pub search_input: TextEdit,
     /// The search palette's active result (issue #107).
     pub search_cursor: crate::machines::SearchCursor,
-    pub commands: Vec<ShellCommand>,
     observation: ShellObservation,
 }
 
@@ -1019,7 +987,6 @@ impl RuneShellState {
             composer_images: Vec::new(),
             search_input: TextEdit::default(),
             search_cursor: crate::machines::SearchCursor::default(),
-            commands: Vec::new(),
             observation: ShellObservation::default(),
         };
         state.sync_from_workspace();
@@ -3180,11 +3147,6 @@ impl RuneShellState {
         true
     }
 
-    /// Drains all queued outgoing [`ShellCommand`]s.
-    pub fn drain_commands(&mut self) -> Vec<ShellCommand> {
-        std::mem::take(&mut self.commands)
-    }
-
     /// Starts a fresh test observation or releases all captured events.
     pub fn set_event_observation(&mut self, enabled: bool) {
         self.observation.0 = enabled.then(Vec::new);
@@ -3218,7 +3180,7 @@ impl RuneShellState {
             search_query: self.search_input.text.clone(),
             composer_text: self.composer.text.clone(),
             selected_project: self.selected_project.clone(),
-            pending_commands: self.commands.len(),
+            pending_commands: 0,
         }
     }
 }

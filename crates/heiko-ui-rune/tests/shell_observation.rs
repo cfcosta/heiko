@@ -163,5 +163,4 @@ fn assert_delivery(
         .collect::<Vec<_>>();
     assert_eq!(actual, expected);
     assert!(shell.take_workspace_events().is_empty());
-    assert!(shell.drain_commands().is_empty());
 }

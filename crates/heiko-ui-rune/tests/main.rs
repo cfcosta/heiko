@@ -516,7 +516,6 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
             "{events:?}"
         );
         assert!(state.take_workspace_events().is_empty());
-        assert!(state.drain_commands().is_empty());
     }
 }
 
@@ -596,6 +595,45 @@ fn screen_runner_json_protocol_handles_all_commands() {
         route: "unknown".to_owned(),
     });
     assert!(matches!(resp, RunnerResponse::Error { .. }));
+}
+
+#[test]
+fn single_workspace_delivery_json_inspection_leaves_the_launch_queued() {
+    use heiko_ui_state::workspace::WorkspaceEvent;
+
+    let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+    runner.open(ShellRoute::NewRun);
+    runner.state_mut().take_workspace_events();
+    runner.set_composer("queue one launch");
+    runner.click("composer-submit").unwrap();
+    let before = runner.state().peek_workspace_events();
+    let state = runner.execute_json(r#"{"cmd":"state"}"#).unwrap();
+    assert_eq!(state["state"]["pending_commands"], 0);
+    let events = runner.execute_json(r#"{"cmd":"events"}"#).unwrap();
+    assert_eq!(events["commands"], serde_json::json!([]));
+    assert!(
+        events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["event"] == "prompt_submitted"
+                && event["prompt"] == "queue one launch")
+    );
+    let again = runner.execute_json(r#"{"cmd":"events"}"#).unwrap();
+    assert_eq!(again["events"], serde_json::json!([]));
+    assert_eq!(again["commands"], serde_json::json!([]));
+    assert_eq!(runner.state().peek_workspace_events(), before);
+    let delivered = runner.state_mut().take_workspace_events();
+    assert_eq!(delivered, before);
+    let launches = delivered
+        .iter()
+        .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        launches.as_slice(),
+        [WorkspaceEvent::NewRun { request: Some(_), prompt, .. }] if prompt == "queue one launch"
+    ));
+    assert!(runner.state_mut().take_workspace_events().is_empty());
 }
 
 /// Model-based state machine verifying responsive breakpoints, back stack cap,

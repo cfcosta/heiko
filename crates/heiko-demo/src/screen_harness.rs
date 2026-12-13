@@ -466,7 +466,7 @@ impl RuneSession {
         profile.activate(&mut state)?;
         state.take_workspace_events();
         state.take_events();
-        state.drain_commands();
+
         let runner = RuneScreenRunner::new(state, (width, height));
         if profile.requires_archive()
             && !runner.elements().iter().any(|node| {
@@ -949,7 +949,7 @@ impl RuneSession {
                 self.profile.activate(&mut state)?;
                 state.take_workspace_events();
                 state.take_events();
-                state.drain_commands();
+
                 state.take_clipboard();
                 state.take_desktop_actions();
                 self.runner =

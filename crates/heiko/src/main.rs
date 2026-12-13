@@ -34,13 +34,13 @@ use heiko_ui::{
     mirror::Mirrored,
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
+#[cfg(test)]
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
     ComposerImage,
     DesktopAction,
     RuneShellState,
     ShellAction,
-    ShellCommand,
     ShellLayout,
     ShellRoute,
     handle_key,
@@ -49,7 +49,6 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     catalog::Catalog,
-    models::ModelChoice,
     route::Route,
     setup::SetupStep,
     update::HostUpdate,
@@ -447,7 +446,7 @@ impl RichDemoBridge {
 
     fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
         let events = state.take_workspace_events();
-        let _ = state.drain_commands();
+
         let mut changed = false;
         for event in events {
             match event {
@@ -713,19 +712,7 @@ fn shutdown_live_bridge(_state: &mut RuneShellState, _tx: &mut Tx) {
     }
 }
 
-fn default_model_choice(state: &RuneShellState) -> ModelChoice {
-    let model = state
-        .models
-        .iter()
-        .find(|m| m.active)
-        .or_else(|| state.models.first())
-        .map(|m| m.id.clone())
-        .unwrap_or_default();
-    ModelChoice::new(model, state.selected_effort)
-        .with_speed(state.selected_speed)
-}
-
-/// Sends the desktop queues in poll order.
+/// Delivers workspace intents and then processes native desktop actions.
 fn forward_desktop_events(
     state: &mut RuneShellState,
     mut send: impl FnMut(WorkspaceEvent),
@@ -738,71 +725,7 @@ fn forward_desktop_events(
     for action in state.take_desktop_actions() {
         execute_desktop_action(&action);
     }
-    forward_shell_commands(state, send);
     changed
-}
-
-fn forward_shell_commands(
-    state: &mut RuneShellState,
-    mut send: impl FnMut(WorkspaceEvent),
-) {
-    let commands = state.drain_commands();
-    if commands.is_empty() {
-        return;
-    }
-    let choice = default_model_choice(state);
-    for command in commands {
-        match command {
-            ShellCommand::NewRun {
-                project_id,
-                prompt,
-                images,
-            } => {
-                let project = project_id
-                    .or_else(|| state.selected_project.clone())
-                    .map(ProjectId)
-                    .unwrap_or_default();
-                send(WorkspaceEvent::NewRun {
-                    prompt,
-                    model: choice.clone(),
-                    project,
-                    images: images
-                        .into_iter()
-                        .map(heiko_ui_rune::ComposerImage::into_image_content)
-                        .collect(),
-                    issue: None,
-                    request: None,
-                });
-            }
-            ShellCommand::SendMessage {
-                run_id,
-                prompt,
-                images,
-            } => {
-                send(WorkspaceEvent::Say {
-                    run: AgentRunId(run_id.into()),
-                    text: prompt,
-                    model: choice.clone(),
-                    images: images
-                        .into_iter()
-                        .map(heiko_ui_rune::ComposerImage::into_image_content)
-                        .collect(),
-                    request: None,
-                    class_a: None,
-                });
-            }
-            ShellCommand::StopRun { run_id } => {
-                send(WorkspaceEvent::Cancel {
-                    run: AgentRunId(run_id.into()),
-                });
-            }
-            ShellCommand::SelectProject { project_id } => {
-                send(WorkspaceEvent::OpenProjects(vec![ProjectId(project_id)]));
-            }
-            ShellCommand::RunSlashCommand { .. }
-            | ShellCommand::OpenRoute { .. } => {}
-        }
-    }
 }
 
 fn now_nanos() -> u64 {
@@ -1498,10 +1421,8 @@ fn build_rich_demo_state(
         bridge.poll(&mut state, now);
     }
 
-    state.drain_commands();
     state.take_workspace_events();
     warm_fetched_trees(&mut state, &mut bridge, viewport);
-    state.drain_commands();
 
     Ok((state, bridge))
 }
@@ -1616,7 +1537,7 @@ fn build_demo_state(
         state.apply(ShellAction::SubmitPrompt);
         host.poll(&mut state, now_nanos());
     }
-    state.drain_commands();
+
     state.take_workspace_events();
     Ok((state, DemoDriver::Scripted(host)))
 }
@@ -1659,7 +1580,7 @@ fn build_live_state(
             );
         }
     }
-    state.drain_commands();
+
     state.take_workspace_events();
     if let Some(prompt) = args.prompt.clone() {
         state.set_composer_text(prompt);
@@ -1942,6 +1863,7 @@ fn main() {
 mod tests {
     use heiko_ui_data::probe::{ProbeRect, runs_out_rect};
     use heiko_ui_rune::{RuneScreenRunner, RunnerCommand, RunnerResponse};
+    use heiko_ui_state::models::ModelChoice;
 
     use super::*;
 
@@ -1989,7 +1911,7 @@ mod tests {
             }
             state.take_workspace_events();
             state.take_desktop_actions();
-            state.drain_commands();
+
             assert!(state.observed_events().is_empty(), "step {step}");
         }
         assert_eq!(submissions, 64);
@@ -1997,7 +1919,7 @@ mod tests {
     }
 
     #[test]
-    fn slash_submission_target_desktop_dispatch_keeps_the_clicked_preview_and_run()
+    fn single_workspace_delivery_slash_submission_target_desktop_keeps_the_clicked_run()
      {
         use heiko_ui_state::{
             catalog::Project,
@@ -2092,6 +2014,47 @@ mod tests {
             assert!(receiver.try_recv().is_err());
             state = state_ref.clone();
         }
+    }
+
+    #[test]
+    fn single_workspace_delivery_desktop_keeps_launch_cancel_and_project_selection()
+     {
+        let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+        runner.open(ShellRoute::NewRun);
+        runner.set_composer("start from heiko");
+        runner.click("composer-submit").unwrap();
+        let state = runner.state_mut();
+        state.apply(ShellAction::SelectProject("docs".into()));
+        state.apply(ShellAction::Navigate(ShellRoute::Run("run-1".into())));
+        state.apply(ShellAction::StopActiveRun);
+        state.apply(ShellAction::StopActiveRun);
+        state.apply(ShellAction::GoBack);
+
+        let mut sent = Vec::new();
+        assert!(forward_desktop_events(state, |event| sent.push(event)));
+        let effects = sent
+            .iter()
+            .filter(|event| !matches!(event, WorkspaceEvent::Ui { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [
+                    WorkspaceEvent::NewRun { project, model, request: Some(_), prompt, .. },
+                    WorkspaceEvent::OpenProjects(projects),
+                    WorkspaceEvent::Cancel { run },
+                ] if project.as_str() == "heiko"
+                    && model.model == "claude-sonnet-4"
+                    && prompt == "start from heiko"
+                    && projects.iter().any(|project| project.as_str() == "docs")
+                    && run.0.as_ref() == "run-1"
+            ),
+            "{sent:?}"
+        );
+        assert!(!forward_desktop_events(state, |_| panic!(
+            "second poll emitted a command"
+        )));
+        assert_eq!(state.runs.len(), 3);
     }
 
     #[test]

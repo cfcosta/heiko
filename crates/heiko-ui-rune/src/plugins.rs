@@ -1333,7 +1333,7 @@ mod tests {
         let activate = |runner: &mut RuneScreenRunner| {
             let state = runner.state_mut();
             state.take_workspace_events();
-            state.drain_commands();
+
             apply_plugin_request(
                 state,
                 "heiko-luau-plugins",
@@ -1383,7 +1383,7 @@ mod tests {
         );
 
         runner.state_mut().apply(ShellAction::SubmitPrompt);
-        assert!(runner.state_mut().drain_commands().is_empty());
+
         let submitted: Vec<_> = runner
             .state_mut()
             .take_workspace_events()

@@ -15,7 +15,6 @@ use crate::{
     state::{
         RuneShellState,
         ShellAction,
-        ShellCommand,
         ShellEvent,
         ShellRoute,
         ShellStateSnapshot,
@@ -63,7 +62,7 @@ pub enum RunnerResponse {
     },
     Events {
         events: Vec<ShellEvent>,
-        commands: Vec<ShellCommand>,
+        commands: Vec<serde_json::Value>,
     },
     State {
         state: ShellStateSnapshot,
@@ -367,7 +366,7 @@ impl RuneScreenRunner {
             }
             RunnerCommand::Events => RunnerResponse::Events {
                 events: self.runtime.state.take_events(),
-                commands: self.runtime.state.drain_commands(),
+                commands: Vec::new(),
             },
             RunnerCommand::State => RunnerResponse::State {
                 state: self.runtime.state.snapshot(),

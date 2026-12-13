@@ -116,7 +116,7 @@ fn drain(
     assert_eq!(actual, std::mem::take(submissions));
     assert_eq!(cleared, std::mem::take(clears));
     assert!(shell.take_workspace_events().is_empty());
-    assert!(shell.drain_commands().is_empty());
+
     retry
 }
 

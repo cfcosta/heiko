@@ -48,7 +48,6 @@ pub use state::{
     RuneShellState,
     SLASH_COMMANDS,
     ShellAction,
-    ShellCommand,
     ShellEvent,
     ShellLayout,
     ShellRoute,

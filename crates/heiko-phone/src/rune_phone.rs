@@ -15,15 +15,14 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(test)]
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
 use heiko_ui_client::{binding::MountId, operation::OperationId};
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
-use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
     RuneShellState,
     ShellAction,
-    ShellCommand,
     ShellLayout,
     ShellRoute,
     handle_key,
@@ -31,7 +30,6 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     client_operations::State as ClientOperationState,
-    models::ModelChoice,
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
     remote::{
@@ -88,7 +86,7 @@ impl PhoneRuneState {
         shell.local_repo_folders_available = false;
         shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-        shell.drain_commands();
+
         shell.take_workspace_events();
         Self {
             shell,
@@ -312,7 +310,7 @@ impl PhoneRuneState {
     }
 
     /// Drains all pending [`RemoteOut`] updates from `RemoteChannels::updates_rx`
-    /// and forwards any queued [`WorkspaceEvent`]s / [`ShellCommand`]s to
+    /// and forwards queued [`WorkspaceEvent`]s to
     /// `RemoteChannels::events_tx`.
     ///
     /// Returns `true` when any update mutated the state.
@@ -474,11 +472,10 @@ impl PhoneRuneState {
         &mut self,
         mut send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
     ) -> bool {
-        let ws_events = self.shell.take_workspace_events();
-        let commands = self.shell.drain_commands();
         let Some(remote) = &self.remote else {
             return false;
         };
+        let ws_events = self.shell.take_workspace_events();
         let mut forwarded = false;
         if let Some(scope) = &self.shell.client_scope {
             let next = self.shell.active_client_read(scope);
@@ -517,74 +514,6 @@ impl PhoneRuneState {
         {
             remote.events_tx.legacy_page(scope, request);
             forwarded = true;
-        }
-        if commands.is_empty() {
-            return forwarded;
-        }
-        let choice = default_model_choice(&self.shell);
-        for command in commands {
-            match command {
-                ShellCommand::NewRun {
-                    project_id,
-                    prompt,
-                    images,
-                } => {
-                    let project = project_id
-                        .or_else(|| self.shell.selected_project.clone())
-                        .map(ProjectId)
-                        .unwrap_or_default();
-                    send(&remote.events_tx, WorkspaceEvent::NewRun {
-                        prompt,
-                        model: choice.clone(),
-                        project,
-                        images: images
-                            .into_iter()
-                            .map(heiko_ui_rune::ComposerImage::into_image_content)
-                            .collect(),
-                        issue: None,
-                        request: None,
-                    });
-                    forwarded = true;
-                }
-                ShellCommand::SendMessage {
-                    run_id,
-                    prompt,
-                    images,
-                } => {
-                    send(&remote.events_tx, WorkspaceEvent::Say {
-                        run: AgentRunId(run_id.into()),
-                        text: prompt,
-                        model: choice.clone(),
-                        images: images
-                            .into_iter()
-                            .map(heiko_ui_rune::ComposerImage::into_image_content)
-                            .collect(),
-                        request: None,
-                        class_a: None,
-                    });
-                    forwarded = true;
-                }
-                ShellCommand::StopRun { run_id } => {
-                    send(
-                        &remote.events_tx,
-                        WorkspaceEvent::Cancel {
-                            run: AgentRunId(run_id.into()),
-                        },
-                    );
-                    forwarded = true;
-                }
-                ShellCommand::SelectProject { project_id } => {
-                    send(
-                        &remote.events_tx,
-                        WorkspaceEvent::OpenProjects(vec![ProjectId(
-                            project_id,
-                        )]),
-                    );
-                    forwarded = true;
-                }
-                ShellCommand::RunSlashCommand { .. }
-                | ShellCommand::OpenRoute { .. } => {}
-            }
         }
         forwarded
     }
@@ -766,18 +695,6 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
     }
 }
 
-fn default_model_choice(state: &RuneShellState) -> ModelChoice {
-    let model = state
-        .models
-        .iter()
-        .find(|m| m.active)
-        .or_else(|| state.models.first())
-        .map(|m| m.id.clone())
-        .unwrap_or_default();
-    ModelChoice::new(model, state.selected_effort)
-        .with_speed(state.selected_speed)
-}
-
 #[cfg(test)]
 mod client_phone_vm_tests;
 
@@ -842,14 +759,15 @@ mod tests {
                 assert!(polled, "the live poll forwards the submission");
             }
             assert!(phone.shell.peek_workspace_events().is_empty());
-            assert!(phone.shell.commands.is_empty());
+
             assert!(phone.shell.observed_events().is_empty(), "step {step}");
         }
         assert!(phone.shell.take_events().is_empty());
     }
 
     #[test]
-    fn slash_submission_target_phone_poll_keeps_the_original_run() {
+    fn single_workspace_delivery_slash_submission_target_phone_keeps_the_original_run()
+     {
         let dir = tempfile::tempdir().unwrap();
         let mut phone = PhoneRuneState::connect(Platform {
             dir: dir.path().to_owned(),
@@ -909,6 +827,45 @@ mod tests {
             phone.poll_to(|_, event| sender.send(event).unwrap());
             assert!(receiver.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn single_workspace_delivery_phone_keeps_the_write_until_a_transport_exists()
+     {
+        let mut phone = PhoneRuneState::sample();
+        phone
+            .shell
+            .navigate_workspace(Route::Run(AgentRunId("run-1".into())));
+        phone.shell.set_composer_text("retain the original write");
+        phone.shell.take_workspace_events();
+        phone.shell.apply(ShellAction::SubmitPrompt);
+        let pending = phone.shell.peek_workspace_events();
+        assert!(pending.iter().any(
+            |event| matches!(event, WorkspaceEvent::Say {
+            run, text, request: Some(_), ..
+        } if run.0.as_ref() == "run-1" && text == "retain the original write")
+        ));
+        assert!(!phone.forward_events(|_, _| panic!("no phone transport")));
+        assert_eq!(phone.shell.peek_workspace_events(), pending);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut connected = PhoneRuneState::connect(Platform {
+            dir: dir.path().to_owned(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Delivery fixture".into(),
+        })
+        .unwrap();
+        phone.remote = connected.remote.take();
+        phone
+            .shell
+            .navigate_workspace(Route::Run(AgentRunId("run-2".into())));
+        let mut sent = Vec::new();
+        assert!(phone.forward_events(|_, event| sent.push(event)));
+        assert_eq!(sent, pending);
+        assert!(
+            !phone
+                .forward_events(|_, _| panic!("second poll emitted a command"))
+        );
     }
 
     #[test]

@@ -1525,7 +1525,6 @@ mod tests {
                 defaults,
                 chosen_default.into_iter().collect::<Vec<_>>()
             );
-            assert!(runner.state_mut().drain_commands().is_empty());
 
             let shell = runner.state();
             assert_eq!(
