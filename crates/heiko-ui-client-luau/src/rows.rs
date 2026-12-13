@@ -103,11 +103,11 @@ impl Rows {
         Ok(tables)
     }
 
-    pub fn drop_scope(&mut self, scope: &QueryScope) {
+    fn drop_scope(&mut self, scope: &QueryScope) {
         self.issued.retain(|row| &row.claim.scope != scope);
     }
 
-    pub fn bind(
+    pub(crate) fn bind(
         &self,
         mount: MountId,
         table: &Table,
@@ -135,7 +135,7 @@ impl Rows {
         })
     }
 
-    pub fn bind_edit(
+    pub(crate) fn bind_edit(
         &self,
         mount: MountId,
         edit: &EditBase,

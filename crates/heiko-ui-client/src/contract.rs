@@ -459,7 +459,7 @@ impl ServiceContract {
 }
 
 /// Service and operation names are case-sensitive ASCII identifiers.
-pub fn is_identifier(name: &str) -> bool {
+pub(crate) fn is_identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()

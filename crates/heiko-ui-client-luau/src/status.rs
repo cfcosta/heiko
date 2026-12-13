@@ -59,7 +59,7 @@ impl StatusSet {
     }
 
     /// Each contribution gets the same immutable input and its own failure boundary.
-    pub fn render(
+    pub(crate) fn render(
         &self,
         props: &RunStatus,
         cancel: &Cancellation,

@@ -76,7 +76,7 @@ impl ClientVm {
         Self::with_limits(program, Limits::default(), budget::monotonic_clock())
     }
 
-    pub fn with_limits(
+    fn with_limits(
         program: Program,
         limits: Limits,
         clock: Clock,

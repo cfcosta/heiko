@@ -115,7 +115,8 @@ impl ReadState {
         matches!(self, Self::Ready(page) if page.key.cursor.is_none() && page.rows.is_empty() && page.next.is_none())
     }
 
-    pub fn visible_rows(&self) -> &[Record] {
+    #[cfg(test)]
+    fn visible_rows(&self) -> &[Record] {
         match self {
             Self::Ready(page) | Self::Stale(page) => page.rows(),
             Self::Loading
