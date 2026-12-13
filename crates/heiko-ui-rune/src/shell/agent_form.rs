@@ -15,7 +15,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_client_luau::root::Root;
 use heiko_ui_plugin::client_services::Origin;
-use heiko_ui_state::models::Models;
+use heiko_ui_state::{catalog::Catalog, models::Models};
 use serde_json::{Value, json};
 
 #[derive(Clone)]
@@ -43,7 +43,6 @@ pub(crate) struct Mounted {
     interrupted_chat: bool,
     picker: ModelPicker,
     pub servers: Vec<String>,
-    pub names: BTreeSet<String>,
 }
 
 const DEFAULT_CAP: &str = "1000000";
@@ -116,6 +115,7 @@ pub(crate) struct Draft {
     pub(crate) model: Value,
     pub(crate) name: String,
     pub(crate) purpose: String,
+    candidate_name: String,
     pub(crate) selected_model: String,
     pub(crate) selected_servers: BTreeSet<String>,
     pub(crate) daily_cap: String,
@@ -139,10 +139,12 @@ impl Draft {
                 }),
             )
             .ok()?;
+        let candidate_name = root.agent_form_name(&name, &purpose).ok()?;
         Some(Self {
             model,
             name,
             purpose,
+            candidate_name,
             selected_model: String::new(),
             instance,
             daily_cap: DEFAULT_CAP.into(),
@@ -157,6 +159,9 @@ impl Draft {
     }
 
     pub(crate) fn edit(&mut self, root: &Root) {
+        self.candidate_name = root
+            .agent_form_name(&self.name, &self.purpose)
+            .unwrap_or_default();
         self.revision =
             self.revision.checked_add(1).expect("Agent form revision");
         let _ = self.event(
@@ -182,7 +187,7 @@ impl Draft {
 }
 
 impl Mounted {
-    pub(crate) fn view(&self, connected: bool) -> Option<View> {
+    fn view(&self, connected: bool, catalog: &Catalog) -> Option<View> {
         let draft = self.draft.lock().ok()?;
         Some(View {
             instance: draft.instance.clone(),
@@ -204,7 +209,8 @@ impl Mounted {
             model_unavailable: self.picker.unavailable(),
             servers: self.servers.clone(),
             selected_servers: draft.selected_servers.clone(),
-            names: self.names.clone(),
+            candidate_name: draft.candidate_name.clone(),
+            name_taken: agent_name_taken(catalog, &draft.candidate_name),
             daily_cap: draft.daily_cap.clone(),
             window_secs: draft.window_secs.clone(),
         })
@@ -235,12 +241,11 @@ impl Mounted {
         &mut self,
         binding: &Binding,
         connection: &Connection,
-        name: String,
+        view: &View,
     ) -> Option<Submission> {
         if self.request.is_some()
             || self.owner.package != connection.origin.package
-            || !self.view(true)?.admits(binding)
-            || self.names.contains(&name)
+            || !view.admits(binding)
         {
             return None;
         }
@@ -248,6 +253,7 @@ impl Mounted {
             return None;
         };
         let id = OperationId::new();
+        let name = &view.candidate_name;
         let mut values = BTreeMap::from([
             ("name".into(), json!(name)),
             ("purpose".into(), json!(draft.purpose.trim())),
@@ -381,6 +387,7 @@ impl Mounted {
         {
             draft.name.clear();
             draft.purpose.clear();
+            draft.candidate_name.clear();
             draft.selected_model.clear();
             draft.selected_servers.clear();
             draft.daily_cap = DEFAULT_CAP.into();
@@ -390,6 +397,13 @@ impl Mounted {
         self.repository = None;
         true
     }
+}
+
+fn agent_name_taken(catalog: &Catalog, name: &str) -> bool {
+    !name.is_empty()
+        && catalog.repos.iter().any(|repo| {
+            repo.kind.as_deref() == Some("agent") && repo.name == name
+        })
 }
 
 #[derive(Clone)]
@@ -539,7 +553,7 @@ impl crate::RuneShellState {
             })
             .or_else(|| saved.as_ref().map(|draft| draft.model.clone()))
             .unwrap_or_default();
-        let (picker, servers, names, seed_purpose) =
+        let (picker, servers, seed_purpose) =
             self.with_workspace(|workspace| {
                 let catalog = &workspace.synced.catalog;
                 let default_model =
@@ -565,11 +579,6 @@ impl crate::RuneShellState {
                     .take(32)
                     .map(str::to_owned)
                     .collect();
-                let names = catalog
-                    .of_kind("agent")
-                    .map(|repo| repo.name.clone())
-                    .take(256)
-                    .collect();
                 let key = heiko_ui_plugin::tree::draft_key("new-agent-purpose");
                 let seed_purpose = workspace
                     .synced
@@ -578,7 +587,7 @@ impl crate::RuneShellState {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                (picker, servers, names, seed_purpose)
+                (picker, servers, seed_purpose)
             });
         if let Some(form) = self.agent_form.mounted.as_mut() {
             if let Ok(mut draft) = form.draft.lock() {
@@ -589,7 +598,6 @@ impl crate::RuneShellState {
             }
             form.picker = picker;
             form.servers = servers;
-            form.names = names;
             return;
         }
         let crate::shell::root::ActiveRoot::Installed {
@@ -694,7 +702,6 @@ impl crate::RuneShellState {
             interrupted_chat: false,
             picker,
             servers,
-            names,
         });
     }
 
@@ -706,15 +713,6 @@ impl crate::RuneShellState {
         if &form.owner.package != package {
             return None;
         }
-        form.view(self.agent_form.connection.as_ref().is_some_and(
-            |connection| connection.origin.package == form.owner.package,
-        ))
-    }
-
-    pub(super) fn apply_agent_form(&mut self, binding: Binding) {
-        let Some(form) = self.agent_form.mounted.as_mut() else {
-            return;
-        };
         let connected =
             self.agent_form
                 .connection
@@ -722,12 +720,27 @@ impl crate::RuneShellState {
                 .is_some_and(|connection| {
                     connection.origin.package == form.owner.package
                 });
-        let Some(view) = form.view(connected) else {
+        self.with_workspace(|workspace| {
+            form.view(connected, &workspace.synced.catalog)
+        })
+    }
+
+    pub(super) fn apply_agent_form(&mut self, binding: Binding) {
+        let Some(package) = self
+            .agent_form
+            .mounted
+            .as_ref()
+            .map(|form| &form.owner.package)
+        else {
+            return;
+        };
+        let Some(view) = self.agent_form_view(package) else {
             return;
         };
         if !view.admits(&binding) {
             return;
         }
+        let form = self.agent_form.mounted.as_mut().expect("live agent form");
         match &binding.action {
             Action::Cancel {} => {
                 self.agent_form.saved.remove(&form.owner);
@@ -744,12 +757,7 @@ impl crate::RuneShellState {
                 else {
                     return;
                 };
-                let Ok(name) =
-                    form.root.agent_form_name(&view.name, &view.purpose)
-                else {
-                    return;
-                };
-                if let Some(request) = form.start(&binding, connection, name) {
+                if let Some(request) = form.start(&binding, connection, &view) {
                     self.agent_form.submitted.push(request);
                 }
             }
@@ -842,7 +850,10 @@ impl crate::RuneShellState {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_state::models::{Effort, ModelChoice, ModelOption};
+    use heiko_ui_state::{
+        catalog::Repo,
+        models::{Effort, ModelChoice, ModelOption},
+    };
 
     use super::*;
 
@@ -857,6 +868,97 @@ mod tests {
             provider: "fixture".into(),
             provider_label: "Fixture".into(),
             tier: None,
+        }
+    }
+
+    #[test]
+    fn client_agent_form_rechecks_a_retained_start_binding_against_all_names() {
+        let mut view = View {
+            instance: "instance".into(),
+            revision: "1".into(),
+            phase: Phase::Editing,
+            connected: true,
+            name: String::new(),
+            purpose: "zzz owner".into(),
+            candidate_name: "zzz-owner".into(),
+            name_taken: false,
+            models: Vec::new(),
+            model: String::new(),
+            model_unavailable: false,
+            servers: Vec::new(),
+            selected_servers: BTreeSet::new(),
+            daily_cap: DEFAULT_CAP.into(),
+            window_secs: DEFAULT_WINDOW.into(),
+        };
+        let binding = view.bind(Action::Start {}).unwrap();
+        let candidate = view.candidate_name.clone();
+        let agent = |name| {
+            let mut repo = Repo::new(name, "");
+            repo.kind = Some("agent".into());
+            repo
+        };
+        for count in [255, 256, 257, 258, 512] {
+            for at in [0, count / 2, count - 1] {
+                let mut catalog = Catalog {
+                    repos: (0..count)
+                        .map(|i| agent(format!("review-{i}")))
+                        .collect(),
+                    ..Catalog::default()
+                };
+                // A normal repository with this name does not take an agent name.
+                catalog.repos.push(Repo::new(candidate.clone(), ""));
+                let mut names = (0..count)
+                    .map(|i| format!("review-{i}"))
+                    .collect::<BTreeSet<_>>();
+                for step in 0..6 {
+                    match step {
+                        1 => {
+                            catalog.repos.insert(at, agent(candidate.clone()));
+                            names.insert(candidate.clone());
+                        }
+                        2 => {
+                            catalog.repos.insert(0, agent("aaa-extra".into()));
+                            names.insert("aaa-extra".into());
+                            catalog.repos.reverse();
+                        }
+                        3 => {
+                            catalog
+                                .repos
+                                .iter_mut()
+                                .find(|repo| {
+                                    repo.kind.as_deref() == Some("agent")
+                                        && repo.name == candidate
+                                })
+                                .unwrap()
+                                .name = "renamed".into();
+                            names.remove(&candidate);
+                            names.insert("renamed".into());
+                        }
+                        4 => {
+                            catalog.repos.push(agent(candidate.clone()));
+                            names.insert(candidate.clone());
+                        }
+                        5 => {
+                            catalog.repos.retain(|repo| {
+                                repo.kind.as_deref() != Some("agent")
+                                    || repo.name != candidate
+                            });
+                            names.remove(&candidate);
+                        }
+                        _ => {}
+                    }
+                    view.name_taken = agent_name_taken(&catalog, &candidate);
+                    assert_eq!(
+                        view.name_taken,
+                        names.contains(&candidate),
+                        "count={count} at={at} step={step}"
+                    );
+                    assert_eq!(
+                        view.admits(&binding),
+                        !names.contains(&candidate)
+                    );
+                }
+            }
         }
     }
 

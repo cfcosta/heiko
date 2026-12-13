@@ -327,3 +327,56 @@ for _, width in {390, 1440} do
 		end)
 	end
 end
+
+for _, width in {390, 1440} do
+	for _, count in {255, 256, 257, 258} do
+		t.screen("client_agent_form checks the exact name among " .. count .. " agents at " .. width, function(app)
+			for _, scenario in {"first", "last", "absent"} do
+				window(app, scenario)
+				app:resize(width, if width == 390 then 844 else 900)
+				seed_models(app)
+				open(app)
+				local needle = if scenario == "first" then "aaa-owner" else "zzz-owner"
+				local suggested = width == 390 and scenario == "last"
+				type_into(app, "What it should do", if suggested then "zzz owner" else "Review new tasks")
+				if not suggested then
+					type_into(app, "Name", needle)
+				end
+				assert(button(app, "Start it"), "new name unavailable before catalog refresh")
+
+				local agents = {}
+				for index = 1, count do
+					local duplicate = scenario ~= "absent"
+						and index == (if width == 390 then 1 else count)
+					table.insert(agents, {
+						name = if duplicate then needle else "review-" .. index,
+						repository = "r-" .. index, project = "p-" .. index, chat = "run-" .. index,
+					})
+				end
+				app:agent_form("catalog", { agents = agents })
+
+				local start = button(app, "Start it")
+				if width == 390 then
+					focus(app, "Name")
+					app:key("enter")
+				elseif start then
+					press(app, "Start it")
+				end
+				if scenario == "absent" then
+					assert(start, "an available name lost its Start action")
+					local pending = review(app)
+					assert(pending.request.arguments.name == needle)
+					decide(app, pending, false)
+				else
+					local pending = app:agent_form("review")
+					assert(#pending == 0, pending[1] and pending[1].request.arguments.name)
+					assert(not start, "an existing name still had a Start action")
+					app:assert_text("An agent has this name already.")
+					if suggested then
+						app:assert_text("Left empty, it is named zzz-owner.")
+					end
+				end
+			end
+		end)
+	end
+end

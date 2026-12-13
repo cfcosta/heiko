@@ -27,7 +27,8 @@ pub struct View {
     pub connected: bool,
     pub name: String,
     pub purpose: String,
-    pub names: BTreeSet<String>,
+    pub candidate_name: String,
+    pub name_taken: bool,
     pub models: Vec<String>,
     pub model: String,
     pub model_unavailable: bool,
@@ -61,6 +62,8 @@ impl View {
             Action::Start {} => {
                 self.connected
                     && !self.model_unavailable
+                    && !self.name_taken
+                    && !self.candidate_name.is_empty()
                     && matches!(self.phase, Phase::Editing | Phase::Rejected)
                     && !self.purpose.trim().is_empty()
             }

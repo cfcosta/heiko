@@ -80,15 +80,8 @@ end
 
 local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece
 	local children: { heiko.Piece } = { ui.style(ui.text("New agent"), { text = "heading" }) }
-	local name = name_for(form.name, form.purpose)
+	local name = form.candidate_name
 	local valid = valid_name(name)
-	local taken = false
-	for _, existing in form.names do
-		if existing == name then
-			taken = true
-			break
-		end
-	end
 	table.insert(children, ui.text("Name"))
 	table.insert(children, ui.input("new-agent-name", "Name", "name"))
 	if trim(form.name) == "" and name ~= "" then
@@ -96,7 +89,7 @@ local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece
 	elseif name ~= "" and not valid then
 		table.insert(children, ui.text("Lower-case letters, digits and dashes, starting with a letter."))
 	end
-	if taken and (form.phase == "editing" or form.phase == "rejected") then
+	if form.name_taken and (form.phase == "editing" or form.phase == "rejected") then
 		table.insert(children, ui.text("An agent has this name already."))
 	end
 	table.insert(children, ui.text("What it should do"))
@@ -109,7 +102,7 @@ local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece
 	local actions: { heiko.Piece } = { ui.button("Cancel", controls.cancel(), "new-agent-cancel") }
 	if not form.connected then
 		table.insert(children, ui.text("Connect to the computer to start an agent."))
-	elseif not form.model_unavailable and (form.phase == "editing" or form.phase == "rejected") and valid and not taken and trim(form.purpose) ~= "" then
+	elseif not form.model_unavailable and (form.phase == "editing" or form.phase == "rejected") and valid and not form.name_taken and trim(form.purpose) ~= "" then
 		local caption = if form.phase == "rejected" then "Try again" else "Start it"
 		table.insert(actions, ui.button(caption, controls.start(), "new-agent-start"))
 	end
