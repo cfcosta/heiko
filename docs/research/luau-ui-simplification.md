@@ -2,6 +2,7 @@
 
 2026-12-12 · [Migration](https://github.com/cfcosta/heiko/issues/167) ·
 [Cleanup checklist](https://github.com/cfcosta/heiko/issues/428) ·
+[Client follow-up](luau-client-simplification.md) ·
 [Proposed boundary](luau-ui.md)
 
 **Keep one workspace, one command path and one native renderer.** A reference
