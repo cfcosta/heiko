@@ -97,11 +97,60 @@ fn summary_row(label: &str, value: impl Into<String>, t: &Theme) -> El {
         )
 }
 
+pub(crate) fn start_scan(state: &mut RuneShellState) {
+    state.update_workspace(|ws| {
+        ws.pairing
+            .update(PairingUpdate::Progress(Progress::Scanning));
+        let mut events = ws.navigate(Route::Pair(PairStep::Scan));
+        events.push(WorkspaceEvent::Pair(PairRequest::Scan));
+        ((), events)
+    });
+    state.overlay.dismiss();
+}
+
+pub(crate) fn enter_address(state: &mut RuneShellState) {
+    state.update_workspace(|ws| {
+        let cancel =
+            ws.route() == &Route::Pair(PairStep::Scan) && ws.pairing.leave();
+        let mut events = ws.navigate(Route::Pair(PairStep::Address));
+        if cancel {
+            events.insert(0, WorkspaceEvent::Pair(PairRequest::Cancel));
+        }
+        ((), events)
+    });
+}
+
+pub(crate) fn cancel_pairing(state: &mut RuneShellState) {
+    state.pair_code.clear();
+    state.update_workspace(|ws| {
+        let event = ws
+            .pairing
+            .leave()
+            .then_some(WorkspaceEvent::Pair(PairRequest::Cancel));
+        ((), event.into_iter().collect())
+    });
+}
+
 pub(crate) fn pairing_screen(
+    state: &RuneShellState,
+    step: PairStep,
+    layout: ShellLayout,
+    theme: &Theme,
+) -> El {
+    page_shell(
+        layout,
+        "Phones",
+        pairing_body(state, step, layout, theme, false),
+        theme,
+    )
+}
+
+pub(crate) fn pairing_body(
     s: &RuneShellState,
     step: PairStep,
     layout: ShellLayout,
     t: &Theme,
+    scripted: bool,
 ) -> El {
     let (heading, subtitle) = match step {
         PairStep::Welcome => (
@@ -143,8 +192,9 @@ pub(crate) fn pairing_screen(
         .gap(sp(3.0))
         .radius(radius::CARD)
         .fill(t.card)
-        .border(size::LINE, t.border)
-        .child(
+        .border(size::LINE, t.border);
+    if !scripted {
+        card = card.child(
             col()
                 .w_full()
                 .min_w(0.0)
@@ -162,35 +212,25 @@ pub(crate) fn pairing_screen(
                         .wrap(),
                 ),
         );
+    }
 
     match step {
         PairStep::Welcome => {
-            let scan_btn = pieces::btn("Scan QR code", BtnKind::Primary, sz, t)
-                .key("pair-scan-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    state.update_workspace(|ws| {
-                        ws.pairing.update(PairingUpdate::Progress(
-                            Progress::Scanning,
-                        ));
-                        let mut events =
-                            ws.navigate(Route::Pair(PairStep::Scan));
-                        events.push(WorkspaceEvent::Pair(PairRequest::Scan));
-                        ((), events)
-                    });
-                    state.overlay.dismiss();
-                });
-            let address_btn =
-                pieces::btn("Enter address", BtnKind::Secondary, sz, t)
-                    .key("pair-address-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Address));
-                    });
-            card = card.child(action_bar(layout, scan_btn, address_btn));
+            if !scripted {
+                let scan = pieces::btn("Scan QR code", BtnKind::Primary, sz, t)
+                    .key("pair-scan-btn")
+                    .on_press(start_scan);
+                let address =
+                    pieces::btn("Enter address", BtnKind::Secondary, sz, t)
+                        .key("pair-address-btn")
+                        .on_press(enter_address);
+                card = card.child(action_bar(layout, scan, address));
+            }
         }
 
         PairStep::Scan => {
-            card = card.child(
+            if !scripted {
+                card = card.child(
                 col()
                     .w_full()
                     .min_w(0.0)
@@ -212,6 +252,7 @@ pub(crate) fn pairing_screen(
                             .wrap(),
                     ),
             );
+            }
             match progress {
                 Progress::Scanning => {
                     card = card.child(
@@ -247,19 +288,22 @@ pub(crate) fn pairing_screen(
                 }
                 Progress::Idle | Progress::Compare { .. } => {}
             }
-            let address_btn =
-                pieces::btn("Enter address instead", BtnKind::Primary, sz, t)
-                    .key("pair-address-btn")
+            if !scripted {
+                let address = pieces::btn(
+                    "Enter address instead",
+                    BtnKind::Primary,
+                    sz,
+                    t,
+                )
+                .key("pair-address-btn")
+                .on_press(enter_address);
+                let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                    .key("pair-back-btn")
                     .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Address));
+                        state.navigate_workspace(Route::Pair(PairStep::Welcome))
                     });
-            let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                .key("pair-back-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Pair(PairStep::Welcome));
-                });
-            card = card.child(action_bar(layout, address_btn, back_btn));
+                card = card.child(action_bar(layout, address, back));
+            }
         }
 
         PairStep::Address => match progress {
@@ -301,15 +345,28 @@ pub(crate) fn pairing_screen(
                 }
                 card = card.child(cert_card);
 
-                let trust_addr = address.clone();
+                let revision = s.pair_revision;
                 let trust_btn =
                     pieces::btn("Trust and pair", BtnKind::Primary, sz, t)
-                        .key("pair-trust-btn")
+                        .key(format!("pair-trust-btn:{revision}"))
+                        .test_id("pair-trust-btn")
                         .on_press(move |state: &mut RuneShellState| {
+                            if revision != state.pair_revision {
+                                return;
+                            }
                             state.update_workspace(|ws| {
+                                if ws.route() != &Route::Pair(PairStep::Address)
+                                    || ws.pairing.progress()
+                                        != (Progress::Compare {
+                                            address: address.clone(),
+                                            fingerprint,
+                                        })
+                                {
+                                    return ((), Vec::new());
+                                }
                                 ws.pairing.update(PairingUpdate::Progress(
                                     Progress::Pairing {
-                                        address: trust_addr.clone(),
+                                        address: address.clone(),
                                         fingerprint,
                                     },
                                 ));
@@ -321,23 +378,15 @@ pub(crate) fn pairing_screen(
                                 )
                             });
                         });
-                let cancel_btn =
-                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                        .key("pair-cancel-btn")
-                        .on_press(|state: &mut RuneShellState| {
-                            state.update_workspace(|ws| {
-                                let should_cancel = ws.pairing.leave();
-                                let events = if should_cancel {
-                                    vec![WorkspaceEvent::Pair(
-                                        PairRequest::Cancel,
-                                    )]
-                                } else {
-                                    Vec::new()
-                                };
-                                ((), events)
-                            });
-                        });
-                card = card.child(action_bar(layout, trust_btn, cancel_btn));
+                if scripted {
+                    card = card.child(trust_btn);
+                } else {
+                    let cancel =
+                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                            .key("pair-cancel-btn")
+                            .on_press(cancel_pairing);
+                    card = card.child(action_bar(layout, trust_btn, cancel));
+                }
             }
             Progress::Connecting { address } => {
                 card = card.child(
@@ -347,29 +396,20 @@ pub(crate) fn pairing_screen(
                         .color(t.text_soft)
                         .wrap(),
                 );
-                let cancel_btn =
-                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                        .key("pair-cancel-btn")
+                if !scripted {
+                    let cancel =
+                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                            .key("pair-cancel-btn")
+                            .on_press(cancel_pairing);
+                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                        .key("pair-back-btn")
                         .on_press(|state: &mut RuneShellState| {
-                            state.update_workspace(|ws| {
-                                let should_cancel = ws.pairing.leave();
-                                let events = if should_cancel {
-                                    vec![WorkspaceEvent::Pair(
-                                        PairRequest::Cancel,
-                                    )]
-                                } else {
-                                    Vec::new()
-                                };
-                                ((), events)
-                            });
+                            state.navigate_workspace(Route::Pair(
+                                PairStep::Welcome,
+                            ));
                         });
-                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                    .key("pair-back-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Welcome));
-                    });
-                card = card.child(action_bar(layout, cancel_btn, back_btn));
+                    card = card.child(action_bar(layout, cancel, back));
+                }
             }
             Progress::Pairing { address, .. } => {
                 card = card.child(
@@ -379,29 +419,20 @@ pub(crate) fn pairing_screen(
                         .color(t.text_soft)
                         .wrap(),
                 );
-                let cancel_btn =
-                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                        .key("pair-cancel-btn")
+                if !scripted {
+                    let cancel =
+                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                            .key("pair-cancel-btn")
+                            .on_press(cancel_pairing);
+                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                        .key("pair-back-btn")
                         .on_press(|state: &mut RuneShellState| {
-                            state.update_workspace(|ws| {
-                                let should_cancel = ws.pairing.leave();
-                                let events = if should_cancel {
-                                    vec![WorkspaceEvent::Pair(
-                                        PairRequest::Cancel,
-                                    )]
-                                } else {
-                                    Vec::new()
-                                };
-                                ((), events)
-                            });
+                            state.navigate_workspace(Route::Pair(
+                                PairStep::Welcome,
+                            ));
                         });
-                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                    .key("pair-back-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Welcome));
-                    });
-                card = card.child(action_bar(layout, cancel_btn, back_btn));
+                    card = card.child(action_bar(layout, cancel, back));
+                }
             }
             Progress::Idle | Progress::Scanning | Progress::Failed(_) => {
                 let address_input =
@@ -415,14 +446,14 @@ pub(crate) fn pairing_screen(
                             &mut st.pair_address.edit
                         }));
                 let code_input =
-                    text_input(&s.pair_code.edit, text_style(Type::BODY))
+                    text_input(&s.pair_code, text_style(Type::BODY))
                         .key("input-pair-code")
                         .color(t.text)
                         .placeholder("Pairing code", t.dim)
                         .w_full()
                         .min_w(0.0)
                         .on_edit(edit_access(|st: &mut RuneShellState| {
-                            &mut st.pair_code.edit
+                            &mut st.pair_code
                         }));
 
                 card = card
@@ -439,59 +470,50 @@ pub(crate) fn pairing_screen(
                     );
                 }
 
-                let connect_btn =
-                    pieces::btn("Connect", BtnKind::Primary, sz, t)
-                        .key("pair-connect-btn")
-                        .on_press(|state: &mut RuneShellState| {
-                            let address =
-                                state.pair_address.text().trim().to_owned();
-                            let code = state.pair_code.text().trim().to_owned();
-                            match PairRequest::parse_typed(&address, &code) {
-                                Err(err) => {
-                                    state.update_workspace(|ws| {
-                                        ws.fields
-                                            .pair_address
-                                            .set_text(address);
-                                        ws.fields.pair_code.set_text(code);
-                                        ws.pairing.update(
-                                            PairingUpdate::Progress(
-                                                Progress::Failed(err),
-                                            ),
-                                        );
-                                        ((), Vec::new())
-                                    });
+                let revision = s.pair_revision;
+                let connect = pieces::btn("Connect", BtnKind::Primary, sz, t)
+                    .key("pair-connect-btn")
+                    .on_press(move |state: &mut RuneShellState| {
+                        if revision != state.pair_revision {
+                            return;
+                        }
+                        let address = state.pair_address.text().trim().to_owned();
+                        let request = PairRequest::parse_typed(&address, state.pair_code.text.trim());
+                        state.update_workspace(|ws| {
+                            if ws.route() != &Route::Pair(PairStep::Address)
+                                || !matches!(ws.pairing.progress(), Progress::Idle | Progress::Scanning | Progress::Failed(_))
+                            {
+                                return ((), Vec::new());
+                            }
+                            ws.fields.pair_address.set_text(address);
+                            match request {
+                                Ok(request @ PairRequest::Typed { .. }) => {
+                                    let PairRequest::Typed { address, .. } = &request else { unreachable!() };
+                                    ws.pairing.update(PairingUpdate::Progress(Progress::Connecting {
+                                        address: address.clone(),
+                                    }));
+                                    ((), vec![WorkspaceEvent::Pair(request)])
                                 }
-                                Ok(req) => {
-                                    let connecting_addr = match &req {
-                                        PairRequest::Typed {
-                                            address, ..
-                                        } => address.clone(),
-                                        _ => unreachable!(),
-                                    };
-                                    state.update_workspace(|ws| {
-                                        ws.fields
-                                            .pair_address
-                                            .set_text(address);
-                                        ws.fields.pair_code.set_text(code);
-                                        ws.pairing.update(
-                                            PairingUpdate::Progress(
-                                                Progress::Connecting {
-                                                    address: connecting_addr,
-                                                },
-                                            ),
-                                        );
-                                        ((), vec![WorkspaceEvent::Pair(req)])
-                                    });
+                                Err(error) => {
+                                    ws.pairing.update(PairingUpdate::Progress(Progress::Failed(error)));
+                                    ((), Vec::new())
                                 }
+                                Ok(_) => unreachable!("parsing a typed pairing yields only a typed request"),
                             }
                         });
-                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                    .key("pair-back-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Welcome));
                     });
-                card = card.child(action_bar(layout, connect_btn, back_btn));
+                if scripted {
+                    card = card.child(connect);
+                } else {
+                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                        .key("pair-back-btn")
+                        .on_press(|state: &mut RuneShellState| {
+                            state.navigate_workspace(Route::Pair(
+                                PairStep::Welcome,
+                            ));
+                        });
+                    card = card.child(action_bar(layout, connect, back));
+                }
             }
         },
 
@@ -532,24 +554,34 @@ pub(crate) fn pairing_screen(
                         item: None,
                     });
                 });
+            let revision = s.pair_revision;
             let unpair_btn = pieces::btn("Unpair", BtnKind::Danger, sz, t)
-                .key("pair-unpair-btn")
-                .on_press(|state: &mut RuneShellState| {
+                .key(format!("pair-unpair-btn:{revision}"))
+                .test_id("pair-unpair-btn")
+                .on_press(move |state: &mut RuneShellState| {
+                    if revision != state.pair_revision {
+                        return;
+                    }
                     state.update_workspace(|ws| {
+                        if ws.route() != &Route::Pair(PairStep::Paired) {
+                            return ((), Vec::new());
+                        }
                         ws.pairing.computer = None;
                         ws.pairing.tries = 0;
                         ws.pairing.unsent.clear();
                         ws.pairing.leave();
                         ws.fields.pair_address.set_text(String::new());
-                        ws.fields.pair_code.set_text(String::new());
                         let events =
                             ws.navigate(Route::Pair(PairStep::Welcome));
                         ((), events)
                     });
                 });
-            card = card
-                .child(summary)
-                .child(action_bar(layout, done_btn, unpair_btn));
+            card = card.child(summary);
+            card = card.child(if scripted {
+                unpair_btn
+            } else {
+                action_bar(layout, done_btn, unpair_btn)
+            });
         }
 
         PairStep::Unreachable => {
@@ -610,22 +642,31 @@ pub(crate) fn pairing_screen(
                         .wrap(),
                 );
 
+            let revision = s.pair_revision;
             let retry_btn = pieces::btn("Try again", BtnKind::Primary, sz, t)
-                .key("pair-retry-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    let has_computer =
-                        state.with_workspace(|ws| ws.pairing.computer.clone());
-                    if let Some(comp) = has_computer {
-                        state.update_workspace(|ws| {
-                            ws.pairing.update(PairingUpdate::Reaching {
-                                address: comp.address.clone(),
-                            });
-                            ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
-                        });
-                    } else {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Address));
+                .key(format!("pair-retry-btn:{revision}"))
+                .test_id("pair-retry-btn")
+                .on_press(move |state: &mut RuneShellState| {
+                    if revision != state.pair_revision {
+                        return;
                     }
+                    state.update_workspace(|ws| {
+                        if ws.route() != &Route::Pair(PairStep::Unreachable)
+                            || ws.pairing.busy()
+                        {
+                            return ((), Vec::new());
+                        }
+                        let Some(computer) = &ws.pairing.computer else {
+                            return (
+                                (),
+                                ws.navigate(Route::Pair(PairStep::Address)),
+                            );
+                        };
+                        ws.pairing.update(PairingUpdate::Reaching {
+                            address: computer.address.clone(),
+                        });
+                        ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
+                    });
                 });
             let address_btn =
                 pieces::btn("Enter address", BtnKind::Secondary, sz, t)
@@ -634,11 +675,12 @@ pub(crate) fn pairing_screen(
                         state
                             .navigate_workspace(Route::Pair(PairStep::Address));
                     });
-            card = card.child(guidance).child(action_bar(
-                layout,
-                retry_btn,
-                address_btn,
-            ));
+            card = card.child(guidance);
+            card = card.child(if scripted {
+                retry_btn
+            } else {
+                action_bar(layout, retry_btn, address_btn)
+            });
         }
     }
 
@@ -649,7 +691,7 @@ pub(crate) fn pairing_screen(
     if matches!(step, PairStep::Paired | PairStep::Unreachable) {
         body = body.children(crate::pending_changes::section(s, t));
     }
-    page_shell(layout, "Phones", body, t)
+    body
 }
 
 /// What waits to be sent to the computer, oldest first, with Send now
@@ -827,7 +869,7 @@ mod tests {
 
         // 1. Invalid address / code must fail validation, stay on Address, and emit no Pair event.
         runner.state_mut().pair_address.set("not an address!!");
-        runner.state_mut().pair_code.set("bad-code");
+        runner.state_mut().pair_code.replace_text("bad-code");
         runner.invalidate();
         runner.settle();
         runner.click("pair-connect-btn").expect("click Connect");
@@ -845,7 +887,7 @@ mod tests {
 
         // 2. Valid address & code emits PairRequest::Typed and shows Connecting progress.
         runner.state_mut().pair_address.set("100.84.12.7:7443");
-        runner.state_mut().pair_code.set("K7QM-2XPA");
+        runner.state_mut().pair_code.replace_text("K7QM-2XPA");
         runner.invalidate();
         runner.settle();
         runner.click("pair-connect-btn").expect("click Connect");
@@ -938,9 +980,9 @@ mod tests {
         );
 
         // Tap Trust and pair -> emits PairRequest::Trust(fp) -> driver schedules Pair.
-        runner
-            .click("pair-trust-btn")
-            .expect("click Trust and pair");
+        let trust_key =
+            format!("pair-trust-btn:{}", runner.state().pair_revision);
+        runner.click(&trust_key).expect("click Trust and pair");
         let trust_events = runner.state_mut().take_workspace_events();
         assert_eq!(
             trust_events,
@@ -1009,7 +1051,9 @@ mod tests {
         shell.take_workspace_events();
 
         let mut runner = RuneScreenRunner::new(shell, (390.0, 844.0));
-        runner.click("pair-retry-btn").expect("click Try again");
+        let retry_key =
+            format!("pair-retry-btn:{}", runner.state().pair_revision);
+        runner.click(&retry_key).expect("click Try again");
 
         assert_eq!(
             runner.state().with_workspace(|ws| ws.route().clone()),

@@ -110,6 +110,19 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type PairAction =
+    | { read kind: "scan" }
+    | { read kind: "address" }
+    | { read kind: "back" }
+    | { read kind: "cancel" }
+    | { read kind: "done" }
+export type PairFlow = {
+    read step: PairStep,
+    read revision: string,
+    read has_native_controls: boolean,
+    read can_back: boolean,
+    read can_cancel: boolean,
+}
 export type SetupReadyAction =
     | { read kind: "retry", read row: string }
     | { read kind: "start" }
@@ -287,6 +300,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
+    read pair_flow: PairFlow?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
     read setup_ready: SetupReady?,
@@ -318,6 +332,7 @@ export type Navigation = {
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
+    read pair_flow: (PairAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,
     read setup_ready: (SetupReadyAction) -> Action,

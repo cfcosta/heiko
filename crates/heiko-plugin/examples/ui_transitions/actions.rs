@@ -142,10 +142,15 @@ impl Transition<'_> {
             );
         }
         match id {
-            "pair-retry-btn" | "outbox-send-now" => {
+            control
+                if control.starts_with("pair-retry-btn:")
+                    || control == "outbox-send-now" =>
+            {
                 command("Pair", event["Pair"] == "Retry")
             }
-            "pair-trust-btn" => command("Pair", event["Pair"] == "Trust"),
+            control if control.starts_with("pair-trust-btn:") => {
+                command("Pair", event["Pair"] == "Trust")
+            }
             "pair-cancel-btn" => command("Pair", event["Pair"] == "Cancel"),
             "repo-update-heiko-plugins" => command(
                 "UpdateRepo",

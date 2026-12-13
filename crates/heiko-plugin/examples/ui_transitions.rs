@@ -115,7 +115,8 @@ fn contract(
         "nav-workspace" | "more-workspace" => "Workspace",
         "tab-runs" => "Runs",
         "pair-address-btn" => "Pair(Address)",
-        "pair-back-btn" | "pair-unpair-btn" => "Pair(Welcome)",
+        "pair-back-btn" => "Pair(Welcome)",
+        control if control.starts_with("pair-unpair-btn:") => "Pair(Welcome)",
         "pair-scan-btn" => "Pair(Scan)",
         "setup-skip" if from.contains("heiko-github/sign-in") => "Setup(Repos)",
         "setup-skip" if from.contains("step: \"import\"") => {

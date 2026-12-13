@@ -852,6 +852,35 @@ impl RuneSession {
                         .state_mut()
                         .apply(ShellAction::Navigate(ShellRoute::Plugins));
                     true
+                } else if let Some(pair) =
+                    screen.strip_prefix("client-pairing-")
+                {
+                    use heiko_ui_state::{
+                        pairing::{PairStep, PairingUpdate},
+                        route::Route,
+                    };
+                    self.ensure_packaged_fixture_root()?;
+                    let step = match pair {
+                        "welcome" => PairStep::Welcome,
+                        "unreachable" | "rejected" => PairStep::Unreachable,
+                        "paired" => PairStep::Paired,
+                        _ => {
+                            return Err(format!(
+                                "unknown pairing screen {screen:?}"
+                            ));
+                        }
+                    };
+                    self.runner.state_mut().update_workspace(|ws| {
+                        ws.pairing = crate::pairing(step);
+                        if pair == "rejected" {
+                            ws.pairing.update(PairingUpdate::Rejected {
+                                computer: crate::computer(),
+                                tries: 4,
+                                reason: "Certificate changed".to_owned(),
+                            });
+                        }
+                        (true, ws.navigate(Route::Pair(step)))
+                    })
                 } else if let Some(setup) = screen.strip_prefix("client-setup-")
                 {
                     self.ensure_packaged_fixture_root()?;

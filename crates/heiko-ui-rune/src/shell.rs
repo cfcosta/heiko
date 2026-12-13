@@ -105,9 +105,13 @@ fn uses_native_route(state: &RuneShellState) -> bool {
                 )
         }
 
-        Route::Pair(_) => {
-            state.client_scope.is_some() || state.phone_client_opt_in
-        }
+        Route::Pair(_) => !matches!(
+            &state.window_root,
+            root::ActiveRoot::Installed {
+                client: Some(_),
+                ..
+            }
+        ),
         _ => false,
     })
 }

@@ -45,7 +45,7 @@ pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
     let mut controls = row().w_full().gap(sp(2.0)).px(sp(3.0)).py(sp(1.0));
     if pairing {
         controls = controls.child(
-            pieces::btn("Back", BtnKind::Secondary, BtnSize::Touch, t)
+            pieces::btn("Leave pairing", BtnKind::Secondary, BtnSize::Touch, t)
                 .key("phone-client-back")
                 .on_press(|state: &mut RuneShellState| {
                     state.apply(ShellAction::GoBack)

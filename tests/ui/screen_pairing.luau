@@ -5,29 +5,29 @@ local t = heiko.test
 local function run_pairing_flow(app, mode)
 	app:open("pair")
 	t.equal(app:route(), "Pair(Welcome)", mode .. ": opens on Pair(Welcome)")
-	app:assert_visible("pair-scan-btn")
-	app:assert_visible("pair-address-btn")
+	app:assert_visible("Scan QR code")
+	app:assert_visible("Enter address")
 	app:assert_layout_clean()
 
 	-- Welcome -> Scan -> Back -> Welcome
-	app:click("pair-scan-btn")
+	app:click("Scan QR code")
 	t.equal(app:route(), "Pair(Scan)", mode .. ": Scan QR code navigates to Pair(Scan)")
-	app:assert_visible("pair-address-btn")
-	app:assert_visible("pair-back-btn")
+	app:assert_visible("Enter address instead")
+	app:assert_visible("Back")
 	app:assert_layout_clean()
 
-	app:click("pair-back-btn")
+	app:click("Back")
 	t.equal(app:route(), "Pair(Welcome)", mode .. ": Back from Scan returns to Pair(Welcome)")
 	app:assert_layout_clean()
 
 	-- Welcome -> Scan -> Enter address instead -> Address
-	app:click("pair-scan-btn")
-	app:click("pair-address-btn")
+	app:click("Scan QR code")
+	app:click("Enter address instead")
 	t.equal(app:route(), "Pair(Address)", mode .. ": Enter address instead navigates to Pair(Address)")
 	app:assert_visible("input-pair-address")
 	app:assert_visible("input-pair-code")
 	app:assert_visible("pair-connect-btn")
-	app:assert_visible("pair-back-btn")
+	app:assert_visible("Back")
 	app:assert_layout_clean()
 
 	-- Empty Connect stays on Address and reports validation guidance.
@@ -45,19 +45,19 @@ local function run_pairing_flow(app, mode)
 	app:click("pair-connect-btn")
 	t.equal(app:route(), "Pair(Address)", mode .. ": valid Connect waits on Pair(Address)")
 	app:assert_text("Connecting to 192.168.1.10:7443")
-	app:assert_visible("pair-cancel-btn")
+	app:assert_visible("Cancel")
 	app:assert_layout_clean()
 
 	-- The driver pairs with the typed address -> Paired.
 	app:answer_pairing()
 	t.equal(app:route(), "Pair(Paired)", mode .. ": a finished pairing navigates to Pair(Paired)")
 	app:assert_text("192.168.1.10:7443")
-	app:assert_visible("pair-done-btn")
-	app:assert_visible("pair-unpair-btn")
+	app:assert_visible("Done")
+	app:assert_visible("Unpair")
 	app:assert_layout_clean()
 
 	-- Unpair returns to Welcome.
-	app:click("pair-unpair-btn")
+	app:click("Unpair")
 	t.equal(app:route(), "Pair(Welcome)", mode .. ": Unpair returns to Pair(Welcome)")
 	app:assert_layout_clean()
 end
@@ -66,11 +66,11 @@ local function run_paired_and_unreachable_actions(app, mode)
 	-- Paired -> Done -> Inbox
 	app:open("pair-paired")
 	t.equal(app:route(), "Pair(Paired)", mode .. ": opens Pair(Paired)")
-	app:assert_visible("pair-done-btn")
-	app:assert_visible("pair-unpair-btn")
+	app:assert_visible("Done")
+	app:assert_visible("Unpair")
 	app:assert_layout_clean()
 
-	app:click("pair-done-btn")
+	app:click("Done")
 	t.equal(
 		app:route(),
 		"Inbox { done: false, item: None }",
@@ -81,18 +81,18 @@ local function run_paired_and_unreachable_actions(app, mode)
 	-- Unreachable -> Try again reaches for the saved computer again, in place.
 	app:open("pair-unreachable")
 	t.equal(app:route(), "Pair(Unreachable)", mode .. ": opens Pair(Unreachable)")
-	app:assert_visible("pair-retry-btn")
-	app:assert_visible("pair-address-btn")
+	app:assert_visible("Try again")
+	app:assert_visible("Enter address")
 	app:assert_layout_clean()
 
-	app:click("pair-retry-btn")
+	app:click("Try again")
 	t.equal(app:route(), "Pair(Unreachable)", mode .. ": Try again stays on Pair(Unreachable)")
 	app:assert_visible("pair-retry-progress")
 	app:assert_layout_clean()
 
 	-- Unreachable -> Enter address -> Address
 	app:open("pair-unreachable")
-	app:click("pair-address-btn")
+	app:click("Enter address")
 	t.equal(app:route(), "Pair(Address)", mode .. ": Enter address navigates to Pair(Address)")
 	app:assert_layout_clean()
 end
@@ -151,14 +151,12 @@ end)
 
 local function manual_pairing(app)
 	app:open("pair")
-	app:click("pair-address-btn")
+	app:click("Enter address")
 end
 
 local function connect(app, address, previous)
-	if previous == nil then
-		app:click("input-pair-code")
-		app:type("K7QM-2XPA")
-	end
+	app:click("input-pair-code")
+	app:type("K7QM-2XPA")
 	app:click("input-pair-address")
 	if previous ~= nil then
 		for _ = 1, #previous do app:key("right") end
@@ -185,7 +183,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		manual_pairing(app)
 		connect(app, addresses[1])
-		app:click("pair-cancel-btn")
+		app:click("Cancel")
 		reject_answer(app)
 		connect(app, addresses[2], addresses[1])
 		app:take_events()
@@ -220,7 +218,7 @@ t.screen_machine("typed pairing answers follow connect, cancel and reset", {
 		end,
 		cancel = function(model)
 			t.assume(model.phase == "pending")
-			model.app:click("pair-cancel-btn")
+			model.app:click("Cancel")
 			model.phase = "idle"
 		end,
 		answer = function(model)

@@ -821,6 +821,12 @@ pub struct RuneShellState {
     pub(crate) client_consent: crate::client_consent::Consent,
     pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
     pub(crate) setup_revision: u64,
+    pair_scope: Option<(
+        heiko_ui_state::pairing::PairStep,
+        heiko_ui_state::pairing::Progress,
+        Option<heiko_ui_state::pairing::Computer>,
+    )>,
+    pub(crate) pair_revision: u64,
     pub(crate) agent_form: crate::shell::agent_form::Form,
     pub(crate) issue_form: crate::shell::issue_form::Form,
     pub(crate) secret_entry: crate::shell::secret_entry::Entry,
@@ -836,7 +842,7 @@ pub struct RuneShellState {
     pub workspace_commit_title: SyncedEdit,
     pub model_search: TextEdit,
     pub pair_address: SyncedEdit,
-    pub pair_code: SyncedEdit,
+    pub pair_code: TextEdit,
     pub phone_name: TextEdit,
     pub(crate) local_plugin_ui: HashMap<
         &'static str,
@@ -970,6 +976,8 @@ impl RuneShellState {
             client_consent: Default::default(),
             setup_route: None,
             setup_revision: 0,
+            pair_scope: None,
+            pair_revision: 0,
             agent_form: Default::default(),
             issue_form: Default::default(),
             effect_confirmations: Default::default(),
@@ -982,7 +990,7 @@ impl RuneShellState {
             workspace_commit_title: SyncedEdit::default(),
             model_search: TextEdit::default(),
             pair_address: SyncedEdit::default(),
-            pair_code: SyncedEdit::default(),
+            pair_code: TextEdit::new("").secure(),
             phone_name: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
             transient_plugin_ui: HashMap::new(),
@@ -1056,8 +1064,6 @@ impl RuneShellState {
                 .push_to_workspace(|v| ws.edit_first_task(v));
             self.pair_address
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
-            self.pair_code
-                .push_to_workspace(|v| ws.fields.pair_code.set_text(v));
             if let Some(proj_id) = resolve_workspace_project_id(&ws) {
                 self.workspace_commit_title.push_to_workspace(|v| {
                     let _ = ws.project_workspace_intent(
@@ -1376,6 +1382,24 @@ impl RuneShellState {
             self.plugin_inputs
                 .retain(|key, _| !crate::shell::is_setup_input(key));
         }
+        let pair_scope = match ws.route() {
+            Route::Pair(step) => Some((
+                *step,
+                ws.pairing.progress(),
+                ws.pairing.computer.clone(),
+            )),
+            _ => None,
+        };
+        if self.pair_scope != pair_scope {
+            self.pair_scope = pair_scope;
+            self.pair_revision += 1;
+        }
+        if !matches!(
+            ws.route(),
+            Route::Pair(heiko_ui_state::pairing::PairStep::Address)
+        ) {
+            self.pair_code.clear();
+        }
         self.reconcile_client_page_editors(
             ws.route(),
             ws.active_project_id().as_ref().map(|id| id.as_str()),
@@ -1472,8 +1496,6 @@ impl RuneShellState {
         }
         self.pair_address
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
-        self.pair_code
-            .pull_from_workspace(ws.fields.pair_code.text().to_owned());
         let phone_name = ws.fields.phone_name.text().to_owned();
         if self.phone_name.text != phone_name {
             self.phone_name = TextEdit::new(phone_name);

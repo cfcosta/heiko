@@ -369,9 +369,8 @@ pub struct WorkspaceFields {
     /// The search palette.
     pub search: TextFieldState,
     pub model_search: TextFieldState,
-    /// A computer's address and pairing code, typed.
+    /// A computer's typed address.
     pub pair_address: TextFieldState,
-    pub pair_code: TextFieldState,
     /// This phone's name, as the computer lists it.
     pub phone_name: TextFieldState,
     pub repo_filter: TextFieldState,
@@ -396,7 +395,6 @@ impl Default for WorkspaceFields {
             search: field("Search runs, projects, actions").keep_on_submit(),
             model_search: field("Search models"),
             pair_address: field("100.84.12.7:7443").keep_on_submit(),
-            pair_code: field("K7QM-2XPA").keep_on_submit(),
             phone_name: field("Phone").keep_on_submit(),
             repo_filter: field("Filter your repositories").keep_on_submit(),
             first_task: field(

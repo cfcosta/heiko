@@ -50,6 +50,7 @@ use crate::RuneShellState;
 
 mod native_diff;
 mod overlays;
+mod pair_flow;
 mod phone_navigation;
 mod plugin_directory;
 mod scoped_plugin;
@@ -293,6 +294,7 @@ struct NativeMounts {
     setup_name: MountId,
     setup_filter: MountId,
     setup_task: MountId,
+    pairing: MountId,
 }
 
 impl NativeMounts {
@@ -310,6 +312,8 @@ impl NativeMounts {
             setup_filter: MountId::allocate()
                 .expect("setup repository filter mount"),
             setup_task: MountId::allocate().expect("setup first task mount"),
+            pairing: MountId::allocate()
+                .expect("pairing native controls mount"),
         }
     }
 }
@@ -330,6 +334,7 @@ struct Input {
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     plugin_directory_releases: bool,
     settings: Option<settings::Page>,
+    pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<setup::Snapshot>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
     setup_ready: Option<heiko_ui_client::setup_ready::View>,
@@ -568,6 +573,7 @@ impl Input {
                 plugin_directory,
                 plugin_directory_releases,
                 settings,
+                pair_flow: pair_flow::capture(state),
                 setup,
                 setup_repos,
                 setup_ready,
@@ -643,6 +649,13 @@ impl Input {
         if self.setup_ready.is_some() {
             mounts.insert(setup_ready::TASK.into(), sidebar.setup_task);
         }
+        if self
+            .pair_flow
+            .as_ref()
+            .is_some_and(|flow| flow.has_native_controls)
+        {
+            mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
+        }
         mounts
     }
 
@@ -683,6 +696,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(pair) = &self.pair_flow {
+            props["pair_flow"] =
+                serde_json::to_value(pair).expect("pairing descriptor");
         }
         if let Some(ready) = &self.setup_ready {
             props["setup_ready"] = serde_json::to_value(ready)
@@ -1027,12 +1044,13 @@ impl Live {
                     self.native_mounts.setup_name,
                     self.native_mounts.setup_filter,
                     self.native_mounts.setup_task,
+                    self.native_mounts.pairing,
                 ]
                 .contains(mount)
             })
         {
             return Err(format!(
-                "{} · the legacy body already owns this setup step",
+                "{} · the legacy body already owns these native controls",
                 self.root.validation_summary()
             ));
         }
@@ -1218,9 +1236,16 @@ impl Live {
         status_input: Option<&StatusInput>,
     ) -> El {
         let Some(current) = &self.rendered else {
+            if self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.pair_flow.is_some())
+            {
+                return super::legacy_contents(state, frame);
+            }
             return self.draw_recovery(state, frame.theme, live);
         };
-        if self.uses_legacy_setup(current) {
+        if self.uses_legacy_flow(current) {
             return super::legacy_contents(state, frame);
         }
         let controller = Arc::clone(live);
@@ -1378,6 +1403,9 @@ impl Live {
                                 .child(panel)
                         });
                     }
+                    if *mount == self.native_mounts.pairing {
+                        return pair_flow::draw(state, &child_frame);
+                    }
                     if *mount == self.native_mounts.setup_task {
                         let window = Arc::downgrade(&controller);
                         let owner = current.mount;
@@ -1509,11 +1537,9 @@ impl Live {
                 rendered_overlays.push(panel);
             }
             let mut view = base.view.key("luau-window-root").w_full().h_full();
-            if self
-                .input
-                .as_ref()
-                .is_some_and(|input| input.setup.is_some())
-                && current.frame.body.is_none()
+            if self.input.as_ref().is_some_and(|input| {
+                input.setup.is_some() || input.pair_flow.is_some()
+            }) && current.frame.body.is_none()
             {
                 view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
             }
@@ -2088,6 +2114,24 @@ impl Live {
             }
             return;
         }
+        if let Effect::PairFlow(binding) = effect {
+            if pair_flow::capture(state)
+                .is_some_and(|view| view.admits(binding))
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("pairing uses a direct binding"),
+                    )
+                    .is_ok()
+            {
+                pair_flow::apply(state, binding.action);
+            }
+            return;
+        }
         if let Effect::SetupReady(binding) = effect {
             let model = state.active_model_choice();
             let active = state.with_workspace(|workspace| {
@@ -2279,11 +2323,9 @@ impl Live {
             }
             return;
         }
-        if self
-            .input
-            .as_ref()
-            .is_some_and(|input| input.setup.is_some())
-        {
+        if self.input.as_ref().is_some_and(|input| {
+            input.setup.is_some() || input.pair_flow.is_some()
+        }) {
             return;
         }
         let pages = state
@@ -2301,12 +2343,24 @@ impl Live {
         );
     }
 
-    fn uses_legacy_setup(&self, current: &Rendered) -> bool {
-        current.frame.body.is_some()
-            && self
-                .input
-                .as_ref()
-                .is_some_and(|input| input.setup.is_some())
+    fn uses_legacy_flow(&self, current: &Rendered) -> bool {
+        let Some(input) = &self.input else {
+            return false;
+        };
+        if input.pair_flow.is_some() {
+            // Older packages can ignore pairing and retain the native flow.
+            return !current
+                .frame
+                .children
+                .values()
+                .any(|mount| *mount == self.native_mounts.pairing)
+                && !current
+                    .frame
+                    .targets
+                    .values()
+                    .any(|effect| matches!(effect, Effect::PairFlow(_)));
+        }
+        current.frame.body.is_some() && input.setup.is_some()
     }
 
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
@@ -2318,7 +2372,7 @@ impl Live {
             && self
                 .rendered
                 .as_ref()
-                .is_none_or(|current| !self.uses_legacy_setup(current))
+                .is_none_or(|current| !self.uses_legacy_flow(current))
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
             && state
                 .window_root

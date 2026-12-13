@@ -426,7 +426,6 @@ fn workspace_fields_match_workspace_defaults_and_submit_rules() {
     assert!(fields.query.keeps_text_on_submit());
     assert!(fields.search.keeps_text_on_submit());
     assert!(fields.pair_address.keeps_text_on_submit());
-    assert!(fields.pair_code.keeps_text_on_submit());
     assert!(fields.phone_name.keeps_text_on_submit());
     assert!(fields.repo_filter.keeps_text_on_submit());
     assert!(fields.first_task.is_multiline());

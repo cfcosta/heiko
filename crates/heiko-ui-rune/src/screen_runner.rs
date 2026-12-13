@@ -289,3 +289,6 @@ fn element_to_probed_box(info: ElementInfo) -> ProbedBox {
 
 #[cfg(test)]
 mod setup_repos_tests;
+
+#[cfg(test)]
+mod pair_flow_tests;

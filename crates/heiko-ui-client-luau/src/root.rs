@@ -283,6 +283,9 @@ impl Root {
             let setup_repos = view.get("setup_repos")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let pair_flow = view.get("pair_flow")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let setup = view
                 .get("setup")
                 .map(|value| serde_json::from_value(value.clone()))
@@ -343,6 +346,7 @@ impl Root {
                     &frame,
                     workspace_repositories,
                     workspace_terminal,
+                    pair_flow,
                     setup,
                     setup_repos,
                     setup_ready,
@@ -763,6 +767,7 @@ fn navigation(
     frame: &Arc<()>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<heiko_ui_client::setup::View>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
     setup_ready: Option<heiko_ui_client::setup_ready::View>,
@@ -913,6 +918,25 @@ fn navigation(
                 frame: current.clone(),
                 key,
                 effect: Effect::DesktopWorkspaceTerminal(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "pair_flow",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = pair_flow
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this pairing action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("pair-flow:{:?}", binding.action),
+                effect: Effect::PairFlow(binding),
             })
         })?,
     )?;
