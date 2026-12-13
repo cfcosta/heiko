@@ -163,11 +163,7 @@ fn the_declaration_says_what_the_manifest_says() {
     assert_eq!(loaded.declaration.nav.unwrap().label, "greet");
 }
 
-fn write(dir: &Path, path: &str, text: &str) {
-    let path = dir.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
+use crate::common::write_file as write;
 
 /// A folder and a commit of it read alike, and the digest moves with
 /// anything heiko reads, never with `fixtures/`.

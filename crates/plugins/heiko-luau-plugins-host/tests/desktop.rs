@@ -14,11 +14,13 @@ use std::sync::{
 
 use heiko_luau_plugins_host::{
     desktop::{DesktopReach, Opened},
-    runtime::{Context, Files, Hook, NoReach, load},
+    runtime::{Context, Hook, NoReach, load},
 };
 use heiko_testing::block_on_io;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::plugin_files;
 
 const NOTIFIER: &str = r#"
 local heiko = require("heiko")
@@ -46,11 +48,9 @@ fn show(title: String, body: String, opened: Opened) {
 #[test]
 fn a_notice_shows_and_opens_its_chat_once() {
     block_on_io(async {
-        let files = Files {
-            source: NOTIFIER.into(),
-            ..Files::named("notifier")
-        };
-        let loaded = load("notifier", files).await.unwrap();
+        let loaded = load("notifier", plugin_files("notifier", NOTIFIER))
+            .await
+            .unwrap();
         let opened = Arc::new(AtomicUsize::new(0));
         let counted = opened.clone();
         let reach = DesktopReach::new(
@@ -88,11 +88,9 @@ fn a_notice_shows_and_opens_its_chat_once() {
 #[test]
 fn only_the_notify_slot_reaches_the_desktop() {
     block_on_io(async {
-        let files = Files {
-            source: NOTIFIER.into(),
-            ..Files::named("notifier")
-        };
-        let loaded = load("notifier", files).await.unwrap();
+        let loaded = load("notifier", plugin_files("notifier", NOTIFIER))
+            .await
+            .unwrap();
         let outcome = loaded
             .call(
                 &Hook::Notify,

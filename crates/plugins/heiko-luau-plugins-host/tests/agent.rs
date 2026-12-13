@@ -18,7 +18,7 @@ use heiko_agent::{
     agent::Agent,
     error::ToolError,
     event::RunEvent,
-    tool::{AgentTool, RunId, ToolCtx, ToolOutput},
+    tool::{AgentTool, ToolCtx, ToolOutput},
 };
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_luau_plugins::{NAME, Record};
@@ -27,25 +27,20 @@ use heiko_luau_plugins_host::{
     runtime::{Files, Manifest, load},
     testing::PluginTesting,
 };
-use heiko_store::Store;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
 
-/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
-/// project with the id `project`, working in its one repository of the
-/// same name.
-fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
-    serde_json::json!({
-        "kind": kind,
-        "project": project,
-        "repos": [{
-            "id": project,
-            "name": project,
-            "path": format!("/{project}"),
-        }],
-        "model": model,
-    })
-}
+use crate::common::{
+    active_plugin as active,
+    blocks_text as text,
+    main_plugin,
+    memory_store,
+    plugin_records as records,
+    run_of,
+    run_with_events,
+    tool_results,
+    user_texts,
+};
 
 const EVERY_DAY: &str = r#"
 local heiko = require("heiko")
@@ -111,70 +106,6 @@ impl AgentTool for ExecCommand {
     }
 }
 
-fn active(name: &str, source: &str) -> Active {
-    let files = Files {
-        source: source.into(),
-        libs: BTreeMap::new(),
-        ..Files::named(name)
-    };
-    let loaded = block_on_io(load(name, files)).unwrap();
-    let settings = loaded.declaration.default_settings();
-    Active { loaded, settings }
-}
-
-fn text(blocks: &[InputBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.as_str()),
-            InputBlock::Image(_) => None,
-        })
-        .collect()
-}
-
-/// The tool results the model's last request carried: text, and whether
-/// each failed.
-fn tool_results(llm: &ScriptedModel) -> Vec<(String, bool)> {
-    llm.requests()
-        .last()
-        .unwrap()
-        .transcript
-        .iter()
-        .filter_map(|message| match message {
-            Message::ToolResult(result) => {
-                Some((text(&result.content), result.is_error))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// The user messages the model's last request carried, a plugin's
-/// `continue` among them.
-fn user_texts(llm: &ScriptedModel) -> Vec<String> {
-    llm.requests()
-        .last()
-        .unwrap()
-        .transcript
-        .iter()
-        .filter_map(|message| match message {
-            Message::User(user) => Some(match &user.content {
-                UserContent::Text(text) => text.clone(),
-                UserContent::Blocks(blocks) => text(blocks),
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-fn records(store: &Store, run: &RunId) -> Vec<Record> {
-    block_on_io(store.records(&run.0, NAME))
-        .unwrap()
-        .iter()
-        .filter_map(|body| serde_json::from_str(body).ok())
-        .collect()
-}
-
 #[test]
 fn a_plugin_takes_part_in_a_run() {
     let llm = ScriptedModel::new()
@@ -182,18 +113,10 @@ fn a_plugin_takes_part_in_a_run() {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "make deploy" })))
         .turn(|t| t.text("done"))
         .turn(|t| t.text("ran the tests"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("no-deploys", EVERY_DAY)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("no-deploys", EVERY_DAY);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let (outcome, events) = block_on_io(async {
-        let mut run = agent.start("deploy it", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        (run.outcome().await.unwrap(), events)
-    });
+    let (outcome, events) = run_with_events(&agent, "deploy it", &store);
     assert_eq!(outcome.text, "ran the tests");
 
     // The tool answered, with its step in the details.
@@ -266,7 +189,7 @@ return heiko.plugin { before_tool = function(call, model, env) error("no luck") 
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "c" })))
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "d" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins =
         LuauPlugins::new(vec![active("broken", broken)], json!({}), None);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -309,7 +232,7 @@ return heiko.plugin {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "c" })))
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "d" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins =
         LuauPlugins::new(vec![active("broken", broken)], json!({}), None);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -349,7 +272,7 @@ return heiko.plugin { tools = {
         .turn(|t| t.tool_call("take", take("c")))
         .turn(|t| t.tool_call("take", take("d")))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins =
         LuauPlugins::new(vec![active("picky", picky)], json!({}), None);
     let agent = Agent::new(llm.clone()).plugin(plugins);
@@ -408,7 +331,7 @@ t.case("says bye", function() t.equal(t.run{}:tool("hello"), "bye") end)
         .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "../x" })))
         .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "missing" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let agent = Agent::new(llm.clone())
         .plugin(PluginTesting::new(dir.path().to_owned()));
     block_on_io(agent.run("test greet", &store)).unwrap();
@@ -558,7 +481,7 @@ fn a_plugin_that_becomes_active_mid_run_works_at_once() {
         .turn(|t| t.tool_call("swap", json!({})))
         .turn(|t| t.tool_call("relay", json!({})))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let versions = Settable::default();
     let plugins = block_on_io(LuauPlugins::live(
         std::sync::Arc::new(versions.clone()),
@@ -572,12 +495,7 @@ fn a_plugin_that_becomes_active_mid_run_works_at_once() {
         })
         .tool(Relay)
         .plugin(plugins);
-    let events: Vec<RunEvent> = block_on_io(async {
-        let mut run = agent.start("mark one", &store);
-        let events = run.events().collect().await;
-        run.outcome().await.unwrap();
-        events
-    });
+    let events: Vec<RunEvent> = run_with_events(&agent, "mark one", &store).1;
     assert_eq!(results(&events), ["v1 1", "v1 1"], "{events:#?}");
     for request in llm.requests() {
         let tools: Vec<&str> = request
@@ -599,7 +517,7 @@ fn a_new_version_takes_over_with_its_state() {
         .turn(|t| t.tool_call("swap", json!({})))
         .turn(|t| t.tool_call("mark", json!({})))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let versions = Settable::default();
     *versions.0.lock().unwrap() = vec![active("counter", COUNTER_V1)];
     let plugins = block_on_io(LuauPlugins::live(
@@ -613,12 +531,7 @@ fn a_new_version_takes_over_with_its_state() {
             to: vec![active("counter", COUNTER_V2)],
         })
         .plugin(plugins);
-    let events: Vec<RunEvent> = block_on_io(async {
-        let mut run = agent.start("mark twice", &store);
-        let events = run.events().collect().await;
-        run.outcome().await.unwrap();
-        events
-    });
+    let events: Vec<RunEvent> = run_with_events(&agent, "mark twice", &store).1;
     assert_eq!(results(&events), ["v1 1", "v2 2"], "{events:#?}");
 }
 
@@ -834,7 +747,7 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
         .turn(|t| t.tool_call("click", json!({})))
         .turn(|t| t.tool_call("mark", json!({})))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let agent = Agent::new(llm)
         .tool(Click {
             registry: registry.clone(),
@@ -885,18 +798,10 @@ fn a_plugin_sets_a_turns_effort() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "ls" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("think-later", THINK_LATER)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("think-later", THINK_LATER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    block_on_io(async {
-        let mut run = agent.start("look", &store);
-        let _: Vec<RunEvent> = run.events().collect().await;
-        run.outcome().await.unwrap()
-    });
+    run_with_events(&agent, "look", &store).0;
     let efforts: Vec<Option<ReasoningEffort>> = llm
         .requests()
         .iter()
@@ -939,7 +844,7 @@ fn a_run_hook_calls_the_model_and_decide_it_uses() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("high"))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.75);
     let plugins = LuauPlugins::new(
         // The first plugin that picks an effort is the last asked.
@@ -1043,7 +948,7 @@ fn a_run_hook_reads_the_conversation_it_uses() {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "ls -la" })))
         .turn(|t| t.text("ok"))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("blind", BLIND), active("reader", READER)],
         run_of("main", "r", "m"),
@@ -1111,12 +1016,8 @@ fn start_sets_the_effort_on_auto_only() {
     use heiko_ai::responses::request::ReasoningEffort;
     for chosen in [None, Some(ReasoningEffort::Low)] {
         let llm = ScriptedModel::new().turn(|t| t.text("done"));
-        let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-        let plugins = LuauPlugins::new(
-            vec![active("picker", PICKER)],
-            run_of("main", "r", "m"),
-            None,
-        );
+        let store = memory_store();
+        let plugins = main_plugin("picker", PICKER);
         let mut agent = Agent::new(llm.clone())
             .instructions("Be careful.")
             .plugin(plugins);
@@ -1162,18 +1063,10 @@ fn a_plugin_hears_the_events_it_names() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "ls" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("tally", TALLY)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("tally", TALLY);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let outcome = block_on_io(async {
-        let mut run = agent.start("look", &store);
-        let _: Vec<RunEvent> = run.events().collect().await;
-        run.outcome().await.unwrap()
-    });
+    let outcome = run_with_events(&agent, "look", &store).0;
     let last_state =
         records(&store, &outcome.run)
             .into_iter()
@@ -1222,18 +1115,10 @@ fn a_plugin_changes_what_the_model_reads_of_a_result() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "make test" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("short", SHORT)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("short", SHORT);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let outcome = block_on_io(async {
-        let mut run = agent.start("test it", &store);
-        let _: Vec<RunEvent> = run.events().collect().await;
-        run.outcome().await.unwrap()
-    });
+    let outcome = run_with_events(&agent, "test it", &store).0;
     assert_eq!(tool_results(&llm), [("ran \"…".to_owned(), false)]);
     assert!(records(&store, &outcome.run).iter().any(|record| matches!(
         record,
@@ -1259,18 +1144,10 @@ return heiko.plugin { start = function(plan, model, env)
 fn a_plugin_adds_to_what_a_run_starts_with() {
     use heiko_ai::message::Message;
     let llm = ScriptedModel::new().turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("house-rules", HOUSE_RULES)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("house-rules", HOUSE_RULES);
     let agent = Agent::new(llm.clone()).plugin(plugins);
-    block_on_io(async {
-        let mut run = agent.start("build it", &store);
-        let _: Vec<RunEvent> = run.events().collect().await;
-        run.outcome().await.unwrap()
-    });
+    run_with_events(&agent, "build it", &store).0;
     let request = &llm.requests()[0];
     let instructions =
         request.settings.instructions.clone().unwrap_or_default();
@@ -1321,18 +1198,10 @@ fn a_plugin_rewrites_a_runs_context() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "ls" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("forgetful", FORGETFUL)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("forgetful", FORGETFUL);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let (outcome, events) = block_on_io(async {
-        let mut run = agent.start("look", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        (run.outcome().await.unwrap(), events)
-    });
+    let (outcome, events) = run_with_events(&agent, "look", &store);
     assert!(
         events.iter().any(|event| matches!(
             event,
@@ -1371,7 +1240,7 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn a_stopped_run_still_ends_for_its_plugins() {
     let llm = ScriptedModel::new().turn(|t| t.text("never read"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let stores =
         std::sync::Arc::new(heiko_luau_plugins_host::store::Stores::memory());
     let plugins = LuauPlugins::new(
@@ -1432,7 +1301,7 @@ fn each_plugin_continues_as_often_as_it_declares() {
     for _ in 0..9 {
         llm = llm.turn(|t| t.text("done").cost(0.25));
     }
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("insists", INSISTS), active("nags", NAGS)],
         run_of("main", "r", "m"),
@@ -1492,12 +1361,8 @@ return heiko.plugin { start = function(plan, model, env)
 }
 "#;
     let llm = ScriptedModel::new();
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("broken", BROKEN)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("broken", BROKEN);
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let error = block_on_io(agent.run("anything", &store)).unwrap_err();
     assert!(
@@ -1534,12 +1399,8 @@ fn a_long_message_reaches_rewrite_context_whole() {
     let llm = ScriptedModel::new()
         .turn(move |t| t.tool_call("exec_command", json!({ "cmd": wide })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("measurer", MEASURER)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("measurer", MEASURER);
     let agent = Agent::new(llm).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run(&long, &store)).unwrap();
     let saw = records(&store, &outcome.run)
@@ -1585,12 +1446,8 @@ fn infer_asks_in_the_runs_conversation() {
         .turn(|t| t.text("summed"))
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "cat a" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("summer", SUMMER)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("summer", SUMMER);
     let agent = Agent::new(llm.clone())
         .instructions("Be brief.")
         .tool(ExecCommand)
@@ -1677,12 +1534,8 @@ fn a_request_of_its_own_carries_earlier_turns() {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "ls" })))
         .turn(|t| t.text("short"))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("reteller", RETELLER)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("reteller", RETELLER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let input =
         heiko_agent::agent::Input::new("look").images(vec![ImageContent {
@@ -1769,18 +1622,10 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
                 .tool_call("exec_command", json!({ "cmd": "third" }))
         })
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("pruner", PRUNER)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("pruner", PRUNER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let (outcome, events) = block_on_io(async {
-        let mut run = agent.start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        (run.outcome().await.unwrap(), events)
-    });
+    let (outcome, events) = run_with_events(&agent, "go", &store);
     assert!(
         events
             .iter()
@@ -1855,13 +1700,9 @@ fn a_result_is_archived_and_shortened_unflagged() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "build" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("reader", ARCHIVER)],
-        run_of("main", "r", "m"),
-        None,
-    )
-    .with_archive(dir.path().to_owned());
+    let store = memory_store();
+    let plugins =
+        main_plugin("reader", ARCHIVER).with_archive(dir.path().to_owned());
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(tool_results(&llm), [("short".to_owned(), false)]);
@@ -1908,12 +1749,8 @@ fn an_archive_needs_its_use() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "build" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("reader", &source)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("reader", &source);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(tool_results(&llm), [("ran \"build\"".to_owned(), false)]);
@@ -1947,7 +1784,7 @@ fn a_hook_under_way_when_its_run_stopped_goes_on_when_it_resumes() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("first"))
         .turn(|t| t.text("again"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let noter = active("noter", NOTER);
     let digest = noter.loaded.digest.clone();
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.75);
@@ -2047,7 +1884,7 @@ return heiko.plugin { start = function(_, model) model.started = true end }
 #[test]
 fn a_run_keeps_a_journal_only_while_a_hook_awaits() {
     let llm = ScriptedModel::new().turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.5);
     let plugins = LuauPlugins::new(
         vec![active("checker", CHECKER), active("still", STILL)],
@@ -2106,7 +1943,7 @@ return heiko.plugin { uses = { decide = true },
 }
 "#;
     let llm = ScriptedModel::new().turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let decide = heiko_decide::fake::FakeDecider::predicates(|_| 0.5);
     let plugins = LuauPlugins::new(
         vec![active("local", local_only), active("mixed", mixed)],
@@ -2167,7 +2004,7 @@ return heiko.plugin {
 }
 "#;
     let llm = ScriptedModel::new().turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("empty", empty_view), active("stable", stable_view)],
         run_of("main", "r", "m"),
@@ -2215,7 +2052,7 @@ return heiko.plugin { uses = { tools = { "exec_command" } },
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("run_it", json!({ "cmd": "ls" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins =
         LuauPlugins::new(vec![active("relay", relay)], json!({}), None);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
@@ -2312,7 +2149,7 @@ return heiko.plugin {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
         .turn(|t| t.error("context_length_exceeded", "too long"))
         .turn(|t| t.text("recovered"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![
             active("pruner", &pruner),
@@ -2410,7 +2247,7 @@ return heiko.plugin {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
         .turn(|t| t.error("context_length_exceeded", "too long"))
         .turn(|t| t.text("survived"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("pruner", &pruner), active("broken", broken)],
         run_of("main", "r", &model_id),
@@ -2586,7 +2423,7 @@ return heiko.plugin {{
             .turn(|t| t.tool_call("exec_command", json!({ "cmd": "tail" })))
             .turn(|t| t.text("ok"))
     };
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins =
         LuauPlugins::new(plugins_vec, run_of("main", "r", &model_id), None);
     let agent = Agent::new(llm.clone())
@@ -2731,7 +2568,7 @@ return heiko.plugin {
                 .tool_call("strict_tool", json!({ "cmd": "make_invalid" }))
         })
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("rewriter", rewriter), active("observer", observer)],
         run_of("main", "r", "m"),
@@ -2802,12 +2639,8 @@ return heiko.plugin {{
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("strict_tool", json!({ "cmd": "initial" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("rewriter", &rewriter)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("rewriter", &rewriter);
     let agent = Agent::new(llm.clone())
         .tool(StrictTypedTool { seen: seen.clone() })
         .plugin(plugins);
@@ -2851,12 +2684,8 @@ return heiko.plugin {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("strict_tool", json!({ "cmd": "check" })))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("inspector", inspector)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("inspector", inspector);
     let agent = Agent::new(llm.clone())
         .tool(StrictTypedTool { seen })
         .plugin(plugins);
@@ -2940,12 +2769,8 @@ return heiko.plugin {
                 .cost(0.01)
         })
         .turn(|t| t.text("done").usage(150, 30).cost(0.02));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("watcher", watcher)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("watcher", watcher);
     let agent = Agent::new(llm).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(outcome.text, "done");
@@ -3048,12 +2873,8 @@ return heiko.plugin {
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "make" })))
         .turn(|t| t.tool_call("mystery", json!({})))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        vec![active("gate", gate)],
-        run_of("main", "r", "m"),
-        None,
-    );
+    let store = memory_store();
+    let plugins = main_plugin("gate", gate);
     let agent = Agent::new(llm.clone())
         .tool(ExecCommand)
         .tool(Mystery)

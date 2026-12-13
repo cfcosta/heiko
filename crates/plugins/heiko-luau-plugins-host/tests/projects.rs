@@ -8,10 +8,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{path::Path, sync::Arc};
 
 use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
@@ -25,14 +22,7 @@ use heiko_luau_plugins_host::{
     store::Stores,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_ui_plugin::{
-    Conversations,
-    ProjectCtx,
-    RepoCtx,
-    RepoId,
-    Turn,
-    registry::HostFuture,
-};
+use heiko_ui_plugin::{ProjectCtx, RepoCtx, RepoId};
 use serde_json::{Value, json};
 
 /// A plugin that answers what its hooks are given, keeps a store, starts
@@ -97,17 +87,7 @@ return heiko.plugin({
 /// A registry of the one built-in plugin `probe`, with the source
 /// `source`.
 fn registry_of(home: &Path, source: &str) -> Registry {
-    let files = Files {
-        manifest: Manifest::parse(&Manifest::text("probe", "Probe.")).unwrap(),
-        source: source.to_owned(),
-        ..Files::named("probe")
-    };
-    let loaded = block_on_io(load("probe", files)).unwrap();
-    let registry =
-        Registry::at(home.join("plugins"), home.join("allowed.json"), || {})
-            .with_built_in(vec![loaded]);
-    block_on_io(registry.load_built_in());
-    registry
+    crate::common::registry_with_built_ins(home, &[("probe", source)])
 }
 
 fn repo(home: &Path, project: &str, name: &str) -> RepoCtx {
@@ -462,50 +442,7 @@ fn recover_runs_in_each_project_by_id() {
     assert_eq!(kept["recovered"]["run"]["project"], "p-kept", "{kept:?}");
 }
 
-/// The chats a plugin started: each start's repository and text, and
-/// the issue each was started on.
-#[derive(Default)]
-struct Chats {
-    started: Mutex<Vec<(String, String)>>,
-    issues: Mutex<Vec<Option<String>>>,
-}
-
-impl Conversations for Chats {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        false
-    }
-
-    fn turn(&self, _turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn start(
-        &self,
-        repo: &str,
-        text: String,
-        issue: Option<String>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.started.lock().unwrap().push((repo.to_owned(), text));
-        self.issues.lock().unwrap().push(issue);
-        Box::pin(async { Ok("r-new".to_owned()) })
-    }
-
-    fn steer(
-        &self,
-        _run: &str,
-        _text: String,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
+use crate::common::FakeChats as Chats;
 
 /// ADR 0075, `heiko.chats.start`: `{ project?, repo?, text }` answers
 /// `{ run, project, repo }`. With neither, the chat starts in the hook's
@@ -619,27 +556,7 @@ return heiko.plugin({
 })
 "#;
 
-/// A registry of the built-in plugins `plugins`, each a name and its
-/// source, in that order.
-fn registry_of_all(home: &Path, plugins: &[(&str, &str)]) -> Registry {
-    let loaded = plugins
-        .iter()
-        .map(|(name, source)| {
-            let files = Files {
-                manifest: Manifest::parse(&Manifest::text(name, "A plugin."))
-                    .unwrap(),
-                source: (*source).to_owned(),
-                ..Files::named(name)
-            };
-            block_on_io(load(name, files)).unwrap()
-        })
-        .collect();
-    let registry =
-        Registry::at(home.join("plugins"), home.join("allowed.json"), || {})
-            .with_built_in(loaded);
-    block_on_io(registry.load_built_in());
-    registry
-}
+use crate::common::registry_with_built_ins as registry_of_all;
 
 /// ADR 0075, `run_started` and `run_landed`: as a run of a project
 /// starts, the first plugin with a `run_started` that answers an id

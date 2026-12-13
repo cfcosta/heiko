@@ -9,12 +9,10 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::collections::BTreeMap;
-
-use heiko_luau_plugins::TestResult;
-use heiko_luau_plugins_host::runtime::{Files, load};
 use heiko_testing::block_on_io;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::assert_luau_test_passes;
 
 /// A goal-like plugin: a check that awaits the decider, a pause, and a view.
 const PLUGIN: &str = r#"
@@ -52,21 +50,8 @@ return heiko.plugin({
 })
 "#;
 
-fn only(tests: &str) -> TestResult {
-    let files = Files {
-        source: PLUGIN.into(),
-        tests: BTreeMap::from([("actors".to_owned(), tests.to_owned())]),
-        ..Files::named("actors")
-    };
-    let loaded = block_on_io(load("actors", files)).unwrap();
-    let mut results = block_on_io(loaded.test(CancellationToken::new()));
-    assert_eq!(results.len(), 1, "{results:?}");
-    results.remove(0)
-}
-
 fn passes(tests: &str) {
-    let result = only(tests);
-    assert!(result.passed, "{:?}", result.error);
+    assert_luau_test_passes("actors", PLUGIN, tests);
 }
 
 const HEAD: &str = r#"
@@ -202,10 +187,7 @@ mod host {
     use serde_json::{Value, json};
 
     fn actor(source: &str) -> Actor {
-        let files = Files {
-            source: source.into(),
-            ..Files::named("actors")
-        };
+        let files = crate::common::plugin_files("actors", source);
         Actor::new(&files.modules().unwrap(), "plugin", &json!({})).unwrap()
     }
 
@@ -299,14 +281,13 @@ return heiko.plugin({
     /// drew `{}`.
     #[test]
     fn an_empty_list_a_view_hands_back_is_a_list() {
-        let files = Files {
-            source: r#"
+        let files = crate::common::plugin_files(
+            "actors",
+            r#"
 local heiko = require("heiko")
 return heiko.plugin({ view = function(model) return model.items end })
-"#
-            .into(),
-            ..Files::named("actors")
-        };
+"#,
+        );
         let actor = Actor::new(
             &files.modules().unwrap(),
             "plugin",
@@ -454,10 +435,7 @@ return heiko.plugin({
     async fn set_up(
         held: bool,
     ) -> (Arc<Mailbox>, Arc<Executor>, Arc<Kv>, Arc<Held>) {
-        let files = Files {
-            source: CHECKS.into(),
-            ..Files::named("checks")
-        };
+        let files = crate::common::plugin_files("checks", CHECKS);
         let modules = files.modules().unwrap();
         let loaded = load("checks", files).await.unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
@@ -623,10 +601,7 @@ return heiko.plugin({
     #[test]
     fn a_hook_under_way_comes_back_from_the_journal() {
         block_on_io(async {
-            let files = Files {
-                source: CHECKS.into(),
-                ..Files::named("checks")
-            };
+            let files = crate::common::plugin_files("checks", CHECKS);
             let modules = files.modules().unwrap();
             let (_, executor, _, decide) = set_up(true).await;
             let journal = Arc::new(Journal::default());
@@ -816,10 +791,7 @@ return heiko.plugin({
                 .enable_all()
                 .build()
                 .unwrap();
-            let files = Files {
-                source: WAITS.into(),
-                ..Files::named("waits")
-            };
+            let files = crate::common::plugin_files("waits", WAITS);
             let modules = files.modules().unwrap();
             let loaded = runtime.block_on(load("waits", files)).unwrap();
             let decide = Arc::new(Held {
@@ -1048,10 +1020,7 @@ return heiko.plugin({
     fn replays_as_it_went(ops: Vec<Op>) {
         use heiko_luau_plugins_host::actor::Answer;
         block_on_io(async {
-            let files = Files {
-                source: WAITS.into(),
-                ..Files::named("waits")
-            };
+            let files = crate::common::plugin_files("waits", WAITS);
             let modules = files.modules().unwrap();
             let loaded = load("waits", files).await.unwrap();
             let decide = Arc::new(Held {
@@ -1262,10 +1231,7 @@ return heiko.plugin({
   },
 })
 "#;
-        let files = Files {
-            source: source.into(),
-            ..Files::named("hardened")
-        };
+        let files = crate::common::plugin_files("hardened", source);
         let modules = files.modules().unwrap();
         let initial = json!({ "ok": 42 });
         let actor = Actor::new(&modules, "plugin", &initial).unwrap();
@@ -1484,10 +1450,7 @@ return heiko.plugin({
 })
 "#;
         block_on_io(async {
-            let files = Files {
-                source: source.into(),
-                ..Files::named("rollback")
-            };
+            let files = crate::common::plugin_files("rollback", source);
             let modules = files.modules().unwrap();
             let loaded = load("rollback", files).await.unwrap();
             let fuse = Fuse::after(0);
@@ -1577,10 +1540,7 @@ return heiko.plugin({
 })
 "#;
         block_on_io(async {
-            let files = Files {
-                source: source.into(),
-                ..Files::named("env-cancel")
-            };
+            let files = crate::common::plugin_files("env-cancel", source);
             let modules = files.modules().unwrap();
             let loaded = load("env-cancel", files).await.unwrap();
             let executor = Executor::new(
@@ -1780,7 +1740,6 @@ return heiko.plugin({{
             Request as DecideRequest,
             Response as DecideResponse,
         };
-        use heiko_luau_plugins_host::{registry::Registry, runtime::Manifest};
 
         struct ConstantDecider;
         #[async_trait]
@@ -1853,22 +1812,13 @@ return heiko.plugin({{
         );
 
         let home = tempfile::tempdir().unwrap();
-        let files = Files {
-            manifest: Manifest::parse(&Manifest::text("probe", "Probe."))
-                .unwrap(),
-            source,
-            ..Files::named("probe")
-        };
-        let loaded = block_on_io(load("probe", files)).unwrap();
+        let loaded =
+            crate::common::load_described_plugin("probe", "Probe.", &source);
         let repo_dir = home.path().join("repo-data");
         std::fs::create_dir_all(&repo_dir).unwrap();
-        let registry = Registry::at(
-            home.path().join("plugins"),
-            home.path().join("allowed.json"),
-            || {},
-        )
-        .with_built_in(vec![loaded])
-        .with_decide(Arc::new(ConstantDecider));
+        let registry = crate::common::open_registry(home.path())
+            .with_built_in(vec![loaded])
+            .with_decide(Arc::new(ConstantDecider));
         block_on_io(registry.load_built_in());
         registry.knows_project(&heiko_ui_plugin::ProjectCtx {
             id: "r1".into(),

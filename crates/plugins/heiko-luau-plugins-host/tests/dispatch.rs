@@ -9,7 +9,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures_util::StreamExt;
 use heiko_agent::{agent::Agent, event::RunEvent};
@@ -20,25 +20,16 @@ use heiko_luau_plugins_host::{
     registry::Registry,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository};
 use serde_json::{Value, json};
 
-/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
-/// project with the id `project`, working in its one repository of the
-/// same name.
-fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
-    serde_json::json!({
-        "kind": kind,
-        "project": project,
-        "repos": [{
-            "id": project,
-            "name": project,
-            "path": format!("/{project}"),
-        }],
-        "model": model,
-    })
-}
+use crate::common::{
+    FakeChats as Chats,
+    allow_waiting,
+    memory_store,
+    open_registry,
+    run_of,
+    single_plugin_checkout,
+};
 
 const HAND_OFF: &str = r#"
 local heiko = require("heiko")
@@ -84,86 +75,17 @@ return heiko.plugin { uses = { store = true, chats = true },
 }
 "#;
 
-/// The chats a plugin asked for: each start's repository and text, and
-/// each steer's run and text. A start answers `r-new`, or fails when
-/// told to.
-#[derive(Default)]
-struct Chats {
-    started: Mutex<Vec<(String, String)>>,
-    steered: Mutex<Vec<(String, String)>>,
-    refuse: bool,
-}
-
-impl Conversations for Chats {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        false
-    }
-
-    fn turn(&self, _turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn start(
-        &self,
-        repo: &str,
-        text: String,
-        _issue: Option<String>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.started.lock().unwrap().push((repo.to_owned(), text));
-        let refuse = self.refuse;
-        Box::pin(async move {
-            if refuse {
-                anyhow::bail!("the code is conflicted")
-            }
-            Ok("r-new".to_owned())
-        })
-    }
-
-    fn steer(
-        &self,
-        run: &str,
-        text: String,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.steered.lock().unwrap().push((run.to_owned(), text));
-        Box::pin(async { Ok(()) })
-    }
-}
-
 fn registry(home: &std::path::Path) -> Registry {
-    let repo = CheckoutRepo::init(
+    let (jj, trunk) = single_plugin_checkout(
         home.join("v1"),
-        Identity::default(),
-        &[
-            (
-                "greet/heiko.toml".to_owned(),
-                heiko_luau_plugins_host::runtime::Manifest::text(
-                    "greet",
-                    "A plugin.",
-                ),
-            ),
-            ("greet/src/plugin.luau".to_owned(), HAND_OFF.to_owned()),
-        ],
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let registry =
-        Registry::at(home.join("x"), home.join("allowed.json"), || {});
-    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
+        "greet",
+        "A plugin.",
+        HAND_OFF,
+        None,
+    );
+    let registry = open_registry(home);
     block_on_io(registry.reload(&jj, &trunk));
-    let grown =
-        match block_on_io(registry.overview()).plugins[0].standing.clone() {
-            heiko_luau_plugins::Standing::Waiting { grown } => grown,
-            _ => Vec::new(),
-        };
-    block_on_io(registry.allow("greet", &grown)).unwrap();
+    allow_waiting(&registry, "greet").unwrap();
     // The project `home`, of the one repository `home`.
     registry.lists_projects(&[heiko_ui_plugin::testing::project_ctx(
         "home",
@@ -272,7 +194,7 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("hand_off", json!({ "issue": "td-1" })))
         .turn(|t| t.text("asked"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
         run_of("chat", "home", "m"),
@@ -471,26 +393,14 @@ return heiko.plugin {
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let files = vec![
-        (
-            "rogue/heiko.toml".to_owned(),
-            heiko_luau_plugins_host::runtime::Manifest::text("rogue", "Rogue."),
-        ),
-        ("rogue/src/plugin.luau".to_owned(), ROGUE.to_owned()),
-    ];
-    let repo = CheckoutRepo::init(
+    let (jj, trunk) = single_plugin_checkout(
         home.path().join("repo"),
-        Identity::default(),
-        &files,
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
+        "rogue",
+        "Rogue.",
+        ROGUE,
+        None,
     );
-    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
+    let registry = open_registry(home.path());
     block_on_io(registry.reload(&jj, &trunk));
     let chats = Arc::new(Chats::default());
 

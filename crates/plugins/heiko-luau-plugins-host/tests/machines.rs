@@ -9,17 +9,9 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::collections::BTreeMap;
-
 use heiko_luau_plugins::TestResult;
-use heiko_luau_plugins_host::runtime::{Files, load};
-use heiko_testing::block_on_io;
-use tokio_util::sync::CancellationToken;
 
-const PLUGIN: &str = r#"
-local heiko = require("heiko")
-return heiko.plugin { }
-"#;
+use crate::common::{EMPTY_PLUGIN, run_luau_test, test_error as error};
 
 /// The sign-in of heiko-github, as ADR 0054 writes it: `failed` has its
 /// `token_saved` arm when `FIXED` says so.
@@ -60,25 +52,8 @@ local function sign_in(fixed)
 end
 "#;
 
-/// What the plugin's tests come to, with `tests` as its one test file.
-fn results(tests: &str) -> Vec<TestResult> {
-    let files = Files {
-        source: PLUGIN.into(),
-        tests: BTreeMap::from([("machines".to_owned(), tests.to_owned())]),
-        ..Files::named("machines")
-    };
-    let loaded = block_on_io(load("machines", files)).unwrap();
-    block_on_io(loaded.test(CancellationToken::new()))
-}
-
 fn only(tests: &str) -> TestResult {
-    let mut results = results(tests);
-    assert_eq!(results.len(), 1, "{results:?}");
-    results.remove(0)
-}
-
-fn error(result: &TestResult) -> &str {
-    result.error.as_deref().unwrap_or_default()
+    run_luau_test("machines", EMPTY_PLUGIN, tests)
 }
 
 /// A machine steps by its table: an arm's state and effects, the state
@@ -357,21 +332,8 @@ t.machine_of("ticks", machine, {})
     );
 }
 
-/// What the tests of a plugin of `source` come to.
-fn results_of(source: &str, tests: &str) -> Vec<TestResult> {
-    let files = Files {
-        source: source.into(),
-        tests: BTreeMap::from([("hooks".to_owned(), tests.to_owned())]),
-        ..Files::named("hooks")
-    };
-    let loaded = block_on_io(load("hooks", files)).unwrap();
-    block_on_io(loaded.test(CancellationToken::new()))
-}
-
 fn only_of(source: &str, tests: &str) -> TestResult {
-    let mut results = results_of(source, tests);
-    assert_eq!(results.len(), 1, "{results:?}");
-    results.remove(0)
+    run_luau_test("hooks", source, tests)
 }
 
 /// A check that waits on the decider, as heiko-goal's does, and a Pause.

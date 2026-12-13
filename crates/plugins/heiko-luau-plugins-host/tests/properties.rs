@@ -11,31 +11,25 @@
 use std::collections::BTreeMap;
 
 use heiko_luau_plugins::{TestKind, TestResult};
-use heiko_luau_plugins_host::runtime::{Files, load};
+use heiko_luau_plugins_host::runtime::Files;
 use heiko_testing::block_on_io;
 use tokio_util::sync::CancellationToken;
 
-const PLUGIN: &str = r#"
-local heiko = require("heiko")
-return heiko.plugin { }
-"#;
+use crate::common::{
+    EMPTY_PLUGIN as PLUGIN,
+    run_luau_test,
+    run_luau_tests,
+    test_error as error,
+};
 
 /// What the plugin's tests come to, with `tests` as its one test file.
 fn results(tests: &str) -> Vec<TestResult> {
-    let files = Files {
-        source: PLUGIN.into(),
-        tests: BTreeMap::from([("props".to_owned(), tests.to_owned())]),
-        ..Files::named("props")
-    };
-    let loaded = block_on_io(load("props", files)).unwrap();
-    block_on_io(loaded.test(CancellationToken::new()))
+    run_luau_tests("props", PLUGIN, tests)
 }
 
 /// The one result `tests` gives.
 fn only(tests: &str) -> TestResult {
-    let mut results = results(tests);
-    assert_eq!(results.len(), 1, "{results:?}");
-    results.remove(0)
+    run_luau_test("props", PLUGIN, tests)
 }
 
 /// `result` but for how long it took, which no two runs share.
@@ -44,10 +38,6 @@ fn timeless(result: TestResult) -> TestResult {
         millis: None,
         ..result
     }
-}
-
-fn error(result: &TestResult) -> &str {
-    result.error.as_deref().unwrap_or_default()
 }
 
 #[test]

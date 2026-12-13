@@ -50,9 +50,7 @@ impl Fixture {
     }
 }
 
-fn call(files: &Files, name: &str, args: Value) -> Result<Value, String> {
-    block_on_io(files.call(name, &args)).map(|reply| reply.value)
-}
+use crate::common::call_files as call;
 
 /// A write lands whole, the folders it is in made, nothing left beside
 /// it; it reads back, moves, and goes.

@@ -66,9 +66,7 @@ impl Fixture {
     }
 }
 
-fn call(files: &Files, name: &str, args: Value) -> Result<Value, String> {
-    block_on_io(files.call(name, &args)).map(|reply| reply.value)
-}
+use crate::common::call_files as call;
 
 #[test]
 fn a_tool_reads_its_workspace_and_lists_it() {

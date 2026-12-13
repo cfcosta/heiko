@@ -18,24 +18,14 @@ use heiko_luau_plugins_host::{
     registry::{ActionCall, Registry},
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
-/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
-/// project with the id `project`, working in its one repository of the
-/// same name.
-fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
-    serde_json::json!({
-        "kind": kind,
-        "project": project,
-        "repos": [{
-            "id": project,
-            "name": project,
-            "path": format!("/{project}"),
-        }],
-        "model": model,
-    })
-}
+use crate::common::{
+    memory_store,
+    open_registry,
+    run_of,
+    single_plugin_checkout,
+};
 
 const QUIZ: &str = r#"
 local heiko = require("heiko")
@@ -93,26 +83,14 @@ return heiko.plugin { tools = {
 "#;
 
 fn registry(home: &std::path::Path) -> Registry {
-    let repo = CheckoutRepo::init(
+    let (jj, trunk) = single_plugin_checkout(
         home.join("v1"),
-        Identity::default(),
-        &[
-            (
-                "quiz/heiko.toml".to_owned(),
-                heiko_luau_plugins_host::runtime::Manifest::text(
-                    "quiz",
-                    "A plugin.",
-                ),
-            ),
-            ("quiz/src/plugin.luau".to_owned(), QUIZ.to_owned()),
-        ],
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let registry =
-        Registry::at(home.join("x"), home.join("allowed.json"), || {});
-    let jj =
-        heiko_vcs::JjRepository::new(Checkout::from(repo), Identity::default());
+        "quiz",
+        "A plugin.",
+        QUIZ,
+        None,
+    );
+    let registry = open_registry(home);
     block_on_io(registry.reload(&jj, &trunk));
     let overview = block_on_io(registry.overview());
     assert!(
@@ -152,7 +130,7 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call(tool, json!({})))
         .turn(|t| t.text("asked"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
         run_of("chat", "home", "m"),

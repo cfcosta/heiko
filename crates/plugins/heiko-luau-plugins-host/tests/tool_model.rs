@@ -27,12 +27,9 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::{InputBlock, Message};
+use heiko_ai::message::Message;
 use heiko_luau_plugins::{NAME, Record};
-use heiko_luau_plugins_host::{
-    agent::{Active, LuauPlugins},
-    runtime::{Files, load},
-};
+use heiko_luau_plugins_host::agent::LuauPlugins;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
 
@@ -174,25 +171,7 @@ impl AgentTool for Echo {
     }
 }
 
-fn active(name: &str, source: &str) -> Active {
-    let files = Files {
-        source: source.into(),
-        ..Files::named(name)
-    };
-    let loaded = block_on_io(load(name, files)).unwrap();
-    let settings = loaded.declaration.default_settings();
-    Active { loaded, settings }
-}
-
-fn text(blocks: &[InputBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.as_str()),
-            InputBlock::Image(_) => None,
-        })
-        .collect()
-}
+use crate::common::{active_plugin as active, blocks_text as text};
 
 #[hegel::test(test_cases = 60)]
 fn luau_tools_and_hooks_keep_to_their_model(tc: TestCase) {

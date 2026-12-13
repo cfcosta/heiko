@@ -21,6 +21,15 @@ use heiko_luau_plugins_host::{
 use heiko_testing::block_on_io;
 use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
 
+use crate::common::{
+    allow_waiting,
+    init_checkout,
+    open_registry,
+    plugin_files_described,
+    single_plugin_checkout,
+    waiting_grown as shown,
+};
+
 const TOOL_ONLY: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin {
@@ -75,26 +84,12 @@ fn checkout(
     plugin: &str,
     test: Option<&str>,
 ) -> (JjRepository, String) {
-    let mut files = vec![
-        (
-            "greet/heiko.toml".to_owned(),
-            Manifest::text("greet", described(plugin)),
-        ),
-        ("greet/src/plugin.luau".to_owned(), plugin.to_owned()),
-    ];
-    if let Some(test) = test {
-        files.push(("greet/tests/basic.luau".to_owned(), test.to_owned()));
-    }
-    let repo = CheckoutRepo::init(
+    single_plugin_checkout(
         home.join(format!("v{n}")),
-        Identity::default(),
-        &files,
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    (
-        JjRepository::new(Checkout::from(repo), Identity::default()),
-        trunk,
+        "greet",
+        described(plugin),
+        plugin,
+        test,
     )
 }
 
@@ -102,17 +97,9 @@ fn standing(registry: &Registry) -> Standing {
     block_on_io(registry.overview()).plugins[0].standing.clone()
 }
 
-/// What the page shows `greet`'s waiting version asking for.
-fn shown(registry: &Registry) -> Vec<String> {
-    match standing(registry) {
-        Standing::Waiting { grown } => grown,
-        _ => Vec::new(),
-    }
-}
-
 /// The person allows `greet` from its page, as drawn now.
 fn allow(registry: &Registry) -> anyhow::Result<()> {
-    block_on_io(registry.allow("greet", &shown(registry)))
+    allow_waiting(registry, "greet")
 }
 
 fn active_description(registry: &Registry) -> Option<String> {
@@ -124,11 +111,7 @@ fn active_description(registry: &Registry) -> Option<String> {
 #[test]
 fn waiting_build_replacement_requires_a_fresh_review_with_the_same_reach() {
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("plugins"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (original, trunk) = checkout(home.path(), 1, BLOCKING, Some(PASSING));
     block_on_io(registry.reload(&original, &trunk));
     let before = block_on_io(registry.overview()).plugins.remove(0);
@@ -285,17 +268,7 @@ fn publication_checkout(
     label: &str,
     host: &str,
 ) -> (JjRepository, String) {
-    let repo = CheckoutRepo::init(
-        path,
-        Identity::default(),
-        &publication_files(label, host),
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    (
-        JjRepository::new(Checkout::from(repo), Identity::default()),
-        trunk,
-    )
+    init_checkout(path, &publication_files(label, host))
 }
 
 #[test]
@@ -312,8 +285,7 @@ fn client_publish_selection_freezes_only_the_active_version_and_reopens_the_head
         package: PackageId::new("layout"),
     };
     let open = || {
-        let registry =
-            Registry::at(dir.join("registry"), dir.join("allowed.json"), || {});
+        let registry = open_registry(dir);
         registry.set_client_service_policy(Policy {
             host: caller.host.clone(),
             approved_clients: [(
@@ -452,10 +424,9 @@ fn client_publish_selection_follows_built_in_override_policy() {
         principal: "owner".into(),
         package: PackageId::new("layout"),
     };
-    let registry =
-        Registry::at(dir.join("plugins"), dir.join("allowed.json"), || {})
-            .with_vcs(jj_vcs())
-            .with_built_in(vec![shipped]);
+    let registry = open_registry(dir)
+        .with_vcs(jj_vcs())
+        .with_built_in(vec![shipped]);
     registry.set_client_service_policy(Policy {
         host: caller.host.clone(),
         approved_clients: [(caller.principal.clone(), caller.package.clone())]
@@ -527,11 +498,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, PAGED, None);
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
@@ -585,11 +552,7 @@ fn a_workspace_runs_its_own_passing_versions() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     // Trunk has no plugins yet.
-    let registry = Registry::at(
-        home.path().join("none"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let names = |registry: &Registry| -> Vec<String> {
         block_on_io(registry.in_workspace(workspace.path()))
             .iter()
@@ -623,11 +586,7 @@ fn a_workspace_runs_its_own_passing_versions() {
 fn a_workspace_is_ready_when_what_it_changes_passes() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let ready = || block_on_io(registry.ready(workspace.path()));
     assert!(ready(), "no plugins, nothing to check");
 
@@ -681,11 +640,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, COUNTER, None);
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
@@ -746,11 +701,7 @@ fn a_plugin_fills_the_title_and_compaction_slots() {
     use heiko_luau_plugins_host::slots::{LuauCompaction, LuauTitle};
     use heiko_ui_plugin::{compaction::Compaction, title::Title};
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let title = LuauTitle(registry.clone());
     let compaction = LuauCompaction(registry.clone());
     let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
@@ -812,12 +763,7 @@ fn title_checkout(
             ]
         })
         .collect::<Vec<_>>();
-    let repo = CheckoutRepo::init(root, Identity::default(), &files).unwrap();
-    let trunk = repo.trunk().unwrap();
-    (
-        JjRepository::new(Checkout::from(repo), Identity::default()),
-        trunk,
-    )
+    init_checkout(root, &files)
 }
 
 fn approve_title(registry: &Registry, name: &str) {
@@ -891,11 +837,7 @@ fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
             title_package("alpha", ""),
             title_package("beta", ""),
         );
-        let registry = Registry::at(
-            home.path().join("plugins"),
-            home.path().join("allow.json"),
-            || {},
-        );
+        let registry = open_registry(home.path());
         block_on_io(registry.reload(&repo, &trunk));
         for name in order {
             approve_title(&registry, name);
@@ -937,11 +879,7 @@ fn title_policy_choice_models_approval_failure_and_reload(tc: hegel::TestCase) {
         )
     };
     let (repo, trunk) = versions("original");
-    let registry = Registry::at(
-        home.path().join("plugins"),
-        home.path().join("allow.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     block_on_io(registry.reload(&repo, &trunk));
 
     let preference = tc.draw(gs::sampled_from(
@@ -1057,12 +995,8 @@ return heiko.plugin {{
         .build()
         .unwrap();
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_runtime(runtime.handle().clone());
+    let registry =
+        open_registry(home.path()).with_runtime(runtime.handle().clone());
     let (v1, trunk) = checkout(home.path(), 1, &source, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1108,12 +1042,8 @@ fn a_plugin_fills_the_forge_slot() {
     use heiko_luau_plugins_host::slots::LuauForge;
     use heiko_ui_plugin::forge::{Checks, Forge};
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_config(home.path().join("config"));
+    let registry =
+        open_registry(home.path()).with_config(home.path().join("config"));
     let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1233,12 +1163,7 @@ fn a_title_hook_asks_the_persons_model() {
         move || Some(std::sync::Arc::new(reached.clone()) as _),
         store,
     );
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_model(model);
+    let registry = open_registry(home.path()).with_model(model);
     let (v1, trunk) = checkout(home.path(), 1, ASKS_THE_MODEL, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1270,11 +1195,7 @@ return heiko.plugin { jobs = {
 fn a_plugins_job_runs_when_due_and_keeps_its_state() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, COUNTS, None);
     block_on_io(registry.reload(&v1, &trunk));
     match standing(&registry) {
@@ -1373,11 +1294,7 @@ return heiko.plugin { uses = { store = true },
 fn a_job_shares_its_plugins_store_with_its_actions() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, STEPS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1425,11 +1342,7 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
 fn a_tick_job_reuses_its_vm_recovers_from_errors_and_reloads() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let source_v1 = r#"
 local heiko = require("heiko")
 local loads = 0
@@ -1547,12 +1460,7 @@ fn shipped() -> Loaded {
 #[test]
 fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_built_in(vec![shipped()]);
+    let registry = open_registry(home.path()).with_built_in(vec![shipped()]);
     block_on_io(registry.load_built_in());
     let names = |registry: &Registry| -> Vec<String> {
         block_on_io(registry.active())
@@ -1646,11 +1554,7 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, LISTS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1747,11 +1651,7 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn recover_lets_go_of_what_dead_runs_held() {
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1834,11 +1734,7 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 #[test]
 fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, APP_PAGES, None);
     block_on_io(registry.reload(&v1, &trunk));
     allow(&registry).unwrap();
@@ -1951,11 +1847,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
+    let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, SLOW, None);
     block_on_io(registry.reload(&v1, &trunk));
     let folded = serde_json::json!({ "n": 0 });
@@ -2001,12 +1893,7 @@ fn workspace_plugin_cannot_shadow_built_in_name() {
         ..Files::named("greet")
     };
     let built_in = block_on_io(load("greet", built_in_files)).unwrap();
-    let registry = Registry::at(
-        home.path().join("none"),
-        home.path().join("allowed.json"),
-        || {},
-    )
-    .with_built_in(vec![built_in]);
+    let registry = open_registry(home.path()).with_built_in(vec![built_in]);
     block_on_io(registry.load_built_in());
 
     let imposter = r#"
@@ -2045,11 +1932,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
     let make_built_in = |name: &str, desc: &str| {
-        let files = Files {
-            manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
-            source: TOOL_ONLY.into(),
-            ..Files::named(name)
-        };
+        let files = plugin_files_described(name, desc, TOOL_ONLY);
         block_on_io(load(name, files)).unwrap()
     };
     let registry =
@@ -2419,11 +2302,7 @@ impl OverrideRegistryMachine {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("plugins");
         let make_built_in = |name: &str, desc: &str| {
-            let files = Files {
-                manifest: Manifest::parse(&Manifest::text(name, desc)).unwrap(),
-                source: TOOL_ONLY.into(),
-                ..Files::named(name)
-            };
+            let files = plugin_files_described(name, desc, TOOL_ONLY);
             block_on_io(load(name, files)).unwrap()
         };
         let checkout = block_on_io(Checkout::open_or_init(
@@ -3709,8 +3588,7 @@ fn client_release_controls_publishes_only_the_exact_approved_archive() {
 
     let home = tempfile::tempdir().unwrap();
     let dir = home.path();
-    let registry =
-        Registry::at(dir.join("registry"), dir.join("allowed.json"), || {});
+    let registry = open_registry(dir);
     let checkout = |name: &str, label: &str, tests: &str| {
         let mut paths = publication_files("marker", TOOL_ONLY);
         for (path, source) in &mut paths {

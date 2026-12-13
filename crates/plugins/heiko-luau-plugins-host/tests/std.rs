@@ -9,26 +9,13 @@
 
 use std::collections::BTreeMap;
 
-use heiko_luau_plugins_host::runtime::{Files, load};
-use heiko_testing::block_on_io;
-use tokio_util::sync::CancellationToken;
+use heiko_luau_plugins_host::runtime::Files;
 
-const PLUGIN: &str = r#"
-local heiko = require("heiko")
-return heiko.plugin({})
-"#;
+use crate::common::{EMPTY_PLUGIN as PLUGIN, assert_luau_test_passes};
 
 /// Runs `tests` as a package's test file, and says why it failed.
 fn passes(tests: &str) {
-    let files = Files {
-        source: PLUGIN.into(),
-        tests: BTreeMap::from([("std".to_owned(), tests.to_owned())]),
-        ..Files::named("std")
-    };
-    let loaded = block_on_io(load("std", files)).unwrap();
-    let results = block_on_io(loaded.test(CancellationToken::new()));
-    assert_eq!(results.len(), 1, "{results:?}");
-    assert!(results[0].passed, "{:?}", results[0].error);
+    assert_luau_test_passes("std", PLUGIN, tests);
 }
 
 /// White space is what Rust's `char::is_whitespace` says, for every
