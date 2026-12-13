@@ -257,7 +257,12 @@ fn expected_screen_decision(name: &str) -> SurfaceDecision {
         | "pair-address"
         | "pair-paired"
         | "pair-unreachable"
-        | "outbox" => SurfaceDecision::LuauPackageOwned,
+        | "outbox"
+        | "workspace"
+        | "workspace-clean"
+        | "workspace-dirty"
+        | "workspace-queued"
+        | "workspace-conflict" => SurfaceDecision::LuauPackageOwned,
 
         // Rendered through `legacy-root-body` compatibility adapter under `heiko-default-root`.
         _ => compat(

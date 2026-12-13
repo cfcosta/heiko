@@ -52,6 +52,7 @@ mod inbox_list;
 mod inbox_preview;
 mod inspector;
 mod issues_board;
+mod workspace_rail;
 
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
     use heiko_ui_client::plan::Node;
@@ -377,6 +378,7 @@ struct NativeMounts {
     repository_add: MountId,
     run_footer: MountId,
     inspector_panel: MountId,
+    workspace_surface: MountId,
 }
 
 impl NativeMounts {
@@ -410,6 +412,8 @@ impl NativeMounts {
             run_footer: MountId::allocate().expect("run footer mount"),
             inspector_panel: MountId::allocate()
                 .expect("inspector panel mount"),
+            workspace_surface: MountId::allocate()
+                .expect("workspace surface mount"),
         }
     }
 }
@@ -423,6 +427,7 @@ struct Input {
     run_chrome: Option<run_header::RunHeader>,
     transcript_page: Option<transcript_page::TranscriptPage>,
     inspector: Option<inspector::Inspector>,
+    workspace_rail: Option<workspace_rail::WorkspaceRail>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -677,6 +682,8 @@ impl Input {
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let inbox_preview = inbox_preview::Preview::capture(state, compact);
         let issues_board = issues_board::IssuesBoard::capture(state);
+        let workspace_rail =
+            workspace_rail::WorkspaceRail::capture(state, compact);
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -783,6 +790,7 @@ impl Input {
                 run_chrome,
                 transcript_page,
                 inspector,
+                workspace_rail,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -924,6 +932,16 @@ impl Input {
             mounts
                 .insert(inspector::PANEL_SLOT.into(), sidebar.inspector_panel);
         }
+        if self
+            .workspace_rail
+            .as_ref()
+            .is_some_and(|rail| rail.view.has_surface)
+        {
+            mounts.insert(
+                workspace_rail::SURFACE_SLOT.into(),
+                sidebar.workspace_surface,
+            );
+        }
         mounts
     }
 
@@ -959,6 +977,10 @@ impl Input {
         if let Some(inspector) = &self.inspector {
             props["inspector"] = serde_json::to_value(&inspector.view)
                 .expect("native inspector");
+        }
+        if let Some(rail) = &self.workspace_rail {
+            props["workspace_rail"] = serde_json::to_value(&rail.view)
+                .expect("native workspace rail");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -2013,6 +2035,14 @@ impl Live {
                             mounted,
                         );
                     }
+                    if *mount == self.native_mounts.workspace_surface {
+                        return self
+                            .input
+                            .as_ref()?
+                            .workspace_rail
+                            .as_ref()?
+                            .draw_surface(state, frame.layout, frame.theme);
+                    }
                     if *mount == self.native_mounts.inbox_preview_body {
                         return self
                             .input
@@ -2786,6 +2816,19 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     board.apply(state, binding);
+                }
+                return;
+            }
+            Effect::WorkspaceRail(binding) => {
+                let rail = workspace_rail::WorkspaceRail::capture(
+                    state,
+                    state.is_compact(),
+                );
+                if let Some(rail) = rail
+                    && rail.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    rail.apply(state, binding);
                 }
                 return;
             }
@@ -4473,6 +4516,7 @@ end}
     mod theme_tokens;
     mod transcript_page;
     mod virtual_rows;
+    mod workspace_rail;
     mod workspace_repositories;
     mod workspace_terminal;
 }

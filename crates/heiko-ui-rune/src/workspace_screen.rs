@@ -286,7 +286,32 @@ pub(crate) fn workspace_screen(
         )
 }
 
-fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
+/// Renders only the contextual right-column Workspace surface (`Conflicts`,
+/// `Your changes`, or `Combined changes from main`) for mounting inside the
+/// Luau-owned Workspace rail screen. Returns `None` on `EmptyNoRepos`.
+pub(crate) fn workspace_surface_body(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> Option<El> {
+    let vm = view_model_for(s);
+    let is_phone = layout.is_phone();
+    let surface = match vm.surface {
+        ProjectWorkspaceSurface::EmptyNoRepos => return None,
+        ProjectWorkspaceSurface::Conflicts => {
+            render_conflicts_surface(&vm, is_phone, t)
+        }
+        ProjectWorkspaceSurface::YourChanges => {
+            render_your_changes_surface(s, &vm, is_phone, t)
+        }
+        ProjectWorkspaceSurface::CombinedDiff => {
+            render_combined_diff_surface(&vm, is_phone, t)
+        }
+    };
+    Some(surface)
+}
+
+pub(crate) fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
     s.with_workspace(|ws| {
         let Some(proj_id) = resolve_workspace_project_id(ws) else {
             return ProjectWorkspaceViewState::default().view_model(None);

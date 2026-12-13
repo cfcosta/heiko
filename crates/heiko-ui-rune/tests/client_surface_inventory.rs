@@ -414,8 +414,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::workspace",
-        compat("workspace screen rendered through legacy-root-body adapter"),
-        compat("workspace screen rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(

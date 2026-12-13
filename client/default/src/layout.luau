@@ -19,6 +19,7 @@ local pair_flow = require("pair-flow")
 local run_header = require("run-header")
 local transcript_page = require("transcript-page")
 local inspector = require("inspector")
+local workspace_rail = require("workspace-rail")
 
 local layout = {}
 
@@ -66,6 +67,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	if window.issues_board then
 		return issues_board.render(window.issues_board, window, navigation, children)
+	end
+	if window.workspace_rail then
+		return workspace_rail.render(window.workspace_rail, window, navigation, children)
 	end
 	if type(window.issues_graph) == "table" then
 		return issues_graph.render(window.issues_graph, window.viewport.width, navigation)

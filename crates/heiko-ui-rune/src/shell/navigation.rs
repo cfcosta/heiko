@@ -262,6 +262,7 @@ fn destination(
         | Effect::TranscriptPage(_)
         | Effect::IssuesBoard(_)
         | Effect::Inspector(_)
+        | Effect::WorkspaceRail(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

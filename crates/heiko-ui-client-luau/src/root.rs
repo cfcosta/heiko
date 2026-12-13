@@ -351,6 +351,9 @@ impl Root {
             let inspector = view.get("inspector")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let workspace_rail = view.get("workspace_rail")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -395,6 +398,7 @@ impl Root {
                     transcript_page,
                     issues_board,
                     inspector,
+                    workspace_rail,
                 )?,
                 sealed,
                 slots,
@@ -835,6 +839,7 @@ fn navigation(
     transcript_page: Option<heiko_ui_client::transcript_page::Page>,
     issues_board: Option<heiko_ui_client::issues_board::View>,
     inspector: Option<heiko_ui_client::inspector::View>,
+    workspace_rail: Option<heiko_ui_client::workspace_rail::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1125,6 +1130,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("inspector:{:?}", binding.action),
                 effect: Effect::Inspector(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "workspace_rail",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = workspace_rail
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this Workspace action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("workspace-rail:{:?}", binding.action),
+                effect: Effect::WorkspaceRail(binding),
             })
         })?,
     )?;
