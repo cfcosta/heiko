@@ -251,6 +251,33 @@
                         ) (builtins.readDir dir);
                       in
                       fileset.difference dir (fileset.unions targetRoots);
+                  phone = ./crates/heiko-phone;
+                  phoneBinaries = fileset.maybeMissing (phone + "/src/bin");
+                  phoneDiscovery = fileset.unions (
+                    map (path: fileset.maybeMissing (phone + "/${path}")) [
+                      "Cargo.toml"
+                      "build.rs"
+                      "src/lib.rs"
+                      "src/main.rs"
+                    ]
+                    ++ [
+                      (fileset.difference phoneBinaries (filesOutsideTargetRoots (phone + "/src/bin")))
+                    ]
+                    ++
+                      map
+                        (
+                          path:
+                          fileset.difference (fileset.maybeMissing (phone + "/${path}")) (
+                            filesOutsideTargetRoots (phone + "/${path}")
+                          )
+                        )
+                        [
+                          "tests"
+                          "benches"
+                          "examples"
+                        ]
+                  );
+                  phoneOnly = fileset.difference phone phoneDiscovery;
                   developmentFiles = pkgs.lib.concatMap (
                     crate:
                     map (name: filesOutsideTargetRoots (crate + "/${name}")) [
@@ -262,17 +289,20 @@
                 in
                 fileset.toSource {
                   root = ./.;
-                  fileset = fileset.difference (fileset.unions [
-                    ./Cargo.toml
-                    ./Cargo.lock
-                    ./LICENSE
-                    ./THIRD_PARTY_NOTICES.md
-                    ./crates
-                  ]) (
+                  fileset =
                     fileset.difference
-                      (fileset.unions ([ ./crates/heiko-phone/android ] ++ developmentFiles))
-                      ./crates/heiko-plugin/examples/client-sdk
-                  );
+                      (fileset.unions [
+                        ./Cargo.toml
+                        ./Cargo.lock
+                        ./LICENSE
+                        ./THIRD_PARTY_NOTICES.md
+                        ./crates
+                      ])
+                      (
+                        fileset.difference (fileset.unions (
+                          [ phoneOnly ] ++ developmentFiles
+                        )) ./crates/heiko-plugin/examples/client-sdk
+                      );
                 };
 
               heikoBin = rdt.buildRustPackage {

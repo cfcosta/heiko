@@ -107,7 +107,20 @@ cmp "$sample" "$work/commands-before"
 while read -r probe path prefix changed; do
   input="$work/source/$path"
   cp "$input" "$work/input-before"
-  printf '\n%s package cache probe\n' "$prefix" >> "$input"
+  if [[ "$probe" == layout ]]; then
+    python3 - "$input" <<'PYLAYOUT'
+from pathlib import Path
+from sys import argv
+
+path = Path(argv[1])
+source = path.read_text()
+body = 'children = { body }'
+assert source.count(body) == 1
+path.write_text(source.replace(body, 'children = { heiko.ui.text("Package cache layout probe"), body }'))
+PYLAYOUT
+  else
+    printf '\n%s package cache probe\n' "$prefix" >> "$input"
+  fi
   snapshot > "$work/$probe.json"
   if ! jq -e -s --arg changes "$changed" '
     .[0] as $before | .[1] as $after |
@@ -150,6 +163,8 @@ while read -r probe path prefix changed; do
   sha256sum "$work/commands-$probe" "$probe_client/default.bundle"
   mv "$work/input-before" "$input"
 done <<MATRIX
+phone-guide crates/heiko-phone/README.md # ,
+phone-qr crates/heiko-phone/src/qr.rs // ,
 sdk $sdk/commands.txt # bin,client,joined,rustUnits
 plugin plugins/heiko-todo/src/plugin.luau -- joined,plugins
 layout client/default/src/layout.luau -- client,joined
@@ -197,6 +212,14 @@ STARTERS
   "$joined/bin/heiko" --demo --luau-root --snap "$work/root.png" > "$work/start.log" 2>&1
   test -s "$work/root.png"
   if rg 'native recovery after a Luau root failure' "$work/start.log"; then
+    exit 1
+  fi
+  HEIKO_CLIENT_BUNDLE="$work/layout-heiko-client-bundle/default.bundle" \
+    "$joined/bin/heiko" --demo --luau-root --snap "$work/layout.png" > "$work/layout.log" 2>&1
+  test -s "$work/layout.png"
+  if rg 'native recovery after a Luau root failure' "$work/layout.log" ||
+    cmp -s "$work/root.png" "$work/layout.png"; then
+    echo 'Layout edit did not produce a changed window' >&2
     exit 1
   fi
 
