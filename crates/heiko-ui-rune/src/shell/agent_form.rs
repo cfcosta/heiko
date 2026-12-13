@@ -6,7 +6,6 @@ use std::{
 use heiko_ui_client::{
     agent_form::{Action, Binding, Phase, View},
     binding::{MountId, Owner},
-    contract::valid_server_name,
     operation::{
         OperationId,
         SubmittedFields,
@@ -18,6 +17,9 @@ use heiko_ui_client_luau::root::Root;
 use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_state::{catalog::Catalog, models::Models};
 use serde_json::{Value, json};
+
+mod server_picker;
+use server_picker::ServerPicker;
 
 #[derive(Clone)]
 pub struct Connection {
@@ -43,7 +45,7 @@ pub(crate) struct Mounted {
     repository: Option<create::RepositoryRef>,
     interrupted_chat: bool,
     picker: ModelPicker,
-    pub servers: Vec<String>,
+    server_picker: ServerPicker,
 }
 
 const DEFAULT_CAP: &str = "1000000";
@@ -188,6 +190,23 @@ impl Draft {
 }
 
 impl Mounted {
+    fn refresh_choices(
+        &mut self,
+        picker: ModelPicker,
+        server_picker: ServerPicker,
+    ) {
+        if let Ok(mut draft) = self.draft.lock() {
+            draft.selected_model.clone_from(&picker.explicit);
+            if self.picker.effective != picker.effective
+                || self.server_picker.effective != server_picker.effective
+            {
+                draft.edit(&self.root);
+            }
+        }
+        self.picker = picker;
+        self.server_picker = server_picker;
+    }
+
     fn view(&self, connected: bool, catalog: &Catalog) -> Option<View> {
         let draft = self.draft.lock().ok()?;
         Some(View {
@@ -208,8 +227,8 @@ impl Mounted {
                 self.picker.effective.clone()
             },
             model_unavailable: self.picker.unavailable(),
-            servers: self.servers.clone(),
-            selected_servers: draft.selected_servers.clone(),
+            servers: self.server_picker.choices.clone(),
+            selected_servers: self.server_picker.effective.clone(),
             candidate_name: draft.candidate_name.clone(),
             name_taken: agent_name_taken(catalog, &draft.candidate_name),
             daily_cap: draft.daily_cap.clone(),
@@ -228,12 +247,9 @@ impl Mounted {
             }
             Action::Cap { value } => draft.daily_cap = value,
             Action::Window { value } => draft.window_secs = value,
-            Action::Server { name } => {
-                if !draft.selected_servers.remove(&name) {
-                    draft.selected_servers.insert(name);
-                }
+            Action::Start {} | Action::Cancel {} | Action::Server { .. } => {
+                return;
             }
-            Action::Start {} | Action::Cancel {} => return,
         }
         draft.edit(&self.root);
     }
@@ -260,16 +276,7 @@ impl Mounted {
             ("purpose".into(), json!(draft.purpose.trim())),
             ("daily_cap".into(), json!(draft.daily_cap)),
             ("window_secs".into(), json!(draft.window_secs)),
-            (
-                "servers".into(),
-                json!(
-                    draft
-                        .selected_servers
-                        .iter()
-                        .filter(|name| self.servers.contains(name))
-                        .collect::<Vec<_>>()
-                ),
-            ),
+            ("servers".into(), json!(self.server_picker.effective)),
         ]);
         if !self.picker.effective.is_empty() {
             values.insert("model".into(), json!(self.picker.effective));
@@ -542,19 +549,25 @@ impl crate::RuneShellState {
             return;
         };
         let saved = self.agent_form.saved.get(&owner).cloned();
-        let explicit = self
+        let (explicit, selected_servers) = self
             .agent_form
             .mounted
             .as_ref()
             .and_then(|form| {
-                form.draft
-                    .lock()
-                    .ok()
-                    .map(|draft| draft.selected_model.clone())
+                form.draft.lock().ok().map(|draft| {
+                    (
+                        draft.selected_model.clone(),
+                        draft.selected_servers.clone(),
+                    )
+                })
             })
-            .or_else(|| saved.as_ref().map(|draft| draft.model.clone()))
+            .or_else(|| {
+                saved
+                    .as_ref()
+                    .map(|draft| (draft.model.clone(), draft.servers.clone()))
+            })
             .unwrap_or_default();
-        let (picker, servers, seed_purpose) =
+        let (picker, server_picker, seed_purpose) =
             self.with_workspace(|workspace| {
                 let catalog = &workspace.synced.catalog;
                 let default_model =
@@ -567,21 +580,8 @@ impl crate::RuneShellState {
                     default_model,
                     &explicit,
                 );
-                let servers = catalog
-                    .plugin_data
-                    .get("heiko-mcp")
-                    .and_then(|value| value.json().get("servers")?.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter(|server| server["enabled"].as_bool() != Some(false))
-                    .filter_map(|server| {
-                        server["name"]
-                            .as_str()
-                            .filter(|name| valid_server_name(name))
-                    })
-                    .take(32)
-                    .map(str::to_owned)
-                    .collect();
+                let server_picker =
+                    ServerPicker::new(catalog, &selected_servers);
                 let key = heiko_ui_plugin::tree::draft_key("new-agent-purpose");
                 let seed_purpose = workspace
                     .synced
@@ -590,17 +590,10 @@ impl crate::RuneShellState {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                (picker, servers, seed_purpose)
+                (picker, server_picker, seed_purpose)
             });
         if let Some(form) = self.agent_form.mounted.as_mut() {
-            if let Ok(mut draft) = form.draft.lock() {
-                draft.selected_model.clone_from(&picker.explicit);
-                if form.picker.effective != picker.effective {
-                    draft.edit(&form.root);
-                }
-            }
-            form.picker = picker;
-            form.servers = servers;
+            form.refresh_choices(picker, server_picker);
             return;
         }
         let crate::shell::root::ActiveRoot::Installed {
@@ -704,7 +697,7 @@ impl crate::RuneShellState {
             repository: None,
             interrupted_chat: false,
             picker,
-            servers,
+            server_picker,
         });
     }
 
@@ -762,6 +755,14 @@ impl crate::RuneShellState {
                 };
                 if let Some(request) = form.start(&binding, connection, &view) {
                     self.agent_form.submitted.push(request);
+                }
+            }
+            Action::Server { name } => {
+                if form.draft.lock().is_ok_and(|mut draft| {
+                    form.server_picker
+                        .toggle(&mut draft.selected_servers, name.clone())
+                }) {
+                    self.sync_agent_form();
                 }
             }
             _ => form.choose(binding.action),
@@ -853,12 +854,96 @@ impl crate::RuneShellState {
 
 #[cfg(test)]
 mod tests {
+    use heiko_ui_client::{ContributionId, PackageId};
+    use heiko_ui_client_luau::Program;
+    use heiko_ui_plugin::PluginValue;
     use heiko_ui_state::{
         catalog::Repo,
         models::{Effort, ModelChoice, ModelOption},
     };
 
     use super::*;
+
+    #[test]
+    fn client_agent_form_server_selection_expires_a_start_when_the_effective_set_changes()
+     {
+        let package =
+            PackageId::new(heiko_ui_client::agent_form::BUNDLED_PACKAGE);
+        let root = Root::load(Program::v1(package.clone(), [
+            ("client".into(), r#"local ui = require("heiko").ui; return ui.root { id = "window", render = function() return ui.text("New agent") end }"#.into()),
+            ("new-agent-state".into(), include_str!("../../../../client/default/src/new-agent-state.luau").into()),
+            ("new-agent-form".into(), include_str!("../../../../client/default/src/new-agent-form.luau").into()),
+        ].into()), "client".into()).unwrap();
+        let catalog = |names: &[(&str, bool)]| {
+            Catalog {
+            plugin_data: [("heiko-mcp".into(), PluginValue::from_json(json!({
+                "servers": names.iter().map(|(name, enabled)| json!({ "name": name, "enabled": enabled })).collect::<Vec<_>>()
+            })))].into(),
+            ..Catalog::default()
+        }
+        };
+        let enabled = catalog(&[("files", true), ("calendar", true)]);
+        let reordered = catalog(&[("calendar", true), ("files", true)]);
+        let disabled = catalog(&[("files", false), ("calendar", true)]);
+        let mut draft = Draft::new(
+            &root,
+            "window-one".into(),
+            String::new(),
+            "Check service status".into(),
+        )
+        .unwrap();
+        draft.selected_servers.insert("files".into());
+        let selected = draft.selected_servers.clone();
+        let picker = ModelPicker::new(&Models::default(), "coder", None, "");
+        let mut mounted = Mounted {
+            owner: Owner {
+                window: 1,
+                surface: "new-agent".into(),
+                package,
+                contribution: ContributionId::new("window"),
+                project: Some("work".into()),
+            },
+            mount: MountId::allocate().unwrap(),
+            root,
+            draft: Arc::new(Mutex::new(draft)),
+            request: None,
+            repository: None,
+            interrupted_chat: false,
+            picker: picker.clone(),
+            server_picker: ServerPicker::new(&enabled, &selected),
+        };
+        let before = mounted.view(true, &enabled).unwrap();
+        let start = before.bind(Action::Start {}).unwrap();
+        let toggle = before
+            .bind(Action::Server {
+                name: "files".into(),
+            })
+            .unwrap();
+
+        mounted.refresh_choices(
+            picker.clone(),
+            ServerPicker::new(&reordered, &selected),
+        );
+        let after_reorder = mounted.view(true, &reordered).unwrap();
+        assert!(after_reorder.admits(&start) && after_reorder.admits(&toggle));
+
+        mounted.refresh_choices(
+            picker.clone(),
+            ServerPicker::new(&disabled, &selected),
+        );
+        let after_disable = mounted.view(true, &disabled).unwrap();
+        assert!(
+            !after_disable.admits(&start) && !after_disable.admits(&toggle)
+        );
+        let next = after_disable.bind(Action::Start {}).unwrap();
+        assert!(after_disable.selected_servers.is_empty());
+
+        mounted.refresh_choices(picker, ServerPicker::new(&enabled, &selected));
+        let after_restore = mounted.view(true, &enabled).unwrap();
+        assert!(!after_restore.admits(&start) && !after_restore.admits(&next));
+        assert_eq!(after_restore.selected_servers, selected);
+        assert_eq!(mounted.draft.lock().unwrap().selected_servers, selected);
+    }
 
     fn option(id: String) -> ModelOption {
         ModelOption {

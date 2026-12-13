@@ -455,3 +455,127 @@ for _, width in {390, 1440} do
 		decide(app, pending, false)
 	end)
 end
+
+local function server_batch(slot, name, enabled)
+	local result = {}
+	for i = 1, slot - 1 do
+		table.insert(result, {name = string.format("aaa-%02d", i), enabled = true})
+	end
+	table.insert(result, {name = name, enabled = enabled})
+	return result
+end
+
+for _, width in {390, 1440} do
+	for _, slot in {1, 31, 32, 33, 34, 64} do
+		for _, mode in {"active", "saved", "removed", "disabled", "restored"} do
+			t.screen("client_agent_form server_selection " .. mode .. " slot " .. slot .. " at " .. width, function(app)
+				window(app, mode .. "-" .. slot .. "-" .. width)
+				app:resize(width, if width == 390 then 844 else 900)
+				seed_models(app)
+				open(app)
+				type_into(app, "What it should do", "Check service status")
+				press(app, "files")
+				assert(button(app, "✓ files"))
+				if mode == "saved" then app:agent_form("leave") end
+				server_inventory(app, server_batch(slot, if mode == "removed" then "other" else "files", mode ~= "disabled"))
+				if mode == "saved" then app:agent_form("open") end
+				if mode == "restored" then server_inventory(app, server_batch(1, "files", true)) end
+				local show = mode ~= "removed" and mode ~= "disabled"
+				assert((button(app, "✓ files") ~= nil) == show, "the full catalog lost the selected server")
+				assert(app:root().owner.package == "heiko-default-root" and not app:root().body_adapter)
+				press(app, "Start it")
+				local pending = review(app)
+				assert_servers(pending, if show then {"files"} else {})
+				decide(app, pending, false)
+			end)
+		end
+	end
+end
+
+t.screen("client_agent_form server_selection keeps 32 distinct submitted choices", function(app)
+	window(app, "server-cap")
+	app:resize(1440, 3300)
+	seed_models(app)
+	open(app)
+	type_into(app, "What it should do", "Check service status")
+	local expected = {}
+	local inventory = {}
+	for i = 1, 32 do
+		local name = string.format("selected-%02d", i)
+		table.insert(inventory, {name = name, enabled = true})
+		table.insert(expected, name)
+	end
+	server_inventory(app, inventory)
+	for _, name in expected do press(app, name) end
+	local additions = server_batch(40, "available", true)
+	for _, record in inventory do table.insert(additions, record) end
+	table.insert(additions, {name = expected[1], enabled = true})
+	server_inventory(app, additions)
+	for _, name in expected do assert(button(app, "✓ " .. name)) end
+	assert(not button(app, "aaa-01"), "a full selection can only remove a choice")
+	press(app, "Start it")
+	local pending = review(app)
+	assert_servers(pending, expected)
+	decide(app, pending, false)
+
+	inventory[32].enabled = false
+	server_inventory(app, additions)
+	assert(not button(app, "✓ " .. expected[32]))
+	press(app, "aaa-01")
+	inventory[32].enabled = true
+	server_inventory(app, additions)
+	assert(not button(app, "✓ " .. expected[32]))
+	table.remove(expected)
+	table.insert(expected, 1, "aaa-01")
+	press(app, "Start it")
+	pending = review(app)
+	assert_servers(pending, expected)
+	decide(app, pending, true)
+end)
+
+for _, spec in {
+	{390, {"add", "disable", "remount", "restore", "toggle", "remove", "reorder"}},
+	{1440, {"reorder", "toggle", "add", "remove", "restore", "disable", "remount"}},
+	{390, {"disable", "remove", "restore", "add", "toggle", "reorder", "remount"}},
+	{1440, {"remount", "disable", "add", "restore", "reorder", "remove", "toggle"}},
+} do
+	local width, sequence = spec[1], spec[2]
+	t.screen("client_agent_form server_selection compares reviewed intent after " .. table.concat(sequence, ", "), function(app)
+		window(app, table.concat(sequence, "-"))
+		app:resize(width, if width == 390 then 844 else 900)
+		seed_models(app)
+		open(app)
+		type_into(app, "What it should do", "Check service status")
+		press(app, "files")
+		local explicit = true
+		local available = true
+		local catalog = server_batch(1, "files", true)
+		for index, event in sequence do
+			if event == "add" or event == "reorder" then
+				catalog = server_batch(36 + index, if available then "files" else "other", true)
+			elseif event == "disable" or event == "remove" then
+				available = false
+				catalog = server_batch(3, if event == "disable" then "files" else "other", event == "remove")
+			elseif event == "restore" then
+				available = true
+				catalog = server_batch(40, "files", true)
+			elseif event == "remount" then
+				app:agent_form("leave")
+				app:agent_form("open")
+			elseif event == "toggle" and available then
+				-- Keep the unmarked choice in the picker when selecting it again.
+				if not explicit then catalog = server_batch(1, "files", true) end
+				server_inventory(app, catalog)
+				press(app, if explicit then "✓ files" else "files")
+				explicit = not explicit
+			end
+			server_inventory(app, catalog)
+			local exact = available and explicit
+			assert((button(app, "✓ files") ~= nil) == exact)
+			press(app, if button(app, "Try again") then "Try again" else "Start it")
+			local pending = review(app)
+			assert_servers(pending, if exact then {"files"} else {})
+			decide(app, pending, index == #sequence)
+		end
+	end)
+end
