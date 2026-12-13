@@ -3580,3 +3580,151 @@ fn client_pack_publication_keeps_a_launchable_pair_with_a_read_only_digest() {
     assert_ne!(fs::read(&output).unwrap(), first);
     assert_example_ok(&boot());
 }
+
+#[test]
+fn client_sdk_examples_declare_a_stateful_row_editor_in_a_project_page() {
+    use heiko_luau_plugins_host::{
+        client_fixture::Package,
+        runtime::{Files, PLUGIN},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(directory.path());
+    let provider = create_example_provider(directory.path());
+    let contract =
+        run_example_cli(&provider, &["examples", "row-editor-contract"]);
+    assert_example_ok(&contract);
+    fs::write(
+        provider.join("src/contract.luau"),
+        String::from_utf8(contract.stdout).unwrap().replace(
+            "limit = 20 } },",
+            "limit = 20 }, others = { returns = \"rows\", limit = 20 } },",
+        ),
+    )
+    .unwrap();
+    let implementation =
+        run_example_cli(&provider, &["examples", "row-editor-provider"]);
+    assert_example_ok(&implementation);
+    fs::write(
+        provider.join("src/plugin.luau"),
+        String::from_utf8(implementation.stdout).unwrap().replace(
+            "list = heiko.records.list",
+            "list = heiko.records.list, others = heiko.records.list",
+        ),
+    )
+    .unwrap();
+    let manifest = starter.join("heiko.toml");
+    let old_manifest = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        old_manifest.replace(
+            "queries = [\"list\"]",
+            "queries = [\"list\", \"others\"]",
+        ),
+    )
+    .unwrap();
+    fs::remove_file(starter.join("heiko.client.lock.json")).unwrap();
+    assert_example_ok(&run_example_cli(
+        &starter,
+        &["pin-client", ".", "--provider", provider.to_str().unwrap()],
+    ));
+    let smoke = run_example_cli(&starter, &["examples", "row-editor-test"]);
+    assert_example_ok(&smoke);
+    fs::write(starter.join("tests/checklist.luau"), smoke.stdout).unwrap();
+    let helper = run_example_cli(&starter, &["examples", "stateful-edit"]);
+    assert_example_ok(&helper);
+    assert_eq!(helper.stdout, example("stateful-edit.luau").as_bytes());
+    fs::write(starter.join("src/stateful-edit.luau"), helper.stdout).unwrap();
+    let sample = run_example_cli(&starter, &["examples", "project-row-editor"]);
+    assert_example_ok(&sample);
+    let sample = String::from_utf8(sample.stdout).unwrap();
+    let entry = starter.join("src/client.luau");
+    let check = || run_example_cli(&starter, &["check", "."]);
+    let install = || run_example_cli(&starter, &["install", ".", "--json"]);
+    let reject = |source: &str, reason: &str| {
+        fs::write(&entry, source).unwrap();
+        for output in [check(), install()] {
+            let message = text(&output);
+            assert!(!output.status.success(), "{message}");
+            assert!(message.contains(reason), "{message}");
+        }
+        assert!(!starter.join("unused-data").exists());
+    };
+
+    reject("return require('stateful-edit')", "ui.row_editor");
+    reject(
+        &sample.replace(
+            "input_fields = { title = \"title\", note = \"note\" },",
+            "",
+        ),
+        "input_fields",
+    );
+    reject(
+        &sample.replace("source = query", "source = h.services.tasks.others()"),
+        "must edit its owning page query",
+    );
+    reject(
+        &sample.replace("source = query", "source = h.services.private.list()"),
+        "client_undeclared_service",
+    );
+    reject(&sample.replace(", note = \"note\"", ""), "input_fields");
+    reject(
+        &sample.replace(
+            "component = edit",
+            "component = { init = edit.init, view = edit.view }",
+        ),
+        "update",
+    );
+    let editor = sample
+        .split_once("editors = {")
+        .unwrap()
+        .1
+        .split_once("\n    },")
+        .unwrap()
+        .0;
+    reject(
+        &sample.replace(editor, &format!("{editor}{editor}")),
+        "repeats a row editor ID",
+    );
+    reject(
+        &sample.replace("note = \"note\"", "note = \"private_missing\""),
+        "must map named inputs to public query fields",
+    );
+
+    for order in ["status, page", "page, status"] {
+        let declarations = sample.replace(
+            "return h.ui.project_page",
+            "local page = h.ui.project_page",
+        );
+        fs::write(&entry, format!(r#"{declarations}
+local status = h.ui.run_status {{ id = "status", render = function() return h.ui.status_line("Available") end }}
+return h.ui.contributions({{{order}}})
+"#)).unwrap();
+        assert_example_ok(&check());
+    }
+
+    fs::write(&entry, &sample).unwrap();
+    assert_example_ok(&check());
+    let types = run_example_cli(&starter, &["types", "."]);
+    assert_example_ok(&types);
+    let emitted =
+        fs::read_to_string(starter.join(".heiko/heiko-client.luau")).unwrap();
+    assert!(emitted.contains("read row_editor"));
+    assert_example_ok(&install());
+
+    let files = Files::read(&starter, PLUGIN).unwrap();
+    let page = Package::preview(&files, &starter)
+        .unwrap()
+        .source()
+        .unwrap();
+    let [editor] = page.editors() else {
+        panic!("the packaged page must declare one editor")
+    };
+    assert_eq!(editor.id, "finish");
+    assert_eq!(editor.module, "stateful-edit");
+    assert_eq!(editor.edit_key, "task");
+    assert_eq!(
+        editor.input_fields.get("note").map(String::as_str),
+        Some("note")
+    );
+}

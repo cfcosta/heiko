@@ -11,7 +11,7 @@ use heiko_ui_client::{
     points::{Availability, Contribution, Point, Registry},
     resolve::PublicPin,
 };
-use mlua::{Error, Function, Lua, Table, Value};
+use mlua::{Error, ErrorContext, Function, Lua, Table, Value};
 
 use crate::{
     Cancellation,
@@ -89,14 +89,9 @@ impl Collection {
                         api: program.api,
                         contribution: ContributionId::new(id.clone()),
                     };
-                    let (point, entry) = parse(
-                        lua,
-                        &descriptor,
-                        contribution.clone(),
-                    )
-                    .map_err(|error| {
-                        Error::runtime(format!("contribution {id:?}: {error}"))
-                    })?;
+                    let (point, entry) =
+                        parse(lua, &descriptor, contribution.clone())
+                            .context(format!("contribution {id:?}"))?;
                     ordered.push(Contribution {
                         id: contribution,
                         point,
@@ -257,6 +252,11 @@ fn descriptors(entry: Table) -> mlua::Result<Vec<Table>> {
     if !matches!(entry.raw_get::<Value>("point")?, Value::Nil) {
         return Ok(vec![entry]);
     }
+    if ["init", "view", "update"].into_iter().all(|name| {
+        matches!(entry.raw_get::<Value>(name), Ok(Value::Function(_)))
+    }) {
+        return Err(Error::external(crate::budget::UnplacedEditor));
+    }
     let count = entry.raw_len();
     if count > 64 || entry.pairs::<Value, Value>().count() != count {
         return Err(Error::runtime(
@@ -285,8 +285,12 @@ fn parse(
                 Declaration::Status(table.raw_get("render")?),
             ),
             "project_page" => {
-                let (page, list) = list_page::declaration(table, id)?;
-                (Point::ProjectPage, 4, Declaration::Page(page, list))
+                let (page, list) = list_page::declaration(lua, table, id)?;
+                let fields = 4 + usize::from(!matches!(
+                    table.raw_get::<Value>("editors")?,
+                    Value::Nil
+                ));
+                (Point::ProjectPage, fields, Declaration::Page(page, list))
             }
             "composer" => {
                 let wraps: Option<String> = table.raw_get("wraps")?;

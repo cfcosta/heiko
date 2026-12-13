@@ -237,11 +237,24 @@ fn analyze(project: &Project) -> Vec<Diagnostic> {
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut diagnostics: Vec<_> = stdout
-        .lines()
-        .chain(stderr.lines())
-        .filter_map(|line| analyzer_error(project, workspace.path(), line))
-        .collect();
+    let mut diagnostics = Vec::new();
+    for stream in [&stdout, &stderr] {
+        let mut lines = stream.lines().peekable();
+        while let Some(line) = lines.next() {
+            let mut message = line.to_owned();
+            while let Some(detail) =
+                lines.next_if(|line| line.starts_with('\t'))
+            {
+                message.push(' ');
+                message.push_str(detail.trim());
+            }
+            diagnostics.extend(analyzer_error(
+                project,
+                workspace.path(),
+                &message,
+            ));
+        }
+    }
     diagnostics.sort_by(|a, b| {
         (&a.span, a.code, &a.suggestion).cmp(&(&b.span, b.code, &b.suggestion))
     });
@@ -324,6 +337,39 @@ fn analyzer_error(
 }
 
 fn specialize(project: &Project, details: &str, error: &mut Diagnostic) {
+    if details.contains("ExactRowEditorInputs")
+        || (details.contains("ClientComponent<")
+            && details.contains("missing field 'input_fields'"))
+    {
+        error.message =
+            "The row editor input_fields must match the helper's inputs";
+        error.expected_type =
+            "a projection of each named component input".into();
+        error.suggestion =
+            "Map each component input to a public field of the page query"
+                .into();
+        return;
+    }
+    if details.contains("ClientComponent<")
+        && details.contains("missing field 'update'")
+    {
+        error.message = "The row editor component requires an update callback";
+        error.expected_type =
+            "a ClientComponent with init, view and update".into();
+        error.suggestion =
+            "Import the component from its client helper module".into();
+        return;
+    }
+    if details.starts_with("Key '")
+        && details.ends_with("' not found in table 'Services'")
+    {
+        error.code = "client_undeclared_service";
+        error.message = "The client service requires a pin";
+        error.expected_type = "an alias from client.imports".into();
+        error.suggestion =
+            "Declare the service alias and pin its public contract".into();
+        return;
+    }
     if let Some((misspelling, table)) = details
         .strip_prefix("Key '")
         .and_then(|part| part.split_once("' not found in table '"))

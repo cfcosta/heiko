@@ -40,6 +40,22 @@ const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../examples/client-sdk/stateful-edit.luau"),
     ),
     (
+        "project-row-editor",
+        include_str!("../examples/client-sdk/project-row-editor.luau"),
+    ),
+    (
+        "row-editor-contract",
+        include_str!("../examples/client-sdk/row-editor-contract.luau"),
+    ),
+    (
+        "row-editor-provider",
+        include_str!("../examples/client-sdk/row-editor-provider.luau"),
+    ),
+    (
+        "row-editor-test",
+        include_str!("../examples/client-sdk/row-editor-test.luau"),
+    ),
+    (
         "commands",
         include_str!("../examples/client-sdk/commands.txt"),
     ),

@@ -39,6 +39,9 @@ use crate::{
 
 type Pins = BTreeMap<String, PublicPin>;
 
+mod editor;
+pub use editor::{RowEditor, RowEditorIssue};
+
 pub(crate) fn install_pins(lua: &Lua, pins: Pins) {
     lua.set_app_data(Imports(pins));
 }
@@ -58,6 +61,7 @@ impl UserData for Query {
             lua.create_userdata(List {
                 query: this.clone(),
                 render,
+                editors: Vec::new(),
             })
         });
     }
@@ -66,6 +70,7 @@ impl UserData for Query {
 pub(crate) struct List {
     query: Query,
     render: Function,
+    editors: Vec<RowEditor>,
 }
 
 impl UserData for List {}
@@ -154,6 +159,15 @@ pub(crate) fn button_source(lua: &Lua) -> mlua::Result<Function> {
 }
 
 impl ListPage {
+    /// Validated stateful editor recipes, bound to this page's list query.
+    pub fn editors(&self) -> &[RowEditor] {
+        &self
+            .collection
+            .page(self.page.contribution.contribution.as_str())
+            .1
+            .editors
+    }
+
     pub fn load(
         program: Program,
         module: String,
@@ -464,6 +478,7 @@ fn command_arguments(
 }
 
 pub(crate) fn declaration(
+    lua: &Lua,
     value: &Table,
     contribution: ClientContribution,
 ) -> mlua::Result<(Page, List)> {
@@ -487,6 +502,7 @@ pub(crate) fn declaration(
         List {
             query: list.query.clone(),
             render: list.render.clone(),
+            editors: editor::editors(lua, value, &list.query)?,
         },
     ))
 }

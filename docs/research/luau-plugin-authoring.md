@@ -355,6 +355,23 @@ to handle local events, submit a typed binding and react to an outcome.
 A control either binds directly to an operation or sends a local event.
 Only one handler can submit it.
 
+Declare a stateful row editor in the existing project page's `editors`
+list. The [`project-row-editor` example](../../crates/heiko-plugin/examples/client-sdk/project-row-editor.luau)
+imports the unchanged [`stateful-edit` helper](../../crates/heiko-plugin/examples/client-sdk/stateful-edit.luau).
+The page owner, editor ID and provider record ID identify the instance.
+`input_fields` maps the helper's named inputs to public fields in the
+page query. `edit.key` names the edit base that `update` receives and
+`edit.source` uses the same typed query as the list body.
+
+Use `heiko-plugin examples project-row-editor` for `src/client.luau` and
+`heiko-plugin examples stateful-edit` for `src/stateful-edit.luau` in a
+checklist starter. Use `heiko-plugin examples row-editor-test` for
+`tests/checklist.luau`. In the fixture provider, use `row-editor-contract` as
+`src/contract.luau` and `row-editor-provider` as `src/plugin.luau`. Run
+`heiko-plugin pin-client . --provider PATH_TO_PROVIDER` to pin the public
+`note` row field and the required `finish` argument. Then run
+`heiko-plugin check .` to validate the placement and strict types.
+
 Keep four distinct kinds of state visible in the API.
 
 | Author needs                         | Handle or value                                 | Lifetime                                                       |

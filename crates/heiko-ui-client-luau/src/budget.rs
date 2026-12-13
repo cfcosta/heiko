@@ -61,6 +61,8 @@ pub enum FailureKind {
     Memory,
     Cancelled,
     WrongRow,
+    UnplacedEditor,
+    InvalidRowEditor(crate::list_page::RowEditorIssue),
     Runtime,
 }
 
@@ -74,6 +76,17 @@ impl fmt::Display for WrongRow {
 }
 
 impl std::error::Error for WrongRow {}
+
+#[derive(Debug)]
+pub(crate) struct UnplacedEditor;
+
+impl fmt::Display for UnplacedEditor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("return a ui.project_page with an editors entry created by ui.row_editor")
+    }
+}
+
+impl std::error::Error for UnplacedEditor {}
 
 #[derive(Debug)]
 pub struct Failure {
@@ -93,6 +106,10 @@ impl Failure {
             FailureKind::Memory => "memory limit exceeded",
             FailureKind::Cancelled => "evaluation cancelled",
             FailureKind::WrongRow => "row control uses a different row",
+            FailureKind::UnplacedEditor => {
+                "return a ui.project_page with an editors entry created by ui.row_editor"
+            }
+            FailureKind::InvalidRowEditor(issue) => issue.reason(),
             FailureKind::Runtime => "evaluation or validation failed",
         };
         format!(
@@ -258,9 +275,17 @@ fn error_kind(error: &Error) -> FailureKind {
         Error::MemoryError(_) => FailureKind::Memory,
         Error::CallbackError { cause, .. }
         | Error::WithContext { cause, .. } => error_kind(cause),
+        Error::ExternalError(cause) if cause.is::<UnplacedEditor>() => {
+            FailureKind::UnplacedEditor
+        }
         Error::ExternalError(cause) if cause.is::<WrongRow>() => {
             FailureKind::WrongRow
         }
+        Error::ExternalError(cause) => cause
+            .downcast_ref::<crate::list_page::RowEditorIssue>()
+            .map_or(FailureKind::Runtime, |issue| {
+                FailureKind::InvalidRowEditor(*issue)
+            }),
         _ => FailureKind::Runtime,
     }
 }

@@ -83,7 +83,9 @@ export type RunStatusProps = { read issue: string? }
 export type StatusLine = { read text: string, read detail: string? }
 type StatusContribution = { read point: "run_status", read id: string, read render: (RunStatusProps) -> StatusLine? }
 type List = { read __heiko_list: "native" }
-type Page = { read point: "project_page", read id: string, read title: string, read body: List }
+type QuerySource = { read __heiko_query: "native" }
+export type RowEditor = { read point: "row_editor", read id: string }
+type Page = { read point: "project_page", read id: string, read title: string, read body: List, read editors: { read [number]: RowEditor }? }
 type GraphNode = {
     id: string, label: string, x: number, y: number,
     tone: ("neutral" | "good" | "warn" | "bad" | "info")?, focus: boolean?, binding: Action?,
@@ -167,6 +169,29 @@ export type Style = {
     disabled: boolean?,
     selected: boolean?,
 }
+type function ExactRowEditorInputs(projection, inputs)
+    if projection:is("table") and inputs:is("table") then
+        local projected = {}
+        local required = {}
+        for key in projection:properties() do
+            projected[tostring(key:value())] = true
+        end
+        for key in inputs:properties() do
+            required[tostring(key:value())] = true
+        end
+        for input in required do
+            if projected[input] == nil then
+                error("row editor input_fields is missing " .. input)
+            end
+        end
+        for input in projected do
+            if required[input] == nil then
+                error("row editor input_fields contains an unexpected input " .. input)
+            end
+        end
+    end
+    return projection
+end
 type UI = {
     read local_event: (string, unknown?) -> Action,
     read submit: (Action) -> SubmittedIntent,
@@ -185,7 +210,13 @@ type UI = {
     read window: (Piece, { read [number]: Overlay }) -> WindowLayout,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
-    read project_page: ({ id: string, title: string, body: List }) -> Page,
+    read row_editor: <Inputs, Model, Projection>({
+        id: string,
+        component: ClientComponent<{}, Inputs, Model>,
+        input_fields: Projection & { [string]: string } & ExactRowEditorInputs<Projection, Inputs>,
+        edit: { key: string, source: QuerySource },
+    }) -> RowEditor,
+    read project_page: ({ id: string, title: string, body: List, editors: { read [number]: RowEditor }? }) -> Page,
     read root: ({ id: string, render: RootRender, shortcuts: ShortcutList? }) -> RootContribution,
 }
 
@@ -261,7 +292,7 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
             .values()
             .any(|query| !matches!(query.returns, QueryResult::Graph(_)))
         {
-            writeln!(source, "type {query_type} = {{ read each: (self: {query_type}, render: ({row}) -> Piece) -> List }}").unwrap();
+            writeln!(source, "type {query_type} = {{ read __heiko_query: \"native\", read each: (self: {query_type}, render: ({row}) -> Piece) -> List }}").unwrap();
         }
         let mut methods = String::new();
         for (name, query) in &service.queries {
