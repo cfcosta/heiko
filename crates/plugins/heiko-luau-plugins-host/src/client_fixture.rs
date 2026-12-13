@@ -172,15 +172,21 @@ impl Package {
         &self.pins
     }
 
-    /// Checks the real selected client entry independently of host test fixtures.
-    pub fn validate_descriptors(&self) -> Result<(), String> {
-        let collection = heiko_ui_client_luau::contributions::Collection::load(
+    pub fn contributions(
+        &self,
+    ) -> Result<heiko_ui_client_luau::contributions::Collection, String> {
+        heiko_ui_client_luau::contributions::Collection::load(
             self.program.clone(),
             self.module.clone(),
             self.pins.clone(),
             &heiko_ui_client_luau::Cancellation::default(),
         )
-        .map_err(|error| error.safe_summary())?;
+        .map_err(|error| error.safe_summary())
+    }
+
+    /// Checks the real selected client entry independently of host test fixtures.
+    pub fn validate_descriptors(&self) -> Result<(), String> {
+        let collection = self.contributions()?;
         if collection.contributions().is_empty() {
             return Err(format!(
                 "src/{}.luau declares no public contributions",

@@ -3290,3 +3290,143 @@ fn client_sdk_examples_watches_a_helper_edit_without_rebuilding() {
         "{updated}"
     );
 }
+
+#[test]
+fn client_preview_root_keeps_the_last_good_frame_on_a_broken_reload() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    use serde_json::Value;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("preview")).unwrap();
+    fs::write(
+        dir.join("heiko.toml"),
+        "name = 'root-preview'\nversion = '0.1.0'\ndescription = 'Root preview fixture'\n[client]\napi = 1\n",
+    ).unwrap();
+    fs::write(
+        dir.join("preview/default.json"),
+        r#"{"project":"sample","records":{},"commands":{}}"#,
+    )
+    .unwrap();
+    let source = run_example_cli(dir, &["examples", "root"]);
+    assert_example_ok(&source);
+    let source = String::from_utf8(source.stdout).unwrap()
+        .replace("local ui = heiko.ui", "local ui = heiko.ui\nlocal caption = require('caption')")
+        .replace("        if children.page then", "        table.insert(items, ui.text(caption))\n        if children.page then");
+    fs::write(dir.join("src/client.luau"), source).unwrap();
+    let caption = dir.join("src/caption.luau");
+    fs::write(&caption, "return 'Preview of this actual root'").unwrap();
+    let mut child = ExampleProcess(
+        example_command(dir, &["preview", ".", "--headless", "--watch"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let next = || {
+        let json = receive.recv_timeout(Duration::from_secs(12)).unwrap();
+        serde_json::from_str::<Value>(&json).unwrap()
+    };
+    let marker = |frame: &Value, text: &str| {
+        frame["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["text"] == text)
+    };
+    let first = next();
+    assert_eq!(first["root"]["package"], "root-preview");
+    assert_eq!(first["contribution"], "root/window");
+    assert!(marker(&first, "Preview of this actual root"));
+    assert_eq!(first["fixture"]["writes"], 0);
+    assert_eq!(first["generation"], 1);
+
+    fs::write(&caption, "return 'New root caption'").unwrap();
+    let second = next();
+    assert_eq!(second["generation"], 2);
+    assert!(marker(&second, "New root caption"));
+    assert!(!marker(&second, "Preview of this actual root"));
+
+    fs::write(&caption, "local function").unwrap();
+    let bad = next();
+    assert_eq!(bad["generation"], 2);
+    assert!(bad["diagnostic"].is_string());
+    assert!(marker(&bad, "New root caption"));
+    assert_eq!(bad["fixture"]["writes"], 0);
+    assert!(!dir.join("unused-data").exists());
+}
+
+#[test]
+fn client_preview_selects_declared_roles_and_rejects_ambiguous_or_unsupported_ids()
+ {
+    use serde_json::Value;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = create_example_starter(directory.path());
+    let file = dir.join("src/client.luau");
+    let page = example("external-layout.luau")
+        .replace("return ui.project_page", "local page = ui.project_page");
+    let declarations = r#"
+local first = ui.root { id = 'first', render = function() return ui.text('First root from the package') end }
+local second = ui.root { id = 'second', render = function() return ui.text('Second root from the package') end }
+local status = ui.run_status { id = 'flag', render = function() return ui.status_line('Status only') end }
+"#;
+    let preview = |selection: Option<&str>| {
+        let mut args = vec!["preview", ".", "--headless"];
+        if let Some(selection) = selection {
+            args.extend(["--contribution", selection]);
+        }
+        run_example_cli(&dir, &args)
+    };
+    for entries in
+        ["first, page, second, status", "second, status, first, page"]
+    {
+        fs::write(&file, format!("{page}\n{declarations}\nreturn ui.contributions({{{entries}}})\n")).unwrap();
+        let ambiguous = preview(None);
+        assert!(!ambiguous.status.success(), "{}", text(&ambiguous));
+        let error = text(&ambiguous);
+        for id in ["root/first", "root/second", "project_page/tasks"] {
+            assert!(error.contains(id), "{error}");
+        }
+        for (id, marker) in [
+            ("root/first", "First root from the package"),
+            ("second", "Second root from the package"),
+            ("project_page/tasks", "Finish Invoice"),
+        ] {
+            let outcome = preview(Some(id));
+            assert_example_ok(&outcome);
+            let frame: Value = serde_json::from_slice(&outcome.stdout).unwrap();
+            assert!(
+                frame["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|node| node["text"] == marker)
+            );
+            assert_eq!(frame["fixture"]["writes"], 0);
+        }
+        let wrong = preview(Some("run_status/flag"));
+        assert!(!wrong.status.success(), "{}", text(&wrong));
+        assert!(text(&wrong).contains("needs a preview host"));
+        let wrong = preview(Some("root/tasks"));
+        assert!(!wrong.status.success(), "{}", text(&wrong));
+        assert!(text(&wrong).contains("unknown preview contribution"));
+        assert!(!dir.join("unused-data").exists());
+    }
+}

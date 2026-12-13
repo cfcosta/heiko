@@ -9,10 +9,17 @@ use heiko_luau_plugins_host::client_fixture::{
     Spec,
 };
 use heiko_ui_client::{
+    ClientContribution,
     PackageId,
     diagnostic::Control as InspectedControl,
     operation::{Frozen, Outcome},
+    points::Point,
     resolve::PublicPin,
+};
+use heiko_ui_client_luau::{
+    contributions::Collection,
+    list_page::ListPage,
+    root::Root,
 };
 use heiko_ui_kit_rune::{
     assets::with_heiko_fonts,
@@ -84,9 +91,8 @@ impl Connection {
 }
 
 pub struct Preview {
-    runtime: tokio::runtime::Runtime,
-    fixture: Fixture,
-    mounted: Arc<Mounted>,
+    content: Content,
+    selection: Selection,
     approval: Approval,
     spec: Spec,
     diagnostic: Option<String>,
@@ -102,6 +108,125 @@ pub struct Preview {
     reads: usize,
     commands: usize,
     writes: usize,
+}
+
+enum Content {
+    Page {
+        runtime: tokio::runtime::Runtime,
+        fixture: Box<Fixture>,
+        mounted: Arc<Mounted>,
+    },
+    Root,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Selection {
+    point: Point,
+    id: ClientContribution,
+}
+
+impl Selection {
+    fn key(&self) -> String {
+        format!(
+            "{}/{}",
+            point_name(self.point),
+            self.id.contribution.as_str()
+        )
+    }
+}
+
+fn point_name(point: Point) -> &'static str {
+    match point {
+        Point::Root => "root",
+        Point::ProjectPage => "project_page",
+        Point::Composer => "composer",
+        Point::RunStatus => "run_status",
+    }
+}
+
+fn select(
+    package: &Package,
+    requested: Option<&str>,
+) -> Result<(Selection, Collection), String> {
+    let collection = package.contributions()?;
+    let declared = collection
+        .contributions()
+        .iter()
+        .map(|entry| Selection {
+            point: entry.point,
+            id: entry.id.clone(),
+        })
+        .collect::<Vec<_>>();
+    let eligible = declared
+        .iter()
+        .filter(|entry| matches!(entry.point, Point::Root | Point::ProjectPage))
+        .collect::<Vec<_>>();
+    let names = eligible
+        .iter()
+        .map(|entry| entry.key())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let selection = if let Some(requested) = requested {
+        let matches = |entry: &Selection| {
+            entry.key() == requested
+                || entry.id.contribution.as_str() == requested
+        };
+        let mut matching =
+            eligible.iter().copied().filter(|entry| matches(entry));
+        match (matching.next(), matching.next()) {
+            (Some(entry), None) => entry,
+            (None, _) if declared.iter().any(matches) => {
+                return Err(format!(
+                    "contribution {requested:?} needs a preview host for its placement; eligible contributions: {names}"
+                ));
+            }
+            (None, _) => {
+                return Err(format!(
+                    "unknown preview contribution {requested:?}; eligible contributions: {names}"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "ambiguous preview contribution {requested:?}; select one of {names}"
+                ));
+            }
+        }
+    } else {
+        match eligible.as_slice() {
+            [only] => *only,
+            [] => return Err("this package only declares placements that need a preview host".into()),
+            _ => return Err(format!("select a preview contribution with --contribution; eligible contributions: {names}")),
+        }
+    };
+    Ok((selection.clone(), collection))
+}
+
+fn root_shell(
+    collection: Collection,
+    id: &ClientContribution,
+    project: &str,
+    viewport: (f32, f32),
+) -> Result<RuneShellState, String> {
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        update::HostUpdate,
+    };
+    let root =
+        Root::from_collection(collection, Some(id.contribution.as_str()))
+            .map_err(|error| error.safe_summary())?;
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.apply_host_update(
+        &HostUpdate::catalog(Catalog {
+            projects: vec![Project::new(project, project, [])],
+            ..Default::default()
+        }),
+        0,
+    );
+    state.select_workspace_project(&project.into());
+    state.take_workspace_events();
+    state.window_size = viewport;
+    state.install_local_root(root)?;
+    Ok(state)
 }
 
 fn shell(
@@ -123,33 +248,71 @@ end }}"#,
 impl Preview {
     pub fn open(
         package: &Package,
-        mut spec: Spec,
+        spec: Spec,
         connection: Connection,
         viewport: (f32, f32),
     ) -> Result<(Self, RuneShellState), String> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.to_string())?;
-        let original = spec.clone();
-        package.set_connection(&mut spec, connection.fixtures());
-        let fixture = runtime.block_on(package.seed(spec))?;
-        let source = package.source()?;
-        let mounted = Mounted::new(
-            source,
-            fixture.origin(),
-            fixture.project().to_owned(),
-            1,
-        )?;
-        let read = runtime.block_on(fixture.read(mounted.query()))?;
-        mounted.publish(&read)?;
-        let state = shell(&mounted, fixture.project(), viewport, connection)?;
+        Self::open_selected(package, spec, connection, viewport, None)
+    }
+
+    pub fn open_selected(
+        package: &Package,
+        spec: Spec,
+        connection: Connection,
+        viewport: (f32, f32),
+        requested: Option<&str>,
+    ) -> Result<(Self, RuneShellState), String> {
+        let (selection, collection) = select(package, requested)?;
+        let (content, state, reads) = match selection.point {
+            Point::ProjectPage => {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| error.to_string())?;
+                let mut scripted = spec.clone();
+                package.set_connection(&mut scripted, connection.fixtures());
+                let fixture = runtime.block_on(package.seed(scripted))?;
+                let source = ListPage::from_collection(
+                    collection,
+                    Some(selection.id.contribution.as_str()),
+                )
+                .map_err(|error| error.safe_summary())?;
+                let mounted = Mounted::new(
+                    source,
+                    fixture.origin(),
+                    fixture.project().to_owned(),
+                    1,
+                )?;
+                let read = runtime.block_on(fixture.read(mounted.query()))?;
+                mounted.publish(&read)?;
+                let state =
+                    shell(&mounted, fixture.project(), viewport, connection)?;
+                (
+                    Content::Page {
+                        runtime,
+                        fixture: Box::new(fixture),
+                        mounted,
+                    },
+                    state,
+                    1,
+                )
+            }
+            Point::Root => {
+                let state = root_shell(
+                    collection,
+                    &selection.id,
+                    &spec.project,
+                    viewport,
+                )?;
+                (Content::Root, state, 0)
+            }
+            _ => unreachable!("selection admits supported points"),
+        };
         let preview = Self {
-            runtime,
-            fixture,
-            mounted,
-            approval: Approval::of(package, &original),
-            spec: original,
+            content,
+            selection,
+            approval: Approval::of(package, &spec),
+            spec,
             diagnostic: None,
             approved: true,
             generation: 1,
@@ -160,7 +323,7 @@ impl Preview {
             inspected: None,
             click_refusal: None,
             connection,
-            reads: 1,
+            reads,
             commands: 0,
             writes: 0,
         };
@@ -168,7 +331,10 @@ impl Preview {
     }
 
     pub fn mounted(&self) -> &Arc<Mounted> {
-        &self.mounted
+        let Content::Page { mounted, .. } = &self.content else {
+            panic!("root previews have no list fixture")
+        };
+        mounted
     }
 
     pub fn diagnostic(&self) -> Option<&str> {
@@ -194,7 +360,9 @@ impl Preview {
     ) -> Vec<Frozen> {
         if !reload.still_approved {
             self.approved = false;
-            self.mounted.disarm();
+            if let Content::Page { mounted, .. } = &self.content {
+                mounted.disarm();
+            }
         }
         let (accepted, dispatch_error) = match self.dispatch(state) {
             Ok(accepted) => (accepted, None),
@@ -218,21 +386,53 @@ impl Preview {
             .generation
             .checked_add(1)
             .ok_or("preview generation exhausted")?;
-        let source = package.source()?;
+        let (selection, collection) =
+            select(package, Some(&self.selection.key()))?;
+        if selection != self.selection {
+            return Err(
+                "the selected preview contribution changed identity".into()
+            );
+        }
+        let Content::Page {
+            runtime,
+            fixture: current_fixture,
+            mounted: current,
+        } = &mut self.content
+        else {
+            let replacement = root_shell(
+                collection,
+                &selection.id,
+                &spec.project,
+                state.window_size,
+            )?;
+            *state = replacement;
+            self.generation = next;
+            self.window_key = next;
+            self.approval = Approval::of(package, &spec);
+            self.spec = spec;
+            self.approved = true;
+            return Ok(());
+        };
+        let source = ListPage::from_collection(
+            collection,
+            Some(selection.id.contribution.as_str()),
+        )
+        .map_err(|error| error.safe_summary())?;
         let compatible = self.approved
             && self.spec == spec
             && self.approval.package == package.origin().package
             && self.approval.pins == *package.pins()
-            && self.mounted.address() == source.page().address();
+            && current.address() == source.page().address();
         let fixture = if compatible {
             None
         } else {
             let mut preview_spec = spec.clone();
             package
                 .set_connection(&mut preview_spec, self.connection.fixtures());
-            Some(self.runtime.block_on(package.seed(preview_spec))?)
+            Some(runtime.block_on(package.seed(preview_spec))?)
         };
-        let active_fixture = fixture.as_ref().unwrap_or(&self.fixture);
+        let active_fixture =
+            fixture.as_ref().unwrap_or(current_fixture.as_ref());
         let viewport = state.window_size;
         let mounted = Mounted::new(
             source,
@@ -240,9 +440,7 @@ impl Preview {
             active_fixture.project().to_owned(),
             if compatible { self.window_key } else { next },
         )?;
-        let read = self
-            .runtime
-            .block_on(active_fixture.read(mounted.query()))?;
+        let read = runtime.block_on(active_fixture.read(mounted.query()))?;
         mounted.publish(&read)?;
         let replacement = shell(
             &mounted,
@@ -261,18 +459,18 @@ impl Preview {
             );
         }
         if let Some(fixture) = fixture {
-            self.mounted.disarm();
+            current.disarm();
             *state = candidate.state().clone();
-            self.fixture = fixture;
+            **current_fixture = fixture;
             self.window_key = next;
         } else {
-            state.replace_client_page(&self.mounted, mounted.clone())?;
+            state.replace_client_page(current, mounted.clone())?;
         }
         self.generation = next;
         self.reads += 1;
         self.approval = Approval::of(package, &spec);
         self.spec = spec;
-        self.mounted = mounted;
+        *current = mounted;
         self.approved = true;
         Ok(())
     }
@@ -302,6 +500,16 @@ impl Preview {
         &mut self,
         state: &mut RuneShellState,
     ) -> Result<Vec<Frozen>, String> {
+        let Content::Page {
+            runtime,
+            fixture,
+            mounted,
+        } = &self.content
+        else {
+            state.take_workspace_events();
+            state.take_client_submissions();
+            return Ok(Vec::new());
+        };
         let submissions = state.take_client_submissions();
         if !self.approved && !submissions.is_empty() {
             return Err(
@@ -311,9 +519,9 @@ impl Preview {
         let mut accepted = Vec::with_capacity(submissions.len());
         for submission in submissions {
             let id = submission.operation.request().id;
-            self.mounted.finish(id);
-            if submission.initiator != self.mounted.mount()
-                || submission.origin != self.fixture.origin()
+            mounted.finish(id);
+            if submission.initiator != mounted.mount()
+                || submission.origin != fixture.origin()
                 || self.connection != Connection::Online
             {
                 return Err(
@@ -322,20 +530,17 @@ impl Preview {
                 );
             }
             self.commands += 1;
-            let result = self
-                .runtime
-                .block_on(self.fixture.commit(&submission.operation, 0))?;
+            let result =
+                runtime.block_on(fixture.commit(&submission.operation, 0))?;
             self.writes += usize::from(result.changed);
             if !matches!(result.outcome, Outcome::Applied { .. }) {
                 return Err(
                     "the preview fixture refused the operation".to_owned()
                 );
             }
-            let read = self
-                .runtime
-                .block_on(self.fixture.read(self.mounted.query()))?;
+            let read = runtime.block_on(fixture.read(mounted.query()))?;
             self.reads += 1;
-            self.mounted.publish(&read)?;
+            mounted.publish(&read)?;
             accepted.push(submission.operation);
         }
         Ok(accepted)
@@ -362,28 +567,30 @@ impl Preview {
     ) -> Result<(RuneScreenRunner, Value), String> {
         let mut runner = RuneScreenRunner::new(state, viewport);
         if let Some((x, y)) = click {
-            if self.inspector {
-                let hit = runner.hit_path(x, y);
-                self.inspected =
-                    self.mounted.inspected_controls().into_iter().find_map(
-                        |(key, report)| {
+            let hit = runner.hit_path(x, y);
+            if let Content::Page { mounted, .. } = &self.content {
+                if self.inspector {
+                    self.inspected = mounted
+                        .inspected_controls()
+                        .into_iter()
+                        .find_map(|(key, report)| {
                             hit.as_ref()
                                 .is_some_and(|path| {
                                     path.split('/').any(|part| part == key)
                                 })
                                 .then_some(report)
-                        },
-                    );
-            }
-            runner.click_xy(x, y);
-            if self.dispatch(runner.state_mut())?.is_empty() {
-                if !self.inspector {
-                    return Err(
-                        "there is no active fixture control at the click point"
-                            .to_owned(),
-                    );
+                        });
                 }
-                self.click_refusal = Some("no_active_control");
+                runner.click_xy(x, y);
+                if self.dispatch(runner.state_mut())?.is_empty() {
+                    if !self.inspector {
+                        return Err("there is no active fixture control at the click point".to_owned());
+                    }
+                    self.click_refusal = Some("no_active_control");
+                }
+            } else {
+                runner.click_xy(x, y);
+                self.dispatch(runner.state_mut())?;
             }
             runner.invalidate();
             runner.settle();
@@ -422,20 +629,22 @@ impl Preview {
         runner: &RuneScreenRunner,
         viewport: (f32, f32),
     ) -> Result<Value, String> {
-        if self.inspector {
-            let scope = &self.mounted.query().scope;
+        if let Content::Page { mounted, .. } = &self.content
+            && self.inspector
+        {
+            let scope = &mounted.query().scope;
             return Ok(json!({
-                "package": self.mounted.address().package,
+                "package": mounted.address().package,
                 "role": "client",
                 "provider": scope.provider,
                 "service": scope.service,
                 "project": scope.project,
-                "query_state": self.mounted.query_state(),
+                "query_state": mounted.query_state(),
                 "viewport": [viewport.0, viewport.1],
                 "target": self.inspected,
                 "pending": null,
                 "refusal": self.click_refusal,
-                "controls": self.mounted.inspected_controls().into_iter().map(|(_, control)| control).collect::<Vec<_>>(),
+                "controls": mounted.inspected_controls().into_iter().map(|(_, control)| control).collect::<Vec<_>>(),
             }));
         }
         let Choice::Installed(root) = runner.root() else {
@@ -454,12 +663,17 @@ impl Preview {
                 })
             })
             .collect();
+        let page = match &self.content {
+            Content::Page { mounted, .. } => {
+                let address = mounted.address();
+                json!({ "package": address.package, "id": address.page })
+            }
+            Content::Root => Value::Null,
+        };
         Ok(json!({
             "root": root,
-            "page": {
-                "package": self.mounted.address().package.as_str(),
-                "id": self.mounted.address().page.as_str(),
-            },
+            "page": page,
+            "contribution": self.selection.key(),
             "connection": self.connection,
             "generation": self.generation,
             "diagnostic": self.diagnostic,

@@ -13,6 +13,7 @@ publish.workspace = true
 test-harness = [
   "dep:heiko-plugins",
   "dep:heiko-ui-client",
+  "dep:heiko-ui-client-luau",
   "dep:heiko-store-sqlite",
   "dep:heiko-ui-kit-rune",
   "dep:heiko-ui-rune",
@@ -45,6 +46,7 @@ heiko-remote.workspace = true
 heiko-store.workspace = true
 heiko-ui.workspace = true
 heiko-ui-client = { workspace = true, optional = true }
+heiko-ui-client-luau = { workspace = true, optional = true }
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 heiko-ui-state.workspace = true
@@ -68,7 +70,6 @@ heiko-vcs = { path = "../plugins/heiko-vcs", default-features = false }
 [dev-dependencies]
 heiko-plugins.workspace = true
 heiko-testing.workspace = true
-heiko-ui-client-luau.workspace = true
 sqlx.workspace = true
 
 [[test]]

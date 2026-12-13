@@ -368,6 +368,24 @@ impl RuneShellState {
         Ok(())
     }
 
+    /// Mounts a validated local Luau contribution in an authoring window.
+    pub fn install_local_root(&mut self, root: Root) -> Result<(), String> {
+        let id = root.identity().clone();
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let Prepared { render, client } =
+            super::luau_root::prepare(self, root, installation)?;
+        self.window_root = ActiveRoot::Installed {
+            id,
+            digest: None,
+            release: None,
+            render,
+            client,
+            shortcuts: None,
+            installation,
+        };
+        Ok(())
+    }
+
     pub fn choose_root(
         &mut self,
         catalog: &Catalog,

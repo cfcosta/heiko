@@ -28,11 +28,12 @@ pub fn open(
     let fixture = folder.join("preview").join(format!("{fixture}.json"));
     let (spec, files) = (read_fixture(&fixture)?, packages::read(folder)?);
     let package = prepare(folder, &files)?;
-    let (mut preview, state) = Preview::open(
+    let (mut preview, state) = Preview::open_selected(
         &package,
         spec,
         options.connection.unwrap_or_default(),
         viewport,
+        options.contribution.as_deref(),
     )
     .map_err(|error| format!("{}: {error}", fixture.display()))?;
     if watch {

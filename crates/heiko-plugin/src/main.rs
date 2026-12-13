@@ -99,6 +99,7 @@ options:
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
   --ui                new: a client layout with offline fixtures
+  --contribution <id> preview: select a public root or project page
   --fixture <name>    preview: open preview/<name>.json (default: default)
   --viewport <WxH>    preview: window dimensions (default: 1440x900)
   --connection <mode> preview: online, stale, or disconnected
@@ -141,6 +142,7 @@ struct Asked {
 
 #[derive(Default)]
 struct PreviewOptions {
+    contribution: Option<String>,
     fixture: Option<String>,
     viewport: Option<(f32, f32)>,
     connection: Option<Connection>,
@@ -206,6 +208,15 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--ui" => asked.ui = true,
             "--headless" => asked.preview.headless = true,
             "--inspect" => asked.preview.inspect = true,
+            "--contribution" => {
+                asked.preview.contribution = Some(
+                    args.next()
+                        .ok_or(
+                            "--contribution takes an ID or a placement and ID",
+                        )?
+                        .clone(),
+                );
+            }
             "--fixture" => {
                 let fixture = args.next().ok_or("--fixture takes a name")?;
                 heiko_luau_plugins_host::scaffold::check_name(fixture, false)?;
@@ -360,7 +371,8 @@ fn parse(args: &[String]) -> Result<Cli, String> {
                 "--inspect requires --headless or --reproduce".to_owned()
             );
         }
-    } else if preview.fixture.is_some()
+    } else if preview.contribution.is_some()
+        || preview.fixture.is_some()
         || preview.viewport.is_some()
         || preview.connection.is_some()
         || preview.headless
