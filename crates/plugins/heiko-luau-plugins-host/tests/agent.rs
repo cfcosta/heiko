@@ -9,10 +9,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
-use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     agent::Agent,
@@ -24,7 +21,7 @@ use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_luau_plugins::{NAME, Record};
 use heiko_luau_plugins_host::{
     agent::{Active, LuauPlugins, at},
-    runtime::{Files, Manifest, load},
+    runtime::load,
     testing::PluginTesting,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
@@ -33,13 +30,22 @@ use serde_json::{Value, json};
 use crate::common::{
     active_plugin as active,
     blocks_text as text,
+    error_count,
+    last_state,
+    last_state_of,
+    last_view,
+    loaded_registry,
     main_plugin,
     memory_store,
+    off_count,
+    plugin_files,
     plugin_records as records,
+    registry_dispatch,
     run_of,
     run_with_events,
     tool_results,
     user_texts,
+    write_plugin_folder,
 };
 
 const EVERY_DAY: &str = r#"
@@ -158,22 +164,9 @@ fn a_plugin_takes_part_in_a_run() {
 
     // Four turns counted, and the view followed the count.
     let stored = records(&store, &outcome.run);
-    let last_state = stored.iter().rev().find_map(|record| match record {
-        Record::State { state, .. } => Some(state.clone()),
-        _ => None,
-    });
-    assert_eq!(last_state, Some(json!({ "turns": 4 })));
-    let last_view = stored.iter().rev().find_map(|record| match record {
-        Record::View { view, .. } => Some(view.clone()),
-        _ => None,
-    });
-    assert_eq!(last_view.unwrap()["status"]["detail"], "4 turns");
-    assert!(
-        !stored
-            .iter()
-            .any(|record| matches!(record, Record::Error { .. })),
-        "{stored:?}"
-    );
+    assert_eq!(last_state(&stored), Some(json!({ "turns": 4 })));
+    assert_eq!(last_view(&stored).unwrap()["status"]["detail"], "4 turns");
+    assert_eq!(error_count(&stored), 0, "{stored:?}");
 }
 
 #[test]
@@ -201,16 +194,12 @@ return heiko.plugin { before_tool = function(call, model, env) error("no luck") 
         .into();
     assert_eq!(tool_results(&llm), ran);
     let stored = records(&store, &outcome.run);
-    let errors = stored
-        .iter()
-        .filter(|record| matches!(record, Record::Error { .. }))
-        .count();
-    assert_eq!(errors, 3, "it stops being asked once off: {stored:?}");
-    assert!(
-        stored
-            .iter()
-            .any(|record| matches!(record, Record::Off { .. }))
+    assert_eq!(
+        error_count(&stored),
+        3,
+        "it stops being asked once off: {stored:?}"
     );
+    assert!(off_count(&stored) > 0);
 }
 
 /// A plugin whose view keeps failing is turned off as one whose hooks do,
@@ -238,16 +227,12 @@ return heiko.plugin {
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     let stored = records(&store, &outcome.run);
-    let errors = stored
-        .iter()
-        .filter(|record| matches!(record, Record::Error { .. }))
-        .count();
-    assert_eq!(errors, 3, "{stored:?}");
-    let offs = stored
-        .iter()
-        .filter(|record| matches!(record, Record::Off { .. }))
-        .count();
-    assert_eq!(offs, 1, "the run says it is off, once: {stored:?}");
+    assert_eq!(error_count(&stored), 3, "{stored:?}");
+    assert_eq!(
+        off_count(&stored),
+        1,
+        "the run says it is off, once: {stored:?}"
+    );
 }
 
 /// An error a tool raises is its answer, as a value is: the model reads
@@ -300,32 +285,23 @@ return heiko.plugin { tools = {
 #[test]
 fn a_run_tests_a_plugin_in_its_workspace() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("greet");
-    std::fs::create_dir_all(folder.join("tests")).unwrap();
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::write(
-        folder.join("heiko.toml"),
-        Manifest::text("greet", "Says hello."),
-    )
-    .unwrap();
-    std::fs::write(
-        folder.join("src/plugin.luau"),
+    write_plugin_folder(
+        dir.path(),
+        "greet",
+        "Says hello.",
         r#"
 local heiko = require("heiko")
 return heiko.plugin { tools = { hello = { description = "Hello.", call = function() return "hi" end } },
 }
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        folder.join("tests/basic.luau"),
-        r#"
+        Some(
+            r#"
 local t = require("heiko").test
 t.case("says hi", function() t.equal(t.run{}:tool("hello"), "hi") end)
 t.case("says bye", function() t.equal(t.run{}:tool("hello"), "bye") end)
 "#,
-    )
-    .unwrap();
+        ),
+    );
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "greet" })))
         .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "../x" })))
@@ -719,29 +695,8 @@ impl AgentTool for Click {
 #[test]
 fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
     let home = tempfile::tempdir().unwrap();
-    let repo = heiko_vcs::CheckoutRepo::init(
-        home.path().join("v1"),
-        heiko_vcs::Identity::default(),
-        &[
-            (
-                "counter/heiko.toml".to_owned(),
-                Manifest::text("counter", "A plugin."),
-            ),
-            ("counter/src/plugin.luau".to_owned(), CLICKABLE.to_owned()),
-        ],
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let registry = heiko_luau_plugins_host::registry::Registry::at(
-        home.path().join("x"),
-        home.path().join("allowed.json"),
-        || {},
-    );
-    let jj = heiko_vcs::JjRepository::new(
-        heiko_vcs::Checkout::from(repo),
-        heiko_vcs::Identity::default(),
-    );
-    block_on_io(registry.reload(&jj, &trunk));
+    let registry =
+        loaded_registry(home.path(), "counter", "A plugin.", CLICKABLE, None);
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("mark", json!({})))
         .turn(|t| t.tool_call("click", json!({})))
@@ -758,21 +713,9 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
                 run_of("chat", "r", "m"),
                 None,
             )
-            .with_dispatch(
-                heiko_luau_plugins_host::agent::Dispatch {
-                    allows: registry.allows(),
-                    forms: registry.forms(),
-                    registry: registry.clone(),
-                    chats: None,
-                },
-            ),
+            .with_dispatch(registry_dispatch(&registry, None)),
         );
-    let events: Vec<RunEvent> = block_on_io(async {
-        let mut run = agent.start("mark, click, mark", &store);
-        let events = run.events().collect().await;
-        run.outcome().await.unwrap();
-        events
-    });
+    let (_, events) = run_with_events(&agent, "mark, click, mark", &store);
     let marks: Vec<String> = results(&events)
         .into_iter()
         .filter(|text| text != "clicked")
@@ -874,19 +817,11 @@ fn a_run_hook_calls_the_model_and_decide_it_uses() {
     );
     assert_eq!(decide.requests().len(), 1);
     let stored = records(&store, &outcome.run);
-    let state = |name: &str| {
-        stored.iter().rev().find_map(|record| match record {
-            Record::State { plugin, state } if plugin == name => {
-                Some(state.clone())
-            }
-            _ => None,
-        })
-    };
     assert_eq!(
-        state("thinker").unwrap()["said"],
+        last_state_of(&stored, "thinker").unwrap()["said"],
         json!({ "picked": "high", "odd": 0.75 })
     );
-    let plain = state("plain").unwrap();
+    let plain = last_state_of(&stored, "plain").unwrap();
     assert!(
         plain["infer"].as_str().unwrap().contains("uses.infer"),
         "{plain}"
@@ -972,16 +907,8 @@ fn a_run_hook_reads_the_conversation_it_uses() {
         "infer asked the newest luna: {asked:?}"
     );
     let stored = records(&store, &outcome.run);
-    let state = |name: &str| {
-        stored.iter().rev().find_map(|record| match record {
-            Record::State { plugin, state } if plugin == name => {
-                Some(state.clone())
-            }
-            _ => None,
-        })
-    };
     assert_eq!(
-        state("reader").unwrap()["read"],
+        last_state_of(&stored, "reader").unwrap()["read"],
         json!({
             "replies": 1,
             "first": "look around",
@@ -991,7 +918,7 @@ fn a_run_hook_reads_the_conversation_it_uses() {
             "answer": "ok",
         })
     );
-    let blind = state("blind").unwrap();
+    let blind = last_state_of(&stored, "blind").unwrap();
     assert_eq!(blind["ok"], json!(false));
     assert!(
         blind["why"].as_str().unwrap().contains("uses.transcript"),
@@ -1036,12 +963,8 @@ fn start_sets_the_effort_on_auto_only() {
             "{chosen:?}"
         );
         let stored = records(&store, &outcome.run);
-        let saw = stored.iter().rev().find_map(|record| match record {
-            Record::State { state, .. } => Some(state["saw"].clone()),
-            _ => None,
-        });
         assert_eq!(
-            saw.unwrap()["effort"],
+            last_state(&stored).unwrap()["saw"]["effort"],
             json!(chosen.map_or("auto", ReasoningEffort::as_str))
         );
     }
@@ -1067,16 +990,8 @@ fn a_plugin_hears_the_events_it_names() {
     let plugins = main_plugin("tally", TALLY);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = run_with_events(&agent, "look", &store).0;
-    let last_state =
-        records(&store, &outcome.run)
-            .into_iter()
-            .rev()
-            .find_map(|record| match record {
-                Record::State { state, .. } => Some(state),
-                _ => None,
-            });
     assert_eq!(
-        last_state,
+        last_state(&records(&store, &outcome.run)),
         Some(
             json!({ "seen": ["tool_start:exec_command", "tool_end:exec_command"] })
         )
@@ -1090,11 +1005,8 @@ fn an_unknown_event_keeps_a_plugin_from_loading() {
 local heiko = require("heiko")
 return heiko.plugin { events = { "text_delta" }, on_event = function() end }
 "#;
-    let files = Files {
-        source: source.into(),
-        ..Files::named("odd")
-    };
-    let error = block_on_io(load("odd", files)).unwrap_err();
+    let error =
+        block_on_io(load("odd", plugin_files("odd", source))).unwrap_err();
     assert!(error.contains("`text_delta`"), "{error}");
 }
 
@@ -1215,15 +1127,10 @@ fn a_plugin_rewrites_a_runs_context() {
     let roles: Vec<&str> =
         second.iter().map(|message| message.role()).collect();
     assert_eq!(roles, ["user", "user", "assistant", "toolResult"]);
-    let last_state =
-        records(&store, &outcome.run)
-            .into_iter()
-            .rev()
-            .find_map(|record| match record {
-                Record::State { state, .. } => Some(state),
-                _ => None,
-            });
-    assert_eq!(last_state, Some(json!({ "rewritten": "3->4" })));
+    assert_eq!(
+        last_state(&records(&store, &outcome.run)),
+        Some(json!({ "rewritten": "3->4" }))
+    );
 }
 
 const ON_END: &str = r#"
@@ -1319,15 +1226,8 @@ fn each_plugin_continues_as_often_as_it_declares() {
     assert_eq!(said[0], "the real task");
     let count = |text: &str| said.iter().filter(|said| *said == text).count();
     assert_eq!((count("insists: again"), count("nags: again")), (5, 3));
-    let cost = records(&store, &outcome.run)
-        .iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { plugin, state } if plugin == "insists" => {
-                state["cost"].as_f64()
-            }
-            _ => None,
-        });
+    let cost = last_state_of(&records(&store, &outcome.run), "insists")
+        .and_then(|state| state["cost"].as_f64());
     assert_eq!(cost, Some(9.0 * 0.25));
 }
 
@@ -1339,12 +1239,8 @@ fn continues_is_a_whole_number_up_to_20() {
         let source = format!(
             "local heiko = require(\"heiko\")\nreturn heiko.plugin {{ continues = {continues} }}"
         );
-        let files = Files {
-            source,
-            libs: BTreeMap::new(),
-            ..Files::named("x")
-        };
-        let error = block_on_io(load("x", files)).unwrap_err();
+        let error =
+            block_on_io(load("x", plugin_files("x", &source))).unwrap_err();
         assert!(error.to_string().contains("`continues`"), "{error}");
     }
 }
@@ -1403,14 +1299,8 @@ fn a_long_message_reaches_rewrite_context_whole() {
     let plugins = main_plugin("measurer", MEASURER);
     let agent = Agent::new(llm).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run(&long, &store)).unwrap();
-    let saw = records(&store, &outcome.run)
-        .into_iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { state, .. } => Some(state["saw"].clone()),
-            _ => None,
-        })
-        .unwrap();
+    let saw =
+        last_state(&records(&store, &outcome.run)).unwrap()["saw"].clone();
     assert_eq!(
         saw,
         json!({
@@ -1481,14 +1371,7 @@ fn infer_asks_in_the_runs_conversation() {
             "the run's own instructions"
         );
     }
-    let state = records(&store, &outcome.run)
-        .into_iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { state, .. } => Some(state),
-            _ => None,
-        })
-        .unwrap();
+    let state = last_state(&records(&store, &outcome.run)).unwrap();
     assert_eq!(state["whole"], json!([true, "summed"]));
     assert_eq!(state["first"], json!([false, "the model called a tool"]));
 }
@@ -1571,14 +1454,7 @@ fn a_request_of_its_own_carries_earlier_turns() {
     assert_eq!(text(blocks), "first blocksecond block");
     assert_eq!(shown[1].0, "assistant");
     assert_eq!(user_text(asked.transcript.last()), "Shorter.");
-    let state = records(&store, &outcome.run)
-        .into_iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { state, .. } => Some(state),
-            _ => None,
-        })
-        .unwrap();
+    let state = last_state(&records(&store, &outcome.run)).unwrap();
     assert_eq!(state["answer"], json!("short"));
     assert_eq!(
         state["parts"],
@@ -1657,14 +1533,8 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
         .flatten()
         .collect();
     assert_eq!(calls, ["\"second\"", "\"third\""]);
-    let measured = records(&store, &outcome.run)
-        .into_iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { state, .. } => Some(state["measured"].clone()),
-            _ => None,
-        })
-        .unwrap();
+    let measured =
+        last_state(&records(&store, &outcome.run)).unwrap()["measured"].clone();
     let (before, after) = (
         measured["before"].as_u64().unwrap(),
         measured["after"].as_u64().unwrap(),
@@ -1713,14 +1583,7 @@ fn a_result_is_archived_and_shortened_unflagged() {
             .any(|record| matches!(record, Record::Flag { .. })),
         "{records:?}"
     );
-    let saw = records
-        .iter()
-        .rev()
-        .find_map(|record| match record {
-            Record::State { state, .. } => Some(state["saw"].clone()),
-            _ => None,
-        })
-        .unwrap();
+    let saw = last_state(&records).unwrap()["saw"].clone();
     assert_eq!(saw["nested"], Value::Null, "only a nested call says so");
     assert_eq!(saw["images"], Value::Null, "nor an image");
     // The prompt and the answer that made the call.
@@ -2167,16 +2030,9 @@ return heiko.plugin {
     assert_eq!(outcome.text, "recovered");
 
     let recs = records(&store, &outcome.run);
-    let last_state = |who: &str| {
-        recs.iter().rev().find_map(|r| match r {
-            Record::State { plugin, state } if plugin == who => {
-                Some(state.clone())
-            }
-            _ => None,
-        })
-    };
-    let pruner_state = last_state("pruner").expect("pruner ran");
-    let compactor_state = last_state("compactor").expect("compactor ran");
+    let pruner_state = last_state_of(&recs, "pruner").expect("pruner ran");
+    let compactor_state =
+        last_state_of(&recs, "compactor").expect("compactor ran");
     assert_eq!(pruner_state["calls"], json!(1));
     assert_eq!(compactor_state["calls"], json!(1));
     assert_eq!(compactor_state["saw_pruned"], json!(true));
@@ -2189,11 +2045,11 @@ return heiko.plugin {
         compactor_state["tokens_seen"]
     );
     assert!(
-        last_state("unused")
+        last_state_of(&recs, "unused")
             .and_then(|s| s.get("calls").cloned())
             .is_none(),
         "stage 3 must not run on overflow after stage 2 resolved it: {:?}",
-        last_state("unused")
+        last_state_of(&recs, "unused")
     );
 }
 
@@ -2430,12 +2286,7 @@ return heiko.plugin {{
         .model(&model_id)
         .tool(ExecCommand)
         .plugin(plugins);
-    let (outcome, events) = block_on_io(async {
-        let mut run = agent.start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        let outcome = run.outcome().await.unwrap();
-        (outcome, events)
-    });
+    let (outcome, events) = run_with_events(&agent, "go", &store);
 
     // On overflow with no rewriter succeeding, the run ends in error;
     // otherwise it recovers/finishes cleanly.
@@ -2598,16 +2449,7 @@ return heiko.plugin {
 
     // Observer saw plugin 1's rewritten arguments.
     let recs = records(&store, &outcome.run);
-    let obs = recs
-        .iter()
-        .rev()
-        .find_map(|r| match r {
-            Record::State { plugin, state } if plugin == "observer" => {
-                Some(state["seen"].clone())
-            }
-            _ => None,
-        })
-        .unwrap();
+    let obs = last_state_of(&recs, "observer").unwrap()["seen"].clone();
     assert_eq!(obs[0], json!({ "cmd": "deploy --safe", "retries": 2 }));
 }
 
@@ -2689,25 +2531,11 @@ return heiko.plugin {
     let agent = Agent::new(llm.clone())
         .tool(StrictTypedTool { seen })
         .plugin(plugins);
-    let (outcome, events) = block_on_io(async {
-        let mut run = agent.start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        let outcome = run.outcome().await.unwrap();
-        (outcome, events)
-    });
+    let (outcome, events) = run_with_events(&agent, "go", &store);
     assert_eq!(outcome.text, "done");
 
     let recs = records(&store, &outcome.run);
-    let saw = recs
-        .iter()
-        .rev()
-        .find_map(|r| match r {
-            Record::State { plugin, state } if plugin == "inspector" => {
-                Some(state["saw"].clone())
-            }
-            _ => None,
-        })
-        .unwrap();
+    let saw = last_state_of(&recs, "inspector").unwrap()["saw"].clone();
     assert_eq!(saw["details"], json!({ "exit_code": 0, "tag": "orig" }));
     assert_eq!(saw["structured"], json!({ "cmd": "check", "count": 1 }));
     assert_eq!(
@@ -2776,16 +2604,7 @@ return heiko.plugin {
     assert_eq!(outcome.text, "done");
 
     let recs = records(&store, &outcome.run);
-    let state = recs
-        .iter()
-        .rev()
-        .find_map(|r| match r {
-            Record::State { plugin, state } if plugin == "watcher" => {
-                Some(state.clone())
-            }
-            _ => None,
-        })
-        .unwrap();
+    let state = last_state_of(&recs, "watcher").unwrap();
     let evs = state["events"].as_array().unwrap();
     assert!(evs.iter().any(|e| e["kind"] == "run_start"), "{evs:?}");
     assert!(

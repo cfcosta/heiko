@@ -26,6 +26,8 @@ use heiko_luau_plugins_host::runtime::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::common::{plugin_files, plugin_files_with_libs};
+
 const FRIDAY: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
@@ -95,11 +97,7 @@ return {
 "#;
 
 fn files(name: &str, plugin: &str) -> Files {
-    Files {
-        source: plugin.into(),
-        libs: BTreeMap::from([("days".into(), DAYS.into())]),
-        ..Files::named(name)
-    }
+    plugin_files_with_libs(name, plugin, &[("days", DAYS)])
 }
 
 fn context(weekday: &str) -> Context {
@@ -453,11 +451,8 @@ return heiko.plugin { tools = { ["no good"] = { call = function() end } } }
     let error = load("x", files("x", bad_tool)).await.unwrap_err();
     assert!(error.contains("not a tool name"), "{error}");
 
-    let taken = Files {
-        source: "return {}".into(),
-        libs: BTreeMap::from([("heiko".into(), "return {}".into())]),
-        ..Files::named("x")
-    };
+    let taken =
+        plugin_files_with_libs("x", "return {}", &[("heiko", "return {}")]);
     let error = load("x", taken).await.unwrap_err();
     assert!(error.contains("taken"), "{error}");
 }
@@ -632,11 +627,7 @@ return heiko.plugin { tools = {
 /// `json.decode` reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_is_given_its_input_whole() {
-    let echo = Files {
-        source: ECHO.into(),
-        ..Files::named("echo")
-    };
-    let loaded = load("echo", echo).await.unwrap();
+    let loaded = load("echo", plugin_files("echo", ECHO)).await.unwrap();
     let long = "x]]".repeat(100_000);
     for text in ["]]", "]=]", "a]==]b[[c", long.as_str()] {
         let input = json!({ "text": text, "nested": [text, { "k": text }] });
@@ -700,11 +691,7 @@ async fn a_plugin_reaches_the_hosts_and_secrets_it_declares() {
         .set("token", "s3cr3t-value")
         .await
         .unwrap();
-    let pings = Files {
-        source: PINGS.into(),
-        ..Files::named("pings")
-    };
-    let loaded = load("pings", pings).await.unwrap();
+    let loaded = load("pings", plugin_files("pings", PINGS)).await.unwrap();
     let context = Context {
         secrets: Some(secrets),
         ..context("Monday")
@@ -774,11 +761,7 @@ return heiko.plugin { commands = {
 /// the popover's inputs say.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_runs_as_its_action() {
-    let ships = Files {
-        source: SHIPS.into(),
-        ..Files::named("ships")
-    };
-    let loaded = load("ships", ships).await.unwrap();
+    let loaded = load("ships", plugin_files("ships", SHIPS)).await.unwrap();
     let [command] = loaded.declaration.commands.as_slice() else {
         panic!("{:?}", loaded.declaration.commands);
     };
@@ -866,11 +849,10 @@ return heiko.plugin { uses = { decide = USES },
         heiko_decide::fake::FakeDecider::predicates(|_| 0.25),
     );
     for (uses, want) in [("true", json!(0.25)), ("false", json!("no decide"))] {
-        let files = Files {
-            source: TRIES.replace("USES", uses),
-            ..Files::named("tries")
-        };
-        let loaded = load("tries", files).await.unwrap();
+        let loaded =
+            load("tries", plugin_files("tries", &TRIES.replace("USES", uses)))
+                .await
+                .unwrap();
         struct DecideReach(std::sync::Arc<dyn heiko_decide::Decider>);
         impl Reach for DecideReach {
             fn decide(
@@ -1131,11 +1113,13 @@ fn plugin_accent_loads_from_manifest_or_luau_and_rejects_unknown() {
     assert!(err.contains("`accent`"), "{err}");
 
     // 4. Invalid accent in plugin.luau fails load.
-    let files = Files {
-        source: "return require(\"heiko\").plugin { accent = \"magenta\" }"
-            .into(),
-        ..Files::named("bad-luau")
-    };
-    let err = block_on_io(load("bad-luau", files)).unwrap_err();
+    let err = block_on_io(load(
+        "bad-luau",
+        plugin_files(
+            "bad-luau",
+            "return require(\"heiko\").plugin { accent = \"magenta\" }",
+        ),
+    ))
+    .unwrap_err();
     assert!(err.contains("accent `magenta`"), "{err}");
 }

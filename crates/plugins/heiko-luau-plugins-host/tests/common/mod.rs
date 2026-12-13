@@ -4,7 +4,12 @@
     reason = "shared test fixtures and helpers used across integration test modules"
 )]
 
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use futures_util::StreamExt;
 use heiko_agent::{
@@ -15,14 +20,14 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_luau_plugins::{NAME, Record, Standing, TestResult};
 use heiko_luau_plugins_host::{
-    agent::{Active, LuauPlugins},
+    agent::{Active, Dispatch, LuauPlugins},
     registry::Registry,
     runtime::{Files, Loaded, Manifest, load},
 };
 use heiko_store::Store;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository};
+use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture, vcs::Vcs};
+use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -343,4 +348,193 @@ pub fn write_file(dir: &Path, path: &str, text: &str) {
         std::fs::create_dir_all(parent).unwrap();
     }
     std::fs::write(full, text).unwrap();
+}
+
+/// Build a `Files` package for `name` with `source` and extra library modules.
+pub fn plugin_files_with_libs(
+    name: &str,
+    source: &str,
+    libs: &[(&str, &str)],
+) -> Files {
+    Files {
+        source: source.into(),
+        libs: libs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        ..Files::named(name)
+    }
+}
+
+/// Default `JjVcs` wrapped in an `Arc<dyn Vcs>`.
+pub fn jj_vcs() -> Arc<dyn Vcs> {
+    Arc::new(JjVcs {
+        identity: Identity::default(),
+    })
+}
+
+/// Build a `Dispatch` wired to `registry` and optional `chats`.
+pub fn registry_dispatch(
+    registry: &Registry,
+    chats: Option<Arc<dyn Conversations>>,
+) -> Dispatch {
+    Dispatch {
+        allows: registry.allows(),
+        forms: registry.forms(),
+        registry: registry.clone(),
+        chats,
+    }
+}
+
+/// Open a `Registry` under `home` and reload it from a single-plugin checkout in `home/v1`.
+pub fn loaded_registry(
+    home: &Path,
+    name: &str,
+    description: &str,
+    source: &str,
+    test: Option<&str>,
+) -> Registry {
+    let (jj, trunk) = single_plugin_checkout(
+        home.join("v1"),
+        name,
+        description,
+        source,
+        test,
+    );
+    let registry = open_registry(home);
+    block_on_io(registry.reload(&jj, &trunk));
+    registry
+}
+
+/// Standing of the first plugin in `registry`'s overview.
+pub fn first_standing(registry: &Registry) -> Standing {
+    block_on_io(registry.overview()).plugins[0].standing.clone()
+}
+
+/// Standing of the named plugin in `registry`'s overview.
+pub fn standing_of(registry: &Registry, name: &str) -> Standing {
+    let overview = block_on_io(registry.overview());
+    overview
+        .plugins
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .unwrap_or_else(|| panic!("plugin {name:?} not found in overview"))
+        .standing
+}
+
+/// Names of all currently active plugins in `registry`, in canonical order.
+pub fn active_names(registry: &Registry) -> Vec<String> {
+    block_on_io(registry.active())
+        .into_iter()
+        .map(|active| active.loaded.declaration.name)
+        .collect()
+}
+
+/// Write a plugin package folder `dir/<name>` with `heiko.toml`, `src/plugin.luau`,
+/// and an optional `tests/basic.luau` (removing any previous `tests/basic.luau` when `None`).
+pub fn write_plugin_folder(
+    dir: &Path,
+    name: &str,
+    description: &str,
+    source: &str,
+    test: Option<&str>,
+) {
+    let folder = dir.join(name);
+    write_file(&folder, "heiko.toml", &Manifest::text(name, description));
+    write_file(&folder, "src/plugin.luau", source);
+    match test {
+        Some(test) => write_file(&folder, "tests/basic.luau", test),
+        None => {
+            let _ = std::fs::remove_file(folder.join("tests/basic.luau"));
+        }
+    }
+}
+
+/// Poll `poll` every 5ms until it returns `Some(value)` or `timeout` elapses.
+pub async fn wait_first<T>(
+    timeout: Duration,
+    mut poll: impl FnMut() -> Option<T>,
+    msg: &str,
+) -> T {
+    tokio::time::timeout(timeout, async {
+        loop {
+            if let Some(value) = poll() {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect(msg)
+}
+
+/// Poll `pred` every 5ms until it returns `true` or `timeout` elapses.
+pub async fn wait_until(
+    timeout: Duration,
+    mut pred: impl FnMut() -> bool,
+    msg: &str,
+) {
+    wait_first(timeout, || pred().then_some(()), msg).await;
+}
+
+/// Extract `(text, is_error, step)` from the first `RunEvent::ToolEnd`, or defaults if none.
+pub fn first_tool_end(events: &[RunEvent]) -> (String, bool, Value) {
+    events
+        .iter()
+        .find_map(|event| match event {
+            RunEvent::ToolEnd {
+                output, is_error, ..
+            } => Some((
+                output.text_content(),
+                *is_error,
+                output
+                    .details
+                    .as_ref()
+                    .map_or(Value::Null, |details| details["step"].clone()),
+            )),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Last `Record::State` value in `records`.
+pub fn last_state(records: &[Record]) -> Option<Value> {
+    records.iter().rev().find_map(|record| match record {
+        Record::State { state, .. } => Some(state.clone()),
+        _ => None,
+    })
+}
+
+/// Last `Record::State` value for `plugin` in `records`.
+pub fn last_state_of(records: &[Record], plugin: &str) -> Option<Value> {
+    records.iter().rev().find_map(|record| match record {
+        Record::State { plugin: p, state } if p == plugin => {
+            Some(state.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Last `Record::View` value in `records`.
+pub fn last_view(records: &[Record]) -> Option<Value> {
+    records.iter().rev().find_map(|record| match record {
+        Record::View { view, .. } => Some(view.clone()),
+        _ => None,
+    })
+}
+
+/// Count of `Record::Error` entries in `records`.
+pub fn error_count(records: &[Record]) -> usize {
+    records
+        .iter()
+        .filter(|record| matches!(record, Record::Error { .. }))
+        .count()
+}
+
+/// Count of `Record::Off` entries in `records`.
+pub fn off_count(records: &[Record]) -> usize {
+    records
+        .iter()
+        .filter(|record| matches!(record, Record::Off { .. }))
+        .count()
 }

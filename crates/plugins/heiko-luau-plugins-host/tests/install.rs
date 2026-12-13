@@ -13,6 +13,8 @@ use heiko_luau_plugins_host::{packages, registry::Registry, scaffold};
 use heiko_testing::block_on_io;
 use heiko_vcs::{Checkout, Identity, JjRepository, JjVcs};
 
+use crate::common::{standing_of, write_file};
+
 #[test]
 fn an_installed_package_is_a_version_on_trunk() {
     let home = tempfile::tempdir().unwrap();
@@ -53,13 +55,7 @@ fn an_installed_package_is_a_version_on_trunk() {
     let registry = Registry::at(root, home.path().join("allowed.json"), || {});
     let repo = JjRepository::new(checkout.clone(), Identity::default());
     block_on_io(registry.reload(&repo, &trunk));
-    let overview = block_on_io(registry.overview());
-    let greeter = overview
-        .plugins
-        .iter()
-        .find(|plugin| plugin.name == "greeter")
-        .expect("listed");
-    assert_eq!(greeter.standing, Standing::Active);
+    assert_eq!(standing_of(&registry, "greeter"), Standing::Active);
 
     // A version whose tests fail is not installed, and trunk stays.
     let test = folder.join("tests/plugin.luau");
@@ -76,19 +72,19 @@ fn an_installed_package_is_a_version_on_trunk() {
 fn client_install_check_commits_the_same_snapshot_after_an_author_edit() {
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join("layout");
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::create_dir_all(folder.join("tests")).unwrap();
-    std::fs::write(
-        folder.join("heiko.toml"),
+    write_file(
+        &folder,
+        "heiko.toml",
         "name = \"layout\"\nversion = \"0.1.0\"\ndescription = \"Captured layout\"\n[client]\napi = 1\n",
-    ).unwrap();
+    );
     let entry = folder.join("src/client.luau");
     let approved = "local ui = require('heiko').ui; return ui.root { id = 'window', render = function() return ui.text('Captured') end }";
-    std::fs::write(&entry, approved).unwrap();
-    std::fs::write(
-        folder.join("tests/smoke.luau"),
+    write_file(&folder, "src/client.luau", approved);
+    write_file(
+        &folder,
+        "tests/smoke.luau",
         "local t = require('heiko').test; t.case('smoke', function() t.equal(1, 1) end)",
-    ).unwrap();
+    );
 
     let prepared = packages::prepare_install(&folder).unwrap();
     std::fs::write(&entry, "return { replaced_by_editor = true }").unwrap();

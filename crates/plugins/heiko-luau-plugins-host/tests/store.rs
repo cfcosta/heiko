@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use hegel::{TestCase, generators as gs};
 use heiko_luau_plugins_host::{
-    runtime::{Context, Files, Hook, NoReach, StoreRef, load},
+    runtime::{Context, Hook, NoReach, StoreRef, load},
     store::{Fuse, Kv, Stores},
 };
 use heiko_testing::block_on_io;
@@ -297,11 +297,10 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn hooks_take_turns_with_the_store_and_a_failing_one_writes_nothing() {
     block_on_io(async {
-        let files = Files {
-            source: COUNTER.into(),
-            ..Files::named("counter")
-        };
-        let loaded = load("counter", files).await.unwrap();
+        let loaded =
+            load("counter", crate::common::plugin_files("counter", COUNTER))
+                .await
+                .unwrap();
         assert!(loaded.declaration.uses.store);
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
@@ -399,11 +398,10 @@ return heiko.plugin({
 #[test]
 fn a_commit_writes_only_while_what_it_expects_holds() {
     block_on_io(async {
-        let files = Files {
-            source: COMMITS.into(),
-            ..Files::named("commits")
-        };
-        let loaded = load("commits", files).await.unwrap();
+        let loaded =
+            load("commits", crate::common::plugin_files("commits", COMMITS))
+                .await
+                .unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
             store: Some(StoreRef(kv.clone())),

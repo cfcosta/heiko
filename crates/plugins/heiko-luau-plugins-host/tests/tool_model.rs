@@ -18,7 +18,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
@@ -27,11 +27,17 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::Message;
-use heiko_luau_plugins::{NAME, Record};
 use heiko_luau_plugins_host::agent::LuauPlugins;
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
+
+use crate::common::{
+    active_plugin as active,
+    last_state_of,
+    memory_store,
+    plugin_records,
+    tool_results,
+};
 
 /// Which plugin a tool is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,8 +177,6 @@ impl AgentTool for Echo {
     }
 }
 
-use crate::common::{active_plugin as active, blocks_text as text};
-
 #[hegel::test(test_cases = 60)]
 fn luau_tools_and_hooks_keep_to_their_model(tc: TestCase) {
     let turns: Vec<Vec<Call>> = tc.draw(
@@ -213,7 +217,7 @@ fn holds(turns: &[Vec<Call>]) {
         });
     }
     let llm = llm.turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("alpha", &plugin("a")), active("beta", &plugin("b"))],
         json!({}),
@@ -229,19 +233,7 @@ fn holds(turns: &[Vec<Call>]) {
     assert_eq!(outcome.text, "done");
 
     // Each call answered what the model says, in order, none failed.
-    let answered: Vec<(String, bool)> = llm
-        .requests()
-        .last()
-        .unwrap()
-        .transcript
-        .iter()
-        .filter_map(|message| match message {
-            Message::ToolResult(result) => {
-                Some((text(&result.content), result.is_error))
-            }
-            _ => None,
-        })
-        .collect();
+    let answered = tool_results(&llm);
     let expected: Vec<(String, bool)> = turns
         .iter()
         .flatten()
@@ -251,15 +243,9 @@ fn holds(turns: &[Vec<Call>]) {
 
     // Every plugin saw every call, once before and once after.
     let calls: u64 = turns.iter().flatten().map(Call::calls).sum();
-    let mut last: BTreeMap<String, Value> = BTreeMap::new();
-    for body in block_on_io(store.records(&outcome.run.0, NAME)).unwrap() {
-        if let Ok(Record::State { plugin, state }) = serde_json::from_str(&body)
-        {
-            last.insert(plugin, state);
-        }
-    }
+    let recs = plugin_records(&store, &outcome.run);
     for plugin in ["alpha", "beta"] {
-        let state = &last[plugin];
+        let state = last_state_of(&recs, plugin).unwrap();
         assert_eq!(state["before"], json!(calls), "{plugin}'s before_tool");
         assert_eq!(
             state["after"],

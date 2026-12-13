@@ -180,10 +180,7 @@ mod host {
 
     use std::time::Duration;
 
-    use heiko_luau_plugins_host::{
-        actor::{Actor, Ended, Message},
-        runtime::Files,
-    };
+    use heiko_luau_plugins_host::actor::{Actor, Ended, Message};
     use serde_json::{Value, json};
 
     fn actor(source: &str) -> Actor {
@@ -259,16 +256,15 @@ mod host {
             .max_size(3),
         );
         let model = json!({ "lists": lists, "nested": { "empty": [] } });
-        let files = Files {
-            source: r#"
+        let files = crate::common::plugin_files(
+            "actors",
+            r#"
 local heiko = require("heiko")
 return heiko.plugin({
   view = function(model) return { lists = model.lists, nested = model.nested } end,
 })
-"#
-            .into(),
-            ..Files::named("actors")
-        };
+"#,
+        );
         let actor =
             Actor::new(&files.modules().unwrap(), "plugin", &model).unwrap();
         let drawn = actor
@@ -353,7 +349,7 @@ mod mailbox {
     use heiko_luau_plugins_host::{
         actor::{Actor, Ended},
         mailbox::{KeepNothing, Mailbox},
-        runtime::{Context, Executor, Files, Reach, StoreRef, load},
+        runtime::{Context, Executor, Reach, StoreRef, load},
         store::{Fuse, Kv},
     };
     use heiko_testing::block_on_io;
@@ -466,6 +462,24 @@ return heiko.plugin({
         keys.iter().map(|key| (*key).to_owned()).collect()
     }
 
+    async fn call_empty(
+        mailbox: &Mailbox,
+        executor: &Executor,
+        keys: &[&str],
+    ) -> Ended {
+        mailbox
+            .call(
+                path(keys),
+                json!({}),
+                json!({}),
+                executor,
+                LIMIT,
+                &CancellationToken::new(),
+                None,
+            )
+            .await
+    }
+
     /// The check awaits the decider; a Pause pressed meanwhile is taken at once
     /// and kept, and the check, going on, sees it.
     #[test]
@@ -475,31 +489,12 @@ return heiko.plugin({
             let check = {
                 let (mailbox, executor) = (mailbox.clone(), executor.clone());
                 tokio::spawn(async move {
-                    mailbox
-                        .call(
-                            path(&["before_stop"]),
-                            json!({}),
-                            json!({}),
-                            &executor,
-                            LIMIT,
-                            &CancellationToken::new(),
-                            None,
-                        )
-                        .await
+                    call_empty(&mailbox, &executor, &["before_stop"]).await
                 })
             };
             decide.asked.notified().await;
-            let paused = mailbox
-                .call(
-                    path(&["actions", "pause"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let paused =
+                call_empty(&mailbox, &executor, &["actions", "pause"]).await;
             assert_eq!(paused, Ended::Value { value: json!(null) });
             decide.go.notify_one();
             assert_eq!(
@@ -521,17 +516,7 @@ return heiko.plugin({
     fn what_a_step_gives_is_kept_before_the_next() {
         block_on_io(async {
             let (mailbox, executor, kv, _) = set_up(false).await;
-            let ended = mailbox
-                .call(
-                    path(&["before_stop"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let ended = call_empty(&mailbox, &executor, &["before_stop"]).await;
             assert_eq!(
                 ended,
                 Ended::Value {
@@ -610,31 +595,11 @@ return heiko.plugin({
             let check = {
                 let (mailbox, executor) = (mailbox.clone(), executor.clone());
                 tokio::spawn(async move {
-                    mailbox
-                        .call(
-                            path(&["before_stop"]),
-                            json!({}),
-                            json!({}),
-                            &executor,
-                            LIMIT,
-                            &CancellationToken::new(),
-                            None,
-                        )
-                        .await
+                    call_empty(&mailbox, &executor, &["before_stop"]).await
                 })
             };
             decide.asked.notified().await;
-            mailbox
-                .call(
-                    path(&["actions", "pause"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            call_empty(&mailbox, &executor, &["actions", "pause"]).await;
             // The restart: the check's call and its mailbox are gone.
             check.abort();
             drop(mailbox);
@@ -1173,10 +1138,7 @@ return heiko.plugin({{
 }})
 "#
         );
-        let files = Files {
-            source,
-            ..Files::named("pcall-spin")
-        };
+        let files = crate::common::plugin_files("pcall-spin", &source);
         let modules = files.modules().unwrap();
         let initial = json!({ "safe": 1 });
         let actor = Actor::new(&modules, "plugin", &initial).unwrap();
@@ -1288,10 +1250,7 @@ return heiko.plugin({{
 }})
 "#
             );
-            let files = Files {
-                source,
-                ..Files::named("bad-job")
-            };
+            let files = crate::common::plugin_files("bad-job", &source);
             assert!(
                 block_on_io(load("bad-job", files)).is_err(),
                 "invalid job name {name:?} must be rejected"
@@ -1336,10 +1295,7 @@ return heiko.plugin({{
 "#
         );
         block_on_io(async move {
-            let files = Files {
-                source,
-                ..Files::named("fanout")
-            };
+            let files = crate::common::plugin_files("fanout", &source);
             let modules = files.modules().unwrap();
             let loaded = load("fanout", files).await.unwrap();
             let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
@@ -1362,15 +1318,7 @@ return heiko.plugin({{
             let mailbox = Mailbox::new(actor, Arc::new(KeepNothing));
             let ended = tokio::time::timeout(
                 Duration::from_secs(3),
-                mailbox.call(
-                    path(&["actions", "fan"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                ),
+                call_empty(&mailbox, &executor, &["actions", "fan"]),
             )
             .await
             .expect("non-store heiko.all must not deadlock on held store lock");
@@ -1382,17 +1330,8 @@ return heiko.plugin({{
             );
 
             // Fan-out above cap must fail cleanly.
-            let over = mailbox
-                .call(
-                    path(&["actions", "too_many"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let over =
+                call_empty(&mailbox, &executor, &["actions", "too_many"]).await;
             assert!(
                 matches!(over, Ended::Error { .. }),
                 "fan-out > 64 must fail cleanly: {over:?}"
@@ -1469,17 +1408,9 @@ return heiko.plugin({
             let keep = Arc::new(RecordingKeep::default());
             let mailbox = Mailbox::new(actor, keep.clone());
 
-            let ended = mailbox
-                .call(
-                    path(&["actions", "mutate_and_put"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let ended =
+                call_empty(&mailbox, &executor, &["actions", "mutate_and_put"])
+                    .await;
             assert!(
                 matches!(ended, Ended::Error { .. }),
                 "failed give must fail the hook: {ended:?}"
@@ -1560,30 +1491,12 @@ return heiko.plugin({
             ));
 
             turn.store(2, Ordering::Relaxed);
-            let ended = mailbox
-                .call(
-                    path(&["actions", "bump"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let ended =
+                call_empty(&mailbox, &executor, &["actions", "bump"]).await;
             assert!(matches!(ended, Ended::Value { .. }));
             turn.store(3, Ordering::Relaxed);
-            let ended2 = mailbox
-                .call(
-                    path(&["actions", "bump"]),
-                    json!({}),
-                    json!({}),
-                    &executor,
-                    LIMIT,
-                    &CancellationToken::new(),
-                    None,
-                )
-                .await;
+            let ended2 =
+                call_empty(&mailbox, &executor, &["actions", "bump"]).await;
             assert!(matches!(ended2, Ended::Value { .. }));
             assert_eq!(
                 views.0.lock().unwrap().as_slice(),
@@ -1669,10 +1582,7 @@ return heiko.plugin({{
 }})
 "#
         );
-        let files = Files {
-            source,
-            ..Files::named("namespaced")
-        };
+        let files = crate::common::plugin_files("namespaced", &source);
         let modules = files.modules().unwrap();
         let actor = Actor::new(&modules, "plugin", &json!({})).unwrap();
         let step = actor

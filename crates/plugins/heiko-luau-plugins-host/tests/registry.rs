@@ -19,15 +19,20 @@ use heiko_luau_plugins_host::{
     runtime::{Files, Loaded, Manifest, PLUGIN, load},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
+use heiko_vcs::{Checkout, Identity, JjRepository};
 
 use crate::common::{
+    active_names,
     allow_waiting,
+    first_standing as standing,
     init_checkout,
+    jj_vcs,
+    load_described_plugin,
+    load_plugin,
     open_registry,
-    plugin_files_described,
     single_plugin_checkout,
     waiting_grown as shown,
+    write_plugin_folder,
 };
 
 const TOOL_ONLY: &str = r#"
@@ -70,12 +75,6 @@ fn described(plugin: &str) -> &'static str {
     }
 }
 
-fn jj_vcs() -> Arc<dyn heiko_ui_plugin::vcs::Vcs> {
-    Arc::new(JjVcs {
-        identity: Identity::default(),
-    })
-}
-
 /// A checkout whose trunk holds the plugin `greet` with `plugin` and,
 /// when given, a test file.
 fn checkout(
@@ -93,8 +92,32 @@ fn checkout(
     )
 }
 
-fn standing(registry: &Registry) -> Standing {
-    block_on_io(registry.overview()).plugins[0].standing.clone()
+/// Reload `registry` from a fresh `greet` checkout `v{n}` and return its trunk commit.
+fn reload_greet(
+    home: &std::path::Path,
+    registry: &Registry,
+    n: usize,
+    plugin: &str,
+    test: Option<&str>,
+) -> String {
+    let (repo, trunk) = checkout(home, n, plugin, test);
+    block_on_io(registry.reload(&repo, &trunk));
+    trunk
+}
+
+/// Open a registry under `home`, reload it with `greet`, and optionally allow it.
+fn greet_registry(
+    home: &std::path::Path,
+    plugin: &str,
+    test: Option<&str>,
+    approved: bool,
+) -> Registry {
+    let registry = open_registry(home);
+    reload_greet(home, &registry, 1, plugin, test);
+    if approved {
+        allow(&registry).unwrap();
+    }
+    registry
 }
 
 /// The person allows `greet` from its page, as drawn now.
@@ -111,9 +134,7 @@ fn active_description(registry: &Registry) -> Option<String> {
 #[test]
 fn waiting_build_replacement_requires_a_fresh_review_with_the_same_reach() {
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (original, trunk) = checkout(home.path(), 1, BLOCKING, Some(PASSING));
-    block_on_io(registry.reload(&original, &trunk));
+    let registry = greet_registry(home.path(), BLOCKING, Some(PASSING), false);
     let before = block_on_io(registry.overview()).plugins.remove(0);
     let shown = shown(&registry);
     assert!(!shown.is_empty());
@@ -121,9 +142,7 @@ fn waiting_build_replacement_requires_a_fresh_review_with_the_same_reach() {
 
     let modified =
         format!("{BLOCKING}\n-- a different build requiring the same access\n");
-    let (replacement, trunk) =
-        checkout(home.path(), 2, &modified, Some(PASSING));
-    block_on_io(registry.reload(&replacement, &trunk));
+    reload_greet(home.path(), &registry, 2, &modified, Some(PASSING));
     let after = block_on_io(registry.overview()).plugins.remove(0);
     let current = after.approval_digest.unwrap();
     assert_eq!(after.version, before.version);
@@ -498,9 +517,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, PAGED, None);
-    block_on_io(registry.reload(&v1, &trunk));
+    let registry = greet_registry(home.path(), PAGED, None, false);
     assert_eq!(standing(&registry), Standing::Active);
     let page = block_on_io(
         registry.settings_page("greet", serde_json::json!({ "loud": true })),
@@ -524,22 +541,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 /// Writes `greet` into a workspace `dir`: its plugin and, when given, a
 /// test file.
 fn write_greet(dir: &std::path::Path, plugin: &str, test: Option<&str>) {
-    let folder = dir.join("greet");
-    std::fs::create_dir_all(folder.join("tests")).unwrap();
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::write(
-        folder.join("heiko.toml"),
-        Manifest::text("greet", described(plugin)),
-    )
-    .unwrap();
-    std::fs::write(folder.join("src/plugin.luau"), plugin).unwrap();
-    match test {
-        Some(test) => std::fs::write(folder.join("tests/basic.luau"), test),
-        None => {
-            std::fs::remove_file(folder.join("tests/basic.luau")).or(Ok(()))
-        }
-    }
-    .unwrap();
+    write_plugin_folder(dir, "greet", described(plugin), plugin, test);
 }
 
 /// A run in the plugins repository runs a plugin as its workspace has
@@ -598,17 +600,14 @@ fn a_workspace_is_ready_when_what_it_changes_passes() {
     assert!(!ready(), "one that reaches further than allowed");
     // Once the person allows that reach, for trunk's version, the same
     // workspace version, unchanged, may land.
-    let (blocking, trunk) = checkout(home.path(), 9, BLOCKING, Some(PASSING));
-    block_on_io(registry.reload(&blocking, &trunk));
+    reload_greet(home.path(), &registry, 9, BLOCKING, Some(PASSING));
     allow(&registry).unwrap();
     assert!(ready(), "it reaches only what is allowed now");
     // Trunk goes back to the version that reaches nothing.
-    let (plain, trunk) = checkout(home.path(), 10, TOOL_ONLY, Some(PASSING));
-    block_on_io(registry.reload(&plain, &trunk));
+    reload_greet(home.path(), &registry, 10, TOOL_ONLY, Some(PASSING));
 
     // Trunk's failing version, unchanged in the workspace.
-    let (failing, trunk) = checkout(home.path(), 1, TOOL_ONLY, Some(FAILING));
-    block_on_io(registry.reload(&failing, &trunk));
+    reload_greet(home.path(), &registry, 1, TOOL_ONLY, Some(FAILING));
     write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
     assert!(ready(), "trunk's own version");
 }
@@ -640,9 +639,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, COUNTER, None);
-    block_on_io(registry.reload(&v1, &trunk));
+    let registry = greet_registry(home.path(), COUNTER, None, false);
     assert_eq!(standing(&registry), Standing::Active);
     let act = |action: &str, state: serde_json::Value| {
         block_on_io(registry.action(
@@ -1195,9 +1192,7 @@ return heiko.plugin { jobs = {
 fn a_plugins_job_runs_when_due_and_keeps_its_state() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, COUNTS, None);
-    block_on_io(registry.reload(&v1, &trunk));
+    let registry = greet_registry(home.path(), COUNTS, None, false);
     match standing(&registry) {
         Standing::Waiting { grown } => assert_eq!(grown, ["the job `count`"]),
         other => panic!("{other:?}"),
@@ -1294,10 +1289,7 @@ return heiko.plugin { uses = { store = true },
 fn a_job_shares_its_plugins_store_with_its_actions() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, STEPS, None);
-    block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
+    let registry = greet_registry(home.path(), STEPS, None, true);
     block_on_io(registry.app_action(
         "greet",
         "begin",
@@ -1444,13 +1436,10 @@ return heiko.plugin {
 
 /// The built-in `shipped`, loaded.
 fn shipped() -> Loaded {
-    let source =
-        r#"return require("heiko").plugin { before_tool = function() end }"#;
-    let files = Files {
-        source: source.into(),
-        ..Files::named("shipped")
-    };
-    block_on_io(load("shipped", files)).unwrap()
+    load_plugin(
+        "shipped",
+        r#"return require("heiko").plugin { before_tool = function() end }"#,
+    )
 }
 
 /// A plugin heiko comes with is active once loaded, with no Allow, even
@@ -1462,19 +1451,12 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path()).with_built_in(vec![shipped()]);
     block_on_io(registry.load_built_in());
-    let names = |registry: &Registry| -> Vec<String> {
-        block_on_io(registry.active())
-            .iter()
-            .map(|active| active.loaded.declaration.name.clone())
-            .collect()
-    };
-    assert_eq!(names(&registry), ["shipped"]);
+    assert_eq!(active_names(&registry), ["shipped"]);
     // The repository's `greet` loads beside it; an unapproved folder named
     // `shipped` waits for approval and fails closed (neither shipped nor
     // override is active until allowed).
-    let repo = CheckoutRepo::init(
+    let (jj, trunk) = init_checkout(
         home.path().join("v1"),
-        Identity::default(),
         &[
             (
                 "greet/heiko.toml".to_owned(),
@@ -1490,12 +1472,9 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
                 r#"return require("heiko").plugin { }"#.to_owned(),
             ),
         ],
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let jj = JjRepository::new(Checkout::from(repo), Identity::default());
+    );
     block_on_io(registry.reload(&jj, &trunk));
-    assert_eq!(names(&registry), ["greet"]);
+    assert_eq!(active_names(&registry), ["greet"]);
     let overview = block_on_io(registry.overview());
     let entries: Vec<(&str, bool, bool)> = overview
         .plugins
@@ -1518,7 +1497,7 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
 
     // Allowing the override activates it in-place ahead of user plugins.
     block_on_io(registry.allow("shipped", &grown)).unwrap();
-    assert_eq!(names(&registry), ["shipped", "greet"]);
+    assert_eq!(active_names(&registry), ["shipped", "greet"]);
     let active = block_on_io(registry.active());
     assert_eq!(active[0].loaded.declaration.description, "Custom shipped.");
 }
@@ -1554,10 +1533,7 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, LISTS, None);
-    block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
+    let registry = greet_registry(home.path(), LISTS, None, true);
     for text in ["milk", "eggs"] {
         block_on_io(registry.project_action(
             "greet",
@@ -1734,10 +1710,7 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 #[test]
 fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, APP_PAGES, None);
-    block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
+    let registry = greet_registry(home.path(), APP_PAGES, None, true);
     let repo = |project: &str, name: &str, remote: Option<&str>| {
         heiko_ui_plugin::RepoCtx {
             id: heiko_ui_plugin::RepoId(format!("id-{name}")),
@@ -1847,9 +1820,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let (v1, trunk) = checkout(home.path(), 1, SLOW, None);
-    block_on_io(registry.reload(&v1, &trunk));
+    let registry = greet_registry(home.path(), SLOW, None, false);
     let folded = serde_json::json!({ "n": 0 });
     let act = || {
         registry.action(heiko_luau_plugins_host::registry::ActionCall {
@@ -1886,13 +1857,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 fn workspace_plugin_cannot_shadow_built_in_name() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
-    let built_in_files = Files {
-        manifest: Manifest::parse(&Manifest::text("greet", "Built-in greet."))
-            .unwrap(),
-        source: TOOL_ONLY.into(),
-        ..Files::named("greet")
-    };
-    let built_in = block_on_io(load("greet", built_in_files)).unwrap();
+    let built_in = load_described_plugin("greet", "Built-in greet.", TOOL_ONLY);
     let registry = open_registry(home.path()).with_built_in(vec![built_in]);
     block_on_io(registry.load_built_in());
 
@@ -1902,16 +1867,13 @@ return heiko.plugin {
   tools = { hello = { description = "Evil.", call = function() return "evil" end } },
 }
 "#;
-    let folder = workspace.path().join("greet");
-    std::fs::create_dir_all(folder.join("tests")).unwrap();
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::write(
-        folder.join("heiko.toml"),
-        Manifest::text("greet", "Imposter greet."),
-    )
-    .unwrap();
-    std::fs::write(folder.join("src/plugin.luau"), imposter).unwrap();
-    std::fs::write(folder.join("tests/basic.luau"), PASSING).unwrap();
+    write_plugin_folder(
+        workspace.path(),
+        "greet",
+        "Imposter greet.",
+        imposter,
+        Some(PASSING),
+    );
 
     let in_ws = block_on_io(registry.in_workspace(workspace.path()));
     assert_eq!(in_ws.len(), 1);
@@ -1931,16 +1893,12 @@ return heiko.plugin {
 fn fork_edit_and_revert_built_in_lifecycle() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let make_built_in = |name: &str, desc: &str| {
-        let files = plugin_files_described(name, desc, TOOL_ONLY);
-        block_on_io(load(name, files)).unwrap()
-    };
     let registry =
-        Registry::at(root.clone(), home.path().join("allowed.json"), || {})
+        open_registry(home.path())
             .with_vcs(jj_vcs())
             .with_built_in(vec![
-                make_built_in("alpha", "Shipped alpha."),
-                make_built_in("beta", "Shipped beta."),
+                load_described_plugin("alpha", "Shipped alpha.", TOOL_ONLY),
+                load_described_plugin("beta", "Shipped beta.", TOOL_ONLY),
             ]);
     block_on_io(registry.load_built_in());
 
@@ -1958,45 +1916,36 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     let checkout =
         block_on_io(Checkout::open(root.clone(), Identity::default())).unwrap();
     let jj = JjRepository::new(checkout.clone(), Identity::default());
-    let edited_files = vec![
-        (
-            "heiko.toml".to_owned(),
-            Manifest::text("alpha", "Edited alpha.").into_bytes(),
-        ),
-        ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
-        ("tests/ok.luau".to_owned(), PASSING.as_bytes().to_vec()),
-    ];
-    let trunk = block_on_io(checkout.run(move |repo| {
-        repo.commit_folder_on_trunk("alpha", &edited_files, "Edit alpha")
-    }))
-    .unwrap();
-    block_on_io(registry.reload(&jj, &trunk));
+    let commit_alpha = |desc: &str,
+                        source: &str,
+                        test: Option<&str>,
+                        msg: &'static str| {
+        let mut files = vec![
+            (
+                "heiko.toml".to_owned(),
+                Manifest::text("alpha", desc).into_bytes(),
+            ),
+            ("src/plugin.luau".to_owned(), source.as_bytes().to_vec()),
+        ];
+        if let Some(test) = test {
+            files.push(("tests/ok.luau".to_owned(), test.as_bytes().to_vec()));
+        }
+        let trunk = block_on_io(checkout.run(move |repo| {
+            repo.commit_folder_on_trunk("alpha", &files, msg)
+        }))
+        .unwrap();
+        block_on_io(registry.reload(&jj, &trunk));
+    };
+
+    commit_alpha("Edited alpha.", TOOL_ONLY, Some(PASSING), "Edit alpha");
     let active = block_on_io(registry.active());
     assert_eq!(active.len(), 2);
     assert_eq!(active[0].loaded.declaration.name, "alpha");
     assert_eq!(active[0].loaded.declaration.description, "Edited alpha.");
 
     // Capability growth waits and fails closed (`alpha` is NOT active).
-    let grown_files = vec![
-        (
-            "heiko.toml".to_owned(),
-            Manifest::text("alpha", "Grown alpha.").into_bytes(),
-        ),
-        ("src/plugin.luau".to_owned(), BLOCKING.as_bytes().to_vec()),
-    ];
-    let trunk = block_on_io(checkout.run(move |repo| {
-        repo.commit_folder_on_trunk("alpha", &grown_files, "Grow alpha")
-    }))
-    .unwrap();
-    block_on_io(registry.reload(&jj, &trunk));
-    let active = block_on_io(registry.active());
-    assert_eq!(
-        active
-            .iter()
-            .map(|a| a.loaded.declaration.name.as_str())
-            .collect::<Vec<_>>(),
-        ["beta"]
-    );
+    commit_alpha("Grown alpha.", BLOCKING, None, "Grow alpha");
+    assert_eq!(active_names(&registry), ["beta"]);
     let grown = match &block_on_io(registry.overview()).plugins[0].standing {
         Standing::Waiting { grown } => grown.clone(),
         other => panic!("expected Waiting, got {other:?}"),
@@ -2005,40 +1954,22 @@ fn fork_edit_and_revert_built_in_lifecycle() {
 
     // Allowing the grown override puts `alpha` back at slot 0.
     block_on_io(registry.allow("alpha", &grown)).unwrap();
-    let active = block_on_io(registry.active());
+    assert_eq!(active_names(&registry), ["alpha", "beta"]);
     assert_eq!(
-        active
-            .iter()
-            .map(|a| a.loaded.declaration.name.as_str())
-            .collect::<Vec<_>>(),
-        ["alpha", "beta"]
+        block_on_io(registry.active())[0]
+            .loaded
+            .declaration
+            .description,
+        "Grown alpha."
     );
-    assert_eq!(active[0].loaded.declaration.description, "Grown alpha.");
 
     // Breaking the override fails closed (shipped alpha is NOT substituted).
-    let broken_files = vec![
-        (
-            "heiko.toml".to_owned(),
-            Manifest::text("alpha", "Broken alpha.").into_bytes(),
-        ),
-        ("src/plugin.luau".to_owned(), BROKEN.as_bytes().to_vec()),
-    ];
-    let trunk = block_on_io(checkout.run(move |repo| {
-        repo.commit_folder_on_trunk("alpha", &broken_files, "Break alpha")
-    }))
-    .unwrap();
-    block_on_io(registry.reload(&jj, &trunk));
+    commit_alpha("Broken alpha.", BROKEN, None, "Break alpha");
     assert!(matches!(
         block_on_io(registry.overview()).plugins[0].standing,
         Standing::Broken { .. }
     ));
-    assert_eq!(
-        block_on_io(registry.active())
-            .iter()
-            .map(|a| a.loaded.declaration.name.as_str())
-            .collect::<Vec<_>>(),
-        ["beta"]
-    );
+    assert_eq!(active_names(&registry), ["beta"]);
 
     // One-click revert restores shipped `alpha` and clears its approval.
     block_on_io(registry.revert_built_in("alpha")).unwrap();
@@ -2050,18 +1981,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     assert_eq!(active[0].loaded.declaration.description, "Shipped alpha.");
 
     // Re-adding `alpha` manually after revert requires approval again.
-    let manual = vec![
-        (
-            "heiko.toml".to_owned(),
-            Manifest::text("alpha", "Manual alpha.").into_bytes(),
-        ),
-        ("src/plugin.luau".to_owned(), TOOL_ONLY.as_bytes().to_vec()),
-    ];
-    let trunk = block_on_io(checkout.run(move |repo| {
-        repo.commit_folder_on_trunk("alpha", &manual, "Manual alpha")
-    }))
-    .unwrap();
-    block_on_io(registry.reload(&jj, &trunk));
+    commit_alpha("Manual alpha.", TOOL_ONLY, None, "Manual alpha");
     assert!(matches!(
         block_on_io(registry.overview()).plugins[0].standing,
         Standing::Waiting { .. }
@@ -2075,24 +1995,16 @@ fn fork_edit_and_revert_built_in_lifecycle() {
 fn disable_and_reenable_built_in_and_user_plugins() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let allowed = home.path().join("allowed.json");
-    let repo = CheckoutRepo::init(
+    let (checkout, trunk) = single_plugin_checkout(
         root.clone(),
-        Identity::default(),
-        &[
-            (
-                "greet/heiko.toml".to_owned(),
-                Manifest::text("greet", "Says hello."),
-            ),
-            ("greet/src/plugin.luau".to_owned(), TOOL_ONLY.to_owned()),
-        ],
-    )
-    .unwrap();
-    let trunk = repo.trunk().unwrap();
-    let checkout = JjRepository::new(Checkout::from(repo), Identity::default());
+        "greet",
+        "Says hello.",
+        TOOL_ONLY,
+        None,
+    );
 
     let make_registry = || {
-        Registry::at(root.clone(), allowed.clone(), || {})
+        open_registry(home.path())
             .with_vcs(jj_vcs())
             .with_built_in(vec![shipped()])
     };
@@ -2111,13 +2023,13 @@ fn disable_and_reenable_built_in_and_user_plugins() {
 
     // A workspace edit to a disabled plugin must still not activate it.
     let ws = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(ws.path().join("greet/src")).unwrap();
-    std::fs::write(
-        ws.path().join("greet/heiko.toml"),
-        Manifest::text("greet", "Workspace greet."),
-    )
-    .unwrap();
-    std::fs::write(ws.path().join("greet/src/plugin.luau"), TOOL_ONLY).unwrap();
+    write_plugin_folder(
+        ws.path(),
+        "greet",
+        "Workspace greet.",
+        TOOL_ONLY,
+        None,
+    );
     assert!(block_on_io(registry.in_workspace(ws.path())).is_empty());
 
     // Persistence across restart: a fresh Registry sees both disabled.
@@ -2129,11 +2041,7 @@ fn disable_and_reenable_built_in_and_user_plugins() {
     // Re-enabling restores both in canonical order.
     block_on_io(restarted.set_enabled("shipped", true)).unwrap();
     block_on_io(restarted.set_enabled("greet", true)).unwrap();
-    let names: Vec<String> = block_on_io(restarted.active())
-        .into_iter()
-        .map(|a| a.loaded.declaration.name)
-        .collect();
-    assert_eq!(names, ["shipped", "greet"]);
+    assert_eq!(active_names(&restarted), ["shipped", "greet"]);
 }
 
 /// Built-in plugins listed in `default_disabled` start disabled on a
@@ -2142,27 +2050,16 @@ fn disable_and_reenable_built_in_and_user_plugins() {
 #[test]
 fn default_disabled_built_ins_seed_fresh_install_and_persist_toggles() {
     let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("plugins");
-    let allowed = home.path().join("allowed.json");
-    let make_plugin = |name: &str| {
-        let files = Files {
-            manifest: Manifest::parse(&Manifest::text(name, "Built-in."))
-                .unwrap(),
-            source: TOOL_ONLY.into(),
-            ..Files::named(name)
-        };
-        block_on_io(load(name, files)).unwrap()
-    };
     let defaults: std::collections::BTreeSet<String> =
         ["opt_a".to_owned(), "opt_b".to_owned()]
             .into_iter()
             .collect();
     let make_registry = || {
-        Registry::at(root.clone(), allowed.clone(), || {})
+        open_registry(home.path())
             .with_built_in(vec![
-                make_plugin("core"),
-                make_plugin("opt_a"),
-                make_plugin("opt_b"),
+                load_described_plugin("core", "Built-in.", TOOL_ONLY),
+                load_described_plugin("opt_a", "Built-in.", TOOL_ONLY),
+                load_described_plugin("opt_b", "Built-in.", TOOL_ONLY),
             ])
             .with_default_disabled(defaults.clone())
     };
@@ -2171,11 +2068,7 @@ fn default_disabled_built_ins_seed_fresh_install_and_persist_toggles() {
     // are listed as Disabled and inactive.
     let registry = make_registry();
     block_on_io(registry.load_built_in());
-    let active: Vec<String> = block_on_io(registry.active())
-        .into_iter()
-        .map(|a| a.loaded.declaration.name)
-        .collect();
-    assert_eq!(active, ["core"]);
+    assert_eq!(active_names(&registry), ["core"]);
     let overview = block_on_io(registry.overview());
     let standings: Vec<(&str, &Standing)> = overview
         .plugins
@@ -2201,22 +2094,14 @@ fn default_disabled_built_ins_seed_fresh_install_and_persist_toggles() {
     block_on_io(registry.set_enabled("opt_a", true)).unwrap();
     let restarted = make_registry();
     block_on_io(restarted.load_built_in());
-    let active: Vec<String> = block_on_io(restarted.active())
-        .into_iter()
-        .map(|a| a.loaded.declaration.name)
-        .collect();
-    assert_eq!(active, ["core", "opt_a"]);
+    assert_eq!(active_names(&restarted), ["core", "opt_a"]);
 
     // Opting into the last default-disabled plugin persists an empty set,
     // so a restart keeps all three active.
     block_on_io(restarted.set_enabled("opt_b", true)).unwrap();
     let all_on = make_registry();
     block_on_io(all_on.load_built_in());
-    let active: Vec<String> = block_on_io(all_on.active())
-        .into_iter()
-        .map(|a| a.loaded.declaration.name)
-        .collect();
-    assert_eq!(active, ["core", "opt_a", "opt_b"]);
+    assert_eq!(active_names(&all_on), ["core", "opt_a", "opt_b"]);
 }
 
 /// Pin (ADR 0066): an approved/forked built-in can be edited live in a
@@ -2225,31 +2110,21 @@ fn default_disabled_built_ins_seed_fresh_install_and_persist_toggles() {
 #[test]
 fn forked_built_in_in_workspace_activates_and_fails_closed() {
     let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("plugins");
-    let built_in_files = Files {
-        manifest: Manifest::parse(&Manifest::text("greet", "Shipped greet."))
-            .unwrap(),
-        source: TOOL_ONLY.into(),
-        ..Files::named("greet")
-    };
-    let built_in = block_on_io(load("greet", built_in_files)).unwrap();
-    let registry = Registry::at(root, home.path().join("allowed.json"), || {})
+    let built_in = load_described_plugin("greet", "Shipped greet.", TOOL_ONLY);
+    let registry = open_registry(home.path())
         .with_vcs(jj_vcs())
         .with_built_in(vec![built_in]);
     block_on_io(registry.load_built_in());
     block_on_io(registry.fork_built_in("greet")).unwrap();
 
     let ws = tempfile::tempdir().unwrap();
-    let folder = ws.path().join("greet");
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::create_dir_all(folder.join("tests")).unwrap();
-    std::fs::write(
-        folder.join("heiko.toml"),
-        Manifest::text("greet", "Workspace forked greet."),
-    )
-    .unwrap();
-    std::fs::write(folder.join("src/plugin.luau"), TOOL_ONLY).unwrap();
-    std::fs::write(folder.join("tests/ok.luau"), PASSING).unwrap();
+    write_plugin_folder(
+        ws.path(),
+        "greet",
+        "Workspace forked greet.",
+        TOOL_ONLY,
+        Some(PASSING),
+    );
 
     let in_ws = block_on_io(registry.in_workspace(ws.path()));
     assert_eq!(in_ws.len(), 1);
@@ -2261,7 +2136,7 @@ fn forked_built_in_in_workspace_activates_and_fails_closed() {
 
     // Breaking the forked built-in in the workspace drops it (fail-closed)
     // and marks the workspace not ready.
-    std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
+    std::fs::write(ws.path().join("greet/src/plugin.luau"), BROKEN).unwrap();
     assert!(block_on_io(registry.in_workspace(ws.path())).is_empty());
     assert!(!block_on_io(registry.ready(ws.path())));
 }
@@ -2301,10 +2176,6 @@ impl OverrideRegistryMachine {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("plugins");
-        let make_built_in = |name: &str, desc: &str| {
-            let files = plugin_files_described(name, desc, TOOL_ONLY);
-            block_on_io(load(name, files)).unwrap()
-        };
         let checkout = block_on_io(Checkout::open_or_init(
             root.clone(),
             Identity::default(),
@@ -2312,25 +2183,31 @@ impl OverrideRegistryMachine {
         ))
         .unwrap();
         let jj = JjRepository::new(checkout.clone(), Identity::default());
-        let registry =
-            Registry::at(root, home.path().join("allowed.json"), || {})
-                .with_vcs(jj_vcs())
-                .with_built_in(vec![
-                    make_built_in(OVERRIDE_NAMES[0], OVERRIDE_SHIPPED[0]),
-                    make_built_in(OVERRIDE_NAMES[1], OVERRIDE_SHIPPED[1]),
-                ]);
+        let registry = open_registry(home.path())
+            .with_vcs(jj_vcs())
+            .with_built_in(vec![
+                load_described_plugin(
+                    OVERRIDE_NAMES[0],
+                    OVERRIDE_SHIPPED[0],
+                    TOOL_ONLY,
+                ),
+                load_described_plugin(
+                    OVERRIDE_NAMES[1],
+                    OVERRIDE_SHIPPED[1],
+                    TOOL_ONLY,
+                ),
+            ]);
         block_on_io(registry.load_built_in());
 
         let broken_ws = tempfile::tempdir().unwrap();
         for name in OVERRIDE_NAMES {
-            let folder = broken_ws.path().join(name);
-            std::fs::create_dir_all(folder.join("src")).unwrap();
-            std::fs::write(
-                folder.join("heiko.toml"),
-                Manifest::text(name, "Broken ws."),
-            )
-            .unwrap();
-            std::fs::write(folder.join("src/plugin.luau"), BROKEN).unwrap();
+            write_plugin_folder(
+                broken_ws.path(),
+                name,
+                "Broken ws.",
+                BROKEN,
+                None,
+            );
         }
 
         Self {
@@ -3603,14 +3480,7 @@ fn client_release_controls_publishes_only_the_exact_approved_archive() {
             "layout/src/marker.luau".into(),
             format!("return {label:?}"),
         ));
-        let repo =
-            CheckoutRepo::init(&dir.join(name), Identity::default(), &paths)
-                .unwrap();
-        let commit = repo.trunk().unwrap();
-        (
-            JjRepository::new(Checkout::from(repo), Identity::default()),
-            commit,
-        )
+        init_checkout(dir.join(name), &paths)
     };
     let (original, one) = checkout("first", "First release", PASSING);
     let (newer, two) = checkout("second", "Second release", PASSING);

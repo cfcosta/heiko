@@ -10,21 +10,28 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
+use std::time::Duration;
+
 use futures_util::StreamExt;
 use heiko_agent::{agent::Agent, event::RunEvent};
-use heiko_luau_plugins::{ActionDone, NAME, Record};
+use heiko_luau_plugins::{ActionDone, NAME, Record, Standing};
 use heiko_luau_plugins_host::{
-    agent::{Dispatch, LuauPlugins},
+    agent::LuauPlugins,
     registry::{ActionCall, Registry},
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
 
 use crate::common::{
+    first_tool_end,
+    last_state_of,
+    loaded_registry,
     memory_store,
-    open_registry,
+    registry_dispatch,
     run_of,
-    single_plugin_checkout,
+    standing_of,
+    wait_first,
+    wait_until,
 };
 
 const QUIZ: &str = r#"
@@ -83,23 +90,8 @@ return heiko.plugin { tools = {
 "#;
 
 fn registry(home: &std::path::Path) -> Registry {
-    let (jj, trunk) = single_plugin_checkout(
-        home.join("v1"),
-        "quiz",
-        "A plugin.",
-        QUIZ,
-        None,
-    );
-    let registry = open_registry(home);
-    block_on_io(registry.reload(&jj, &trunk));
-    let overview = block_on_io(registry.overview());
-    assert!(
-        matches!(
-            overview.plugins.iter().find(|entry| entry.name == "quiz"),
-            Some(entry) if matches!(entry.standing, heiko_luau_plugins::Standing::Active)
-        ),
-        "{overview:?}"
-    );
+    let registry = loaded_registry(home, "quiz", "A plugin.", QUIZ, None);
+    assert_eq!(standing_of(&registry, "quiz"), Standing::Active);
     registry
 }
 
@@ -136,12 +128,7 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
         run_of("chat", "home", "m"),
         None,
     )
-    .with_dispatch(Dispatch {
-        allows: registry.allows(),
-        forms: registry.forms(),
-        registry: registry.clone(),
-        chats: None,
-    });
+    .with_dispatch(registry_dispatch(&registry, None));
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let forms = registry.forms();
     let (events, run, errors, waited) = block_on_io(async {
@@ -152,37 +139,22 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
             if clicks.is_empty() && !cancel {
                 return (Vec::new(), !forms.waiting().is_empty());
             }
-            let key = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                async {
-                    loop {
-                        if let Some(key) = forms.waiting().into_iter().next() {
-                            return key;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(5))
-                            .await;
-                    }
-                },
+            let key = wait_first(
+                Duration::from_secs(10),
+                || forms.waiting().into_iter().next(),
+                "form never entered waiting state",
             )
-            .await
-            .expect("form never entered waiting state");
+            .await;
             assert_eq!(key.0, id.0.as_ref(), "the form is the run's");
             if cancel {
                 control.cancel();
                 // The call has seen it: what follows comes after.
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(10),
-                    async {
-                        while !forms.waiting().is_empty() {
-                            tokio::time::sleep(
-                                std::time::Duration::from_millis(5),
-                            )
-                            .await;
-                        }
-                    },
+                wait_until(
+                    Duration::from_secs(10),
+                    || forms.waiting().is_empty(),
+                    "cancelled form never cleared waiting state",
                 )
-                .await
-                .expect("cancelled form never cleared waiting state");
+                .await;
             }
             // What the plugin left while the call waits, as each device
             // has it.
@@ -210,29 +182,11 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
             }
             (errors, true)
         };
-        let events = async {
-            let events: Vec<RunEvent> = run.events().collect().await;
-            events
-        };
+        let events = async { run.events().collect::<Vec<RunEvent>>().await };
         let ((errors, waited), events) = tokio::join!(answering, events);
         (events, id, errors, waited)
     });
-    let (result, failed, step) = events
-        .iter()
-        .find_map(|event| match event {
-            RunEvent::ToolEnd {
-                output, is_error, ..
-            } => Some((
-                output.text_content(),
-                *is_error,
-                output
-                    .details
-                    .as_ref()
-                    .map_or(Value::Null, |details| details["step"].clone()),
-            )),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let (result, failed, step) = first_tool_end(&events);
     assert!(forms.waiting().is_empty(), "nothing waits once it ended");
     Asked {
         result,
@@ -246,16 +200,14 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
 
 /// The plugin's state as last stored with run `run`.
 async fn stored(store: &heiko_store::Store, run: &str) -> Value {
-    let records = store.records(run, NAME).await.unwrap();
-    records
+    let records: Vec<Record> = store
+        .records(run, NAME)
+        .await
+        .unwrap()
         .iter()
-        .rev()
-        .filter_map(|body| serde_json::from_str::<Record>(body).ok())
-        .find_map(|record| match record {
-            Record::State { plugin, state } if plugin == "quiz" => Some(state),
-            _ => None,
-        })
-        .unwrap_or_else(|| json!({}))
+        .filter_map(|body| serde_json::from_str(body).ok())
+        .collect();
+    last_state_of(&records, "quiz").unwrap_or_else(|| json!({}))
 }
 
 fn pick(label: &str) -> Click {

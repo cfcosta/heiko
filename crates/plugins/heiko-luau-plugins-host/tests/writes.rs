@@ -26,10 +26,8 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         std::fs::create_dir_all(path.join("notes")).unwrap();
-        std::fs::create_dir_all(path.join("shelf")).unwrap();
-        std::fs::write(path.join("shelf/book.md"), "a book").unwrap();
-        std::fs::create_dir(path.join("outside")).unwrap();
-        std::fs::write(path.join("outside/secret.txt"), "secret").unwrap();
+        write_file(path, "shelf/book.md", "a book");
+        write_file(path, "outside/secret.txt", "secret");
         std::os::unix::fs::symlink(
             path.join("outside"),
             path.join("notes/away"),
@@ -50,7 +48,7 @@ impl Fixture {
     }
 }
 
-use crate::common::call_files as call;
+use crate::common::{call_files as call, plugin_files, write_file};
 
 /// A write lands whole, the folders it is in made, nothing left beside
 /// it; it reads back, moves, and goes.
@@ -390,12 +388,11 @@ fn a_folder_through_dots_is_not_a_plugins_own() {
     for folder in ["data/p/..", "repository/p/../q", "data/p/.", "data/./p"] {
         assert!(!heiko_luau_plugins::is_own_folder("p", folder), "{folder}");
     }
-    let package = runtime::Files {
-        source: "return require(\"heiko\").plugin { uses = { files = \
-                 { { \"data/p/..\", write = true } } } }\n"
-            .into(),
-        ..runtime::Files::named("p")
-    };
+    let package = plugin_files(
+        "p",
+        "return require(\"heiko\").plugin { uses = { files = \
+         { { \"data/p/..\", write = true } } } }\n",
+    );
     let error = block_on_io(runtime::load("p", package)).unwrap_err();
     assert!(error.contains("without `.` or `..`"), "{error}");
 }
@@ -407,9 +404,7 @@ fn heikos_folders() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     for base in ["data", "repository"] {
         for folder in ["p/x", "q"] {
-            let folder = dir.path().join(base).join(folder);
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("kept.md"), "kept").unwrap();
+            write_file(dir.path(), &format!("{base}/{folder}/kept.md"), "kept");
         }
     }
     dir
@@ -481,32 +476,26 @@ fn a_folder_has_its_repositorys_remote() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://example.com/u/v\n[remote \"origin\"]\n\turl = git@GitHub.com:o/n.git\n";
-    std::fs::create_dir_all(root.join("checkout/.git")).unwrap();
+    write_file(root, "checkout/.git/config", config);
     std::fs::create_dir_all(root.join("checkout/src/deep")).unwrap();
-    std::fs::write(root.join("checkout/.git/config"), config).unwrap();
     // A worktree: `.git` a file naming its Git directory, which names the
     // shared one.
-    std::fs::create_dir_all(root.join("checkout/.git/worktrees/w")).unwrap();
-    std::fs::write(root.join("checkout/.git/worktrees/w/commondir"), "../..")
-        .unwrap();
-    std::fs::create_dir_all(root.join("tree")).unwrap();
-    std::fs::write(
-        root.join("tree/.git"),
-        format!(
+    write_file(root, "checkout/.git/worktrees/w/commondir", "../..");
+    write_file(
+        root,
+        "tree/.git",
+        &format!(
             "gitdir: {}\n",
             root.join("checkout/.git/worktrees/w").display()
         ),
-    )
-    .unwrap();
+    );
     // A jj repository, its Git store where `git_target` says.
-    std::fs::create_dir_all(root.join("jj/.jj/repo/store")).unwrap();
-    std::fs::create_dir_all(root.join("jj/.jj/repo/store/git")).unwrap();
-    std::fs::write(root.join("jj/.jj/repo/store/git_target"), "git").unwrap();
-    std::fs::write(
-        root.join("jj/.jj/repo/store/git/config"),
+    write_file(root, "jj/.jj/repo/store/git_target", "git");
+    write_file(
+        root,
+        "jj/.jj/repo/store/git/config",
         "[remote \"mirror\"]\n\turl = ssh://git@host.example:22/a/b/\n",
-    )
-    .unwrap();
+    );
     std::fs::create_dir_all(root.join("plain")).unwrap();
     let files = Files::new(&[root.display().to_string()], None, None);
     let remote_of = |folder: &str| {

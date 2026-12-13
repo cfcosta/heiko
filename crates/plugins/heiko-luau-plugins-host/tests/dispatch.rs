@@ -9,13 +9,13 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use heiko_agent::{agent::Agent, event::RunEvent};
-use heiko_luau_plugins::{NAME, Outcome, Record};
+use heiko_luau_plugins::{Outcome, Record};
 use heiko_luau_plugins_host::{
-    agent::{Dispatch, LuauPlugins},
+    agent::LuauPlugins,
     chats::Answer,
     registry::Registry,
 };
@@ -25,10 +25,13 @@ use serde_json::{Value, json};
 use crate::common::{
     FakeChats as Chats,
     allow_waiting,
+    first_tool_end,
+    loaded_registry,
     memory_store,
-    open_registry,
+    plugin_records,
+    registry_dispatch,
     run_of,
-    single_plugin_checkout,
+    wait_first,
 };
 
 const HAND_OFF: &str = r#"
@@ -76,15 +79,7 @@ return heiko.plugin { uses = { store = true, chats = true },
 "#;
 
 fn registry(home: &std::path::Path) -> Registry {
-    let (jj, trunk) = single_plugin_checkout(
-        home.join("v1"),
-        "greet",
-        "A plugin.",
-        HAND_OFF,
-        None,
-    );
-    let registry = open_registry(home);
-    block_on_io(registry.reload(&jj, &trunk));
+    let registry = loaded_registry(home, "greet", "A plugin.", HAND_OFF, None);
     allow_waiting(&registry, "greet").unwrap();
     // The project `home`, of the one repository `home`.
     registry.lists_projects(&[heiko_ui_plugin::testing::project_ctx(
@@ -201,32 +196,19 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
         None,
     )
     .with_stores(registry.stores())
-    .with_dispatch(Dispatch {
-        allows: registry.allows(),
-        forms: registry.forms(),
-        registry: registry.clone(),
-        chats: Some(chats.clone()),
-    });
+    .with_dispatch(registry_dispatch(&registry, Some(chats.clone())));
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let allows = registry.allows();
     let (result, step, run, answered) = block_on_io(async {
         let mut run = agent.start("hand it off", &store);
         let (id, control) = (run.id(), run.control());
         let answering = async {
-            let key = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                async {
-                    loop {
-                        if let Some(key) = allows.waiting().into_iter().next() {
-                            return key;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(5))
-                            .await;
-                    }
-                },
+            let key = wait_first(
+                Duration::from_secs(10),
+                || allows.waiting().into_iter().next(),
+                "allow request never entered waiting state",
             )
-            .await
-            .expect("allow request never entered waiting state");
+            .await;
             assert_eq!(key.0, id.0.as_ref(), "the ask is the run's");
             if cancel {
                 control.cancel();
@@ -239,41 +221,13 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
                 })
                 .collect::<Vec<_>>()
         };
-        let events = async {
-            let events: Vec<RunEvent> = run.events().collect().await;
-            events
-        };
+        let events = async { run.events().collect::<Vec<RunEvent>>().await };
         let (answered, events) = tokio::join!(answering, events);
-        let (result, step) = events
-            .iter()
-            .find_map(|event| match event {
-                RunEvent::ToolEnd { output, .. } => Some((
-                    output
-                        .content
-                        .iter()
-                        .filter_map(|block| match block {
-                            heiko_ai::message::InputBlock::Text(text) => {
-                                Some(text.text.clone())
-                            }
-                            heiko_ai::message::InputBlock::Image(_) => None,
-                        })
-                        .collect::<String>(),
-                    output
-                        .details
-                        .as_ref()
-                        .map_or(serde_json::Value::Null, |details| {
-                            details["step"].clone()
-                        }),
-                )),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let (result, _, step) = first_tool_end(&events);
         (result, step, id, answered)
     });
-    let records = block_on_io(store.records(&run.0, NAME))
-        .unwrap()
-        .iter()
-        .filter_map(|body| serde_json::from_str(body).ok())
+    let records = plugin_records(&store, &run)
+        .into_iter()
         .filter(|record| {
             matches!(record, Record::Asked { .. } | Record::Answered { .. })
         })
@@ -393,15 +347,7 @@ return heiko.plugin {
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let (jj, trunk) = single_plugin_checkout(
-        home.path().join("repo"),
-        "rogue",
-        "Rogue.",
-        ROGUE,
-        None,
-    );
-    let registry = open_registry(home.path());
-    block_on_io(registry.reload(&jj, &trunk));
+    let registry = loaded_registry(home.path(), "rogue", "Rogue.", ROGUE, None);
     let chats = Arc::new(Chats::default());
 
     for action in [

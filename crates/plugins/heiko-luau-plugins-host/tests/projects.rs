@@ -10,7 +10,6 @@
 
 use std::{path::Path, sync::Arc};
 
-use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_luau_plugins_host::{
@@ -18,12 +17,20 @@ use heiko_luau_plugins_host::{
     chats::start_at,
     place::{Place, ProjectAt, RepoAt},
     registry::Registry,
-    runtime::{Files, JobRef, Manifest, load},
+    runtime::JobRef,
     store::Stores,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_ui_plugin::{ProjectCtx, RepoCtx, RepoId};
 use serde_json::{Value, json};
+
+use crate::common::{
+    load_described_plugin,
+    memory_store,
+    plugin_files,
+    run_luau_tests,
+    run_with_events,
+};
 
 /// A plugin that answers what its hooks are given, keeps a store, starts
 /// chats and, as a job, reads its store in every project.
@@ -684,13 +691,7 @@ fn a_runs_chat_starts_in_its_home_by_default() {
 #[test]
 fn a_plugin_declares_its_project_entries_and_the_old_names_are_unknown() {
     let load_of = |source: &str| {
-        let files = Files {
-            manifest: Manifest::parse(&Manifest::text("probe", "Probe."))
-                .unwrap(),
-            source: source.to_owned(),
-            ..Files::named("probe")
-        };
-        block_on_io(load("probe", files)).unwrap().declaration
+        load_described_plugin("probe", "Probe.", source).declaration
     };
     let new = load_of(PROBE);
     assert_eq!(
@@ -833,12 +834,7 @@ fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
     let project = project(home.path(), "p-1", "Acme", &["shop", "docs"]);
     // The run works in `docs`, which is not the project's first.
     let works_in = [project.repos[1].clone()];
-    let files = Files {
-        manifest: Manifest::parse(&Manifest::text("probe", "Probe.")).unwrap(),
-        source: RUNS.to_owned(),
-        ..Files::named("probe")
-    };
-    let loaded = block_on_io(load("probe", files)).unwrap();
+    let loaded = load_described_plugin("probe", "Probe.", RUNS);
     let settings = loaded.declaration.default_settings();
     let stores = Arc::new(Stores::memory());
     let plugins = LuauPlugins::new(
@@ -855,30 +851,25 @@ fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("where", json!({})))
         .turn(|t| t.text("done"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let store = memory_store();
     let agent = Agent::new(llm).plugin(plugins);
-    let (run, state) = block_on_io(async {
-        let mut run = agent.start("where am I", &store);
-        let id = run.id();
-        let events: Vec<RunEvent> = run.events().collect().await;
-        run.outcome().await.unwrap();
-        let state = events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                RunEvent::PluginReport { body, .. } => {
-                    match serde_json::from_value(body.clone()) {
-                        Ok(heiko_luau_plugins::Record::State {
-                            state, ..
-                        }) => Some(state),
-                        _ => None,
+    let (outcome, events) = run_with_events(&agent, "where am I", &store);
+    let run = outcome.run;
+    let state = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            RunEvent::PluginReport { body, .. } => {
+                match serde_json::from_value(body.clone()) {
+                    Ok(heiko_luau_plugins::Record::State { state, .. }) => {
+                        Some(state)
                     }
+                    _ => None,
                 }
-                _ => None,
-            })
-            .expect("the plugin's state");
-        (id, state)
-    });
+            }
+            _ => None,
+        })
+        .expect("the plugin's state");
     let seen = &state["seen"];
     let docs = json!({
         "id": "id-docs", "name": "docs",
@@ -979,11 +970,10 @@ return heiko.plugin({
 /// another.
 #[test]
 fn the_fake_run_of_a_test_is_in_a_project() {
-    let files = Files {
-        source: FAKED.into(),
-        tests: std::collections::BTreeMap::from([(
-            "projects".to_owned(),
-            r#"
+    let results = run_luau_tests(
+        "faked",
+        FAKED,
+        r#"
 local heiko = require("heiko")
 local t = heiko.test
 t.case("a fake run is in the project `test` by default", function()
@@ -1067,13 +1057,8 @@ t.case("the old names are gone", function()
     { op = "chat_start", args = { project = "p", repo = "r", text = "x" } })
   t.equal(heiko.ui.image({ id = "b" }, "image/png", "p", 2).fetch, { blob = { id = "b" }, project = "p" })
 end)
-"#
-            .to_owned(),
-        )]),
-        ..Files::named("faked")
-    };
-    let loaded = block_on_io(load("faked", files)).unwrap();
-    let results = block_on_io(loaded.test(Default::default()));
+"#,
+    );
     assert_eq!(results.len(), 4, "{results:?}");
     for result in &results {
         assert!(result.passed, "{}: {:?}", result.name, result.error);
@@ -1085,8 +1070,9 @@ end)
 /// path is the loop's workspace; what it came to says the project.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_loops_run_is_in_a_project() {
-    let files = Files {
-        source: r#"
+    let files = plugin_files(
+        "looped",
+        r#"
 local heiko = require("heiko")
 return heiko.plugin({
   start = function(plan, model, env)
@@ -1094,10 +1080,8 @@ return heiko.plugin({
     model.project = env.project
   end,
 })
-"#
-        .into(),
-        ..Files::named("looped")
-    };
+"#,
+    );
     for (spec, id) in [
         (json!({ "model": [{ "text": "Done." }] }), "test"),
         (
