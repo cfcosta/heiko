@@ -20,22 +20,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_direnv::{Act, NAME, Record};
 use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_ui::host::Host;
 use heiko_ui_state::{models::ModelChoice, view::Item};
 use heiko_vcs::{Checkout, Identity};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::LuauSettings as _;
-
-const REPO: &str = "repo";
-const WAIT: Duration = Duration::from_secs(60);
+use crate::common::host::{REPO, WAIT, host_in_dir, own_dir};
 
 /// The fake direnv's directory, first on `PATH`, and the XDG
 /// directories, all the test binary's own.
@@ -80,12 +74,12 @@ fn host(
     envrc: &str,
 ) -> (Host, UnboundedReceiver<RunEvent>, PathBuf) {
     environment();
-    let checkout = tempfile::tempdir().unwrap().keep();
+    let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
     std::fs::write(checkout.join(".envrc"), envrc).unwrap();
     git(&checkout, &["add", ".envrc"]);
     git(&checkout, &["commit", "--quiet", "-m", "first"]);
-    let data = tempfile::tempdir().unwrap().keep();
+    let data = own_dir();
     let checkout = heiko_vcs::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         data.join("repos/repo"),
@@ -93,41 +87,8 @@ fn host(
     )
     .map(Checkout::from)
     .unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(data.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: data.join("runs.db"),
-        repos: data.join("repos"),
-        settings: data.join("models.json"),
-        project_list: data.join("projects.json"),
-        home: Some(data.join("home")),
-        services: Default::default(),
-    };
-    heiko::install();
-    let (host, events) =
-        Host::with_agent(runtime, Agent::new(llm).name("coder"), store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
-    (
-        host.with_repository(
-            REPO,
-            std::sync::Arc::new(heiko_vcs::JjRepository::new(
-                checkout,
-                Identity::default(),
-            )),
-        ),
-        events,
-        data,
-    )
+    let (host, events) = host_in_dir(&data, llm, checkout);
+    (host, events, data)
 }
 
 /// A turn running `command` with `exec_command`, then one answering.

@@ -7,23 +7,27 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_store::{Entry, TurnUsage};
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::Host;
 use heiko_ui_state::models::ModelChoice;
-use heiko_vcs::{Checkout, Identity};
+use heiko_vcs::Checkout;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::LuauSettings as _;
-
-const REPO: &str = "repo";
-const WAIT: Duration = Duration::from_secs(60);
+use crate::common::host::{
+    REPO,
+    checkout_with_readme,
+    finish_run,
+    host_in,
+    jj_repo,
+    runtime,
+    stamp_forge_on_project_list,
+    until_end,
+    wait_until_done,
+};
 
 /// What outlives a host: its store, repository list and checkout.
 struct Disk {
@@ -35,18 +39,8 @@ struct Disk {
 impl Disk {
     fn new() -> Self {
         let src = tempfile::tempdir().unwrap();
-        git(src.path(), &["init", "--quiet"]);
-        std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-        git(src.path(), &["add", "README.md"]);
-        git(src.path(), &["commit", "--quiet", "-m", "first"]);
         let dir = tempfile::tempdir().unwrap();
-        let checkout = heiko_vcs::CheckoutRepo::import(
-            src.path().to_str().unwrap(),
-            dir.path().join("p"),
-            Identity::default(),
-        )
-        .map(Checkout::from)
-        .unwrap();
+        let checkout = checkout_with_readme(src.path(), &dir.path().join("p"));
         Self {
             dir,
             _src: src,
@@ -60,52 +54,16 @@ impl Disk {
 
     /// A host started on what is on disk, as heiko starts.
     fn start(&self, llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime
-            .block_on(heiko_store_sqlite::open(self.db()))
-            .unwrap();
+        let rt = runtime();
+        let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
         let root = self.dir.path();
         // heiko lists only repositories from GitHub, as this one stands
         // for: so the list keeps its main chat across starts.
-        let list = root.join("projects.json");
-        if let Ok(text) = std::fs::read_to_string(&list) {
-            let mut saved: serde_json::Value =
-                serde_json::from_str(&text).unwrap();
-            for repo in saved["repos"].as_array_mut().into_iter().flatten() {
-                repo["forge"] = serde_json::json!("owner/repo");
-            }
-            std::fs::write(&list, saved.to_string()).unwrap();
-        }
-        let config = HostConfig {
-            credentials: Credentials::new(root.join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: self.db(),
-            repos: root.join("repos"),
-            settings: root.join("models.json"),
-            project_list: root.join("projects.json"),
-            home: Some(root.join("home")),
-            services: Default::default(),
-        };
-        let agent = Agent::new(llm).name("coder");
-        heiko::install();
-        let (host, events) = Host::with_agent(runtime, agent, store, config);
-        // Memory's pass after each run asks the model once more: these
-        // scripts answer only the requests they write.
-        let host = host.with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            serde_json::json!({ "after_each_run": false }),
-        );
+        stamp_forge_on_project_list(root);
+        let (host, events) =
+            host_in(root, rt, store, Agent::new(llm).name("coder"));
         (
-            host.with_repository(
-                REPO,
-                std::sync::Arc::new(heiko_vcs::JjRepository::new(
-                    self.checkout.clone(),
-                    Identity::default(),
-                )),
-            ),
+            host.with_repository(REPO, jj_repo(self.checkout.clone())),
             events,
         )
     }
@@ -123,26 +81,6 @@ impl Disk {
     }
 }
 
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(RunEvent::RunEnd { .. }) => return,
-            Ok(_) => {}
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("the run did not end");
-}
-
-fn wait_until_done(host: &Host, run: &RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
-}
-
 /// A chat on `prompt` that writes and commits `file`.
 fn chat(
     host: &Host,
@@ -152,8 +90,7 @@ fn chat(
     let view = host
         .block_on(host.start(prompt, &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(events);
-    wait_until_done(host, &view.id);
+    finish_run(host, events, &view.id);
     view.id
 }
 

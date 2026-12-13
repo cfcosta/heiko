@@ -7,7 +7,7 @@ use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
 
 use crate::common::{
-    host::host_on,
+    host::{host_config, host_on, runtime},
     screen::{HostScreen, click_button, shows_text, type_into, type_text},
 };
 
@@ -115,35 +115,20 @@ fn saving_a_new_or_edited_server_updates_the_listing() {
 #[test]
 fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     use heiko_agent::agent::Agent;
-    use heiko_ui::{
-        accounts::Credentials,
-        host::{Host, HostConfig, HostOut},
-    };
+    use heiko_ui::host::{Host, HostOut};
 
     heiko::install();
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
     let settings = path.join("models.json");
     std::fs::create_dir(&settings).unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let (host, events) = Host::with_agent_no_jobs(
-        runtime,
+        rt,
         Agent::new(ScriptedModel::new()).name("coder"),
         store,
-        HostConfig {
-            credentials: Credentials::new(path.join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: path.join("runs.db"),
-            repos: path.join("repos"),
-            settings: settings.clone(),
-            project_list: path.join("projects.json"),
-            home: Some(path.join("home")),
-            services: Default::default(),
-        },
+        host_config(path),
     );
     let mut ui = HostScreen::new(
         host,

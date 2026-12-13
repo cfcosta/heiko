@@ -22,7 +22,10 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use crate::common::screen::{HostScreen, shows_text};
+use crate::common::{
+    host::{host_config, runtime},
+    screen::{HostScreen, shows_text},
+};
 
 fn make_checkout(path: &Path, colocated: bool) {
     fs::create_dir(path).unwrap();
@@ -95,17 +98,10 @@ fn add_local_folder_preserves_git_state_and_recovers_from_catalog_failure() {
     let config = HostConfig {
         credentials: Credentials::new(data.path().join("credentials")),
         model: None,
-        store: data.path().join("runs.db"),
-        repos: data.path().join("repos"),
-        settings: data.path().join("models.json"),
-        project_list: project_list.clone(),
         home: None,
-        services: Default::default(),
+        ..host_config(data.path())
     };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     heiko::install();
     let (host, events) = Host::with_agent(

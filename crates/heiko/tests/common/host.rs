@@ -1,8 +1,14 @@
 //! Shared single-repository host fixtures and run lifecycle helpers.
 
-use std::{path::Path, time::Duration};
+#![allow(dead_code)]
 
-use heiko_agent::{agent::Agent, event::RunEvent};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
 use heiko_store::Store;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -19,8 +25,62 @@ use super::LuauSettings as _;
 /// is given, as a clone from GitHub would be.
 pub(crate) const REPO: &str = "repo";
 
+/// A fresh temporary directory kept on disk for a test host's files.
+pub(crate) fn own_dir() -> PathBuf {
+    tempfile::tempdir().unwrap().keep()
+}
+
+/// Standard multi-threaded Tokio runtime for synchronous test entry points.
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Standard [`HostConfig`] rooted under `dir`.
+pub(crate) fn host_config(dir: &Path) -> HostConfig {
+    HostConfig {
+        credentials: Credentials::new(dir.join("config")),
+        model: Some("gpt-6-luna".into()),
+        store: dir.join("runs.db"),
+        repos: dir.join("repos"),
+        settings: dir.join("models.json"),
+        project_list: dir.join("projects.json"),
+        home: Some(dir.join("home")),
+        services: Default::default(),
+    }
+}
+
+/// Wraps `checkout` in a `JjRepository` with the default test identity.
+pub(crate) fn jj_repo(checkout: Checkout) -> Arc<heiko_vcs::JjRepository> {
+    Arc::new(heiko_vcs::JjRepository::new(checkout, Identity::default()))
+}
+
+/// Turns off memory's post-run pass so scripted models only answer the
+/// requests their test scripts write.
+pub(crate) fn disable_memory_after_run(host: Host) -> Host {
+    host.with_luau_settings(
+        heiko_luau_plugins::names::MEMORY,
+        serde_json::json!({ "after_each_run": false }),
+    )
+}
+
+/// Stamps `"owner/repo"` as the forge on saved repositories in
+/// `root/projects.json`, so restarted hosts keep their main chat across starts.
+pub(crate) fn stamp_forge_on_project_list(root: &Path) {
+    let list = root.join("projects.json");
+    if let Ok(text) = std::fs::read_to_string(&list) {
+        let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for repo in saved["repos"].as_array_mut().into_iter().flatten() {
+            repo["forge"] = serde_json::json!("owner/repo");
+        }
+        std::fs::write(&list, saved.to_string()).unwrap();
+    }
+}
+
 pub(crate) fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_on(llm, &tempfile::tempdir().unwrap().keep())
+    host_on(llm, &own_dir())
 }
 
 /// A checkout imported from `clone`, which is made a Git repository
@@ -35,23 +95,78 @@ pub(crate) fn checkout_of(clone: &Path) -> Checkout {
     }
     heiko_vcs::CheckoutRepo::import(
         clone.to_str().unwrap(),
-        tempfile::tempdir().unwrap().keep().join("p"),
+        own_dir().join("p"),
         Identity::default(),
     )
     .map(Checkout::from)
     .unwrap()
 }
 
+/// A checkout imported from a fresh empty-commit Git repository.
+pub(crate) fn fresh_checkout() -> Checkout {
+    checkout_of(&own_dir())
+}
+
+/// Initializes a Git repo at `src` with `README.md` (`"hello\n"`) if needed
+/// and imports it into `dst`.
+pub(crate) fn checkout_with_readme(src: &Path, dst: &Path) -> Checkout {
+    if !src.join(".git").exists() {
+        git(src, &["init", "--quiet"]);
+        std::fs::write(src.join("README.md"), "hello\n").unwrap();
+        git(src, &["add", "README.md"]);
+        git(src, &["commit", "--quiet", "-m", "first"]);
+    }
+    heiko_vcs::CheckoutRepo::import(
+        src.to_str().unwrap(),
+        dst.to_path_buf(),
+        Identity::default(),
+    )
+    .map(Checkout::from)
+    .unwrap()
+}
+
+/// A host keeping all of its files under `dir`, with memory's post-run pass
+/// disabled.
+pub(crate) fn host_in(
+    dir: &Path,
+    runtime: tokio::runtime::Runtime,
+    store: Store,
+    agent: Agent,
+) -> (Host, UnboundedReceiver<RunEvent>) {
+    heiko::install();
+    let (host, events) =
+        Host::with_agent(runtime, agent, store, host_config(dir));
+    (disable_memory_after_run(host), events)
+}
+
+/// [`host_in`] backed by an in-memory SQLite store and a `"coder"` agent on
+/// `llm`.
+pub(crate) fn host_in_memory(
+    dir: &Path,
+    llm: ScriptedModel,
+) -> (Host, UnboundedReceiver<RunEvent>) {
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+    host_in(dir, rt, store, Agent::new(llm).name("coder"))
+}
+
+/// [`host_in_memory`] with `checkout` registered as [`REPO`].
+pub(crate) fn host_in_dir(
+    dir: &Path,
+    llm: ScriptedModel,
+    checkout: Checkout,
+) -> (Host, UnboundedReceiver<RunEvent>) {
+    let (host, events) = host_in_memory(dir, llm);
+    (host.with_repository(REPO, jj_repo(checkout)), events)
+}
+
 pub(crate) fn host_on(
     llm: ScriptedModel,
     root: &Path,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    host_over(runtime, store, llm, root)
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+    host_over(rt, store, llm, root)
 }
 
 /// [`host_on`] over a store in the file `db`, which a test can open
@@ -61,12 +176,9 @@ pub(crate) fn host_with_store(
     root: &Path,
     db: &Path,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::open(db)).unwrap();
-    host_over(runtime, store, llm, root)
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::open(db)).unwrap();
+    host_over(rt, store, llm, root)
 }
 
 pub(crate) fn host_over(
@@ -107,26 +219,15 @@ pub(crate) fn host_of(
     };
     heiko::install();
     let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
+    let host = disable_memory_after_run(host);
     (
-        host.with_repository(
-            REPO,
-            std::sync::Arc::new(heiko_vcs::JjRepository::new(
-                checkout_of(root),
-                Identity::default(),
-            )),
-        ),
+        host.with_repository(REPO, jj_repo(checkout_of(root))),
         events,
     )
 }
 
 /// A repository list of the test's own, so tests do not share one.
-pub(crate) fn fresh_repo_list() -> std::path::PathBuf {
+pub(crate) fn fresh_repo_list() -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNT: AtomicU32 = AtomicU32::new(0);
     // A directory of its own: a host keeps its plugins' files next to
@@ -168,16 +269,27 @@ pub(crate) fn until_end(
 
 /// Starts a top-level run in the repository with `prompt`, the run the
 /// others nest under (runs nest one level), and returns its id.
-pub(crate) fn top_level(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
+pub(crate) fn top_level(host: &Host, prompt: &str) -> RunId {
     host.block_on(host.start(prompt, &ModelChoice::default(), REPO))
         .unwrap()
         .id
 }
 
-pub(crate) fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
+pub(crate) fn wait_until_done(host: &Host, run: &RunId) {
     let deadline = std::time::Instant::now() + WAIT;
     while host.is_running(run) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!host.is_running(run));
+}
+
+/// Receives until `RunEnd` and then waits for `run` to stop running.
+pub(crate) fn finish_run(
+    host: &Host,
+    events: &mut UnboundedReceiver<RunEvent>,
+    run: &RunId,
+) -> Vec<RunEvent> {
+    let seen = until_end(events);
+    wait_until_done(host, run);
+    seen
 }

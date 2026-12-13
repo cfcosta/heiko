@@ -10,64 +10,35 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::{Arc, Once},
-    time::Duration,
-};
+use std::{path::Path, sync::Arc};
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_agent::event::RunEvent;
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::Host;
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     models::ModelChoice,
     view::{Item, RunView, ToolState},
 };
-use heiko_vcs::{Checkout, Identity};
+use heiko_vcs::Checkout;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::LuauSettings as _;
-
-const REPO: &str = "repo";
-const WAIT: Duration = Duration::from_secs(60);
-
-/// The app's plugins, the Luau ones among them: a process has one
-/// registry.
-fn install() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
-}
-
-/// A directory of the test's own, where the host keeps its files.
-fn own_dir() -> PathBuf {
-    tempfile::tempdir().unwrap().keep()
-}
+use crate::common::host::{
+    REPO,
+    checkout_of,
+    host_in_dir,
+    own_dir,
+    until_end,
+    wait_until_done,
+};
 
 /// A checkout imported from a new repository with one commit, under
 /// `dir`.
 fn checkout(dir: &Path) -> Checkout {
     let checkout = dir.join("checkout");
-    if !checkout.exists() {
-        std::fs::create_dir_all(&checkout).unwrap();
-        git(&checkout, &["init", "--quiet"]);
-        git(
-            &checkout,
-            &["commit", "--quiet", "--allow-empty", "-m", "first"],
-        );
-    }
-    // Each host imports it afresh; its plugins' stores stay in `dir`.
-    heiko_vcs::CheckoutRepo::import(
-        checkout.to_str().unwrap(),
-        own_dir().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
+    std::fs::create_dir_all(&checkout).unwrap();
+    checkout_of(&checkout)
 }
 
 /// A host on `llm` keeping its files in `dir`, with one repository, and
@@ -77,39 +48,8 @@ fn host_at(
     llm: &ScriptedModel,
     score: Option<f64>,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    install();
     crate::common::enable_all_luau_plugins(dir);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(dir.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: dir.join("runs.db"),
-        repos: dir.join("repos"),
-        settings: dir.join("models.json"),
-        project_list: dir.join("projects.json"),
-        home: Some(dir.join("home")),
-        services: Default::default(),
-    };
-    let agent = Agent::new(llm.clone()).name("coder");
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host
-        .with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            json!({ "after_each_run": false }),
-        )
-        .with_repository(
-            REPO,
-            Arc::new(heiko_vcs::JjRepository::new(
-                checkout(dir),
-                Identity::default(),
-            )),
-        );
+    let (host, events) = host_in_dir(dir, llm.clone(), checkout(dir));
     let host = match score {
         Some(score) => {
             host.with_service(heiko_decide::Upstream(Arc::new(decide(score))))
@@ -138,32 +78,6 @@ fn decide(score: f64) -> heiko_decide::fake::FakeDecider {
             .collect();
         Ok(heiko_decide::fake::response(answers, request))
     })
-}
-
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) -> Vec<RunEvent> {
-    let deadline = std::time::Instant::now() + WAIT;
-    let mut seen = Vec::new();
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => {
-                let end = matches!(event, RunEvent::RunEnd { .. });
-                seen.push(event);
-                if end {
-                    return seen;
-                }
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}: {seen:?}");
-}
-
-fn wait_until_done(host: &Host, run: &RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
 }
 
 /// Carries out the rules page's `action` with `args`, as a click on it

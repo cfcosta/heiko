@@ -9,59 +9,27 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, Once},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_agent::{event::RunEvent, tool::RunId};
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::Host;
 use heiko_ui_state::{
     models::ModelChoice,
     view::{Item, RunView},
 };
-use heiko_vcs::{Checkout, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::LuauSettings as _;
-
-const REPO: &str = "repo";
-const WAIT: Duration = Duration::from_secs(60);
-
-/// The app's plugins, the Luau ones among them: a process has one
-/// registry.
-fn install() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
-}
-
-/// A directory of the test's own, where the host keeps its files.
-fn own_dir() -> PathBuf {
-    tempfile::tempdir().unwrap().keep()
-}
-
-/// A checkout imported from a new repository with one commit.
-fn checkout() -> Checkout {
-    let checkout = own_dir();
-    git(&checkout, &["init", "--quiet"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "first"],
-    );
-    heiko_vcs::CheckoutRepo::import(
-        checkout.to_str().unwrap(),
-        own_dir().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
-}
+use crate::common::host::{
+    REPO,
+    WAIT,
+    fresh_checkout,
+    host_in_dir,
+    own_dir,
+    until_end,
+    wait_until_done,
+};
 
 /// A host on `llm` with one repository, its decider `decide` if there is one.
 fn host_on(
@@ -79,71 +47,14 @@ fn host_with(
     llm: &ScriptedModel,
     decide: Option<Arc<dyn heiko_decide::Decider>>,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    install();
     let dir = own_dir();
     crate::common::enable_all_luau_plugins(&dir);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(dir.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: dir.join("runs.db"),
-        repos: dir.join("repos"),
-        settings: dir.join("models.json"),
-        project_list: dir.join("projects.json"),
-        home: Some(dir.join("home")),
-        services: Default::default(),
-    };
-    let agent = Agent::new(llm.clone()).name("coder");
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host
-        .with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            json!({ "after_each_run": false }),
-        )
-        .with_repository(
-            REPO,
-            Arc::new(heiko_vcs::JjRepository::new(
-                checkout(),
-                Identity::default(),
-            )),
-        );
+    let (host, events) = host_in_dir(&dir, llm.clone(), fresh_checkout());
     let host = match decide {
         Some(decide) => host.with_service(heiko_decide::Upstream(decide)),
         None => host,
     };
     (host, events)
-}
-
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) -> Vec<RunEvent> {
-    let deadline = std::time::Instant::now() + WAIT;
-    let mut seen = Vec::new();
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => {
-                let end = matches!(event, RunEvent::RunEnd { .. });
-                seen.push(event);
-                if end {
-                    return seen;
-                }
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}: {seen:?}");
-}
-
-fn wait_until_done(host: &Host, run: &RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
 }
 
 /// heiko-goal's state in `view`, as heiko-luau-plugins' fold keeps it.

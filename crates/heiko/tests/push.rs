@@ -9,27 +9,24 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_testing::{
     git::{self, git},
     scripted::ScriptedModel,
 };
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_ui::host::Host;
 use heiko_ui_state::models::ModelChoice;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::{self, LuauSettings as _, forge::FakeForge};
+use crate::common::{
+    self,
+    forge::FakeForge,
+    host::{finish_run, host_in_memory, until_end, wait_until_done},
+};
 
 const FULL_NAME: &str = "cfcosta/hello";
-const WAIT: Duration = Duration::from_secs(60);
 
 /// GitHub as a bare repository at `<remote>/cfcosta/hello.git`, whose
 /// `main` has one commit with `README.md`.
@@ -85,51 +82,8 @@ fn host(
     forge: std::sync::Arc<FakeForge>,
     data: &Path,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(data.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: data.join("unused.db"),
-        repos: data.join("repos"),
-        settings: data.join("models.json"),
-        project_list: data.join("projects.json"),
-        home: Some(data.join("home")),
-        services: Default::default(),
-    };
-    let agent = Agent::new(llm).name("coder");
-    heiko::install();
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
+    let (host, events) = host_in_memory(data, llm);
     (host.with_forge(forge), events)
-}
-
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(RunEvent::RunEnd { .. }) => return,
-            Ok(_) => {}
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}");
-}
-
-fn wait_until_done(host: &Host, run: &RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
 }
 
 /// Runs `run` on `prompt` to its end, as a message to it does.
@@ -141,8 +95,7 @@ fn go_on(
 ) {
     host.block_on(host.resume(run, prompt, &ModelChoice::default()))
         .unwrap();
-    until_end(events);
-    wait_until_done(host, run);
+    finish_run(host, events, run);
 }
 
 /// What a chat writes at `path` in the repository, mounted in its

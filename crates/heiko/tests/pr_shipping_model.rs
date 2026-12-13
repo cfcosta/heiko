@@ -38,10 +38,7 @@ use heiko_testing::{
     git::{self, git},
     scripted::ScriptedModel,
 };
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_ui::host::Host;
 use heiko_ui_plugin::forge::{
     Checks as ForgeChecks,
     MergeMethod,
@@ -56,9 +53,18 @@ use heiko_ui_state::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::{self, LuauSettings as _, forge::FakeForge};
+use crate::common::{
+    self,
+    forge::FakeForge,
+    host::{
+        disable_memory_after_run,
+        host_config,
+        runtime,
+        until_end,
+        wait_until_done,
+    },
+};
 
-const WAIT: Duration = Duration::from_secs(30);
 const REPO_NAMES: [&str; 3] = ["api", "web", "notes"];
 
 fn open_host(
@@ -66,57 +72,19 @@ fn open_host(
     forge: Arc<FakeForge>,
     data: &Path,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+    let rt = runtime();
+    let store = rt
+        .block_on(heiko_store_sqlite::SqliteStore::open(data.join("runs.db")))
         .unwrap();
-    let db = data.join("runs.db");
-    let store = runtime
-        .block_on(heiko_store_sqlite::SqliteStore::open(&db))
-        .unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(data.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: db,
-        repos: data.join("repos"),
-        settings: data.join("models.json"),
-        project_list: data.join("projects.json"),
-        home: Some(data.join("home")),
-        services: Default::default(),
-    };
     let agent = Agent::new(llm).name("coder");
     heiko::install();
     let (host, events) =
-        Host::with_agent_no_jobs(runtime, agent, Arc::new(store), config);
-    let host = host
-        .with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            serde_json::json!({ "after_each_run": false }),
-        )
+        Host::with_agent_no_jobs(rt, agent, Arc::new(store), host_config(data));
+    let host = disable_memory_after_run(host)
         .with_forge(forge)
         .with_listed_repos()
         .unwrap();
     (host, events)
-}
-
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) {
-    let deadline = Instant::now() + WAIT;
-    while Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(RunEvent::RunEnd { .. }) => return,
-            Ok(_) => {}
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}");
-}
-
-fn wait_until_done(host: &Host, run: &RunId) {
-    let deadline = Instant::now() + WAIT;
-    while host.is_running(run) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
 }
 
 fn bare_has(bare: &Path, rev: &str, path: &str) -> bool {

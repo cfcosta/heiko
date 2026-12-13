@@ -34,12 +34,17 @@ use crate::common::{
         REPO,
         WAIT,
         checkout_of,
+        checkout_with_readme,
+        finish_run,
         fresh_repo_list,
         host,
+        host_config,
         host_of,
         host_on,
         host_over,
         host_with_store,
+        own_dir,
+        runtime,
         top_level,
         until_end,
         wait_until_done,
@@ -52,17 +57,14 @@ fn routed_host(
     main: &ScriptedModel,
     child: &ScriptedModel,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(Routed {
         main: main.clone(),
         child: child.clone(),
     })
     .name("coder");
-    host_of(runtime, store, agent, &tempfile::tempdir().unwrap().keep())
+    host_of(rt, store, agent, &own_dir())
 }
 
 /// A repository has no main chat (ADR 0076): a new chat is a top-level
@@ -94,8 +96,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
         .block_on(host.start("one", &ModelChoice::default(), REPO))
         .unwrap();
     assert_eq!(first.origin, Origin::Root);
-    until_end(&mut events);
-    wait_until_done(&host, &first.id);
+    finish_run(&host, &mut events, &first.id);
 
     // Forking forks from the chosen run and inherits its conversation.
     host.block_on(host.resume(
@@ -104,8 +105,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
         &ModelChoice::default(),
     ))
     .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &first.id);
+    finish_run(&host, &mut events, &first.id);
     let second = host
         .block_on(host.fork(&first.id, None, "two", &ModelChoice::default()))
         .unwrap();
@@ -116,8 +116,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
             turn: 2
         }
     );
-    until_end(&mut events);
-    wait_until_done(&host, &second.id);
+    finish_run(&host, &mut events, &second.id);
     let asked = llm.requests().pop().unwrap();
     assert!(
         format!("{:?}", asked.transcript).contains("hello first"),
@@ -128,8 +127,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
     let third = host
         .block_on(host.start("three", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &third.id);
+    finish_run(&host, &mut events, &third.id);
     let refused = host.block_on(host.land(&third.id)).unwrap_err();
     assert!(format!("{refused:#}").contains("top-level"), "{refused:#}");
     let checkout = common::checkout(&host, REPO);
@@ -159,8 +157,7 @@ fn written_titles_come_back_in_history() {
         ))
         .unwrap();
     assert_eq!(view.title, "Say hello");
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -182,8 +179,7 @@ fn a_stored_run_shows_the_plan_it_ran_with() {
     let live = host
         .block_on(host.start("Look around", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &live.id);
+    finish_run(&host, &mut events, &live.id);
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|view| view.id == live.id).unwrap();
     assert_eq!(stored.plan, live.plan);
@@ -270,8 +266,7 @@ fn images_go_to_the_model_and_come_back_by_reference() {
         &ModelChoice::default(),
     ))
     .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     let sent = serde_json::to_string(&llm.requests()[1].transcript).unwrap();
     assert!(sent.contains(&second.data));
 
@@ -390,18 +385,15 @@ fn heiko_s_message_is_heiko_s_in_a_stored_run() {
         .turn(|t| t.text("again"));
     let (host, mut events) = host(llm);
     let main = top_level(&host, "hello");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let report = "Two chats landed on main.";
     host.block_on(host.resume_by_heiko(&main, report, &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     // The person's words, even the same ones, stay theirs.
     host.block_on(host.resume(&main, report, &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
 
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|view| view.id == main).unwrap();
@@ -428,8 +420,7 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
         .turn(|t| t.text("two").stall(Duration::from_millis(300)));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "hello");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
 
     let choice = ModelChoice::default();
     let (person, heiko) = host.block_on(async {
@@ -443,8 +434,7 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
         "{person:?} and {heiko:?}: exactly one starts"
     );
     assert!(host.is_running(&main));
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     assert_eq!(llm.requests().len(), 2, "one turn after the first");
 }
 
@@ -467,12 +457,10 @@ fn a_chat_of_a_project_with_no_repository_goes_on() {
             None,
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     host.block_on(host.resume(&view.id, "and more", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     llm.assert_exhausted();
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|run| run.id == view.id).unwrap();
@@ -484,18 +472,8 @@ fn a_chat_of_a_project_with_no_repository_goes_on() {
 #[test]
 fn forks_start_from_a_turn_and_come_back_in_history() {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
     let write = |content: &str| serde_json::json!({ "path": format!("{REPO}/a.txt"), "content": content });
     let commit = |message: &str| {
@@ -522,8 +500,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     );
 
     let main = top_level(&host, "write a.txt twice");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
     assert_eq!(
         std::fs::read_to_string(main_dir.join(REPO).join("a.txt")).unwrap(),
@@ -544,8 +521,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
             turn: 1
         }
     );
-    until_end(&mut events);
-    wait_until_done(&host, &fork.id);
+    finish_run(&host, &mut events, &fork.id);
     let fork_dir = host.block_on(host.workspace(&fork.id)).unwrap();
     // The fork asked its own model, at its own effort.
     let asked = llm.requests();
@@ -620,8 +596,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
         "{:?}",
         stacked.origin
     );
-    until_end(&mut events);
-    wait_until_done(&host, &stacked.id);
+    finish_run(&host, &mut events, &stacked.id);
 
     // Keeping the fork keeps the main chat's clone: it is the main
     // workspace, which never goes.
@@ -635,18 +610,8 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
 #[test]
 fn a_fork_lands_on_its_parent_and_closes() {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
@@ -674,8 +639,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
     );
 
     let main = top_level(&host, "write two files");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
     let fork = host
         .block_on(host.fork(
@@ -685,8 +649,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
             &ModelChoice::default(),
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &fork.id);
+    finish_run(&host, &mut events, &fork.id);
     let fork_dir = host.block_on(host.workspace(&fork.id)).unwrap();
     assert!(fork_dir.join(REPO).join("c.txt").exists());
     assert!(
@@ -774,18 +737,8 @@ struct AfterUpdate {
 
 fn a_chat_after_an_update() -> AfterUpdate {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
@@ -812,14 +765,12 @@ fn a_chat_after_an_update() -> AfterUpdate {
     );
 
     let main = top_level(&host, "write a");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
     let chat = host
         .block_on(host.fork(&main, None, "write c", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
 
     std::fs::write(src.path().join("NEW.md"), "new\n").unwrap();
     git(src.path(), &["add", "NEW.md"]);
@@ -885,8 +836,7 @@ fn asking_where_a_top_level_run_lands_makes_no_run() {
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm.clone());
     let run = top_level(&host, "write a");
-    until_end(&mut events);
-    wait_until_done(&host, &run);
+    finish_run(&host, &mut events, &run);
     let rounds = (0..9).map(|_| async {
         tokio::join!(
             host.preview_landing(&run),
@@ -939,14 +889,12 @@ fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
         .turn(|t| t.text("still at it").delay(Duration::from_millis(800)));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "start");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let fork = host
         .block_on(host.fork(&main, None, "write c", &ModelChoice::default()))
         .unwrap()
         .id;
-    until_end(&mut events);
-    wait_until_done(&host, &fork);
+    finish_run(&host, &mut events, &fork);
     assert!(!host.block_on(host.lands_by_queue(&fork)).unwrap(), "idle");
 
     host.block_on(host.resume(&main, "go on", &ModelChoice::default()))
@@ -961,8 +909,7 @@ fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
     );
     assert_eq!(host.block_on(host.ending_of(&fork)).unwrap(), None);
 
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let drained = host.block_on(host.main_turn_ended(&main)).unwrap();
     assert_eq!(
         drained
@@ -1127,18 +1074,8 @@ impl heiko_ai::llm::LlmSession for RoutedSession {
 #[test]
 fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let main_llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call("spawn", serde_json::json!({ "task": "write c.txt" }))
@@ -1161,10 +1098,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
             )
         })
         .turn(|t| t.text("wrote c.txt"));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     // On disk, so the test reads the queue's records back itself.
     let db = tempfile::tempdir().unwrap();
     let store = runtime
@@ -1259,8 +1193,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     ));
     // heiko's turn reports it to main.
     host.block_on(host.start_resolving(&main, &prompt)).unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
     assert!(asked.contains("wrote c.txt"), "{asked}");
     main_llm.assert_exhausted();
@@ -1282,22 +1215,9 @@ fn detached_sub_agent(
     [tempfile::TempDir; 2],
 ) {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(Routed {
         main: main_llm.clone(),
@@ -1475,8 +1395,7 @@ fn a_message_for_a_sub_agent_that_ended_goes_to_main() {
     };
     assert_eq!(to, main);
     assert!(text.ends_with("\n\n> and e.txt"), "{text}");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
     assert!(asked.contains("> and e.txt"), "{asked}");
     main_llm.assert_exhausted();
@@ -1538,8 +1457,7 @@ fn changes_nothing_and_is_reported(without_head: bool) {
     assert!(prompt.contains("README.md says hello"), "{prompt}");
     assert!(prompt.contains("[It changed no files.]"), "{prompt}");
     host.block_on(host.start_resolving(&main, &prompt)).unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let asked = format!("{:?}", main_llm.requests().last().unwrap().transcript);
     assert!(asked.contains("[It changed no files.]"), "{asked}");
     main_llm.assert_exhausted();
@@ -1591,18 +1509,8 @@ impl heiko_agent::plugin::PluginRun for SlowFinishRun {
 #[test]
 fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let main_llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call("spawn", serde_json::json!({ "task": "read one" }))
@@ -1615,10 +1523,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     let child_llm = ScriptedModel::new()
         .turn(|t| t.text("answer one"))
         .turn(|t| t.text("answer two"));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(Routed {
         main: main_llm.clone(),
@@ -1719,15 +1624,13 @@ fn runs_come_back_under_their_repository() {
         .block_on(host.start("in the first", &ModelChoice::default(), REPO))
         .unwrap();
     assert_eq!(home_of(&host, &here), REPO);
-    until_end(&mut events);
-    wait_until_done(&host, &here.id);
+    finish_run(&host, &mut events, &here.id);
     let there = host
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
     assert_eq!(home_of(&host, &there), "other");
     assert_ne!(here.project, there.project, "each in its own project");
-    until_end(&mut events);
-    wait_until_done(&host, &there.id);
+    finish_run(&host, &mut events, &there.id);
 
     let history = host.block_on(host.history()).unwrap();
     let repo_of = |id| {
@@ -1925,16 +1828,7 @@ fn a_listed_repository_keeps_its_id() {
 
 fn config_on(data: &Path) -> HostConfig {
     heiko::install();
-    HostConfig {
-        credentials: Credentials::new(data.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: data.join("runs.db"),
-        repos: data.join("repos"),
-        settings: data.join("models.json"),
-        project_list: data.join("projects.json"),
-        home: Some(data.join("home")),
-        services: Default::default(),
-    }
+    host_config(data)
 }
 
 #[test]
@@ -2113,18 +2007,8 @@ fn github_repositories_clone_into_heiko() {
 #[test]
 fn a_finished_run_goes_on_in_its_workspace() {
     let src = tempfile::tempdir().unwrap();
-    git(src.path(), &["init", "--quiet"]);
-    std::fs::write(src.path().join("README.md"), "hello\n").unwrap();
-    git(src.path(), &["add", "README.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs::CheckoutRepo::import(
-        src.path().to_str().unwrap(),
-        repos.path().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap();
+    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| {
@@ -2152,8 +2036,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     let chat = host
         .block_on(host.start("write a.txt", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
 
     // The chat goes on on another model, without a fork.
@@ -2214,8 +2097,7 @@ fn an_effort_the_model_does_not_take_runs_at_auto() {
     let run = host
         .block_on(host.start("rename a variable", &max, REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run.id);
+    finish_run(&host, &mut events, &run.id);
     assert_eq!(llm.requests()[0].settings.reasoning, None);
     let reasoning = run.plan.iter().find(|field| field.name == "reasoning");
     assert_eq!(reasoning.unwrap().value, "auto");
@@ -2328,8 +2210,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let first = host
         .block_on(host.start("note it", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &first.id);
+    finish_run(&host, &mut events, &first.id);
     assert_eq!(kept(&host), 2);
     let shown = page(&host, None);
     assert!(shown.contains("a.txt holds the count"), "{shown}");
@@ -2394,8 +2275,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
         .turn(|t| t.text(""));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "start");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.fork(
             &main,
@@ -2404,8 +2284,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
             &ModelChoice::default(),
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     let dir = host.block_on(host.workspace(&chat.id)).unwrap();
     let checkout = common::checkout(&host, REPO);
     let trunk = checkout.blocking().trunk().unwrap();
@@ -2446,13 +2325,11 @@ fn only_the_main_chat_spawns() {
         .turn(|t| t.text("chat"));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "hello main");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.start("hello chat", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     // Under ADR 0076 any non-sub-agent run (Root or Fork) can spawn
     // sub-agents; the spawn succeeds instead of being refused.
     let requests = llm.requests();
@@ -2514,21 +2391,17 @@ fn a_run_reads_the_repository_s_agents_file() {
     let (host, mut events) = host_on(llm.clone(), src.path());
 
     let main = top_level(&host, "hi");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.start("change the rules", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     host.block_on(host.resume(&chat.id, "and now?", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     host.block_on(host.resume(&main, "and main?", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
 
     let asked: Vec<String> =
         llm.requests().iter().map(instructions_of).collect();
@@ -2557,8 +2430,7 @@ fn a_repository_without_an_agents_file_adds_nothing() {
     let llm = ScriptedModel::new().turn(|t| t.text("hello"));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "hi");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let asked = llm.requests();
     assert_eq!(asked.len(), 1);
     assert!(
@@ -2597,14 +2469,12 @@ fn a_chat_lands_and_goes_on() {
     let (host, mut events) = host_on(llm.clone(), src.path());
     let checkout = common::checkout(&host, REPO);
     let main = top_level(&host, "main");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.fork(&main, None, "write a", &ModelChoice::default()))
         .unwrap()
         .id;
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    finish_run(&host, &mut events, &chat);
     let main_head = || {
         checkout
             .blocking()
@@ -2623,8 +2493,7 @@ fn a_chat_lands_and_goes_on() {
     let mut go_on = |prompt: &str| {
         host.block_on(host.resume(&chat, prompt, &ModelChoice::default()))
             .unwrap();
-        until_end(&mut events);
-        wait_until_done(&host, &chat);
+        finish_run(&host, &mut events, &chat);
     };
 
     // No plugin lets a chat here land by itself.
@@ -2712,14 +2581,12 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
     let (host, mut events) = host_on(llm.clone(), src.path());
     let checkout = common::checkout(&host, REPO);
     let main = top_level(&host, "main");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let mut chat = |prompt: &str| {
         let view = host
             .block_on(host.fork(&main, None, prompt, &ModelChoice::default()))
             .unwrap();
-        until_end(&mut events);
-        wait_until_done(&host, &view.id);
+        finish_run(&host, &mut events, &view.id);
         view.id
     };
     let landed = chat("write a");
@@ -2821,8 +2688,7 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     let chat = host
         .block_on(host.start("hello chat", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
 
     let requests = main_llm.requests();
     assert_eq!(requests.len(), 3);
@@ -2926,10 +2792,7 @@ fn conversations_go_back_to_their_connections() {
     ])
     .report_cache();
     let address = fake.listen();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let client = {
         let _guard = runtime.enter();
@@ -2940,25 +2803,21 @@ fn conversations_go_back_to_their_connections() {
     let (host, mut events) = host_of(runtime, store, agent, &root);
 
     let main = top_level(&host, "hi");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     host.block_on(host.resume(&main, "and again", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.fork(&main, None, "a chat", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
     host.block_on(host.resume(
         &main,
         "main once more",
         &ModelChoice::default(),
     ))
     .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
 
     let received = fake.received();
     assert_eq!(received.len(), 4);
@@ -2998,8 +2857,7 @@ fn memory_saves_after_each_run_on_luna_by_default() {
         serde_json::json!({}),
     );
     let main = top_level(&host, "hi");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     let deadline = std::time::Instant::now() + WAIT;
     while llm.requests().len() < 2 && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
@@ -3081,14 +2939,8 @@ fn an_idle_chat_compacts_late_and_only_when_long(tc: hegel::TestCase) {
 fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
     let root = tempfile::tempdir().unwrap();
     let config = HostConfig {
-        credentials: Credentials::new(root.path().join("config")),
         model: None,
-        store: root.path().join("runs.db"),
-        repos: root.path().join("repos"),
-        settings: root.path().join("models.json"),
-        project_list: root.path().join("projects.json"),
-        home: Some(root.path().join("home")),
-        services: Default::default(),
+        ..host_config(root.path())
     };
     // Agents' repositories are the kind heiko-agents keeps, one per folder
     // of its directory; the plugins repository is heiko-luau-plugins'.
@@ -3208,10 +3060,7 @@ fn only_an_agent_s_runs_have_http() {
         .turn(|turn| turn.text("done"))
         .turn(move |turn| turn.tool_call("codemode", probe_again))
         .turn(|turn| turn.text("done"));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(llm).name("coder").tool(ProbeHttp(came.clone()));
     let (host, mut events) =
@@ -3222,8 +3071,7 @@ fn only_an_agent_s_runs_have_http() {
         let run = host
             .block_on(host.start("probe", &ModelChoice::default(), repo))
             .unwrap();
-        until_end(&mut events);
-        wait_until_done(&host, &run.id);
+        finish_run(&host, &mut events, &run.id);
     }
     let came = came.lock().unwrap().clone();
     assert_eq!(came.len(), 2, "{came:?}");
@@ -3260,11 +3108,9 @@ fn an_agent_without_a_sandbox_has_no_commands() {
         .block_on(host.start("hello", &ModelChoice::default(), "triage"))
         .unwrap()
         .id;
-    until_end(&mut events);
-    wait_until_done(&host, &agents);
+    finish_run(&host, &mut events, &agents);
     let theirs = top_level(&host, "hello");
-    until_end(&mut events);
-    wait_until_done(&host, &theirs);
+    finish_run(&host, &mut events, &theirs);
 
     let requests = llm.requests();
     assert_eq!(requests.len(), 2);
@@ -3316,12 +3162,10 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
         .turn(|t| t.text("it answered"));
     let (host, mut events) = host_on(llm.clone(), dir.path());
     let main = top_level(&host, "start cat");
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     host.block_on(host.resume(&main, "type to it", &ModelChoice::default()))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
+    finish_run(&host, &mut events, &main);
     // What `write_stdin` answered: cat's echo of what it was typed. The
     // model's own call holds "hello" too, so only the result counts.
     let answered: String = llm
@@ -3356,28 +3200,20 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
 fn the_interfaces_state_comes_back_after_a_restart() {
     use heiko_ui_plugin::UiEvent;
 
-    let repo_list = fresh_repo_list();
+    let dir = own_dir();
     let make = || {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let rt = runtime();
+        let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
         let config = HostConfig {
             credentials: Credentials::new(
                 fresh_repo_list().with_extension("config"),
             ),
-            model: Some("gpt-6-luna".into()),
-            store: repo_list.with_file_name("runs.db"),
-            repos: repo_list.with_file_name("repos"),
             settings: fresh_repo_list().with_extension("models"),
-            project_list: repo_list.clone(),
-            home: Some(repo_list.with_file_name("home")),
-            services: Default::default(),
+            ..host_config(&dir)
         };
         let agent = Agent::new(ScriptedModel::new()).name("coder");
         heiko::install();
-        Host::with_agent(runtime, agent, store, config).0
+        Host::with_agent(rt, agent, store, config).0
     };
     let set = |key: &str, value: Option<serde_json::Value>| UiEvent {
         plugin: "heiko-goal".into(),
@@ -3476,10 +3312,7 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
         .turn(|t| t.text("first reply"))
         .turn(|t| t.text("recovered reply"));
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let inner = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let faulty = FaultyStore::wrap(inner.clone());
     let root = tempfile::tempdir().unwrap();
@@ -3559,10 +3392,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
         llm = llm.turn(move |t| t.text(format!("reply-{idx}")));
     }
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let root = tempfile::tempdir().unwrap();
     let (host, events) = host_over(runtime, store.clone(), llm, root.path());
@@ -3711,27 +3541,13 @@ fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
 
     use heiko_ui_plugin::vcs::Repository as _;
 
-    let own = fresh_repo_list();
-    let config = HostConfig {
-        credentials: Credentials::new(
-            fresh_repo_list().with_extension("config"),
-        ),
-        model: Some("gpt-6-luna".into()),
-        store: own.join("runs.db"),
-        repos: own.join("repos"),
-        settings: fresh_repo_list().with_extension("models"),
-        project_list: fresh_repo_list(),
-        home: Some(own.join("home")),
-        services: Default::default(),
-    };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    let own = own_dir();
+    let config = host_config(&own);
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     heiko::install();
     let (host, _events) = Host::with_agent_no_jobs(
-        runtime,
+        rt,
         Agent::new(ScriptedModel::new()).name("coder"),
         store,
         config.clone(),
@@ -3816,20 +3632,17 @@ fn active_project_root_runs_filters_by_project_kind_ending_and_closed() {
     let run_a1 = host
         .block_on(host.start("first in a", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run_a1.id);
+    finish_run(&host, &mut events, &run_a1.id);
 
     let run_a2 = host
         .block_on(host.start("second in a", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run_a2.id);
+    finish_run(&host, &mut events, &run_a2.id);
 
     let run_b = host
         .block_on(host.start("first in b", &ModelChoice::default(), "other"))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run_b.id);
+    finish_run(&host, &mut events, &run_b.id);
 
     let fork_a1 = host
         .block_on(host.fork(
@@ -3839,8 +3652,7 @@ fn active_project_root_runs_filters_by_project_kind_ending_and_closed() {
             &ModelChoice::default(),
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &fork_a1.id);
+    finish_run(&host, &mut events, &fork_a1.id);
 
     // Includes only Root runs of `proj_a` (excluding `run_b` and `fork_a1`).
     assert_eq!(

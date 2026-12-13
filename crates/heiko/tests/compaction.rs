@@ -10,167 +10,23 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{path::Path, sync::Once, time::Duration};
+use std::{path::Path, time::Duration};
 
 use heiko_agent::{agent::Agent, event::RunEvent};
-use heiko_store::Store;
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::{models::ModelChoice, view::Item};
-use heiko_vcs::{Checkout, Identity};
-use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::LuauSettings as _;
-
-/// The repository a host under test lists.
-const REPO: &str = "repo";
-
-/// How long a test waits for what a run does.
-const WAIT: Duration = Duration::from_secs(60);
-
-/// The app's plugins, the Luau ones among them: a process has one
-/// registry.
-fn install() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
-}
-
-fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_on(llm, &tempfile::tempdir().unwrap().keep())
-}
-
-/// A checkout imported from `clone`, which is made a Git repository
-/// with one commit first if it is not one.
-fn checkout_of(clone: &Path) -> Checkout {
-    if !clone.join(".git").exists() {
-        git(clone, &["init", "--quiet"]);
-        git(
-            clone,
-            &["commit", "--quiet", "--allow-empty", "-m", "first"],
-        );
-    }
-    heiko_vcs::CheckoutRepo::import(
-        clone.to_str().unwrap(),
-        tempfile::tempdir().unwrap().keep().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
-}
-
-fn host_on(
-    llm: ScriptedModel,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    host_over(runtime, store, llm, root)
-}
-
-fn host_over(
-    runtime: tokio::runtime::Runtime,
-    store: Store,
-    llm: ScriptedModel,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_of(runtime, store, Agent::new(llm).name("coder"), root)
-}
-
-/// A host whose runs start from `agent`.
-fn host_of(
-    runtime: tokio::runtime::Runtime,
-    store: Store,
-    agent: Agent,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    install();
-    // Plugins keep their files beside the repositories, in the parent of
-    // `repos`: a directory of the host's own, not the shared temporary one.
-    let own = fresh_repo_list();
-    let config = HostConfig {
-        credentials: Credentials::new(
-            fresh_repo_list().with_extension("config"),
-        ),
-        model: Some("gpt-6-luna".into()),
-        // Unused but for its directory, where the person's images are
-        // kept: the test's own.
-        store: own.join("runs.db"),
-        // Heiko's directory for repositories, where memory lives too: the
-        // test's own.
-        repos: own.join("repos"),
-        // The test's own: a test that saves settings leaves others be.
-        settings: fresh_repo_list().with_extension("models"),
-        project_list: fresh_repo_list(),
-        home: Some(own.join("home")),
-        services: Default::default(),
-    };
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
-    (
-        host.with_repository(
-            REPO,
-            std::sync::Arc::new(heiko_vcs::JjRepository::new(
-                checkout_of(root),
-                Identity::default(),
-            )),
-        ),
-        events,
-    )
-}
-
-/// A repository list of the test's own, so tests do not share one.
-fn fresh_repo_list() -> std::path::PathBuf {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    // A directory of its own: a host keeps its plugins' files next to
-    // its repositories, and tests must not share them.
-    let dir = std::env::temp_dir().join(format!(
-        "heiko-ui-host-{}-{}",
-        std::process::id(),
-        COUNT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("projects.json")
-}
-
-/// Receives until `RunEnd`, with a timeout so a hang fails the test.
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) -> Vec<RunEvent> {
-    let deadline = std::time::Instant::now() + WAIT;
-    let mut seen = Vec::new();
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => {
-                let end = matches!(event, RunEvent::RunEnd { .. });
-                seen.push(event);
-                if end {
-                    return seen;
-                }
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}: {seen:?}");
-}
-
-/// Waits until `run` is no longer running.
-fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
-}
+use crate::common::host::{
+    REPO,
+    WAIT,
+    checkout_of,
+    host,
+    host_in_dir,
+    host_of,
+    runtime,
+    until_end,
+    wait_until_done,
+};
 
 /// An idle chat is compacted in its own conversation: on the connection
 /// that served it, with the instructions and tools of its last request,
@@ -192,10 +48,7 @@ fn an_idle_chat_is_compacted_from_its_cache() {
     ])
     .report_cache();
     let address = fake.listen();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let client = {
         let _guard = runtime.enter();
@@ -350,10 +203,7 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
     ])
     .report_cache();
     let address = fake.listen();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let client = {
         let _guard = runtime.enter();
@@ -432,7 +282,6 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
 #[test]
 fn a_large_output_is_pruned_into_heiko_s_archive() {
     use std::os::unix::fs::PermissionsExt as _;
-    install();
     let dir = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     // Over output pruning's 10,000 estimated tokens.
@@ -451,39 +300,11 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
             )
         })
         .turn(|t| t.text("built"));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     // `heiko-fast-compaction` is opt-in by default; enable all built-in Luau
     // plugins for this pruning test before starting the host.
     crate::common::enable_all_luau_plugins(data.path());
-    let config = HostConfig {
-        credentials: Credentials::new(data.path().join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: data.path().join("runs.db"),
-        repos: data.path().join("repos"),
-        settings: data.path().join("models.json"),
-        project_list: data.path().join("projects.json"),
-        home: Some(data.path().join("home")),
-        services: Default::default(),
-    };
     let (host, mut events) =
-        Host::with_agent(runtime, Agent::new(llm).name("coder"), store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout_of(dir.path()),
-            Identity::default(),
-        )),
-    );
+        host_in_dir(data.path(), llm, checkout_of(dir.path()));
     // The decider finds every chunk it is asked about disposable: the first and
     // last stay anyway.
     let host = host.with_service(heiko_decide::Upstream(std::sync::Arc::new(

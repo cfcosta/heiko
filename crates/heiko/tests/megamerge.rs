@@ -23,10 +23,7 @@ use heiko_ai::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostChannels, HostConfig, HostOut},
-};
+use heiko_ui::host::{Host, HostChannels, HostOut};
 use heiko_ui_plugin::{
     ProjectId,
     vcs::{Remote, Repository},
@@ -43,12 +40,12 @@ use tokio::sync::Notify;
 
 use crate::common::{
     LuauSettings as _,
+    host::{WAIT, host_config},
     screen::{apply_host_output, desktop_screen, shows_text},
 };
 
 const REPO_A: &str = "repo-a";
 const REPO_B: &str = "repo-b";
-const WAIT: Duration = Duration::from_secs(60);
 
 /// Asynchronous two-way gate allowing a test to pause an agent turn at a deterministic
 /// boundary (`entered` fires when the turn reaches the gate; `release` unblocks it).
@@ -473,22 +470,12 @@ impl DrivenHarness {
             fail_resolve: fail_resolve.clone(),
             ..MarkerModel::default()
         };
-        let config = HostConfig {
-            credentials: Credentials::new(data_root.join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: db_path,
-            repos: data_root.join("repos"),
-            settings: data_root.join("models.json"),
-            project_list: data_root.join("projects.json"),
-            home: Some(data_root.join("home")),
-            services: Default::default(),
-        };
         heiko::install();
         let (host, events) = Host::with_agent(
             runtime,
             Agent::new(model).name("coder"),
             store.clone(),
-            config,
+            host_config(&data_root),
         );
         let mut host = host.with_luau_settings(
             heiko_luau_plugins::names::MEMORY,

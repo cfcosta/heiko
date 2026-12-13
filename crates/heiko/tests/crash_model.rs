@@ -74,15 +74,12 @@ use heiko_store::{
     TurnUsage,
 };
 use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{
-        DrainReport,
-        Host,
-        HostConfig,
-        QUEUE_PLUGIN,
-        queue::{Lane, Record},
-    },
+use heiko_ui::host::{
+    DrainReport,
+    Host,
+    HostConfig,
+    QUEUE_PLUGIN,
+    queue::{Lane, Record},
 };
 use heiko_ui_plugin::{
     ProjectId,
@@ -120,13 +117,16 @@ use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
-    LuauSettings as _,
+    host::{
+        REPO,
+        WAIT,
+        disable_memory_after_run,
+        host_config,
+        stamp_forge_on_project_list,
+    },
     projects::{self, assert_one_project_each},
 };
 
-const REPO: &str = "repo";
-/// How long a run, or a host settling, has before the test fails.
-const WAIT: Duration = Duration::from_secs(60);
 /// What a write fails with once heiko has closed.
 const CLOSED: &str = "heiko closed";
 
@@ -1193,35 +1193,14 @@ impl Life {
         let root = disk.dir.path();
         // heiko lists only repositories from GitHub, as this one stands for:
         // so the list keeps its main chat across starts.
-        let list = root.join("projects.json");
-        let first = !list.exists();
-        if let Ok(text) = std::fs::read_to_string(&list) {
-            let mut saved: serde_json::Value =
-                serde_json::from_str(&text).unwrap();
-            for repo in saved["repos"].as_array_mut().into_iter().flatten() {
-                repo["forge"] = serde_json::json!("owner/repo");
-            }
-            std::fs::write(&list, saved.to_string()).unwrap();
-        }
-        let config = HostConfig {
-            credentials: Credentials::new(root.join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: disk.db(),
-            repos: root.join("repos"),
-            settings: root.join("models.json"),
-            project_list: list,
-            home: Some(root.join("home")),
-            services: Default::default(),
-        };
+        let first = !root.join("projects.json").exists();
+        stamp_forge_on_project_list(root);
         let agent = Agent::new(Coder::default()).name("coder");
         heiko::install();
         let (host, events) =
-            Host::with_agent_no_jobs(runtime, agent, store, config);
+            Host::with_agent_no_jobs(runtime, agent, store, host_config(root));
         // Memory's pass after each run would ask the model on the side.
-        let host = host.with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            serde_json::json!({ "after_each_run": false }),
-        );
+        let host = disable_memory_after_run(host);
         let checkout = Checkout::from(
             CheckoutRepo::open(root.join("p"), Identity::default()).unwrap(),
         );
@@ -3197,14 +3176,10 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
             )
         });
         let config = HostConfig {
-            credentials: Credentials::new(root.join("config")),
-            model: Some("gpt-6-luna".into()),
             store: db_path,
             repos: repos_dir.clone(),
-            settings: root.join("models.json"),
             project_list: list_path.clone(),
-            home: Some(root.join("home")),
-            services: Default::default(),
+            ..host_config(root)
         };
         let agent = Agent::new(Coder::default()).name("coder");
         let handle = rt.handle().clone();
@@ -3258,7 +3233,6 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
 #[test]
 fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
     use heiko_testing::git::git;
-    use heiko_ui::accounts::Credentials;
     use heiko_ui_plugin::vcs::WORKSPACE_PLUGIN;
     use heiko_ui_state::models::ModelChoice;
     use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository};
@@ -3277,22 +3251,12 @@ fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
         .block_on(heiko_store_sqlite::open(&db_path))
         .unwrap();
 
-    let config = HostConfig {
-        credentials: Credentials::new(data_root.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: db_path,
-        repos: data_root.join("repos"),
-        settings: data_root.join("models.json"),
-        project_list: data_root.join("projects.json"),
-        home: Some(data_root.join("home")),
-        services: Default::default(),
-    };
     heiko::install();
     let (mut host, _events) = Host::with_agent(
         runtime,
         Agent::new(ScriptedModel::default()).name("coder"),
         store.clone(),
-        config,
+        host_config(&data_root),
     );
 
     let fuse_b = Arc::new(Fuse::default());

@@ -11,7 +11,7 @@
 )]
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, Once},
     time::{Duration, Instant},
 };
@@ -19,11 +19,8 @@ use std::{
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::Store;
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::Host;
 use heiko_ui_plugin::{
     AskSettings,
     HostCx,
@@ -35,9 +32,16 @@ use heiko_ui_plugin::{
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
-use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::host::{
+    fresh_checkout,
+    host_config,
+    jj_repo,
+    own_dir,
+    runtime,
+};
 
 const NAME: &str = "resumer";
 
@@ -139,26 +143,6 @@ fn install() {
     });
 }
 
-/// A directory of the test's own, where the host keeps plugins' files.
-fn own_dir() -> PathBuf {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "heiko-ui-services-{}-{}",
-        std::process::id(),
-        COUNT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
 /// A host on `runtime` whose plugins keep their files under `dir`, on
 /// `agent`.
 fn host_in(
@@ -168,34 +152,7 @@ fn host_in(
     agent: Agent,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
     install();
-    let config = HostConfig {
-        credentials: Credentials::new(dir.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: dir.join("runs.db"),
-        repos: dir.join("repos"),
-        settings: dir.join("models.json"),
-        project_list: dir.join("projects.json"),
-        home: Some(dir.join("home")),
-        services: Default::default(),
-    };
-    Host::with_agent(runtime, agent, store, config)
-}
-
-/// A checkout imported from a new repository with one commit.
-fn checkout() -> Checkout {
-    let checkout = tempfile::tempdir().unwrap().keep();
-    git(&checkout, &["init", "--quiet"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "first"],
-    );
-    heiko_vcs::CheckoutRepo::import(
-        checkout.to_str().unwrap(),
-        tempfile::tempdir().unwrap().keep().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
+    Host::with_agent(runtime, agent, store, host_config(dir))
 }
 
 /// The catalog's jobs once `done` holds of them, failing after a while.
@@ -246,13 +203,7 @@ fn a_job_resumes_reports_reads_live_repositories_and_stops() {
         }]
     );
 
-    let host = host.with_repository(
-        "later",
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout(),
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository("later", jj_repo(fresh_checkout()));
     jobs_until(&host, |jobs| {
         jobs.iter().any(|job| job.line == "from 3: later")
     });

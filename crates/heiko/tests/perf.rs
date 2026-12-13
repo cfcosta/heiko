@@ -11,55 +11,23 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Once},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use heiko_agent::{agent::Agent, event::RunEvent};
-use heiko_testing::{git::git, scripted::ScriptedModel};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_agent::event::RunEvent;
+use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::models::ModelChoice;
-use heiko_vcs::{Checkout, Identity};
 use serde_json::json;
 
-use crate::common::LuauSettings as _;
+use crate::common::host::{REPO, fresh_checkout, host_in_dir, own_dir};
 
-const REPO: &str = "repo";
 const WAIT: Duration = Duration::from_secs(300);
 
 /// How many turns the run takes, each with three tool calls.
 const TURNS: usize = 60;
 
-fn own_dir() -> PathBuf {
-    tempfile::tempdir().unwrap().keep()
-}
-
-fn checkout() -> Checkout {
-    let checkout = own_dir();
-    git(&checkout, &["init", "--quiet"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "first"],
-    );
-    heiko_vcs::CheckoutRepo::import(
-        checkout.to_str().unwrap(),
-        own_dir().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
-}
-
 #[test]
 #[ignore = "a measurement: scripts/perf.sh runs it"]
 fn a_scripted_run_of_many_turns_is_measured() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
     let mut llm = ScriptedModel::new();
     for turn in 0..TURNS {
         let path = format!("notes/{turn}.md");
@@ -79,37 +47,7 @@ fn a_scripted_run_of_many_turns_is_measured() {
     let llm = llm.turn(|t| t.text("All done."));
 
     let dir = own_dir();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let config = HostConfig {
-        credentials: Credentials::new(dir.join("config")),
-        model: Some("gpt-6-luna".into()),
-        store: dir.join("runs.db"),
-        repos: dir.join("repos"),
-        settings: dir.join("models.json"),
-        project_list: dir.join("projects.json"),
-        home: Some(dir.join("home")),
-        services: Default::default(),
-    };
-    let agent = Agent::new(llm.clone()).name("coder");
-    let (host, mut events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more, which the
-    // script does not answer.
-    let host = host
-        .with_luau_settings(
-            heiko_luau_plugins::names::MEMORY,
-            json!({ "after_each_run": false }),
-        )
-        .with_repository(
-            REPO,
-            Arc::new(heiko_vcs::JjRepository::new(
-                checkout(),
-                Identity::default(),
-            )),
-        );
+    let (host, mut events) = host_in_dir(&dir, llm, fresh_checkout());
     host.measure_lag();
 
     let started = Instant::now();
