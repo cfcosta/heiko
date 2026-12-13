@@ -159,6 +159,11 @@ pub struct EffectAuthority {
 }
 
 pub trait ClientServices: Send + Sync {
+    /// Returns the installed built-in issue editor's narrow record contract.
+    fn bundled_issue_edit_pin(&self) -> Option<PublicPin> {
+        None
+    }
+
     /// Local native windows bind this capability to the activated bundled form.
     fn enable_bundled_agent_form(
         &self,

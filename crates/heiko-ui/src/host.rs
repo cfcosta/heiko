@@ -2311,16 +2311,26 @@ impl Host {
         origin: &heiko_ui_plugin::client_services::Origin,
         read: &heiko_ui_plugin::client_services::Read,
     ) -> Option<tokio::sync::watch::Receiver<()>> {
-        use heiko_ui_plugin::client_services::{self, INSTALLED_PRINCIPAL};
-        if origin.host != self.replica_id().to_string()
-            || origin.principal != INSTALLED_PRINCIPAL
-        {
+        use heiko_ui_plugin::client_services;
+        if !self.accepts_installed_origin(origin) {
             return None;
         }
         let services = self.provided(heiko_ui_plugin::Services::default());
         client_services::port(&services)
             .ok()?
             .watch_installed_read(origin, read)
+    }
+
+    fn accepts_installed_origin(
+        &self,
+        origin: &heiko_ui_plugin::client_services::Origin,
+    ) -> bool {
+        origin.principal
+            == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
+            && (origin.host == self.replica_id().to_string()
+                || (origin.package.as_str()
+                    == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+                    && origin.host == self.effect_host.to_string()))
     }
 
     pub fn watch_cached_client_read(
@@ -2361,7 +2371,9 @@ impl Host {
     ) -> heiko_ui_client::read::ReadState {
         use heiko_ui_client::read::{Failure, ReadState};
         use heiko_ui_plugin::client_services::{self, Error};
-        if origin.host != self.replica_id().to_string() {
+        if (installed && !self.accepts_installed_origin(&origin))
+            || (!installed && origin.host != self.replica_id().to_string())
+        {
             return ReadState::Denied;
         }
         let services = self.provided(heiko_ui_plugin::Services::default());

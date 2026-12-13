@@ -240,6 +240,11 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let issue_form = view
+                .get("issue_form")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let value = render.call((
                 snapshot(lua, view)?,
                 navigation(
@@ -248,6 +253,7 @@ impl Root {
                     workspace_repositories,
                     workspace_terminal,
                     agent_form,
+                    issue_form,
                 )?,
                 sealed,
                 slots,
@@ -504,6 +510,7 @@ fn navigation(
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
+    issue_form: Option<heiko_ui_client::issue_form::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -661,6 +668,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("agent-form:{:?}", binding.action),
                 effect: Effect::AgentForm(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "issue_form",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = issue_form
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this issue editor action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("issue-form:{:?}", binding.action),
+                effect: Effect::IssueForm(binding),
             })
         })?,
     )?;

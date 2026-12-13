@@ -227,6 +227,7 @@ fn destination(
         Effect::LocalWorkspace(_)
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::AgentForm(_)
+        | Effect::IssueForm(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

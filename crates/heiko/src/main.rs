@@ -490,6 +490,15 @@ impl LiveBridge {
                 self.host.installed_client_presentations(),
             );
         }
+        let issue_connection = state
+            .uses_bundled_issue_form()
+            .then(|| self.events_tx.bundled_issue_edit())
+            .flatten()
+            .map(|(origin, pin)| heiko_ui_rune::shell::IssueFormConnection {
+                origin,
+                pin,
+            });
+        changed |= state.connect_issue_form(issue_connection);
         changed |= self.poll_installed_reads(state, catalog_changed);
         changed |= self.poll_client_releases(state);
         changed |= self.poll_client_submissions(state);
@@ -622,14 +631,15 @@ impl LiveBridge {
         }
         let mut changed = false;
         while let Ok((key, report)) = self.client_reports_rx.try_recv() {
-            changed |= state.report_client_command(&key, report);
+            changed |= state.report_issue_form_command(&key, &report)
+                || state.report_client_command(&key, report);
         }
         changed
     }
 
     fn poll_installed_reads(
         &mut self,
-        state: &RuneShellState,
+        state: &mut RuneShellState,
         catalog_changed: bool,
     ) -> bool {
         if self.closed.is_cancelled() {
@@ -679,8 +689,8 @@ impl LiveBridge {
             self.installed_reads_rx.try_recv()
         {
             if number == self.installed_read_generation {
-                changed |=
-                    state.apply_desktop_client_read(mount, &state_of_read);
+                changed |= state.apply_issue_form_read(mount, &state_of_read)
+                    || state.apply_desktop_client_read(mount, &state_of_read);
             }
         }
         changed

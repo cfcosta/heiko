@@ -121,10 +121,12 @@ impl Registry {
         }
         let inventory =
             client_installed::inventory(&state, &policy.selected_providers);
-        if !presentation
-            .pins
-            .values()
-            .all(|pin| client_installed::matches_provider(pin, &inventory))
+        if !client_installed::matches_provider(pin, &inventory)
+            || presentation.is_some_and(|layout| {
+                !layout.pins.values().all(|pin| {
+                    client_installed::matches_provider(pin, &inventory)
+                })
+            })
         {
             return Err(Refusal::ProviderChanged);
         }
@@ -166,7 +168,7 @@ impl Registry {
         state: &'a State,
         caller: &Caller,
         call: &Call,
-    ) -> Result<&'a client_installed::Presentation, Refusal> {
+    ) -> Result<Option<&'a client_installed::Presentation>, Refusal> {
         if caller.principal != INSTALLED_PRINCIPAL
             || state.disabled.contains(caller.package.as_str())
         {
@@ -180,19 +182,23 @@ impl Registry {
         {
             return Err(Refusal::UnknownProject);
         }
+        let Operation::Command(method) = &call.operation else {
+            return Err(Refusal::MethodNotImported);
+        };
+        if !call.pin.commands.contains_key(method) {
+            return Err(Refusal::MethodNotImported);
+        }
+        if self.admits_bundled_issue_editor(caller, &call.pin) {
+            return Ok(None);
+        }
         let layout = state
             .presentations
             .get(caller.package.as_str())
             .ok_or(Refusal::CallerNotApproved)?;
-        let Operation::Command(method) = &call.operation else {
-            return Err(Refusal::MethodNotImported);
-        };
-        if !call.pin.commands.contains_key(method)
-            || !layout.pins.values().any(|pin| pin == &call.pin)
-        {
+        if !layout.pins.values().any(|pin| pin == &call.pin) {
             return Err(Refusal::MethodNotImported);
         }
-        Ok(layout)
+        Ok(Some(layout))
     }
 
     pub(super) fn with_authorized<R>(

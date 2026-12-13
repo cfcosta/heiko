@@ -72,7 +72,8 @@ impl Session {
         self.id
     }
 
-    pub(crate) fn base(&self) -> &Revision {
+    /// The authorized record revision the draft was originally opened against.
+    pub fn base(&self) -> &Revision {
         &self.entry.base
     }
 

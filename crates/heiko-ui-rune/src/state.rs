@@ -819,6 +819,7 @@ pub struct RuneShellState {
     pub(crate) desktop_releases: crate::shell::release_controls::Controls,
     pub(crate) client_consent: crate::client_consent::Consent,
     pub(crate) agent_form: crate::shell::agent_form::Form,
+    pub(crate) issue_form: crate::shell::issue_form::Form,
     pub(crate) effect_confirmations:
         crate::shell::create_confirmation::Confirmations,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
@@ -962,6 +963,7 @@ impl RuneShellState {
             desktop_releases: Default::default(),
             client_consent: Default::default(),
             agent_form: Default::default(),
+            issue_form: Default::default(),
             effect_confirmations: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
@@ -1452,6 +1454,7 @@ impl RuneShellState {
         self.revalidate_desktop_layouts();
         self.refresh_local_project_pages();
         self.refresh_release_project_pages();
+        self.sync_issue_form();
         self.sync_agent_form();
     }
 

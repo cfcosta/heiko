@@ -464,3 +464,84 @@ fn client_issue_service_refuses_disabled_revoked_and_replaced_before_delivery()
         assert_eq!(stored.get("rev").await.unwrap(), Some(json!(7)));
     });
 }
+
+#[test]
+fn client_issue_service_installed_editor_uses_the_native_host_and_store() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let plugin = runtime
+        .block_on(runtime::load(PROVIDER, built_in::files(PROVIDER).unwrap()))
+        .unwrap();
+    let registry = load_registry(root.path(), plugin)
+        .with_stores(Arc::new(Stores::at(root.path().join("stores"))));
+    let (_host_root, host) = with_port(registry.client_service_port());
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let events = HostEventsTx {
+        tx,
+        host: Arc::downgrade(&host),
+    };
+    host.runtime.block_on(async {
+        registry.load_built_in().await;
+        let original = seed(&registry).await;
+        let (origin, pin) = events.bundled_issue_edit().unwrap();
+        assert_eq!(origin.host, host.effect_host.to_string());
+        let query = Read {
+            project: "work".into(),
+            pin: pin.clone(),
+            method: "read".into(),
+            arguments: [("id".into(), FieldValue::String("A".into()))].into(),
+            cursor: None,
+        };
+        let watcher =
+            host.watch_installed_client_read(&origin, &query).unwrap();
+        let ReadState::Ready(before) = host
+            .read_installed_client(origin.clone(), query.clone())
+            .await
+        else {
+            panic!("native installed issue read was refused")
+        };
+        assert_eq!(
+            before.rows()[0].fields["title"],
+            FieldValue::String("Before".into())
+        );
+        let frozen = edit(&pin, &before);
+        let foreign = Origin {
+            host: "other-host".into(),
+            ..origin.clone()
+        };
+        assert_eq!(
+            host.read_installed_client(foreign.clone(), query.clone())
+                .await,
+            ReadState::Denied
+        );
+        assert_eq!(
+            deliver(&events.installed_client(foreign), &frozen).await,
+            Outcome::Denied
+        );
+        let native = events.installed_client(origin.clone());
+        let outcome = deliver(&native, &frozen).await;
+        let Outcome::Applied { resource } = &outcome else {
+            panic!("native installed issue command failed: {outcome:?}")
+        };
+        assert!(watcher.has_changed().unwrap());
+        let ReadState::Ready(after) =
+            host.read_installed_client(origin, query).await
+        else {
+            panic!("native installed issue refresh was refused")
+        };
+        assert_eq!(after.rows()[0].reference, resource.record);
+        assert_eq!(
+            after.rows()[0].fields["title"],
+            FieldValue::String(TITLE.into())
+        );
+        check_receipt(&native, &frozen, outcome.clone()).await;
+        assert_eq!(deliver(&native, &frozen).await, outcome);
+        let store = registry.stores().of(PROVIDER, "home").await.unwrap();
+        let session = store.session().await;
+        assert_eq!(session.get("issue/A").await.unwrap(), Some(original));
+        assert_eq!(
+            registry.project_data("work").await.0[PROVIDER]["rev"],
+            json!(8)
+        );
+    });
+}

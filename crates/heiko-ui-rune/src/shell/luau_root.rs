@@ -176,6 +176,7 @@ struct Input {
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
+    issue_form: Option<heiko_ui_client::issue_form::View>,
     native_diff: Option<native_diff::Projection>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
@@ -316,6 +317,7 @@ impl Input {
                 workspace_repositories,
                 workspace_terminal,
                 agent_form: state.agent_form_view(selected),
+                issue_form: state.issue_form_view(selected),
                 native_diff,
                 project_pages,
                 legacy_slots,
@@ -371,6 +373,10 @@ impl Input {
         if let Some(form) = &self.agent_form {
             props["agent_form"] =
                 serde_json::to_value(form).expect("native Agent form");
+        }
+        if let Some(form) = &self.issue_form {
+            props["issue_form"] =
+                serde_json::to_value(form).expect("native issue editor");
         }
         if self.native_diff.is_some() {
             props["native_diff"] =
@@ -1005,6 +1011,26 @@ impl Live {
                     .is_ok()
             {
                 state.apply_agent_form(binding.clone());
+            }
+            return;
+        }
+        if let Effect::IssueForm(binding) = effect {
+            let valid = state
+                .issue_form_view(&current.owner.package)
+                .is_some_and(|view| view.admits(binding));
+            if valid
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("issue editor uses a direct binding"),
+                    )
+                    .is_ok()
+            {
+                state.apply_issue_form(binding.clone());
             }
             return;
         }

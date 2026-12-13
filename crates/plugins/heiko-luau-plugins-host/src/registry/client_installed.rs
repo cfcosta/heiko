@@ -292,6 +292,63 @@ pub(super) fn matches_provider(
 }
 
 impl Registry {
+    pub(super) fn bundled_issue_edit_pin(&self) -> Option<&PublicPin> {
+        self.0
+            .bundled_issue_edit
+            .get_or_init(|| {
+                const PROVIDER: &str = "heiko-issues";
+                const SERVICE: &str = "heiko-issues.issue_edit";
+                let built_in = self
+                    .0
+                    .built_in
+                    .iter()
+                    .find(|plugin| plugin.declaration.name == PROVIDER)?;
+                let schema = &built_in.services.get("issue_edit")?.schema;
+                let provider = PackageId::new(PROVIDER);
+                let pins = resolve(
+                    &PackageId::new(
+                        heiko_ui_client::agent_form::BUNDLED_PACKAGE,
+                    ),
+                    &[],
+                    &[PublishedService {
+                        provider,
+                        name: SERVICE.into(),
+                        schema: schema.clone(),
+                    }],
+                    &BTreeMap::new(),
+                    [(
+                        "issue_edit".into(),
+                        heiko_ui_client::imports::ServiceImport {
+                            service: SERVICE.into(),
+                            version: std::num::NonZeroU32::MIN,
+                            queries: ["read".into()].into(),
+                            commands: ["edit".into()].into(),
+                            optional: false,
+                        },
+                    )],
+                    &Resolutions::new(),
+                )
+                .ok()?;
+                let Resolution::Available(pin) = pins.get("issue_edit")? else {
+                    return None;
+                };
+                Some(pin.public.clone())
+            })
+            .as_ref()
+    }
+
+    pub(super) fn admits_bundled_issue_editor(
+        &self,
+        caller: &super::client_authority::Caller,
+        pin: &PublicPin,
+    ) -> bool {
+        caller.principal
+            == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
+            && caller.package.as_str()
+                == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+            && self.bundled_issue_edit_pin() == Some(pin)
+    }
+
     /// Only the local desktop asks for executable installed presentations.
     pub fn installed_presentations(
         &self,

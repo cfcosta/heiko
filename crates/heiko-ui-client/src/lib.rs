@@ -9,6 +9,7 @@ pub mod contract;
 pub mod diagnostic;
 pub mod graph;
 pub mod imports;
+pub mod issue_form;
 pub mod luau_sdk;
 pub mod operation;
 pub mod plan;

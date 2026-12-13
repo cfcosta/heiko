@@ -34,6 +34,21 @@ pub struct LocalClient {
 }
 
 impl HostEventsTx {
+    pub fn bundled_issue_edit(&self) -> Option<(Origin, PublicPin)> {
+        let host = self.host.upgrade()?;
+        let pin = port(&host).ok()?.bundled_issue_edit_pin()?;
+        Some((
+            Origin {
+                host: host.effect_host.to_string(),
+                principal: client_services::INSTALLED_PRINCIPAL.into(),
+                package: heiko_ui_client::PackageId::new(
+                    heiko_ui_client::agent_form::BUNDLED_PACKAGE,
+                ),
+            },
+            pin,
+        ))
+    }
+
     /// `origin` is supplied by the trusted local window when it mounts a package.
     pub fn client(&self, origin: Origin) -> LocalClient {
         LocalClient {
@@ -281,11 +296,19 @@ pub(super) fn recover(
             biased;
             () = closed.cancelled() => {}
             result = async {
-                let (remote, installed) = tokio::join!(
+                let installed_id = host.replica_id().to_string();
+                let bundled_id = host.effect_host.to_string();
+                let (remote, installed, bundled) = tokio::join!(
                     service.recover(),
-                    service.recover_installed(host.replica_id().to_string()),
+                    service.recover_installed(installed_id.clone()),
+                    async {
+                        if bundled_id == installed_id {
+                            return Ok(());
+                        }
+                        service.recover_installed(bundled_id).await
+                    },
                 );
-                remote.and(installed)
+                remote.and(installed).and(bundled)
             } => {
                 if let Err(error) = result {
                     eprintln!("heiko: client operation recovery failed: {error:?}");
@@ -352,12 +375,17 @@ impl LocalClient {
                     let service = port(&host);
                     let result = match service {
                         Ok(service) if installed => {
-                            if valid_installed_origin(&host, &origin) {
+                            if !host.accepts_installed_origin(&origin) {
+                                Ok(Submission::Refused(Outcome::Denied))
+                            } else if origin.package.as_str()
+                                == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+                                && host.save_crdt().await.is_err()
+                            {
+                                Err(Error::Storage)
+                            } else {
                                 service
                                     .submit_installed(origin.clone(), operation)
                                     .await
-                            } else {
-                                Ok(Submission::Refused(Outcome::Denied))
                             }
                         }
                         Ok(service) => {
@@ -464,7 +492,7 @@ impl LocalClient {
                 let _busy = host.job();
                 match port(&host) {
                     Ok(service) if self.installed => {
-                        if valid_installed_origin(&host, &origin) {
+                        if host.accepts_installed_origin(&origin) {
                             service
                                 .status_installed(
                                     origin.clone(),
@@ -493,11 +521,6 @@ impl LocalClient {
             result,
         }
     }
-}
-
-fn valid_installed_origin(host: &Host, origin: &Origin) -> bool {
-    origin.host == host.replica_id().to_string()
-        && origin.principal == client_services::INSTALLED_PRINCIPAL
 }
 
 pub(super) fn port(host: &Arc<Host>) -> Result<Port, Error> {

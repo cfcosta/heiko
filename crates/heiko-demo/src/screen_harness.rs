@@ -53,6 +53,7 @@ use rune::{
 use serde_json::{Value, json};
 
 mod agent_form;
+mod issue_form;
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
@@ -424,6 +425,7 @@ struct RuneSession {
     pairing_events_seen: usize,
     typed_pairing: Option<Address>,
     agent_form: agent_form::Fixture,
+    issue_form: Option<issue_form::Fixture>,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
     width: f32,
@@ -489,6 +491,7 @@ impl RuneSession {
             pairing_events_seen: 0,
             typed_pairing: None,
             agent_form: agent_form::Fixture::default(),
+            issue_form: None,
             tree: None,
             in_tree: false,
             width,
@@ -764,6 +767,7 @@ impl RuneSession {
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
         match op {
             "agent_form" => self.handle_agent_form(&args),
+            "issue_form" => self.handle_issue_form(&args),
             "screens" => {
                 let names: Vec<&str> =
                     crate::SCREENS.iter().map(|(name, _)| *name).collect();

@@ -38,10 +38,23 @@ pub(super) struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     pub(super) fn of(authorized: &'a Authorized<'_>, method: &'a str) -> Self {
-        let pin = &authorized.call.pin;
+        Self::new(
+            &authorized.caller.host,
+            &authorized.call.project,
+            &authorized.call.pin,
+            method,
+        )
+    }
+
+    pub(super) fn new(
+        host: &'a str,
+        project: &'a str,
+        pin: &'a heiko_ui_client::resolve::PublicPin,
+        method: &'a str,
+    ) -> Self {
         Self {
-            host: &authorized.caller.host,
-            project: &authorized.call.project,
+            host,
+            project,
             provider: pin.provider.as_str(),
             service: &pin.name,
             version: pin.version.get(),

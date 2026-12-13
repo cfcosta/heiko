@@ -52,6 +52,57 @@ impl Registry {
         let session = store.session().await;
         let (service, provider, layout) =
             self.installed_read_service(&caller, &read)?;
+        let query = &read.pin.queries[&read.method];
+        if let QueryResult::Record(edit) = &query.returns {
+            let id = query
+                .record_target(&read.arguments)
+                .ok_or(Error::InvalidArguments)?;
+            let key = format!("{}{}", service.prefix, id.as_str());
+            let revision_key =
+                heiko_ui_client_luau::record_transaction::REVISION_KEY;
+            let stored = session
+                .get_many(&[key.clone(), revision_key.to_owned()])
+                .await
+                .map_err(Error::Storage)?;
+            if self.installed_read_service(&caller, &read)?.1 != provider {
+                return Err(Error::Refused(Refusal::ProviderChanged));
+            }
+            let row = stored
+                .get(&key)
+                .map(|value| {
+                    client_edit_base::Scope::new(
+                        &caller.host,
+                        &read.project,
+                        &read.pin,
+                        &edit.edit,
+                    )
+                    .project(
+                        &id,
+                        value,
+                        stored.get(revision_key),
+                        &read.pin.row,
+                    )
+                    .map_err(|_| Error::InvalidRecord {
+                        key: id.as_str().to_owned(),
+                        message: "invalid edit record".into(),
+                    })
+                })
+                .transpose()?;
+            let key = QueryKey {
+                scope: QueryScope {
+                    host: caller.host,
+                    principal: caller.principal,
+                    provider: read.pin.provider.clone(),
+                    service: read.pin.name.clone(),
+                    project: read.project,
+                    version: read.pin.version,
+                    query: read.method,
+                    arguments: read.arguments,
+                },
+                cursor: None,
+            };
+            return record_page(key, row, query, &read.pin.row);
+        }
         let key = QueryKey {
             scope: QueryScope {
                 host: caller.host,
@@ -89,9 +140,11 @@ impl Registry {
             .queries
             .get(&read.method)
             .ok_or(Error::InvalidArguments)?;
-        if !matches!(query.returns, QueryResult::Rows | QueryResult::Paged(_))
-            || (read.cursor.is_some()
-                && !matches!(query.returns, QueryResult::Paged(_)))
+        if !matches!(
+            query.returns,
+            QueryResult::Rows | QueryResult::Paged(_) | QueryResult::Record(_)
+        ) || (read.cursor.is_some()
+            && !matches!(query.returns, QueryResult::Paged(_)))
             || !query.accepts_arguments(&read.arguments, &read.pin.row)
         {
             return Err(Error::InvalidArguments);
@@ -102,14 +155,28 @@ impl Registry {
         use super::client_installed;
         let policy = self.0.client_service_policy.read().expect("not poisoned");
         let state = self.0.state.read().expect("not poisoned");
-        let layout = state
-            .presentations
-            .get(caller.package.as_str())
-            .filter(|layout| {
-                !state.disabled.contains(caller.package.as_str())
-                    && layout.pins.values().any(|pin| pin == &read.pin)
-            })
-            .ok_or(Error::Refused(Refusal::CallerNotApproved))?;
+        if state.disabled.contains(caller.package.as_str()) {
+            return Err(Error::Refused(Refusal::CallerNotApproved));
+        }
+        let layout = if self.admits_bundled_issue_editor(caller, &read.pin) {
+            if policy
+                .projects
+                .get(&caller.principal)
+                .is_some_and(|projects| !projects.contains(&read.project))
+            {
+                return Err(Error::Refused(Refusal::UnknownProject));
+            }
+            read.pin.fingerprint.clone()
+        } else {
+            state
+                .presentations
+                .get(caller.package.as_str())
+                .filter(|layout| {
+                    layout.pins.values().any(|pin| pin == &read.pin)
+                })
+                .map(|layout| layout.digest.clone())
+                .ok_or(Error::Refused(Refusal::CallerNotApproved))?
+        };
         let providers =
             client_installed::inventory(&state, &policy.selected_providers);
         if !client_installed::matches_provider(&read.pin, &providers) {
@@ -124,11 +191,7 @@ impl Registry {
             .and_then(|provider| {
                 let (_, service) = read.pin.name.split_once('.')?;
                 let service = provider.loaded.services.get(service)?;
-                Some((
-                    service.clone(),
-                    provider.loaded.digest.clone(),
-                    layout.digest.clone(),
-                ))
+                Some((service.clone(), provider.loaded.digest.clone(), layout))
             })
             .ok_or(Error::Refused(Refusal::ProviderUnavailable))
     }
@@ -180,11 +243,7 @@ impl Registry {
                         Error::Storage(problem)
                     }
                 })?;
-            let snapshot = row.as_ref().map_or_else(
-                || Revision::new("absent"),
-                |row| row.revision.clone(),
-            );
-            return Page::validate(
+            return record_page(
                 QueryKey {
                     scope: QueryScope {
                         host: caller.host,
@@ -198,15 +257,10 @@ impl Registry {
                     },
                     cursor: None,
                 },
-                RawPage {
-                    snapshot,
-                    rows: row.into_iter().collect(),
-                    next: None,
-                },
+                row,
                 query,
                 &call.pin.row,
-            )
-            .map_err(Error::Result);
+            );
         }
         let reserved = self
             .reserve_client_service(caller, call.clone())
@@ -278,6 +332,31 @@ pub(crate) struct PageAuthority<'a> {
     pub pin: &'a str,
     pub provider: &'a str,
     pub presentation: Option<&'a str>,
+}
+
+fn record_page(
+    key: QueryKey,
+    row: Option<RawRecord>,
+    query: &heiko_ui_client::contract::Query,
+    schema: &std::collections::BTreeMap<
+        String,
+        heiko_ui_client::contract::FieldType,
+    >,
+) -> Result<Page, Error> {
+    let snapshot = row
+        .as_ref()
+        .map_or_else(|| Revision::new("absent"), |row| row.revision.clone());
+    Page::validate(
+        key,
+        RawPage {
+            snapshot,
+            rows: row.into_iter().collect(),
+            next: None,
+        },
+        query,
+        schema,
+    )
+    .map_err(Error::Result)
 }
 
 async fn query_rows(

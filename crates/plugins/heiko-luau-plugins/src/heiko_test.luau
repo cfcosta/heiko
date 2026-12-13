@@ -1956,6 +1956,12 @@ local function make_app()
 		return call("agent_form", args)
 	end
 
+	function app:issue_form(action, options)
+		local args = table.clone(options or {})
+		args.action = tostring(action)
+		return call("issue_form", args)
+	end
+
 	function app:elements()
 		return call("elements")
 	end

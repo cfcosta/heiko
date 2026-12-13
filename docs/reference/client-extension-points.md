@@ -102,6 +102,15 @@ scrolling, keyboard focus, text selection and copying. The layout receives
 the placement handle. Compose the surrounding workspace layout with public
 controls. The legacy workspace body already includes the diff.
 
+### Issue editor in a window root
+
+When a window opens the edit form, `window.issue_form` describes the active
+issue, draft choices, save availability and any conflict. Use the field names
+`title` and `description` with `ui.input`. The two inputs are shared within
+the selected draft. `navigation.issue_form` binds the available draft choice,
+cancel and save actions for the displayed form. A save targets the original
+issue and project, and later typing stays in the draft when the save finishes.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

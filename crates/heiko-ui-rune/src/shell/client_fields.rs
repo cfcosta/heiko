@@ -151,6 +151,15 @@ impl RuneShellState {
         grant: Grant,
         session: Session,
     ) -> Result<(), heiko_ui_state::client_fields::Error> {
+        self.bind_shared_client_text_fields_with_multiline(grant, session, None)
+    }
+
+    pub(super) fn bind_shared_client_text_fields_with_multiline(
+        &mut self,
+        grant: Grant,
+        session: Session,
+        multiline: Option<String>,
+    ) -> Result<(), heiko_ui_state::client_fields::Error> {
         use heiko_ui_state::client_fields::Error;
 
         let scope = session.field_scope();
@@ -175,11 +184,17 @@ impl RuneShellState {
             (workspace.route().clone(), values)
         });
         let values = values.ok_or(Error::Denied)?;
+        if multiline
+            .as_ref()
+            .is_some_and(|name| !values.contains_key(name))
+        {
+            return Err(Error::Denied);
+        }
         self.client_editors.configure(
             route,
             grant,
             values,
-            None,
+            multiline,
             Target::Shared(session),
         );
         Ok(())

@@ -871,6 +871,9 @@ impl RuneShellState {
 
     /// The desktop uses the original source's authority for this page read.
     pub fn active_desktop_client_read(&self) -> Option<DesktopRead> {
+        if let Some(read) = self.issue_form_read() {
+            return Some(read);
+        }
         let route = self.with_workspace(|workspace| workspace.route().clone());
         let Route::Plugin { plugin, page, .. } = route else {
             return None;

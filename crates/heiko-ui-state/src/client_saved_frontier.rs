@@ -27,7 +27,7 @@ pub struct FormVersion {
 }
 
 impl FormVersion {
-    pub(crate) fn capture(state: &ClassAState, session: &Session) -> Option<Self> {
+    pub fn capture(state: &ClassAState, session: &Session) -> Option<Self> {
         if state
             .shared_edit_session(session.scope(), session.id())
             .as_ref()
@@ -93,7 +93,7 @@ fn marker_key(fields: &SubmittedFields) -> Option<String> {
 pub struct SavedForm(String);
 
 impl Operations {
-    pub(crate) fn confirmed_form_save(
+    pub fn confirmed_form_save(
         &self,
         origin: &Origin,
         id: OperationId,

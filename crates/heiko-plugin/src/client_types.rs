@@ -122,6 +122,15 @@ export type AgentForm = {
     read servers: { read [number]: string }, read selected_servers: { read [number]: string },
     read daily_cap: string, read window_secs: string,
 }
+export type IssueFormAction =
+    { kind: "choose_draft", session: string } | { kind: "save" } | { kind: "cancel" }
+export type IssueForm = {
+    read instance: string, read revision: string, read issue: string,
+    read phase: "loading" | "choose_draft" | "editing" | "saving" | "conflict" | "denied" | "rejected" | "needs_review",
+    read drafts: { read [number]: { read session: string, read title: string } },
+    read can_save: boolean,
+    read latest_title: string?, read latest_description: string?,
+}
 export type Window = {
     read viewport: { read width: number, read height: number },
     read navigation: {
@@ -132,6 +141,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
+    read issue_form: IssueForm?,
     read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
     read workspace_terminal: {
@@ -159,6 +169,7 @@ export type Navigation = {
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
+    read issue_form: (IssueFormAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {

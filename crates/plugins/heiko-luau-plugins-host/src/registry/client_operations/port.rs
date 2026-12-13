@@ -42,6 +42,12 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn bundled_issue_edit_pin(
+        &self,
+    ) -> Option<heiko_ui_client::resolve::PublicPin> {
+        self.0.upgrade()?.bundled_issue_edit_pin().cloned()
+    }
+
     fn enable_bundled_agent_form(
         &self,
         host: &str,
