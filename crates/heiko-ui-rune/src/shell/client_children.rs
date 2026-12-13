@@ -615,7 +615,8 @@ impl Children {
 
 impl RuneShellState {
     /// Stages a verified package's eligible public slots in this window.
-    pub fn mount_client_child_package(
+    #[cfg(test)]
+    fn mount_client_child_package(
         &mut self,
         verified: &Verified,
         approval: &Approval<'_>,
@@ -628,12 +629,13 @@ impl RuneShellState {
         )
     }
 
-    pub fn unmount_client_child_package(&mut self, package: &PackageId) {
+    #[cfg(test)]
+    fn unmount_client_child_package(&mut self, package: &PackageId) {
         self.public_children.unmount_package(package);
     }
 
     /// Selects the exact composer override for this window.
-    pub fn set_client_composer_override(
+    pub(super) fn set_client_composer_override(
         &mut self,
         choice: Option<ClientContribution>,
     ) -> Result<(), String> {

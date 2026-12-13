@@ -126,7 +126,7 @@ pub(crate) struct PageEntry {
 }
 
 impl PageEntry {
-    pub fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!(
             "{}/{}",
             self.address.package.as_str(),

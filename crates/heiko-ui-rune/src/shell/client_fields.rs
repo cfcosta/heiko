@@ -88,7 +88,7 @@ pub struct Change {
 
 impl RuneShellState {
     /// The exact selected root's identity for a native workflow's field grant.
-    pub fn client_text_field_owner(&self) -> Option<Owner> {
+    pub(super) fn client_text_field_owner(&self) -> Option<Owner> {
         let ActiveRoot::Installed {
             id, installation, ..
         } = &self.window_root

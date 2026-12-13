@@ -27,7 +27,7 @@ pub(super) struct Binding {
 }
 
 impl Specification {
-    pub fn parse(entries: &[Shortcut]) -> Result<Vec<Self>, String> {
+    pub(super) fn parse(entries: &[Shortcut]) -> Result<Vec<Self>, String> {
         let platform = KeyPlatform::current();
         let mut result = Vec::<Self>::new();
         for entry in entries {
@@ -74,7 +74,7 @@ impl Specification {
         Ok(result)
     }
 
-    pub fn select<'a>(
+    pub(super) fn select<'a>(
         entries: &[Self],
         frame: &'a Frame,
     ) -> Result<Vec<(Chord, &'a LocalControl)>, String> {

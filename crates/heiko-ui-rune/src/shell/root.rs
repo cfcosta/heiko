@@ -427,7 +427,7 @@ impl RuneShellState {
     }
 
     /// The exact root that this window's frame draws.
-    pub fn root(&self) -> Choice {
+    pub(crate) fn root(&self) -> Choice {
         if super::uses_native_route(self) {
             return Choice::Bundled;
         }

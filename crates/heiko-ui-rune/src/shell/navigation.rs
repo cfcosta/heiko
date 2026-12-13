@@ -38,7 +38,7 @@ impl RuneShellState {
 
     /// Pointer, keyboard and accessibility capture the same native handle.
     /// The resulting route and history stay available when the host is offline.
-    pub fn activate_navigation(
+    pub(super) fn activate_navigation(
         &mut self,
         dispatcher: &mut Dispatcher,
         registry: &Registry<Target>,

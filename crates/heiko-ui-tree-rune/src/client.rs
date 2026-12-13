@@ -73,7 +73,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
     }
 
     /// A native workflow supplies authorized text controls for the frame.
-    pub fn render_with_inputs(
+    fn render_with_inputs(
         &self,
         plan: &Plan,
         input: &InputView<'_>,
