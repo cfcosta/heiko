@@ -248,6 +248,9 @@ pub enum WorkspaceEvent {
     SetDefaultModel {
         agent: String,
         choice: ModelChoice,
+        /// If selected from the live Models page, require this provider at dispatch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalog_provider: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         class_a: Option<ClassAStamp>,
     },

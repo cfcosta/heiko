@@ -1867,6 +1867,22 @@ fn handle_workspace_event(
                 },
             );
         }
+        WorkspaceEvent::SetDefaultModel {
+            choice,
+            catalog_provider: Some(provider),
+            ..
+        } if !handler.models().admits_default(provider, &choice.model) => {
+            send_alert(
+                out,
+                heiko_ui_state::models::SELECTION_UNAVAILABLE,
+                String::new(),
+            );
+            // The denial is terminal. A queued phone request cannot try again
+            // if the provider comes back after this selection was rejected.
+            if let Some(commit) = commit.take() {
+                commit.confirm();
+            }
+        }
         WorkspaceEvent::SetDefaultModel { .. }
         | WorkspaceEvent::HideModel { .. } => {
             let delta = handler.apply_model_crdt(&event, incoming);
@@ -1886,7 +1902,7 @@ fn handle_workspace_event(
                         commit.confirm();
                     }
                 },
-                alert_handler("Could not save the model settings"),
+                alert_handler(heiko_ui_state::models::SAVE_FAILED),
             );
         }
         WorkspaceEvent::PreviewLanding { run } => {
@@ -3176,6 +3192,42 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn client_models_page_host_rejects_missing_catalog_identity() {
+        let (_dir, host) = test_host();
+        let prior = host.models().settings;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let (resolved, resolution) = tokio::sync::oneshot::channel();
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::SetDefaultModel {
+                agent: "coder".into(),
+                choice: heiko_ui_state::models::ModelChoice::new(
+                    "retired-model",
+                    heiko_ui_state::models::Effort::Medium,
+                ),
+                catalog_provider: Some("disconnected-provider".into()),
+                class_a: None,
+            },
+            &out,
+            Some(Commit::new(move |ack| {
+                let _ = resolved.send(ack);
+            })),
+        );
+        assert!(host.runtime.block_on(resolution).unwrap());
+        assert!(matches!(
+            rx.try_recv().unwrap().0,
+            HostOut::Update(HostUpdate::Alert { title, .. })
+                if title == heiko_ui_state::models::SELECTION_UNAVAILABLE
+        ));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(host.models().settings, prior);
     }
 
     #[test]

@@ -240,6 +240,7 @@ fn destination(
         }
         Effect::LocalWorkspace(_)
         | Effect::DesktopWorkspaceTerminal(_)
+        | Effect::ModelsPage(_)
         | Effect::PairFlow(_)
         | Effect::Setup(_)
         | Effect::SetupRepos(_)

@@ -48,6 +48,7 @@ use super::{
 };
 use crate::RuneShellState;
 
+mod models_page;
 mod native_diff;
 mod overlays;
 mod pair_flow;
@@ -115,6 +116,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
 ) -> bool {
     if !key.starts_with(settings::FETCH_PREFIX)
         && !key.starts_with(setup::FETCH_PREFIX)
+        && !key.starts_with(models_page::FETCH_PREFIX)
     {
         return true;
     }
@@ -128,6 +130,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         live.settings
             .iter()
             .chain(&live.setup_provider)
+            .chain(live.model_accounts.values())
             .any(|mounted| mounted.accepts(state, plugin, key))
     })
 }
@@ -295,6 +298,7 @@ struct NativeMounts {
     setup_filter: MountId,
     setup_task: MountId,
     pairing: MountId,
+    models: MountId,
 }
 
 impl NativeMounts {
@@ -314,6 +318,7 @@ impl NativeMounts {
             setup_task: MountId::allocate().expect("setup first task mount"),
             pairing: MountId::allocate()
                 .expect("pairing native controls mount"),
+            models: MountId::allocate().expect("model account panels mount"),
         }
     }
 }
@@ -334,6 +339,8 @@ struct Input {
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     plugin_directory_releases: bool,
     settings: Option<settings::Page>,
+    models_page: Option<heiko_ui_client::models_page::View>,
+    model_accounts: Option<models_page::Accounts>,
     pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<setup::Snapshot>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
@@ -539,6 +546,17 @@ impl Input {
             &public_slots,
             crate::ShellLayout::from_width(viewport.0),
         );
+        let model_accounts =
+            models_page::Accounts::capture(state, &route, project);
+        let models_page = state.with_workspace(|workspace| {
+            models_page::Index::capture(workspace, model_accounts.is_some())
+                .map(|index| {
+                    index.view(
+                        viewport_for(models_page::LIST),
+                        state.models_page_error,
+                    )
+                })
+        });
         let setup = setup::Snapshot::capture(state, &route, project);
         let setup_ready = if matches!(
             route,
@@ -573,6 +591,8 @@ impl Input {
                 plugin_directory,
                 plugin_directory_releases,
                 settings,
+                models_page,
+                model_accounts,
                 pair_flow: pair_flow::capture(state),
                 setup,
                 setup_repos,
@@ -656,6 +676,9 @@ impl Input {
         {
             mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
         }
+        if self.model_accounts.is_some() {
+            mounts.insert(models_page::ACCOUNTS.into(), sidebar.models);
+        }
         mounts
     }
 
@@ -696,6 +719,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(models) = &self.models_page {
+            props["models_page"] =
+                serde_json::to_value(models).expect("models page descriptor");
         }
         if let Some(pair) = &self.pair_flow {
             props["pair_flow"] =
@@ -774,6 +801,7 @@ pub(crate) struct Live {
     search_selected: Option<String>,
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
+    model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
 }
 
 struct Rendered {
@@ -818,6 +846,7 @@ impl Live {
             search_selected: None,
             settings: None,
             setup_provider: None,
+            model_accounts: BTreeMap::new(),
         }
     }
 
@@ -923,6 +952,7 @@ impl Live {
     fn expire_frame(&mut self) {
         self.settings = None;
         self.setup_provider = None;
+        self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
         self.viewports.clear();
@@ -934,6 +964,28 @@ impl Live {
 
     fn reconcile_native_plugins(&mut self, state: &RuneShellState) {
         self.reconcile_settings(state);
+        let accounts = self
+            .input
+            .as_ref()
+            .and_then(|input| input.model_accounts.as_ref())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    rendered
+                        .frame
+                        .children
+                        .values()
+                        .any(|mount| *mount == self.native_mounts.models)
+                })
+            });
+        if let Some(accounts) = accounts {
+            accounts.reconcile(
+                state,
+                self.installation,
+                &mut self.model_accounts,
+            );
+        } else {
+            self.model_accounts.clear();
+        }
         let active = self
             .input
             .as_ref()
@@ -1037,6 +1089,17 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && frame
+                .children
+                .values()
+                .any(|mount| *mount == self.native_mounts.models)
+        {
+            return Err(format!(
+                "{} · the legacy body already owns the model account panels",
+                self.root.validation_summary()
+            ));
+        }
         if frame.body.is_some()
             && frame.children.values().any(|mount| {
                 [
@@ -1402,6 +1465,15 @@ impl Live {
                                 .scroll(Default::default())
                                 .child(panel)
                         });
+                    }
+                    if *mount == self.native_mounts.models {
+                        let accounts =
+                            self.input.as_ref()?.model_accounts.as_ref()?;
+                        return Some(accounts.draw(
+                            state,
+                            &child_frame,
+                            &self.model_accounts,
+                        ));
                     }
                     if *mount == self.native_mounts.pairing {
                         return pair_flow::draw(state, &child_frame);
@@ -2111,6 +2183,31 @@ impl Live {
                     .is_ok()
             {
                 target.apply(state, toggle);
+            }
+            return;
+        }
+        if let Effect::ModelsPage(binding) = effect {
+            let active = state.with_workspace(|workspace| {
+                models_page::Index::capture(workspace, false)
+            });
+            if let Some(index) = active
+                && index.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!(
+                                "the Models page uses a direct binding"
+                            )
+                        },
+                    )
+                    .is_ok()
+            {
+                index.apply(state, binding);
             }
             return;
         }

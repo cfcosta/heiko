@@ -811,6 +811,7 @@ pub struct RuneShellState {
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a refused fork checkpoint, a message that could not be sent).
     pub run_alert: Option<RunAlert>,
+    pub(crate) models_page_error: Option<&'static str>,
     /// Safe status from the current phone pairing, independent of its layout.
     pub client_operations: BTreeMap<
         heiko_ui_client::operation::OperationId,
@@ -969,6 +970,7 @@ impl RuneShellState {
             next_steer_id: 1,
             settled_steers: HashMap::new(),
             run_alert: None,
+            models_page_error: None,
             client_operations: BTreeMap::new(),
             project_picker: Default::default(),
             client_scope: None,
@@ -1284,6 +1286,17 @@ impl RuneShellState {
             _ => {}
         }
         if let HostUpdate::Alert { title, message } = update {
+            if self.with_workspace(|ws| ws.route() == &Route::Models) {
+                self.models_page_error = match title.as_str() {
+                    heiko_ui_state::models::SELECTION_UNAVAILABLE => {
+                        Some(heiko_ui_state::models::SELECTION_UNAVAILABLE)
+                    }
+                    heiko_ui_state::models::SAVE_FAILED => {
+                        Some(heiko_ui_state::models::SAVE_FAILED)
+                    }
+                    _ => self.models_page_error,
+                };
+            }
             let on_run = self.with_workspace(|ws| match ws.route() {
                 Route::Run(run) => Some(run.0.to_string()),
                 _ => None,
@@ -1399,6 +1412,9 @@ impl RuneShellState {
             Route::Pair(heiko_ui_state::pairing::PairStep::Address)
         ) {
             self.pair_code.clear();
+        }
+        if ws.route() != &Route::Models {
+            self.models_page_error = None;
         }
         self.reconcile_client_page_editors(
             ws.route(),
@@ -1994,6 +2010,45 @@ impl RuneShellState {
         })
     }
 
+    /// Requests the chosen model through the existing preference write.
+    pub(crate) fn request_default_model(
+        &mut self,
+        model_id: &str,
+        catalog_provider: Option<&str>,
+    ) {
+        self.composer_popover.close();
+        self.models_page_error = None;
+        let effort = self.selected_effort;
+        let speed = self.selected_speed;
+        self.update_workspace(|ws| {
+            let agent = if ws.synced.catalog.agent.is_empty() {
+                "coder".to_owned()
+            } else {
+                ws.synced.catalog.agent.clone()
+            };
+            let choice = ws.synced.catalog.models.fit(
+                heiko_ui_state::models::ModelChoice::new(model_id, effort)
+                    .with_speed(speed),
+            );
+            if catalog_provider.is_none() {
+                ws.synced
+                    .catalog
+                    .models
+                    .settings
+                    .set_default(&agent, choice.clone());
+            }
+            (
+                (),
+                vec![WorkspaceEvent::SetDefaultModel {
+                    agent,
+                    choice,
+                    catalog_provider: catalog_provider.map(str::to_owned),
+                    class_a: None,
+                }],
+            )
+        });
+    }
+
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
         let mut choice = self.with_workspace(|ws| {
@@ -2413,36 +2468,7 @@ impl RuneShellState {
                 self.fork_active_run(Some(turn));
             }
             ShellAction::ActivateModel(model_id) => {
-                self.composer_popover.close();
-                let effort = self.selected_effort;
-                let speed = self.selected_speed;
-                self.update_workspace(|ws| {
-                    let agent = if ws.synced.catalog.agent.is_empty() {
-                        "coder".to_owned()
-                    } else {
-                        ws.synced.catalog.agent.clone()
-                    };
-                    let choice = ws.synced.catalog.models.fit(
-                        heiko_ui_state::models::ModelChoice::new(
-                            model_id.clone(),
-                            effort,
-                        )
-                        .with_speed(speed),
-                    );
-                    ws.synced
-                        .catalog
-                        .models
-                        .settings
-                        .set_default(&agent, choice.clone());
-                    (
-                        (),
-                        vec![WorkspaceEvent::SetDefaultModel {
-                            agent,
-                            choice,
-                            class_a: None,
-                        }],
-                    )
-                });
+                self.request_default_model(&model_id, None);
             }
             ShellAction::SetEffort(effort) => {
                 self.selected_effort = effort;
@@ -2466,6 +2492,7 @@ impl RuneShellState {
                         vec![WorkspaceEvent::SetDefaultModel {
                             agent,
                             choice,
+                            catalog_provider: None,
                             class_a: None,
                         }],
                     )
@@ -2499,6 +2526,7 @@ impl RuneShellState {
                         vec![WorkspaceEvent::SetDefaultModel {
                             agent,
                             choice,
+                            catalog_provider: None,
                             class_a: None,
                         }],
                     )

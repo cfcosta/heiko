@@ -914,6 +914,12 @@ impl RuneSession {
                             })
                         }),
                     }
+                } else if screen == "client-models" {
+                    self.ensure_packaged_fixture_root()?;
+                    self.runner.state_mut().navigate_workspace(
+                        heiko_ui_state::route::Route::Models,
+                    );
+                    true
                 } else if screen == "client-settings-bottom" {
                     self.runner.scroll_to_y("plugin-settings-child", 100_000.);
                     true
@@ -1201,6 +1207,13 @@ impl RuneSession {
                 };
                 catalog.models.access.signed_in =
                     spec["signed_in"].as_bool().unwrap_or(false);
+                if let Some(providers) = spec["providers"].as_array() {
+                    catalog.models.access.providers =
+                        serde_json::from_value(Value::Array(providers.clone()))
+                            .map_err(|error| {
+                                format!("invalid provider fixture: {error}")
+                            })?;
+                }
                 if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
                     catalog.plugin_data.insert(
                         heiko_chatgpt::NAME.into(),

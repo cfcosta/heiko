@@ -241,7 +241,32 @@ pub struct Models {
     pub agents: Vec<(String, String)>,
 }
 
+/// Safe alert titles shared by the host and clients implementing the Models page.
+pub const SELECTION_UNAVAILABLE: &str =
+    "The selected model is no longer available";
+pub const SAVE_FAILED: &str = "Could not save the model settings";
+
 impl Models {
+    pub fn provider_offers_choices(&self, provider: &str) -> bool {
+        !self
+            .access
+            .providers
+            .iter()
+            .any(|access| access.id == provider && !access.signed_in)
+    }
+
+    /// Preferences identify models by ID. An ID shared by multiple entries cannot
+    /// identify an exact choice even when the requesting page also knows a provider.
+    pub fn admits_default(&self, provider: &str, id: &str) -> bool {
+        let mut matches = self.options.iter().filter(|option| option.id == id);
+        !id.trim().is_empty()
+            && self.provider_offers_choices(provider)
+            && matches
+                .next()
+                .is_some_and(|option| option.provider == provider)
+            && matches.next().is_none()
+    }
+
     pub fn find(&self, id: &str) -> Option<&ModelOption> {
         self.options.iter().find(|option| option.id == id)
     }

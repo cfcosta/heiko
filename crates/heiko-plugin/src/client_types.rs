@@ -110,6 +110,16 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type ModelsPageAction = { read kind: "select", read row: string } | { read kind: "refresh" }
+export type ModelsPageRow = {
+    read id: string, read revision: string, read model: string, read label: string,
+    read provider: string, read context: string, read active: boolean,
+}
+export type ModelsPage = {
+    read revision: string, read count: number, read start: number,
+    read anchor_index: number?, read rows: { read [number]: ModelsPageRow },
+    read has_accounts: boolean, read error: string?,
+}
 export type PairAction =
     | { read kind: "scan" }
     | { read kind: "address" }
@@ -300,6 +310,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
+    read models_page: ModelsPage?,
     read pair_flow: PairFlow?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
@@ -332,6 +343,7 @@ export type Navigation = {
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
+    read models_page: (ModelsPageAction) -> Action,
     read pair_flow: (PairAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,

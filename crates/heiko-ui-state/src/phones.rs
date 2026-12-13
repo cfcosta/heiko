@@ -475,6 +475,7 @@ mod tests {
                 E::SetDefaultModel {
                     agent: "heiko".into(),
                     choice: Default::default(),
+                    catalog_provider: None,
                     class_a: None,
                 },
                 true,

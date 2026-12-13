@@ -12,6 +12,7 @@ pub mod imports;
 pub mod issue_form;
 pub mod luau_sdk;
 pub mod mcp_summary;
+pub mod models_page;
 pub mod operation;
 pub mod pair_flow;
 pub mod phone_navigation;
