@@ -32,10 +32,7 @@ use heiko_ui_client::{
     },
     resolve::PublicPin,
 };
-use heiko_ui_plugin::{
-    ProjectCtx,
-    client_services::{Origin, Read},
-};
+use heiko_ui_plugin::client_services::{Origin, Read};
 use heiko_ui_state::{
     client_edit_sessions::{NAMESPACE, Open, Session},
     client_fields::Scope,
@@ -143,23 +140,15 @@ impl Provider {
     }
 
     async fn open_with(&self, loaded: Loaded, fuse: Arc<Fuse>) -> Registry {
-        let registry = Registry::at(
-            self.root.join("plugins"),
-            self.root.join("allowed.json"),
-            || {},
-        )
-        .with_built_in(vec![loaded])
-        .with_stores(Arc::new(
+        crate::common::open_service_registry(
+            &self.root,
             Stores::at(self.root.join("stores")).with_fuse(fuse),
-        ));
-        registry.load_built_in().await;
-        registry.lists_projects(&[ProjectCtx {
-            id: PROJECT.into(),
-            name: "Issues".into(),
-            repos: Vec::new(),
-        }]);
-        registry.set_client_service_policy(self.policy(true));
-        registry
+            loaded,
+            PROJECT,
+            "Issues",
+            self.policy(true),
+        )
+        .await
     }
 
     async fn replacement_schema(&self) -> Loaded {
@@ -202,6 +191,21 @@ fn drain_frames(seam: &mut SyncSeamHarness) {
         }
     }
     panic!("wire did not settle");
+}
+
+fn send_client_reply<T: serde::Serialize>(
+    seam: &mut SyncSeamHarness,
+    pending: &PendingClientUp,
+    correlation: u64,
+    message: &T,
+) {
+    let payload = Payload::encode_wire(message).unwrap();
+    let reply = seam
+        .server
+        .client_reply(&pending.target, correlation, payload, &seam.devices)
+        .unwrap();
+    seam.down_wire.push_back(reply);
+    drain_frames(seam);
 }
 
 fn phone_event(seam: &mut SyncSeamHarness, event: MachineEvent) {
@@ -285,18 +289,16 @@ async fn receive_read(
         )
         .await
         .unwrap();
-    let payload = Payload::encode_wire(&ClientReadReply {
-        answer: ClientReadStatus::Ready {
-            page: page.clone().into_raw(),
+    send_client_reply(
+        seam,
+        &pending,
+        correlation,
+        &ClientReadReply {
+            answer: ClientReadStatus::Ready {
+                page: page.clone().into_raw(),
+            },
         },
-    })
-    .unwrap();
-    let reply = seam
-        .server
-        .client_reply(&pending.target, correlation, payload, &seam.devices)
-        .unwrap();
-    seam.down_wire.push_back(reply);
-    drain_frames(seam);
+    );
     page
 }
 
@@ -376,20 +378,18 @@ async fn recover_receipt(
         .await
         .unwrap();
     if !lose {
-        let payload = Payload::encode_wire(&ClientStatusReply {
-            operation,
-            project,
-            answer: ClientStatus::Report {
-                status: status.clone(),
+        send_client_reply(
+            seam,
+            &pending,
+            correlation,
+            &ClientStatusReply {
+                operation,
+                project,
+                answer: ClientStatus::Report {
+                    status: status.clone(),
+                },
             },
-        })
-        .unwrap();
-        let reply = seam
-            .server
-            .client_reply(&pending.target, correlation, payload, &seam.devices)
-            .unwrap();
-        seam.down_wire.push_back(reply);
-        drain_frames(seam);
+        );
     }
     status
 }
@@ -427,18 +427,16 @@ async fn consume_receipt(
         .await
         .unwrap();
     assert!(consumed);
-    let body = Payload::encode_wire(&ClientConsumedReply {
-        operation,
-        project,
-        consumed,
-    })
-    .unwrap();
-    let reply = seam
-        .server
-        .client_reply(&pending.target, correlation, body, &seam.devices)
-        .unwrap();
-    seam.down_wire.push_back(reply);
-    drain_frames(seam);
+    send_client_reply(
+        seam,
+        &pending,
+        correlation,
+        &ClientConsumedReply {
+            operation,
+            project,
+            consumed,
+        },
+    );
 }
 
 fn reject_foreign_host_reply(
@@ -871,17 +869,19 @@ async fn exercise(restart: Restart, case: Case, write_cut: Option<i64>) {
     }
 }
 
+const ALL_RESTARTS: [Restart; 5] = [
+    Restart::BeforeAdmission,
+    Restart::AfterAdmission,
+    Restart::AfterAck,
+    Restart::AfterCommit,
+    Restart::AfterMarker,
+];
+
 #[hegel::test(test_cases = 16)]
 fn client_issue_sync_journey_generated_crash_and_permission_schedules(
     tc: TestCase,
 ) {
-    let restart = [
-        Restart::BeforeAdmission,
-        Restart::AfterAdmission,
-        Restart::AfterAck,
-        Restart::AfterCommit,
-        Restart::AfterMarker,
-    ][tc.draw(gs::integers::<usize>().max_value(4))];
+    let restart = ALL_RESTARTS[tc.draw(gs::integers::<usize>().max_value(4))];
     let case = [
         Case::Applied,
         Case::Stale,
@@ -907,13 +907,7 @@ fn client_issue_sync_journey_reopens_both_ends_with_an_applied_and_a_stale_save(
         .build()
         .unwrap();
     runtime.block_on(async {
-        for restart in [
-            Restart::BeforeAdmission,
-            Restart::AfterAdmission,
-            Restart::AfterAck,
-            Restart::AfterCommit,
-            Restart::AfterMarker,
-        ] {
+        for restart in ALL_RESTARTS {
             for case in [Case::Applied, Case::Stale] {
                 exercise(restart, case, None).await;
             }

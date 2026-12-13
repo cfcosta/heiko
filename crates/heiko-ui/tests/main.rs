@@ -4,6 +4,7 @@
 
 mod client_agent_roundtrip;
 mod client_sync_effect_model;
+mod common;
 mod headless_workspace;
 mod phone_views;
 mod queue_model;

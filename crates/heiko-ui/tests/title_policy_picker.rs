@@ -3,10 +3,7 @@ use std::{path::Path, process::Command, time::Duration};
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins::{LuauPluginsUi, NAME, Standing};
 use heiko_luau_plugins_host::{LuauPluginsHost, runtime::Manifest};
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostConfig},
-};
+use heiko_ui::host::Host;
 use heiko_ui_plugin::{
     Registry,
     compaction::COMPACTION,
@@ -24,19 +21,6 @@ use serde_json::{Value, json};
 
 const TEST: &str =
     "title_policy_picker::title_policy_picker_persists_a_real_click";
-
-fn config(path: &Path) -> HostConfig {
-    HostConfig {
-        credentials: Credentials::new(path.join("config")),
-        model: None,
-        store: path.join("runs.db"),
-        repos: path.join("repos"),
-        settings: path.join("models.json"),
-        project_list: path.join("projects.json"),
-        home: None,
-        services: Default::default(),
-    }
-}
 
 fn overview(host: &Host) -> heiko_luau_plugins::Overview {
     let catalog = host.block_on(host.catalog());
@@ -130,7 +114,8 @@ fn exercise(dir: &Path) {
     CheckoutRepo::init(&dir.join("luau-plugins"), Identity::default(), &files)
         .unwrap();
 
-    let (host, _) = Host::new(config(dir)).unwrap();
+    let (host, _) =
+        Host::new(crate::common::host_config(dir, None, None)).unwrap();
     wait_for_checkout(&host);
     let pending = overview(&host);
     for name in ["beta", "alpha"] {
@@ -189,7 +174,7 @@ fn exercise(dir: &Path) {
     )
     .unwrap();
     assert_eq!(policy(&host), initial);
-    let path = config(dir).settings;
+    let path = crate::common::host_config(dir, None, None).settings;
     std::fs::create_dir(&path).unwrap();
     assert!(act(&host, choose_beta.clone()).is_err());
     assert_eq!(policy(&host), initial);
@@ -209,7 +194,8 @@ fn exercise(dir: &Path) {
     assert_eq!(policy(&host).candidates, initial.candidates);
     drop(host);
 
-    let (host, _) = Host::new(config(dir)).unwrap();
+    let (host, _) =
+        Host::new(crate::common::host_config(dir, None, None)).unwrap();
     wait_for_checkout(&host);
     assert_eq!(title(&host).as_deref(), Some("beta: task"));
     assert_eq!(policy(&host).candidates, initial.candidates);

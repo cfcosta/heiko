@@ -70,10 +70,7 @@ fn host() {
         .insert(plugin.to_owned(), PluginValue::typed(agents.clone()));
     let mut flows = RunFlows::default();
     let mut hlc = HlcClock::new(ReplicaId::from_bytes([3; 16]));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
+    let runtime = crate::common::current_thread_runtime(false);
     for line in std::io::stdin().lock().lines() {
         let input: Input = serde_json::from_str(&line.unwrap()).unwrap();
         let result = Arc::new(Mutex::new(None));

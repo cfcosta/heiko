@@ -46,11 +46,7 @@ struct Publisher {
 
 impl Publisher {
     fn new(root: &Path, host: String) -> Self {
-        let registry = Registry::at(
-            root.join("registry"),
-            root.join("allowed.json"),
-            || {},
-        );
+        let registry = crate::common::registry_at(root, "registry");
         let port = registry.client_service_port();
         Self {
             registry,
@@ -110,16 +106,7 @@ fn announce(harness: &mut SyncSeamHarness, notice: &Notice, drop_live: bool) {
     );
     assert!(!body.windows(32).any(|slice| slice == [b'x'; 32]));
     let now = harness.tick_hlc();
-    let (feeds, _) = harness.mirror.apply_update(
-        &mut harness.host_synced,
-        &mut harness.host_flows,
-        &mut harness.host_hlc,
-        now,
-        &HostUpdate::catalog(catalog),
-    );
-    for feed in feeds {
-        harness.dispatch_mirror_feed(feed);
-    }
+    harness.apply_host_update(now, &HostUpdate::catalog(catalog));
     if drop_live {
         let active = harness.phone_conn_id.unwrap();
         let index = harness.down_wire.iter().position(|(conn, down)| *conn == active && matches!(down, Down::Message { body, .. } if body.clone().into_vec().windows(notice.host.len()).any(|window| window == notice.host.as_bytes()))).unwrap();

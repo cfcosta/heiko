@@ -1040,6 +1040,90 @@ async fn prepare_draft(
     }
 }
 
+impl FakeShippingPort {
+    fn open_list_and_bookmarks(
+        &self,
+    ) -> Option<(Vec<OpenPr>, Vec<LocalBookmark>)> {
+        let open_list = {
+            let st = self.state.lock().unwrap();
+            match &st.mem {
+                MemShipping::Open(prs) => prs.clone(),
+                _ => return None,
+            }
+        };
+        let local_bookmarks = self
+            .latest_durable()
+            .map(|r| r.local_bookmarks)
+            .unwrap_or_default();
+        Some((open_list, local_bookmarks))
+    }
+
+    fn reset_push_counters(&self, repo: &str) {
+        {
+            let mut g = self.vcs(repo).inner.lock().unwrap();
+            g.replay_calls = 0;
+            g.push_attempts = 0;
+        }
+        self.state.lock().unwrap().update_calls.clear();
+    }
+
+    fn push_call_counts(&self, repo: &str) -> (usize, usize, usize) {
+        let fetch_calls = self
+            .state
+            .lock()
+            .unwrap()
+            .update_calls
+            .get(repo)
+            .copied()
+            .unwrap_or(0);
+        let g = self.vcs(repo).inner.lock().unwrap();
+        (fetch_calls, g.replay_calls, g.push_attempts)
+    }
+}
+
+async fn ship_fresh(
+    coord: &ShippingCoordinator<'_>,
+    run: &RunId,
+    draft: &PullRequest,
+    saved_snapshot: DraftSnapshot,
+) -> anyhow::Result<ShipOutcome> {
+    coord
+        .ship_pull_requests(
+            run,
+            ShipRequest {
+                draft,
+                title: &draft.title,
+                body: &draft.body,
+                as_draft: false,
+                keep_pushing: true,
+                reviewers: &[],
+                sibling_edits: &[],
+            },
+            ShipResumeState {
+                resuming: false,
+                progress: Vec::new(),
+                local_bookmarks: Vec::new(),
+                saved_snapshot,
+            },
+        )
+        .await
+}
+
+async fn ship_opened(
+    port: &FakeShippingPort,
+    coord: &ShippingCoordinator<'_>,
+    run: &RunId,
+) -> ShippedRecord {
+    let draft = prepare_draft(port, run, false, true).await.unwrap();
+    let snap = coord.capture_draft_snapshot(run).await.unwrap();
+    let ShipOutcome::Opened { record, .. } =
+        ship_fresh(coord, run, &draft, snap).await.unwrap()
+    else {
+        panic!("expected Opened");
+    };
+    record
+}
+
 // ---------------------------------------------------------------------------
 // Oracle & invariants checked after every step
 // ---------------------------------------------------------------------------
@@ -1117,15 +1201,8 @@ fn assert_invariants(port: &FakeShippingPort, run: &RunId) {
 // ---------------------------------------------------------------------------
 
 #[hegel::test(test_cases = 200)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "test entry point driving async coordinator"
-)]
 fn multi_repo_shipping_coordinator_model(tc: TestCase) {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = crate::common::current_thread_runtime(true);
     let run = RunId("run-model".into());
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
@@ -1284,17 +1361,11 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
                     }
                     // 6: Keep-pushing with optional partial push failure or history rewrite
                     6 => {
-                        let open_list = {
-                            let st = port.state.lock().unwrap();
-                            match &st.mem {
-                                MemShipping::Open(prs) => prs.clone(),
-                                _ => continue,
-                            }
+                        let Some((open_list, local_bookmarks)) =
+                            port.open_list_and_bookmarks()
+                        else {
+                            continue;
                         };
-                        let local_bookmarks = port
-                            .latest_durable()
-                            .map(|r| r.local_bookmarks)
-                            .unwrap_or_default();
 
                         let mode: u8 =
                             tc.draw(gs::integers().min_value(0).max_value(3));
@@ -1382,17 +1453,11 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
                     }
                     // 8: Poll forge status and finalize if all merged
                     8 => {
-                        let open_list = {
-                            let st = port.state.lock().unwrap();
-                            match &st.mem {
-                                MemShipping::Open(prs) => prs.clone(),
-                                _ => continue,
-                            }
+                        let Some((open_list, local_bookmarks)) =
+                            port.open_list_and_bookmarks()
+                        else {
+                            continue;
                         };
-                        let local_bookmarks = port
-                            .latest_durable()
-                            .map(|r| r.local_bookmarks)
-                            .unwrap_or_default();
                         let polled =
                             coord.poll_pull_requests(open_list).await.unwrap();
                         // ADR 0082: checks the forge reported are bound to
@@ -1459,17 +1524,11 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
                     }
                     // 9: Merge PRs with optional partial merge failure
                     _ => {
-                        let open_list = {
-                            let st = port.state.lock().unwrap();
-                            match &st.mem {
-                                MemShipping::Open(prs) => prs.clone(),
-                                _ => continue,
-                            }
+                        let Some((open_list, local_bookmarks)) =
+                            port.open_list_and_bookmarks()
+                        else {
+                            continue;
                         };
-                        let local_bookmarks = port
-                            .latest_durable()
-                            .map(|r| r.local_bookmarks)
-                            .unwrap_or_default();
 
                         let fail_idx: u8 =
                             tc.draw(gs::integers().min_value(0).max_value(2));
@@ -1534,16 +1593,9 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
 // ---------------------------------------------------------------------------
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "test entry point driving async coordinator"
-)]
 fn partial_ship_push_and_open_failures_resume_after_restart_without_duplicates()
 {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = crate::common::current_thread_runtime(true);
     let run = RunId("run-resume".into());
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
@@ -1558,27 +1610,7 @@ fn partial_ship_push_and_open_failures_resume_after_restart_without_duplicates()
         port.forge
             .set_fail_next_open("acme/web", Some("502 Bad Gateway".into()));
 
-        let err = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap_err();
+        let err = ship_fresh(&coord, &run, &draft, snap).await.unwrap_err();
         assert!(format!("{err:#}").contains("502 Bad Gateway"));
 
         // Simulate full process crash & restart.
@@ -1631,15 +1663,8 @@ fn partial_ship_push_and_open_failures_resume_after_restart_without_duplicates()
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "test entry point driving async coordinator"
-)]
 fn partial_merge_persists_first_repo_and_resumes_second_after_restart() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = crate::common::current_thread_runtime(true);
     let run = RunId("run-partial-merge".into());
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
@@ -1647,32 +1672,7 @@ fn partial_merge_persists_first_repo_and_resumes_second_after_restart() {
     rt.block_on(async {
         port.vcs("api").add_commit(1);
         port.vcs("web").add_commit(2);
-        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
-        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
-        let ShipOutcome::Opened { record, .. } = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected Opened");
-        };
+        let record = ship_opened(&port, &coord, &run).await;
         port.persist_open_record(&run, &record, false, None)
             .await
             .unwrap();
@@ -1724,15 +1724,8 @@ fn partial_merge_persists_first_repo_and_resumes_second_after_restart() {
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "test entry point driving async coordinator"
-)]
 fn stale_draft_and_unshipped_work_are_refused_and_defer_finalization() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = crate::common::current_thread_runtime(true);
     let run = RunId("run-guards".into());
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
@@ -1744,57 +1737,12 @@ fn stale_draft_and_unshipped_work_are_refused_and_defer_finalization() {
 
         // Add another commit after preparing draft -> stale draft refused!
         port.vcs("api").add_commit(2);
-        let err = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap_err();
+        let err = ship_fresh(&coord, &run, &draft, snap).await.unwrap_err();
         assert!(format!("{err:#}").contains("changed since"));
         assert!(port.forge.prs().is_empty());
 
         // Re-prepare and ship cleanly.
-        let draft2 = prepare_draft(&port, &run, false, true).await.unwrap();
-        let snap2 = coord.capture_draft_snapshot(&run).await.unwrap();
-        let ShipOutcome::Opened { record, .. } = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft2,
-                    title: &draft2.title,
-                    body: &draft2.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap2,
-                },
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected Opened");
-        };
+        let record = ship_opened(&port, &coord, &run).await;
         port.persist_open_record(&run, &record, false, None)
             .await
             .unwrap();
@@ -1828,32 +1776,7 @@ fn rewriting_an_unpublished_tip_pushes_and_a_published_one_is_refused() {
 
     heiko_testing::block_on(async {
         port.vcs("api").add_commit(1);
-        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
-        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
-        let ShipOutcome::Opened { record, .. } = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected Opened");
-        };
+        let record = ship_opened(&port, &coord, &run).await;
 
         // A later commit, rewritten before it was ever pushed.
         port.vcs("api").add_commit(2);
@@ -1897,32 +1820,7 @@ fn checks_stay_bound_to_the_head_they_ran_on_across_a_push() {
 
     heiko_testing::block_on(async {
         port.vcs("api").add_commit(1);
-        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
-        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
-        let ShipOutcome::Opened { record, .. } = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected Opened");
-        };
+        let record = ship_opened(&port, &coord, &run).await;
         assert_eq!(record.prs[0].checks_on, None, "nothing reported yet");
 
         let polled = coord.poll_pull_requests(record.prs).await.unwrap();
@@ -1999,44 +1897,14 @@ fn push_later_commits_scopes_fetch_and_retry_strictly_to_missing_replay_base() {
             let port = FakeShippingPort::new();
             let run = RunId(format!("run-{case:?}").into());
             port.vcs("api").add_commit(1);
-            let draft = prepare_draft(&port, &run, false, true).await.unwrap();
             let coord = ShippingCoordinator::new(&port);
-            let snap = coord.capture_draft_snapshot(&run).await.unwrap();
-            let ShipOutcome::Opened { record, .. } = coord
-                .ship_pull_requests(
-                    &run,
-                    ShipRequest {
-                        draft: &draft,
-                        title: &draft.title,
-                        body: &draft.body,
-                        as_draft: false,
-                        keep_pushing: true,
-                        reviewers: &[],
-                        sibling_edits: &[],
-                    },
-                    ShipResumeState {
-                        resuming: false,
-                        progress: Vec::new(),
-                        local_bookmarks: Vec::new(),
-                        saved_snapshot: snap,
-                    },
-                )
-                .await
-                .unwrap()
-            else {
-                panic!("expected Opened");
-            };
+            let record = ship_opened(&port, &coord, &run).await;
             port.persist_open_record(&run, &record, false, None)
                 .await
                 .unwrap();
 
             // Reset counters before the incremental push_later_commits call.
-            {
-                let mut g = port.vcs("api").inner.lock().unwrap();
-                g.replay_calls = 0;
-                g.push_attempts = 0;
-            }
-            port.state.lock().unwrap().update_calls.clear();
+            port.reset_push_counters("api");
 
             match case {
                 Case::Normal => {
@@ -2080,20 +1948,8 @@ fn push_later_commits_scopes_fetch_and_retry_strictly_to_missing_replay_base() {
                 .unwrap();
             assert_eq!(outcome.any_pushed, expect_pushed, "case={case:?}");
 
-            let fetch_calls = port
-                .state
-                .lock()
-                .unwrap()
-                .update_calls
-                .get("api")
-                .copied()
-                .unwrap_or(0);
-            let (replay_calls, push_attempts) = {
-                let g = port.vcs("api").inner.lock().unwrap();
-                (g.replay_calls, g.push_attempts)
-            };
             assert_eq!(
-                (fetch_calls, replay_calls, push_attempts),
+                port.push_call_counts("api"),
                 expected_counts,
                 "case={case:?} call counts mismatch"
             );
@@ -2131,43 +1987,13 @@ fn push_later_commits_retry_policy_is_bounded_and_scoped(tc: TestCase) {
         let port = FakeShippingPort::new();
         let run = RunId(format!("prop-92-{mode}").into());
         port.vcs("api").add_commit(1);
-        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
         let coord = ShippingCoordinator::new(&port);
-        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
-        let ShipOutcome::Opened { record, .. } = coord
-            .ship_pull_requests(
-                &run,
-                ShipRequest {
-                    draft: &draft,
-                    title: &draft.title,
-                    body: &draft.body,
-                    as_draft: false,
-                    keep_pushing: true,
-                    reviewers: &[],
-                    sibling_edits: &[],
-                },
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: Vec::new(),
-                    saved_snapshot: snap,
-                },
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected Opened");
-        };
+        let record = ship_opened(&port, &coord, &run).await;
         port.persist_open_record(&run, &record, false, None)
             .await
             .unwrap();
 
-        {
-            let mut g = port.vcs("api").inner.lock().unwrap();
-            g.replay_calls = 0;
-            g.push_attempts = 0;
-        }
-        port.state.lock().unwrap().update_calls.clear();
+        port.reset_push_counters("api");
 
         let (expected_fetch, expected_replay, expected_push, expect_ok) =
             match mode {
@@ -2220,20 +2046,8 @@ fn push_later_commits_retry_policy_is_bounded_and_scoped(tc: TestCase) {
             .push_later_commits(&run, record.prs, Vec::new())
             .await
             .unwrap();
-        let fetch_calls = port
-            .state
-            .lock()
-            .unwrap()
-            .update_calls
-            .get("api")
-            .copied()
-            .unwrap_or(0);
-        let (replay_calls, push_attempts) = {
-            let g = port.vcs("api").inner.lock().unwrap();
-            (g.replay_calls, g.push_attempts)
-        };
         assert_eq!(
-            (fetch_calls, replay_calls, push_attempts),
+            port.push_call_counts("api"),
             (expected_fetch, expected_replay, expected_push),
             "mode={mode}"
         );

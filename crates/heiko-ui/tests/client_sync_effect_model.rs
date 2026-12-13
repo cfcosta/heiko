@@ -51,7 +51,7 @@ use heiko_ui_client::{
     remote::{ClientStatus, ClientStatusReply},
     resolve::{PublicPin, PublishedService, Resolution, resolve},
 };
-use heiko_ui_plugin::{ProjectCtx, client_services::Origin};
+use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_state::{
     class_a::ClassAState,
     client_operations::{Observation, Rejection, State, Target},
@@ -665,21 +665,15 @@ impl Provider {
             .with_changed(Arc::new(move || {
                 writes.fetch_add(1, Ordering::SeqCst);
             }));
-        let registry = Registry::at(
-            self.root.join("plugins"),
-            self.root.join("allowed.json"),
-            || {},
+        crate::common::open_service_registry(
+            &self.root,
+            stores,
+            self.loaded.clone(),
+            PROJECT,
+            "Garden",
+            self.policy(None),
         )
-        .with_stores(Arc::new(stores))
-        .with_built_in(vec![self.loaded.clone()]);
-        registry.load_built_in().await;
-        registry.lists_projects(&[ProjectCtx {
-            id: PROJECT.into(),
-            name: "Garden".into(),
-            repos: Vec::new(),
-        }]);
-        registry.set_client_service_policy(self.policy(None));
-        registry
+        .await
     }
 
     async fn seed(&self, registry: &Registry) {

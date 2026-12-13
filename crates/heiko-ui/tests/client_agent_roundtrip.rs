@@ -16,10 +16,7 @@ use heiko_luau_plugins_host::{
     store::Stores,
 };
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui::{
-    accounts::Credentials,
-    host::{Host, HostChannels, HostConfig, LocalEffectSession},
-};
+use heiko_ui::host::{Host, HostChannels, LocalEffectSession};
 use heiko_ui_client::{
     bundle::Verified,
     operation::create::{Outcome, Receipt, Status},
@@ -145,10 +142,7 @@ impl Fixture {
 
     fn start(&self) -> (Arc<Host>, HostChannels, Registry, Agents) {
         let root = self.disk.path();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let runtime = crate::common::current_thread_runtime(true);
         let runs = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let settings_path = root.join("agent-settings.json");
         let kept_settings = settings_path.clone();
@@ -182,23 +176,14 @@ impl Fixture {
             Arc::new(env),
             Arc::new(SystemClock),
         );
-        let registry = Registry::at(
-            root.join("plugins"),
-            root.join("allowed.json"),
-            || {},
-        )
-        .with_stores(Arc::new(Stores::at(root.join("stores"))));
+        let registry = crate::common::registry_at(root, "plugins")
+            .with_stores(Arc::new(Stores::at(root.join("stores"))));
         registry.bind_agents(Arc::new(agents.downgrade()));
-        let config = HostConfig {
-            credentials: Credentials::new(root.join("config")),
-            model: Some(MODEL.into()),
-            store: root.join("runs.db"),
-            repos: root.join("repos"),
-            settings: root.join("models.json"),
-            project_list: root.join("projects.json"),
-            home: Some(root.join("home")),
-            services: Default::default(),
-        };
+        let config = crate::common::host_config(
+            root,
+            Some(MODEL.into()),
+            Some(root.join("home")),
+        );
         let (host, events) = Host::with_agent_no_jobs(
             runtime,
             Agent::new(ScriptedModel::new()).name("coder"),

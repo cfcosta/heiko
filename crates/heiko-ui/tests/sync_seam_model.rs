@@ -34,7 +34,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical,
-    dot::{Dot, Hlc, HlcClock, ReplicaId},
+    dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId},
 };
 use heiko_remote::{
     Address,
@@ -53,7 +53,7 @@ use heiko_remote::{
     ServerCore,
     ServerEvent,
     Up,
-    devices::Devices,
+    devices::{Devices, Undo},
     feed::Feed,
     outbox::Outbox,
     wire::{Answer, Hello, VERSION},
@@ -464,12 +464,7 @@ impl SyncSeamHarness {
                 HelloDecision::Persist(p) => p,
             };
         let undo = pending.take_undo().expect("pair undo");
-        if devices_save_ok {
-            self.persisted_devices_cbor =
-                self.devices.encode().expect("encode devices");
-        } else {
-            self.devices.undo(undo);
-        }
+        self.persist_devices_or_undo(devices_save_ok, undo);
         let actions =
             self.server
                 .finish_hello(*pending, devices_save_ok, &self.devices);
@@ -484,19 +479,7 @@ impl SyncSeamHarness {
             return false;
         }
 
-        let mut welcome_answer = None;
-        let mut remaining = Vec::new();
-        for action in actions {
-            if let ServerAction::Welcome {
-                conn: c, answer, ..
-            } = &action
-                && *c == conn
-            {
-                welcome_answer = Some(answer.clone());
-            } else {
-                remaining.push(action);
-            }
-        }
+        let (welcome_answer, remaining) = Self::split_welcome(conn, actions);
         let Some(Answer::Welcome {
             host_id,
             host,
@@ -559,15 +542,81 @@ impl SyncSeamHarness {
             "RemoteMachine must be Connected after PairFinished"
         );
         // Record any dots already acknowledged by `Welcome.executed`.
+        self.record_acked_dots(replica, &executed);
+        self.process_machine_step(step4);
+        self.learn_client_capabilities(conn);
+        self.dispatch_server_actions(remaining);
+        true
+    }
+
+    fn settled() -> Self {
+        let mut h = Self::new();
+        while h.deliver_next_down() {}
+        h
+    }
+
+    fn persist_devices_or_undo(&mut self, ok: bool, undo: Undo) {
+        if ok {
+            self.persisted_devices_cbor =
+                self.devices.encode().expect("encode devices");
+        } else {
+            self.devices.undo(undo);
+        }
+    }
+
+    fn split_welcome(
+        conn: ConnId,
+        actions: Vec<ServerAction>,
+    ) -> (Option<Answer>, Vec<ServerAction>) {
+        let mut welcome = None;
+        let mut remaining = Vec::new();
+        for action in actions {
+            if let ServerAction::Welcome {
+                conn: c, answer, ..
+            } = &action
+                && *c == conn
+            {
+                welcome = Some(answer.clone());
+            } else {
+                remaining.push(action);
+            }
+        }
+        (welcome, remaining)
+    }
+
+    fn record_acked_dots(&mut self, replica: ReplicaId, executed: &DotContext) {
         for id in self.oracle_durable_edits.keys() {
             if executed.contains(Dot::new(replica, *id)) {
                 self.oracle_acked_ids.insert(*id);
             }
         }
-        self.process_machine_step(step4);
-        self.learn_client_capabilities(conn);
-        self.dispatch_server_actions(remaining);
-        true
+    }
+
+    fn apply_host_update(&mut self, now: u64, update: &HostUpdate) {
+        let (feeds, _) = self.mirror.apply_update(
+            &mut self.host_synced,
+            &mut self.host_flows,
+            &mut self.host_hlc,
+            now,
+            update,
+        );
+        for feed in feeds {
+            self.dispatch_mirror_feed(feed);
+        }
+    }
+
+    fn drain_up_and_down(&mut self) -> bool {
+        let mut progressed = false;
+        while self.deliver_next_up() {
+            progressed = true;
+        }
+        while self.commit_pending_up(false, true, true) {
+            progressed = true;
+        }
+        while self.deliver_next_down() {
+            progressed = true;
+        }
+        progressed
     }
 
     fn process_machine_step(
@@ -798,16 +847,7 @@ impl SyncSeamHarness {
             _ => None,
         };
         if let Some(delta) = shared {
-            let (feeds, _) = self.mirror.apply_update(
-                &mut self.host_synced,
-                &mut self.host_flows,
-                &mut self.host_hlc,
-                now,
-                &HostUpdate::ClassADelta(delta),
-            );
-            for feed in feeds {
-                self.dispatch_mirror_feed(feed);
-            }
+            self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
             return;
         }
         match event {
@@ -820,17 +860,10 @@ impl SyncSeamHarness {
                         ClassAState::new()
                             .hide_project(project.0.clone(), replica)
                     });
-                let update = HostUpdate::ClassADelta(Box::new(delta));
-                let (feeds, _) = self.mirror.apply_update(
-                    &mut self.host_synced,
-                    &mut self.host_flows,
-                    &mut self.host_hlc,
+                self.apply_host_update(
                     now,
-                    &update,
+                    &HostUpdate::ClassADelta(Box::new(delta)),
                 );
-                for feed in feeds {
-                    self.dispatch_mirror_feed(feed);
-                }
             }
             _ => {}
         }
@@ -842,12 +875,7 @@ impl SyncSeamHarness {
             CommitUpDecision::Done(actions) => actions,
             CommitUpDecision::Persist(mut pending) => {
                 let undo = pending.take_undo().expect("commit undo");
-                if devices_save_ok {
-                    self.persisted_devices_cbor =
-                        self.devices.encode().expect("encode devices");
-                } else {
-                    self.devices.undo(undo);
-                }
+                self.persist_devices_or_undo(devices_save_ok, undo);
                 self.server.finish_commit_up(pending, devices_save_ok)
             }
         };
@@ -904,16 +932,7 @@ impl SyncSeamHarness {
         rv.title = format!("title-{step_num}");
         let update = HostUpdate::Run(Box::new(rv));
         let now = self.tick_hlc();
-        let (feeds, _) = self.mirror.apply_update(
-            &mut self.host_synced,
-            &mut self.host_flows,
-            &mut self.host_hlc,
-            now,
-            &update,
-        );
-        for feed in feeds {
-            self.dispatch_mirror_feed(feed);
-        }
+        self.apply_host_update(now, &update);
         self.persisted_host_synced = self.host_synced.clone();
     }
 
@@ -1141,12 +1160,7 @@ impl SyncSeamHarness {
                 HelloDecision::Persist(p) => p,
             };
         let undo = pending.take_undo().expect("resume undo");
-        if devices_save_ok {
-            self.persisted_devices_cbor =
-                self.devices.encode().expect("encode devices");
-        } else {
-            self.devices.undo(undo);
-        }
+        self.persist_devices_or_undo(devices_save_ok, undo);
         let actions =
             self.server
                 .finish_hello(*pending, devices_save_ok, &self.devices);
@@ -1161,19 +1175,7 @@ impl SyncSeamHarness {
             return false;
         }
 
-        let mut welcome_answer = None;
-        let mut remaining = Vec::new();
-        for action in actions {
-            if let ServerAction::Welcome {
-                conn: c, answer, ..
-            } = &action
-                && *c == conn
-            {
-                welcome_answer = Some(answer.clone());
-            } else {
-                remaining.push(action);
-            }
-        }
+        let (welcome_answer, remaining) = Self::split_welcome(conn, actions);
         let Some(Answer::Welcome {
             device,
             feed,
@@ -1194,11 +1196,7 @@ impl SyncSeamHarness {
         self.mirror.see(&device);
         self.phone_conn_id = Some(conn);
         self.phone_feed_id = Some(feed);
-        for id in self.oracle_durable_edits.keys() {
-            if executed.contains(Dot::new(replica, *id)) {
-                self.oracle_acked_ids.insert(*id);
-            }
-        }
+        self.record_acked_dots(replica, &executed);
         let step = self.phone_machine.handle(MachineEvent::SessionConnected {
             from,
             conn_id: conn.0,
@@ -1325,13 +1323,7 @@ impl SyncSeamHarness {
             if self.phone_conn_id.is_none() && self.reconnect_phone(true) {
                 progressed = true;
             }
-            while self.deliver_next_up() {
-                progressed = true;
-            }
-            while self.commit_pending_up(false, true, true) {
-                progressed = true;
-            }
-            while self.deliver_next_down() {
+            if self.drain_up_and_down() {
                 progressed = true;
             }
             if !progressed {
@@ -1349,13 +1341,7 @@ impl SyncSeamHarness {
             while self.deliver_next_down() {
                 progressed = true;
             }
-            while self.deliver_next_up() {
-                progressed = true;
-            }
-            while self.commit_pending_up(false, true, true) {
-                progressed = true;
-            }
-            while self.deliver_next_down() {
+            if self.drain_up_and_down() {
                 progressed = true;
             }
             if !progressed {
@@ -1687,8 +1673,7 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
 
 #[test]
 fn devices_save_failure_on_commit_up_rolls_back_and_phone_retries_cleanly() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     h.phone_hide_project(0);
     assert!(h.deliver_next_up());
@@ -1713,8 +1698,7 @@ fn devices_save_failure_on_commit_up_rolls_back_and_phone_retries_cleanly() {
 
 #[test]
 fn revoke_and_repair_same_replica_never_reexecutes_committed_dots() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     h.phone_hide_project(0);
     assert!(h.deliver_next_up());
@@ -1733,8 +1717,7 @@ fn revoke_and_repair_same_replica_never_reexecutes_committed_dots() {
 
 #[test]
 fn replay_buffer_overflow_triggers_snapshot_and_converges_workspace() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     // Disconnect phone and broadcast more updates than SMALL_REPLAY_CAP (4).
     h.disconnect_phone();
@@ -1758,8 +1741,7 @@ fn replay_buffer_overflow_triggers_snapshot_and_converges_workspace() {
 
 #[test]
 fn dropped_broadcast_converges_via_mirror_reactor_heartbeat_and_merkle_sync() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     // Broadcast a run update, then drop the wire frame so the phone misses it.
     h.host_upsert_run(0, 99);
@@ -1778,8 +1760,7 @@ fn dropped_broadcast_converges_via_mirror_reactor_heartbeat_and_merkle_sync() {
 
 #[test]
 fn sync_class_a_converges_both_directions_even_when_host_is_ahead() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     // Mutate host Class A directly without broadcasting (simulating dropped delta).
     let host_replica = h.host_hlc.replica();
@@ -1855,9 +1836,7 @@ fn failed_then_recovered_outbox_write_delivers_both_edits_and_survives_restart()
         "both edits, in order, on the live connection"
     );
 
-    while h.deliver_next_up() {}
-    while h.commit_pending_up(false, true, true) {}
-    while h.deliver_next_down() {}
+    h.drain_up_and_down();
     while h.complete_phone_save(true, true) {}
     assert!(
         h.phone_machine.outbox().is_empty(),
@@ -1906,8 +1885,7 @@ fn phone_restart_before_save_commits_keeps_only_committed_edits() {
 /// acknowledges it only after the commit.
 #[test]
 fn host_restart_between_take_and_commit_replays_the_edit_once() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
 
     h.phone_hide_project(0);
     assert!(h.deliver_next_up());
@@ -1939,8 +1917,7 @@ fn host_restart_between_take_and_commit_replays_the_edit_once() {
 /// from the last update it applied and the replicas converge.
 #[test]
 fn unreadable_numbered_update_reconnects_from_last_applied_and_converges() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
     let before = h.phone_machine.last_cursor();
 
     h.host_upsert_run(0, 1);
@@ -1969,8 +1946,7 @@ fn unreadable_numbered_update_reconnects_from_last_applied_and_converges() {
 /// phone shows is one the host advertised, and it ends at the newest.
 #[test]
 fn merkle_reconcile_across_a_moving_host_generation_never_shows_a_mix() {
-    let mut h = SyncSeamHarness::new();
-    while h.deliver_next_down() {}
+    let mut h = SyncSeamHarness::settled();
     let device = h.device_id.clone().expect("paired");
     let host_runs_root = |h: &mut SyncSeamHarness| {
         h.mirror
