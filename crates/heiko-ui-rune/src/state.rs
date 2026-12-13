@@ -576,6 +576,7 @@ pub enum ShellEvent {
     InspectorChanged { open: bool },
     SearchChanged { open: bool },
     ProjectSelected { project_id: String },
+    WorkspaceRepositoryFiltered { repository: Option<String> },
     PromptSubmitted { route: ShellRoute, prompt: String },
 }
 
@@ -1896,14 +1897,23 @@ impl RuneShellState {
         &mut self,
         intent: ProjectWorkspaceIntent,
     ) {
+        let repository = match &intent {
+            ProjectWorkspaceIntent::SetRepoFilter(repository) => {
+                Some(repository.clone())
+            }
+            _ => None,
+        };
         let start = self.pending_workspace_events.len();
-        self.update_workspace(|ws| {
+        let dispatched = self.update_workspace(|ws| {
             let Some(proj_id) = resolve_workspace_project_id(ws) else {
-                return ((), Vec::new());
+                return (false, Vec::new());
             };
             let events = ws.project_workspace_intent(proj_id, intent);
-            ((), events)
+            (true, events)
         });
+        if dispatched && let Some(repository) = repository {
+            self.observe_workspace_repository_filter(repository);
+        }
         for event in &mut self.pending_workspace_events[start..] {
             if let WorkspaceEvent::ForkRunFromWorkspaceDependency {
                 project,
@@ -1930,6 +1940,32 @@ impl RuneShellState {
                 }
             }
         }
+    }
+
+    pub(crate) fn dispatch_client_workspace_filter(
+        &mut self,
+        binding: &heiko_ui_client::workspace_filter::SelectRepository,
+    ) -> bool {
+        let dispatched = self.update_workspace(|workspace| {
+            match workspace.set_client_repository_filter(binding) {
+                Some(events) => (true, events),
+                None => (false, Vec::new()),
+            }
+        });
+        if dispatched {
+            self.observe_workspace_repository_filter(
+                binding.repository.clone(),
+            );
+        }
+        dispatched
+    }
+
+    fn observe_workspace_repository_filter(
+        &mut self,
+        repository: Option<String>,
+    ) {
+        self.observation
+            .record(|| ShellEvent::WorkspaceRepositoryFiltered { repository });
     }
 
     /// Creates a realistic sample workspace for previews, `--snap`, and headless tests.

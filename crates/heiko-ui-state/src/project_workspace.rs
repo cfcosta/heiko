@@ -365,6 +365,18 @@ pub struct ProjectWorkspaceSnapshot {
 }
 
 impl ProjectWorkspaceSnapshot {
+    pub(crate) fn surface(&self) -> ProjectWorkspaceSurface {
+        if self.has_conflicts() {
+            ProjectWorkspaceSurface::Conflicts
+        } else if self.is_dirty() {
+            ProjectWorkspaceSurface::YourChanges
+        } else if self.repo_names.is_empty() {
+            ProjectWorkspaceSurface::EmptyNoRepos
+        } else {
+            ProjectWorkspaceSurface::CombinedDiff
+        }
+    }
+
     /// Returns the `(trunk_commit_id, megamerge_commit_id)` diff key for
     /// `repo`, defaulting to `("", "")` when not present.
     pub fn diff_key_for(&self, repo: &str) -> (String, String) {
@@ -689,18 +701,10 @@ fn sanitize_single_line(raw: &str) -> String {
 fn surface_of(
     snapshot: Option<&ProjectWorkspaceSnapshot>,
 ) -> ProjectWorkspaceSurface {
-    let Some(snap) = snapshot else {
-        return ProjectWorkspaceSurface::EmptyNoRepos;
-    };
-    if snap.has_conflicts() {
-        ProjectWorkspaceSurface::Conflicts
-    } else if snap.is_dirty() {
-        ProjectWorkspaceSurface::YourChanges
-    } else if snap.repo_names.is_empty() {
-        ProjectWorkspaceSurface::EmptyNoRepos
-    } else {
-        ProjectWorkspaceSurface::CombinedDiff
-    }
+    snapshot.map_or(
+        ProjectWorkspaceSurface::EmptyNoRepos,
+        ProjectWorkspaceSnapshot::surface,
+    )
 }
 
 fn primary_action_for(

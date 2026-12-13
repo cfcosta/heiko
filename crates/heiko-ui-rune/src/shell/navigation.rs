@@ -78,6 +78,11 @@ impl RuneShellState {
                 self.apply(ShellAction::SelectProject(project))
             }
             Navigation::Tab(tab) => self.switch_workspace_tab(tab),
+            Navigation::WorkspaceFilter(binding) => {
+                if !self.dispatch_client_workspace_filter(&binding) {
+                    return Err(Error::ChangedScope);
+                }
+            }
         }
         Ok(self.with_workspace(|workspace| {
             workspace
@@ -95,6 +100,7 @@ enum Navigation {
     Back,
     Project(String),
     Tab(Tab),
+    WorkspaceFilter(heiko_ui_client::workspace_filter::SelectRepository),
 }
 
 fn destination(
@@ -172,7 +178,13 @@ fn destination(
             ClientTab::Runs => Tab::Runs,
             ClientTab::More => Tab::More,
         }),
-        Effect::Service(_)
+        Effect::LocalWorkspace(binding)
+            if workspace.accepts_client_repository_filter(binding) =>
+        {
+            Navigation::WorkspaceFilter(binding.clone())
+        }
+        Effect::LocalWorkspace(_)
+        | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {
             return None;

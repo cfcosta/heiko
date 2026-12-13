@@ -72,6 +72,7 @@ pub enum Effect {
     SwitchTab(crate::route::Tab),
     OpenOverlay(crate::plan::NodeKey),
     DismissOverlay(crate::plan::NodeKey),
+    LocalWorkspace(crate::workspace_filter::SelectRepository),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

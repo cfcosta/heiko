@@ -113,6 +113,68 @@ impl HeadlessWorkspace {
     }
 }
 
+impl HeadlessWorkspace {
+    /// Captures the same filter targets used by the combined diff screen.
+    pub fn client_repository_filter(
+        &self,
+    ) -> Option<heiko_ui_client::workspace_filter::View> {
+        use crate::{project_workspace::ProjectWorkspaceSurface, route::Route};
+
+        if !matches!(self.route(), Route::Workspace) {
+            return None;
+        }
+        let project = self.active_project_id()?;
+        let snapshot = self.project_workspace(&project)?;
+        if snapshot.surface() != ProjectWorkspaceSurface::CombinedDiff
+            || !(2..=128).contains(&snapshot.repo_names.len())
+            || snapshot.repo_names.iter().any(|name| {
+                name.trim().is_empty()
+                    || name.len() > 1024
+                    || name.chars().any(char::is_control)
+            })
+        {
+            return None;
+        }
+        let selected = self
+            .project_workspace_view(&project)
+            .and_then(|view| view.repo_filter.as_ref())
+            .filter(|filter| snapshot.repo_names.contains(filter))
+            .cloned();
+        Some(heiko_ui_client::workspace_filter::View {
+            project: project.0,
+            revision: snapshot.revision.to_string(),
+            repositories: snapshot.repo_names.clone(),
+            selected,
+        })
+    }
+
+    pub fn accepts_client_repository_filter(
+        &self,
+        action: &heiko_ui_client::workspace_filter::SelectRepository,
+    ) -> bool {
+        self.client_repository_filter()
+            .and_then(|view| view.select(action.repository.clone()))
+            .as_ref()
+            == Some(action)
+    }
+
+    /// Applies the local filter through the legacy control's native reducer.
+    pub fn set_client_repository_filter(
+        &mut self,
+        action: &heiko_ui_client::workspace_filter::SelectRepository,
+    ) -> Option<Vec<crate::WorkspaceEvent>> {
+        if !self.accepts_client_repository_filter(action) {
+            return None;
+        }
+        Some(self.project_workspace_intent(
+            action.project.as_str().into(),
+            crate::project_workspace::ProjectWorkspaceIntent::SetRepoFilter(
+                action.repository.clone(),
+            ),
+        ))
+    }
+}
+
 #[derive(PartialEq, Eq)]
 struct Selection {
     key: QueryKey,
@@ -488,5 +550,142 @@ mod tests {
         let removed = watch.capture(&workspace, &auth, ticket).unwrap();
         let final_notice = watch.deliver(&mut workspace, &auth, removed);
         assert!(matches!(&*final_notice[0].state, ReadState::Unavailable));
+    }
+}
+
+#[cfg(test)]
+mod repository_filter_tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_crdt::dot::ReplicaId;
+    use heiko_ui_data::diff::ChangeKind;
+    use heiko_ui_plugin::ProjectId;
+
+    use super::*;
+    use crate::{
+        catalog::{Catalog, Project},
+        project_workspace::{
+            ProjectWorkspaceCombinedFile,
+            ProjectWorkspaceIntent,
+            ProjectWorkspaceSnapshot,
+        },
+        route::Route,
+        update::HostUpdate,
+    };
+
+    fn fixture() -> HeadlessWorkspace {
+        let mut workspace =
+            HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
+        workspace.apply(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![
+                    Project::new("work", "Work", []),
+                    Project::new("elsewhere", "Elsewhere", []),
+                ],
+                ..Default::default()
+            }),
+            0,
+        );
+        workspace.select_project(&"work".into());
+        workspace.navigate(Route::Workspace);
+        refresh(&mut workspace, 10, &["ui", "api", "tests"]);
+        workspace
+    }
+
+    fn refresh(
+        workspace: &mut HeadlessWorkspace,
+        revision: u64,
+        repos: &[&str],
+    ) {
+        workspace.apply(
+            &HostUpdate::ProjectWorkspace(Box::new(ProjectWorkspaceSnapshot {
+                project: "work".into(),
+                revision,
+                repo_names: repos
+                    .iter()
+                    .map(|repo| (*repo).to_owned())
+                    .collect(),
+                combined_files: repos
+                    .iter()
+                    .map(|repo| ProjectWorkspaceCombinedFile {
+                        repo: (*repo).to_owned(),
+                        path: "source.rs".to_owned(),
+                        kind: ChangeKind::Modified,
+                        added: 1,
+                        removed: 2,
+                        touched_by: Vec::new(),
+                    })
+                    .collect(),
+                ..Default::default()
+            })),
+            0,
+        );
+    }
+
+    #[hegel::test(test_cases = 32)]
+    fn client_workspace_intent_rejects_changed_targets_and_matches_native_selection(
+        tc: TestCase,
+    ) {
+        let project = ProjectId("work".into());
+        let mut native = fixture();
+        let mut client = fixture();
+        let repos = [None, Some("ui"), Some("api"), Some("tests")];
+        let indexes =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(3)).max_size(40));
+        let mut prior = None;
+        for index in [1, 0, 2, 3].into_iter().chain(indexes) {
+            let repo = repos[usize::from(index)].map(str::to_owned);
+            let binding = client
+                .client_repository_filter()
+                .unwrap()
+                .select(repo.clone())
+                .unwrap();
+            let expected = native.project_workspace_intent(
+                project.clone(),
+                ProjectWorkspaceIntent::SetRepoFilter(repo.clone()),
+            );
+            assert!(expected.is_empty());
+            assert_eq!(
+                client.set_client_repository_filter(&binding),
+                Some(expected)
+            );
+            assert_eq!(
+                client.project_workspace_view(&project),
+                native.project_workspace_view(&project)
+            );
+            let actual = client.project_workspace_view_model(&project);
+            assert_eq!(actual, native.project_workspace_view_model(&project));
+            assert_eq!(actual.repo_filter, repo);
+            if binding.selected != binding.repository {
+                assert_eq!(client.set_client_repository_filter(&binding), None);
+            }
+            prior = Some(binding);
+        }
+        let old = prior.unwrap();
+        client.select_project(&"elsewhere".into());
+        assert_eq!(client.set_client_repository_filter(&old), None);
+
+        client.select_project(&project);
+        client.navigate(Route::Workspace);
+        let stable = client
+            .client_repository_filter()
+            .unwrap()
+            .select(Some("ui".to_owned()))
+            .unwrap();
+        let removed = client
+            .client_repository_filter()
+            .unwrap()
+            .select(Some("api".to_owned()))
+            .unwrap();
+        refresh(&mut client, 11, &["ui", "api", "tests"]);
+        assert_eq!(client.set_client_repository_filter(&stable), None);
+        refresh(&mut client, 12, &["ui", "tests"]);
+        assert_eq!(client.set_client_repository_filter(&removed), None);
+        assert!(
+            client
+                .client_repository_filter()
+                .unwrap()
+                .select(Some("api".to_owned()))
+                .is_none()
+        );
     }
 }

@@ -118,6 +118,7 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::run_header::Read>,
+    workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
     public_slots: Vec<Slot>,
@@ -136,6 +137,7 @@ impl Input {
             navigation,
             issues_graph,
             run_header,
+            workspace_repositories,
             project_pages,
             legacy_slots,
             public_slots,
@@ -185,6 +187,7 @@ impl Input {
                 navigation,
                 graph,
                 run_header,
+                workspace.client_repository_filter(),
                 pages,
                 slots,
                 public_slots,
@@ -200,6 +203,7 @@ impl Input {
             navigation,
             issues_graph,
             run_header,
+            workspace_repositories,
             project_pages,
             legacy_slots,
             public_slots,
@@ -233,6 +237,11 @@ impl Input {
         if let Some(header) = &self.run_header {
             props["run_header"] =
                 serde_json::to_value(header).expect("native run header");
+        }
+        if let Some(repositories) = &self.workspace_repositories {
+            props["workspace_repositories"] =
+                serde_json::to_value(repositories)
+                    .expect("native workspace repositories");
         }
         if let Some(fields) = &self.fields {
             props["text_fields"] =
@@ -1831,4 +1840,5 @@ end}
     mod overlay_focus;
     mod shared_fields;
     mod theme_tokens;
+    mod workspace_repositories;
 }

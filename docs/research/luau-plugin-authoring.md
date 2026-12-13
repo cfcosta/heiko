@@ -511,6 +511,18 @@ as `stale`. The `unavailable` state has no header. A title or status change
 invalidates the previous revision. A transcript or an unrelated run can
 change without invalidating this read.
 
+## Filter workspace repositories
+
+When the current project shows a combined diff, a root can read
+`window.workspace_repositories` for the repository names and the current
+selection. Create a button with `nav.workspace_repository(name)`, or call
+it without a name to show all repositories. Each binding carries the
+displayed project, snapshot revision and filter. Rune checks these again
+on activation, then applies the same local reducer as the built-in control.
+The filter works from a cached workspace while disconnected and sends no
+host command. Shared text fields and service commands use their own
+native bindings.
+
 ## The edit loop
 
 Map `require("heiko")` to a generated module per role. A client sees UI,

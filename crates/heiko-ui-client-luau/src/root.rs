@@ -162,9 +162,14 @@ impl Root {
             }
             slots.set_readonly(true);
             let frame = Arc::new(());
+            let workspace_repositories = view
+                .get("workspace_repositories")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let value = render.call((
                 snapshot(lua, view)?,
-                navigation(lua, &frame)?,
+                navigation(lua, &frame, workspace_repositories)?,
                 sealed,
                 slots,
             ))?;
@@ -414,7 +419,11 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
-fn navigation(lua: &Lua, frame: &Arc<()>) -> mlua::Result<Table> {
+fn navigation(
+    lua: &Lua,
+    frame: &Arc<()>,
+    workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
+) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
     nav.raw_set(
@@ -497,6 +506,31 @@ fn navigation(lua: &Lua, frame: &Arc<()>) -> mlua::Result<Table> {
             })?,
         )?;
     }
+    let current = frame.clone();
+    nav.raw_set(
+        "workspace_repository",
+        lua.create_function(move |lua, repository: Option<String>| {
+            let binding = workspace_repositories
+                .as_ref()
+                .and_then(|view| view.select(repository))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "repository is not available to this workspace filter",
+                    )
+                })?;
+            let key = match &binding.repository {
+                Some(repository) => {
+                    format!("workspace-repository:{repository}")
+                }
+                None => "workspace-repositories:all".to_owned(),
+            };
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key,
+                effect: Effect::LocalWorkspace(binding),
+            })
+        })?,
+    )?;
     nav.set_readonly(true);
     Ok(nav)
 }
