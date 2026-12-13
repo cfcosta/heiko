@@ -457,6 +457,7 @@ impl PhoneRuneState {
                 }) {
                     return false;
                 }
+                self.shell.report_paired_client_command(&origin, &notice);
                 self.shell.client_operations.insert(notice.id, notice);
             }
             RemoteOut::ClientOperationDiscarded { scope, operation } => {
@@ -498,8 +499,10 @@ impl PhoneRuneState {
                     submission.origin.package,
                     submission.operation,
                 ) {
-                    self.shell
-                        .report_client_command(&key, CommandReport::Refused);
+                    self.shell.report_client_command(
+                        &key,
+                        CommandReport::Outcome(Outcome::Unsupported),
+                    );
                 }
             } else {
                 self.shell.report_client_command(

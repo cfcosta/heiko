@@ -13,7 +13,7 @@ use heiko_ui_client::{
     activation::{Dispatcher, Effect, Event, Proposal, Source, Target},
     binding::{Handle, LocalControl, MountId, Owner, Registry},
     diagnostic::Control as InspectedControl,
-    operation::{Frozen, OperationId, SubmittedFields},
+    operation::{Frozen, OperationId, Outcome, SubmittedFields},
     plan::NodeKey,
     read::{QueryKey, ReadState},
     resolve::PublicPin,
@@ -30,6 +30,13 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::client_services::{Origin, Read as ClientRead};
 use heiko_ui_state::{
+    client_operations::{
+        Notice as OperationNotice,
+        Observation,
+        Operations,
+        Rejection,
+        State as OperationState,
+    },
     pairing::ClientScope,
     remote::{ClientReadNotice, ClientReadSelection},
     route::{PROJECT_PARAM, Route},
@@ -77,9 +84,10 @@ impl Submission {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandReport {
+    Queued,
     Admitted,
     Refused,
-    Outcome(heiko_ui_client::operation::Outcome),
+    Outcome(Outcome),
     Unknown,
 }
 
@@ -100,6 +108,7 @@ struct Live {
     read_state: &'static str,
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
+    operations: Operations,
     command_report: Option<(OperationId, CommandReport)>,
 }
 
@@ -232,6 +241,7 @@ impl Mounted {
                 read_state: "loading",
                 bindings,
                 dispatcher: Dispatcher::default(),
+                operations: Operations::default(),
                 command_report: None,
             }),
         });
@@ -347,6 +357,50 @@ impl Mounted {
         if live.bindings.paint(self.mount, targets).is_err() {
             return Err(live.fail(self.mount, self.source.validation_summary()));
         }
+        if let ReadState::Ready(page) = read {
+            let conflicts = live
+                .operations
+                .states()
+                .filter_map(|(id, operation)| {
+                    (matches!(operation.state(), OperationState::Conflict(_))
+                        && page
+                            .rows()
+                            .iter()
+                            .find(|row| {
+                                row.reference.id
+                                    == operation.submission.target.record
+                            })
+                            .is_none_or(|row| {
+                                row.reference.revision
+                                    != operation.submission.base
+                            }))
+                    .then_some(id)
+                })
+                .collect::<Vec<_>>();
+            for conflict in conflicts {
+                live.operations.discard(conflict);
+            }
+            let observations = live
+                .operations
+                .states()
+                .filter_map(|(_, operation)| {
+                    let row = page.rows().iter().find(|row| {
+                        row.reference.id == operation.submission.target.record
+                    })?;
+                    Some(Observation {
+                        origin: self.origin.clone(),
+                        target: operation.submission.target.clone(),
+                        revision: Some(row.reference.revision.clone()),
+                        verified_after: None,
+                    })
+                })
+                .collect::<Vec<_>>();
+            for observation in observations {
+                for settled in live.operations.observe(&observation) {
+                    live.finish(settled.id);
+                }
+            }
+        }
         live.frame = Some(candidate);
         live.failure = None;
         live.read_state = match read {
@@ -381,11 +435,7 @@ impl Mounted {
     }
 
     pub fn finish(&self, id: OperationId) -> bool {
-        self.live
-            .lock()
-            .expect("mounted project page")
-            .dispatcher
-            .finish(id)
+        self.live.lock().expect("mounted project page").finish(id)
     }
 
     /// Resolves a live native control before a test or accessibility
@@ -431,7 +481,9 @@ impl Mounted {
         else {
             return Err(ControlError::Expired);
         };
-        if live.dispatcher.is_pending(proposal) {
+        if live.dispatcher.is_pending(proposal)
+            || refreshing(&live.operations, proposal)
+        {
             return Err(ControlError::Disabled);
         }
         let identity = live
@@ -538,12 +590,13 @@ impl Mounted {
         }
         let Live {
             dispatcher,
+            operations,
             bindings,
             ..
         } = &mut *live;
         let accepted = dispatcher.activate(
             bindings, &self.owner, &event,
-            |effect| matches!(effect, Effect::Service(proposal) if proposal.scope == self.query.scope),
+            |effect| matches!(effect, Effect::Service(proposal) if proposal.scope == self.query.scope && !refreshing(operations, proposal)),
             |_| unreachable!("client list pages use direct service bindings"),
         );
         let Ok(accepted) = accepted else {
@@ -557,12 +610,19 @@ impl Mounted {
             &proposal,
             &SubmittedFields::new(),
         ) {
-            Ok(operation) => state.client_submissions.push(Submission {
-                origin: self.origin.clone(),
-                operation,
-                initiator: self.mount,
-                authority: self.authority,
-            }),
+            Ok(operation) => {
+                live.operations.submit(
+                    self.origin.clone(),
+                    &operation,
+                    Some(self.mount),
+                );
+                state.client_submissions.push(Submission {
+                    origin: self.origin.clone(),
+                    operation,
+                    initiator: self.mount,
+                    authority: self.authority,
+                });
+            }
             Err(_) => {
                 dispatcher.finish(accepted.request);
             }
@@ -570,9 +630,20 @@ impl Mounted {
     }
 }
 
+fn refreshing(operations: &Operations, proposal: &Proposal) -> bool {
+    operations.states().any(|(_, operation)| {
+        operation.submission.target.record == proposal.record.id
+            && matches!(
+                operation.state(),
+                OperationState::AppliedAwaitingRefresh(_)
+                    | OperationState::Conflict(_)
+            )
+    })
+}
+
 fn command_report_text(report: &CommandReport) -> &'static str {
-    use heiko_ui_client::operation::Outcome;
     match report {
+        CommandReport::Queued => "Change queued",
         CommandReport::Admitted | CommandReport::Outcome(Outcome::Accepted) => {
             "Saving change"
         }
@@ -594,6 +665,68 @@ fn command_report_text(report: &CommandReport) -> &'static str {
 }
 
 impl Live {
+    fn finish(&mut self, id: OperationId) -> bool {
+        self.operations.discard(id);
+        self.dispatcher.finish(id)
+    }
+
+    fn report(&mut self, key: &CommandKey, report: CommandReport) -> bool {
+        if !self.active
+            || !self.dispatcher.tracks(key.operation)
+            || self.command_report.as_ref().is_some_and(|(id, last)| {
+                *id == key.operation && last == &report
+            })
+        {
+            return false;
+        }
+        let Some(operation) = self.operations.get(key.operation) else {
+            return false;
+        };
+        if matches!(
+            operation.state(),
+            OperationState::AppliedAwaitingRefresh(_)
+        ) || (report == CommandReport::Queued
+            && *operation.state() != OperationState::Queued)
+        {
+            return false;
+        }
+        match &report {
+            CommandReport::Queued
+            | CommandReport::Refused
+            | CommandReport::Unknown => {}
+            CommandReport::Admitted => {
+                self.operations.acknowledge(&key.origin, key.operation)
+            }
+            CommandReport::Outcome(Outcome::NeedsReview) => {}
+            CommandReport::Outcome(outcome) => {
+                let before = self
+                    .operations
+                    .get(key.operation)
+                    .map(|entry| entry.state().clone());
+                if let Some(settled) = self.operations.answer(
+                    &key.origin,
+                    key.operation,
+                    outcome.clone(),
+                ) {
+                    if matches!(settled.state, OperationState::Conflict(_)) {
+                        self.dispatcher.finish(settled.id);
+                    } else {
+                        self.finish(settled.id);
+                    }
+                } else if before.as_ref()
+                    == self
+                        .operations
+                        .get(key.operation)
+                        .map(|entry| entry.state())
+                {
+                    return false;
+                }
+            }
+        }
+        self.command_report = Some((key.operation, report));
+        true
+    }
+
     fn fail(&mut self, mount: MountId, diagnostic: String) -> String {
         let _ = self.bindings.paint(mount, []);
         self.frame = None;
@@ -827,17 +960,70 @@ impl RuneShellState {
         }) else {
             return false;
         };
-        let mut live = page.live.lock().expect("mounted project page");
-        if !live.active
-            || !live.dispatcher.tracks(key.operation)
-            || live.command_report.as_ref().is_some_and(|(id, last)| {
-                *id == key.operation && last == &report
-            })
-        {
+        page.live
+            .lock()
+            .expect("mounted project page")
+            .report(key, report)
+    }
+
+    /// A restored outbox entry has no attached view. Only a currently tracked
+    /// operation can deliver a notice to its initiating mount.
+    pub fn report_paired_client_command(
+        &self,
+        origin: &Origin,
+        notice: &OperationNotice,
+    ) -> bool {
+        let mut matching = self.client_pages.values().filter(|page| {
+            page.origin == *origin
+                && page.query.scope.project == notice.target.project
+                && page
+                    .live
+                    .lock()
+                    .expect("mounted project page")
+                    .operations
+                    .get(notice.id)
+                    .is_some_and(|operation| {
+                        operation.submission.target == notice.target
+                    })
+        });
+        let Some(page) = matching.next() else {
+            return false;
+        };
+        if matching.next().is_some() {
             return false;
         }
-        live.command_report = Some((key.operation, report));
-        true
+        let report = match &notice.state {
+            OperationState::Queued => CommandReport::Queued,
+            OperationState::Waiting => CommandReport::Admitted,
+            OperationState::NeedsReview => CommandReport::Unknown,
+            OperationState::Rejected(rejection) => {
+                CommandReport::Outcome(match rejection {
+                    Rejection::Invalid => Outcome::Invalid,
+                    Rejection::Denied => Outcome::Denied,
+                    Rejection::Unsupported => Outcome::Unsupported,
+                })
+            }
+            OperationState::AppliedAwaitingRefresh(resource)
+            | OperationState::Complete(resource) => {
+                CommandReport::Outcome(Outcome::Applied {
+                    resource: resource.clone(),
+                })
+            }
+            OperationState::Conflict(current) => {
+                CommandReport::Outcome(Outcome::Conflict {
+                    current: current.clone(),
+                })
+            }
+        };
+        page.live.lock().expect("mounted project page").report(
+            &CommandKey {
+                initiator: page.mount,
+                origin: origin.clone(),
+                project: notice.target.project.clone(),
+                operation: notice.id,
+            },
+            report,
+        )
     }
 
     /// Resolves the pairing still entitled to deliver the captured request.
@@ -1542,5 +1728,370 @@ end }
         );
         assert_eq!(snapshot(runner.state()), before);
         assert!(runner.state_mut().take_workspace_events().is_empty());
+    }
+    fn command_page(package: &str, project: &str) -> Arc<Mounted> {
+        checklist_with_body(
+            package,
+            project,
+            "return h.ui.button('Finish row', h.services.tasks.finish(row), 'finish')",
+        )
+    }
+
+    fn command_read(page: &Mounted, revision: &str) -> ReadState {
+        use heiko_ui_client::{
+            Revision,
+            read::{Page, RawPage, RawRecord},
+        };
+        let pin = page.source.query_pin();
+        ReadState::Ready(
+            Page::validate(
+                page.query().clone(),
+                RawPage {
+                    snapshot: Revision::new(revision),
+                    rows: vec![RawRecord {
+                        id: RecordId::new("same-row"),
+                        revision: Revision::new(revision),
+                        fields: [(
+                            "title".to_owned(),
+                            serde_json::json!("Row"),
+                        )]
+                        .into(),
+                    }],
+                    next: None,
+                },
+                &pin.queries["list"],
+                &pin.row,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn command_binding(
+        page: &Mounted,
+    ) -> Result<SemanticControl, ControlError> {
+        page.resolve_control(
+            page.source.query_pin(),
+            "finish",
+            &RecordId::new("same-row"),
+            None,
+        )
+    }
+
+    fn deliver_press(
+        runner: &mut RuneScreenRunner,
+        page: &Arc<Mounted>,
+    ) -> Submission {
+        let native = command_binding(page).unwrap();
+        runner.click(&native.key).unwrap();
+        let [submission] = runner
+            .state_mut()
+            .take_client_submissions()
+            .try_into()
+            .ok()
+            .expect("one command from the real Rune control");
+        submission
+    }
+
+    fn outcome_resource(
+        submitted: &Submission,
+        revision: &str,
+    ) -> heiko_ui_client::operation::Resource {
+        use heiko_ui_client::Revision;
+        let request = submitted.operation.request();
+        heiko_ui_client::operation::Resource {
+            provider: request.pin.provider.clone(),
+            service: request.pin.name.clone(),
+            project: request.project.clone(),
+            record: RecordRef {
+                id: request.target.id.clone(),
+                revision: Revision::new(revision),
+            },
+        }
+    }
+
+    #[test]
+    fn client_page_completion_settles_only_the_live_command_and_awaits_an_authorized_row()
+     {
+        let first = command_page("first-panel", "work");
+        let second = command_page("second-panel", "work");
+        let mut state = workspace();
+        for page in [&first, &second] {
+            state.mount_client_page(page.clone()).unwrap();
+            page.publish(&command_read(page, "view-one")).unwrap();
+        }
+        state.open_client_page(first.address()).unwrap();
+        let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+        let first_press = deliver_press(&mut runner, &first);
+        let first_key = first_press.key();
+        assert!(matches!(
+            command_binding(&first),
+            Err(ControlError::Disabled)
+        ));
+        assert!(command_binding(&second).is_ok());
+        assert!(
+            runner
+                .state()
+                .report_client_command(&first_key, CommandReport::Unknown)
+        );
+        let view = |runner: &mut RuneScreenRunner| {
+            runner.invalidate();
+            runner.settle();
+        };
+        view(&mut runner);
+        assert!(runner.elements().iter().any(|el| el.text.as_deref()
+            == Some("Check whether the change was saved")));
+        runner
+            .click(
+                &first.control(&RecordId::new("same-row"), "finish").unwrap(),
+            )
+            .unwrap();
+        assert!(runner.state().pending_client_submissions().is_empty());
+        let mut impostor = first_key.clone();
+        impostor.origin.principal = "other-person".to_owned();
+        assert!(!runner.state().report_client_command(
+            &impostor,
+            CommandReport::Outcome(Outcome::Denied)
+        ));
+        impostor = first_key.clone();
+        impostor.initiator = second.mount();
+        assert!(!runner.state().report_client_command(
+            &impostor,
+            CommandReport::Outcome(Outcome::Denied)
+        ));
+        assert!(matches!(
+            command_binding(&first),
+            Err(ControlError::Disabled)
+        ));
+        assert!(runner.state().report_client_command(
+            &first_key,
+            CommandReport::Outcome(Outcome::Denied)
+        ));
+        assert!(!runner.state().report_client_command(
+            &first_key,
+            CommandReport::Outcome(Outcome::Denied)
+        ));
+        assert!(command_binding(&first).is_ok());
+        view(&mut runner);
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Change denied"))
+        );
+
+        runner
+            .state_mut()
+            .open_client_page(second.address())
+            .unwrap();
+        view(&mut runner);
+        let paired = deliver_press(&mut runner, &second);
+        let request = paired.operation.request();
+        let mut notice = OperationNotice {
+            id: request.id,
+            delivery: 1,
+            target: heiko_ui_state::client_operations::Target {
+                provider: request.pin.provider.clone(),
+                service: request.pin.name.clone(),
+                project: request.project.clone(),
+                record: RecordId::new("foreign-row"),
+            },
+            state: OperationState::Rejected(Rejection::Unsupported),
+        };
+        assert!(
+            !runner
+                .state()
+                .report_paired_client_command(&paired.origin, &notice)
+        );
+        assert!(matches!(
+            command_binding(&second),
+            Err(ControlError::Disabled)
+        ));
+        notice.target.record = request.target.id.clone();
+        assert!(
+            runner
+                .state()
+                .report_paired_client_command(&paired.origin, &notice)
+        );
+        assert!(
+            !runner
+                .state()
+                .report_paired_client_command(&paired.origin, &notice)
+        );
+        assert!(command_binding(&second).is_ok());
+        runner
+            .state_mut()
+            .open_client_page(first.address())
+            .unwrap();
+        view(&mut runner);
+
+        let conflict = deliver_press(&mut runner, &first);
+        let response = Outcome::Conflict {
+            current: Some(outcome_resource(&conflict, "other-write")),
+        };
+        assert!(runner.state().report_client_command(
+            &conflict.key(),
+            CommandReport::Outcome(response)
+        ));
+        assert!(matches!(
+            command_binding(&first),
+            Err(ControlError::Disabled)
+        ));
+        first.publish(&command_read(&first, "other-write")).unwrap();
+        view(&mut runner);
+        let apply = deliver_press(&mut runner, &first);
+        let response = Outcome::Applied {
+            resource: outcome_resource(&apply, "committed"),
+        };
+        assert!(runner.state().report_client_command(
+            &apply.key(),
+            CommandReport::Outcome(response.clone())
+        ));
+        assert!(matches!(
+            command_binding(&first),
+            Err(ControlError::Disabled)
+        ));
+        assert!(!runner.state().report_client_command(
+            &apply.key(),
+            CommandReport::Outcome(response)
+        ));
+        assert!(
+            !runner
+                .state()
+                .report_client_command(&apply.key(), CommandReport::Unknown)
+        );
+        first.publish(&command_read(&first, "other-write")).unwrap();
+        assert!(matches!(
+            command_binding(&first),
+            Err(ControlError::Disabled)
+        ));
+        first.publish(&command_read(&first, "committed")).unwrap();
+        assert!(command_binding(&first).is_ok());
+
+        view(&mut runner);
+        let late = deliver_press(&mut runner, &first);
+        let replacement = command_page("first-panel", "home");
+        runner
+            .state_mut()
+            .replace_client_page(&first, replacement.clone())
+            .unwrap();
+        runner.state_mut().select_workspace_project(&"home".into());
+        replacement
+            .publish(&command_read(&replacement, "replacement"))
+            .unwrap();
+        runner
+            .state_mut()
+            .open_client_page(replacement.address())
+            .unwrap();
+        view(&mut runner);
+        assert!(!runner.state().report_client_command(
+            &late.key(),
+            CommandReport::Outcome(Outcome::Invalid)
+        ));
+        assert!(command_binding(&replacement).is_ok());
+        assert!(command_binding(&second).is_ok());
+        assert!(
+            !runner
+                .elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Invalid change"))
+        );
+        let fresh = deliver_press(&mut runner, &replacement);
+        assert_eq!(fresh.key().project, "home");
+        assert_ne!(fresh.key().operation, late.key().operation);
+    }
+    #[hegel::test(test_cases = 32)]
+    fn client_page_completion_matches_two_initiating_mounts_through_replays(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let schedule =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(11)).max_size(30));
+        let packages = ["lane-a", "lane-b"];
+        let mut state = workspace();
+        let mut pages = packages.map(|package| command_page(package, "work"));
+        let mut pending: [Option<CommandKey>; 2] = [None, None];
+        let mut old: [Option<CommandKey>; 2] = [None, None];
+        for page in &pages {
+            state.mount_client_page(page.clone()).unwrap();
+            page.publish(&command_read(page, "ready")).unwrap();
+        }
+        for code in schedule {
+            let lane = usize::from(code & 1);
+            let action = code >> 1;
+            match action {
+                0 => {
+                    state.open_client_page(pages[lane].address()).unwrap();
+                    let press = pages[lane]
+                        .capture_press(&RecordId::new("same-row"), "finish")
+                        .unwrap();
+                    press(&mut state);
+                    let captured = state.take_client_submissions();
+                    if pending[lane].is_some() {
+                        assert!(captured.is_empty());
+                    } else {
+                        let [submission]: [Submission; 1] =
+                            captured.try_into().ok().unwrap();
+                        pending[lane] = Some(submission.key());
+                    }
+                }
+                1 => {
+                    if let Some(key) = pending[lane].take() {
+                        assert!(state.report_client_command(
+                            &key,
+                            CommandReport::Outcome(Outcome::Denied)
+                        ));
+                        old[lane] = Some(key);
+                    }
+                }
+                2 => {
+                    if let Some(key) = &pending[lane] {
+                        let mut forged = key.clone();
+                        forged.initiator = pages[1 - lane].mount();
+                        assert!(!state.report_client_command(
+                            &forged,
+                            CommandReport::Outcome(Outcome::Invalid)
+                        ));
+                        forged = key.clone();
+                        forged.origin.package =
+                            pages[1 - lane].origin.package.clone();
+                        assert!(!state.report_client_command(
+                            &forged,
+                            CommandReport::Outcome(Outcome::Invalid)
+                        ));
+                    }
+                }
+                3 => {
+                    let replacement = command_page(packages[lane], "work");
+                    replacement
+                        .publish(&command_read(&replacement, "ready"))
+                        .unwrap();
+                    state
+                        .replace_client_page(&pages[lane], replacement.clone())
+                        .unwrap();
+                    pages[lane] = replacement;
+                    if let Some(key) = pending[lane].take() {
+                        old[lane] = Some(key);
+                    }
+                }
+                4 => {
+                    if let Some(key) = &old[lane] {
+                        assert!(!state.report_client_command(
+                            key,
+                            CommandReport::Outcome(Outcome::Denied)
+                        ));
+                    }
+                }
+                5 => {
+                    if let Some(key) = &pending[lane] {
+                        state
+                            .report_client_command(key, CommandReport::Unknown);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            for (page, request) in pages.iter().zip(&pending) {
+                assert_eq!(command_binding(page).is_ok(), request.is_none());
+            }
+        }
     }
 }
