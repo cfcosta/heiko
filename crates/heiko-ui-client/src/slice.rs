@@ -267,6 +267,66 @@ define_client_slice!(
     luau_types: crate::workspace_move::LUAU_TYPES,
 );
 
+define_client_slice!(
+    WorkspaceExtract,
+    mod: workspace_extract,
+    effect: WorkspaceExtract,
+    prop: "workspace_extract",
+    key_prefix: "workspace-extract",
+    view_type: "WorkspaceExtract",
+    action_type: "WorkspaceExtractAction",
+    unavailable: "this Workspace extract action is unavailable",
+    luau_types: crate::workspace_extract::LUAU_TYPES,
+);
+
+define_client_slice!(
+    WorkspaceDiscard,
+    mod: workspace_discard,
+    effect: WorkspaceDiscard,
+    prop: "workspace_discard",
+    key_prefix: "workspace-discard",
+    view_type: "WorkspaceDiscard",
+    action_type: "WorkspaceDiscardAction",
+    unavailable: "this Workspace discard action is unavailable",
+    luau_types: crate::workspace_discard::LUAU_TYPES,
+);
+
+define_client_slice!(
+    IssueTriage,
+    mod: issue_triage,
+    effect: IssueTriage,
+    prop: "issue_triage",
+    key_prefix: "issue-triage",
+    view_type: "IssueTriage",
+    action_type: "IssueTriageAction",
+    unavailable: "this Issue triage action is unavailable",
+    luau_types: crate::issue_triage::LUAU_TYPES,
+);
+
+define_client_slice!(
+    BeadsPage,
+    mod: beads_page,
+    effect: BeadsPage,
+    prop: "beads_page",
+    key_prefix: "beads-page",
+    view_type: "BeadsPage",
+    action_type: "BeadsPageAction",
+    unavailable: "this Beads page action is unavailable",
+    luau_types: crate::beads_page::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ReviewOpen,
+    mod: review_open,
+    effect: ReviewOpen,
+    prop: "review_open",
+    key_prefix: "review-open",
+    view_type: "ReviewOpen",
+    action_type: "ReviewOpenAction",
+    unavailable: "this pull request open action is unavailable",
+    luau_types: crate::review_open::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -280,10 +340,15 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::WorkspaceDiff);
         $cb!($crate::slice::WorkspaceConflicts);
         $cb!($crate::slice::WorkspaceMove);
+        $cb!($crate::slice::WorkspaceExtract);
+        $cb!($crate::slice::WorkspaceDiscard);
         $cb!($crate::slice::ReviewStatus);
         $cb!($crate::slice::IssueDetail);
+        $cb!($crate::slice::IssueTriage);
+        $cb!($crate::slice::BeadsPage);
         $cb!($crate::slice::PlanScreen);
         $cb!($crate::slice::ReviewDraft);
         $cb!($crate::slice::ReviewMerge);
+        $cb!($crate::slice::ReviewOpen);
     };
 }

@@ -100,6 +100,13 @@ fn install_issue_detail_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "issue-triage".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/issue-triage.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),

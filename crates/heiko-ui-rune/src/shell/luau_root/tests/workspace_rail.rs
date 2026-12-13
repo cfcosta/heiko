@@ -56,6 +56,20 @@ fn install_workspace_rail_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "workspace-extract".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-extract.luau"
+                    )
+                    .into(),
+                ),
+                (
+                    "workspace-discard".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-discard.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),

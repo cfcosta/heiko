@@ -273,6 +273,11 @@ fn destination(
         | Effect::PlanScreen(_)
         | Effect::ReviewDraft(_)
         | Effect::ReviewMerge(_)
+        | Effect::ReviewOpen(_)
+        | Effect::WorkspaceExtract(_)
+        | Effect::WorkspaceDiscard(_)
+        | Effect::IssueTriage(_)
+        | Effect::BeadsPage(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

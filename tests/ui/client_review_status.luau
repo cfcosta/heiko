@@ -34,7 +34,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			require_client_root(app)
 			app:assert_text("Draft")
 			app:assert_text("Honor retry-after on 429 and 503")
-			app:assert_visible("ship-open")
+			assert(find_button(app, "Open pull request", min_x) ~= nil, "Open pull request button visible")
 			assert(find_button(app, "Write again", min_x) ~= nil, "Write again button visible")
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
@@ -145,7 +145,7 @@ t.screen("client_review_status drives working, failed, merged, overlong branch, 
 	assert_no_ship_mutations(app:take_events())
 
 	-- Adapter mutation control emits CreatePullRequest on explicit click.
-	app:click("ship-open")
+	click_button(app, "Open pull request", 244)
 	local open_events = app:take_events()
 	local created = nil
 	for _, ev in ipairs(open_events) do

@@ -76,7 +76,7 @@ t.screen("client_issue_detail keeps shared edit session alive in second layout",
 	require_client_root(app, 'Issue { issue: "42" }')
 
 	-- Open shared editor from Issue detail triage bar, edit title, then switch to second layout.
-	app:click("issue-edit")
+	click_button(app, "Edit", 244)
 	assert(app:issue_form("refresh"))
 	require_client_root(app)
 

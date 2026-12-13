@@ -48,16 +48,21 @@ use super::{
 };
 use crate::RuneShellState;
 
+mod beads_page;
 mod inbox_list;
 mod inbox_preview;
 mod inspector;
 mod issue_detail;
+pub(crate) mod issue_triage;
 mod issues_board;
 mod plan_screen;
 mod review_draft;
 mod review_merge;
+mod review_open;
 mod workspace_conflicts;
 mod workspace_diff;
+mod workspace_discard;
+mod workspace_extract;
 mod workspace_move;
 mod workspace_rail;
 
@@ -422,7 +427,9 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     issues_board: Option<issues_board::IssuesBoard>,
+    beads_page: Option<beads_page::BeadsPage>,
     issue_detail: Option<issue_detail::IssueDetail>,
+    issue_triage: Option<issue_triage::IssueTriage>,
     plan_screen: Option<plan_screen::PlanScreen>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
@@ -432,9 +439,12 @@ struct Input {
     workspace_diff: Option<workspace_diff::WorkspaceDiff>,
     workspace_conflicts: Option<workspace_conflicts::WorkspaceConflicts>,
     workspace_move: Option<workspace_move::WorkspaceMove>,
+    workspace_extract: Option<workspace_extract::WorkspaceExtract>,
+    workspace_discard: Option<workspace_discard::WorkspaceDiscard>,
     review_status: Option<review_status::ReviewStatus>,
     review_draft: Option<review_draft::ReviewDraft>,
     review_merge: Option<review_merge::ReviewMerge>,
+    review_open: Option<review_open::ReviewOpen>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -497,6 +507,7 @@ impl Input {
             None,
             None,
             &BTreeSet::new(),
+            &workspace_extract::Tracker::default(),
         )
     }
 
@@ -528,6 +539,7 @@ impl Input {
             None,
             None,
             &BTreeSet::new(),
+            &workspace_extract::Tracker::default(),
         )
     }
 
@@ -550,6 +562,7 @@ impl Input {
         review_selected_repo: Option<(&heiko_agent::tool::RunId, &str)>,
         history_selected: Option<(Option<&str>, &str)>,
         approved_plans: &BTreeSet<(heiko_agent::tool::RunId, String)>,
+        workspace_extract_tracker: &workspace_extract::Tracker,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -578,6 +591,7 @@ impl Input {
             review_status,
             review_draft,
             review_merge,
+            review_open,
             active_work,
             project_pages,
             legacy_slots,
@@ -674,6 +688,7 @@ impl Input {
             );
             let review_draft = review_draft::ReviewDraft::capture(workspace);
             let review_merge = review_merge::ReviewMerge::capture(workspace);
+            let review_open = review_open::ReviewOpen::capture(workspace);
             let active_work =
                 active_work::ActiveWork::capture(state, workspace);
             (
@@ -694,6 +709,7 @@ impl Input {
                 review_status,
                 review_draft,
                 review_merge,
+                review_open,
                 active_work,
                 pages,
                 slots,
@@ -719,7 +735,9 @@ impl Input {
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let inbox_preview = inbox_preview::Preview::capture(state, compact);
         let issues_board = issues_board::IssuesBoard::capture(state);
+        let beads_page = beads_page::BeadsPage::capture(state);
         let issue_detail = issue_detail::IssueDetail::capture(state);
+        let issue_triage = issue_triage::IssueTriage::capture(state);
         let plan_screen =
             plan_screen::PlanScreen::capture(state, approved_plans);
         let workspace_rail =
@@ -729,6 +747,12 @@ impl Input {
             workspace_conflicts::WorkspaceConflicts::capture(state, compact);
         let workspace_move =
             workspace_move::WorkspaceMove::capture(state, compact);
+        let workspace_extract = workspace_extract::WorkspaceExtract::capture(
+            state,
+            workspace_extract_tracker,
+        );
+        let workspace_discard =
+            workspace_discard::WorkspaceDiscard::capture(state);
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -840,7 +864,9 @@ impl Input {
                 navigation,
                 issues_graph,
                 issues_board,
+                beads_page,
                 issue_detail,
+                issue_triage,
                 plan_screen,
                 run_header,
                 run_chrome,
@@ -850,9 +876,12 @@ impl Input {
                 workspace_diff,
                 workspace_conflicts,
                 workspace_move,
+                workspace_extract,
+                workspace_discard,
                 review_status,
                 review_draft,
                 review_merge,
+                review_open,
                 active_work,
                 history,
                 workspace_repositories,
@@ -974,10 +1003,26 @@ impl Input {
         {
             mount(issues_board::MOVES_SLOT);
         }
-        if self.issue_detail.as_ref().is_some_and(|detail| {
-            detail.view.has_triage || detail.view.has_moves
-        }) {
+        if self
+            .beads_page
+            .as_ref()
+            .is_some_and(|bp| bp.view.can_import && !bp.view.offline)
+        {
+            mount(beads_page::INPUT_SLOT);
+        }
+        if self.issue_triage.is_none()
+            && self.issue_detail.as_ref().is_some_and(|detail| {
+                detail.view.has_triage || detail.view.has_moves
+            })
+        {
             mount(issue_detail::TRIAGE_SLOT);
+        }
+        if self
+            .issue_triage
+            .as_ref()
+            .is_some_and(|triage| triage.view.has_reason_slot)
+        {
+            mount(issue_triage::REASON_SLOT);
         }
         if self
             .plan_screen
@@ -1013,6 +1058,13 @@ impl Input {
             mount(workspace_move::COMMIT_TITLE_SLOT);
         }
         if self
+            .workspace_discard
+            .as_ref()
+            .is_some_and(|discard| discard.view.has_confirm_slot)
+        {
+            mount(workspace_discard::CONFIRM_SLOT);
+        }
+        if self
             .review_status
             .as_ref()
             .is_some_and(|review| review.view.has_native_controls)
@@ -1042,8 +1094,18 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "beads_page",
+            self.beads_page.as_ref().map(|b| &b.view),
+        );
+        insert_prop(
+            &mut props,
             "issue_detail",
             self.issue_detail.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
+            "issue_triage",
+            self.issue_triage.as_ref().map(|t| &t.view),
         );
         insert_prop(
             &mut props,
@@ -1088,6 +1150,16 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "workspace_extract",
+            self.workspace_extract.as_ref().map(|e| &e.view),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_discard",
+            self.workspace_discard.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
             "review_status",
             self.review_status.as_ref().map(|r| &r.view),
         );
@@ -1100,6 +1172,11 @@ impl Input {
             &mut props,
             "review_merge",
             self.review_merge.as_ref().map(|m| &m.view),
+        );
+        insert_prop(
+            &mut props,
+            "review_open",
+            self.review_open.as_ref().map(|o| &o.view),
         );
         insert_prop(
             &mut props,
@@ -1180,6 +1257,7 @@ pub(crate) struct Live {
     native_mounts: NativeMounts,
     review_draft_mounts: review_draft::DraftMounts,
     approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
+    workspace_extract: workspace_extract::Tracker,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
@@ -1231,6 +1309,7 @@ impl Live {
             native_mounts: NativeMounts::default(),
             review_draft_mounts: review_draft::DraftMounts::default(),
             approved_plans: BTreeSet::new(),
+            workspace_extract: workspace_extract::Tracker::default(),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
@@ -1360,6 +1439,7 @@ impl Live {
                 selected_review_repo,
                 selected_history,
                 &current.approved_plans,
+                &current.workspace_extract,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -2198,6 +2278,12 @@ impl Live {
                                     frame.theme,
                                 ),
                             ),
+                            workspace_discard::CONFIRM_SLOT => self
+                                .input
+                                .as_ref()?
+                                .workspace_discard
+                                .as_ref()?
+                                .draw_confirm_slot(frame.layout, frame.theme),
                             review_status::CONTROLS_SLOT => self
                                 .input
                                 .as_ref()?
@@ -2214,6 +2300,24 @@ impl Live {
                                 .issue_detail
                                 .as_ref()?
                                 .draw_triage(frame.theme),
+                            issue_triage::REASON_SLOT => self
+                                .input
+                                .as_ref()?
+                                .issue_triage
+                                .as_ref()?
+                                .draw_reason_input(state, frame.theme),
+                            beads_page::INPUT_SLOT => self
+                                .input
+                                .as_ref()?
+                                .beads_page
+                                .as_ref()
+                                .map(|bp| {
+                                    beads_page::draw_import_input(
+                                        state,
+                                        &bp.view.project,
+                                        frame.theme,
+                                    )
+                                }),
                             plan_screen::STEPS_SLOT => self
                                 .input
                                 .as_ref()?
@@ -3121,6 +3225,60 @@ impl Live {
                 );
                 return;
             }
+            Effect::WorkspaceExtract(binding) => {
+                let extract = workspace_extract::WorkspaceExtract::capture(
+                    state,
+                    &self.workspace_extract,
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    extract,
+                    |e| e.admits(binding),
+                    |live, e| {
+                        e.apply(state, binding, &mut live.workspace_extract)
+                    },
+                );
+                return;
+            }
+            Effect::WorkspaceDiscard(binding) => {
+                let discard =
+                    workspace_discard::WorkspaceDiscard::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    discard,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::IssueTriage(binding) => {
+                let triage = issue_triage::IssueTriage::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    triage,
+                    |t| t.admits(binding),
+                    |_, t| t.apply(state, binding),
+                );
+                return;
+            }
+            Effect::BeadsPage(binding) => {
+                let page = beads_page::BeadsPage::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    page,
+                    |p| p.admits(binding),
+                    |_, p| p.apply(state, binding),
+                );
+                return;
+            }
             Effect::ReviewStatus(binding) => {
                 let selected_repo = self
                     .review_selected_repo
@@ -3171,6 +3329,19 @@ impl Live {
                     merge,
                     |m| m.admits(binding),
                     |_, m| m.apply(state, binding),
+                );
+                return;
+            }
+            Effect::ReviewOpen(binding) => {
+                let open =
+                    state.with_workspace(review_open::ReviewOpen::capture);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    open,
+                    |o| o.admits(binding),
+                    |_, o| o.apply(state, binding),
                 );
                 return;
             }
@@ -4872,9 +5043,11 @@ end}
     }
 
     mod active_work;
+    mod beads_page;
     mod history;
     mod inspector;
     mod issue_detail;
+    mod issue_triage;
     mod issues_board;
     mod mcp_summary;
     mod native_surfaces;
@@ -4886,6 +5059,7 @@ end}
     mod project_picker;
     mod review_draft;
     mod review_merge;
+    mod review_open;
     mod review_status;
     mod run_header;
     mod shared_fields;
@@ -4895,6 +5069,8 @@ end}
     mod virtual_rows;
     mod workspace_conflicts;
     mod workspace_diff;
+    mod workspace_discard;
+    mod workspace_extract;
     mod workspace_move;
     mod workspace_rail;
     mod workspace_repositories;

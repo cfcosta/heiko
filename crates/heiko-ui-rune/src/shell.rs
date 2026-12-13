@@ -56,6 +56,7 @@ mod frame;
 pub mod legacy_child;
 mod luau_root;
 pub(crate) use luau_root::{
+    issue_triage::finish_action as finish_issue_triage,
     repository_add as repository_folder,
     repository_rows::Operations as RepositoryOperations,
 };

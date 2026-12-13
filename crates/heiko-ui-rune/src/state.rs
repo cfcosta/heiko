@@ -1212,6 +1212,12 @@ impl RuneShellState {
                 request,
                 error.as_deref(),
             );
+            crate::shell::finish_issue_triage(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
         }
         if let HostUpdate::PluginFetched { plugin, key, reply } = update
             && self.accepts_legacy_child_fetch(plugin, key)

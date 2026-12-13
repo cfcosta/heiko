@@ -4,6 +4,7 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local workspace_conflicts = require("workspace-conflicts")
 local workspace_diff = require("workspace-diff")
+local workspace_extract = require("workspace-extract")
 local workspace_move = require("workspace-move")
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
@@ -154,7 +155,11 @@ local function render_header(
 	return ui.style(ui.stack(items), { spacing = "small" })
 end
 
-local function render_banners(rail: heiko.WorkspaceRail, nav: heiko.Navigation): { heiko.Piece }
+local function render_banners(
+	rail: heiko.WorkspaceRail,
+	window: heiko.Window,
+	nav: heiko.Navigation
+): { heiko.Piece }
 	local banners: { heiko.Piece } = {}
 
 	if rail.last_notice and rail.last_notice ~= "" then
@@ -259,38 +264,45 @@ local function render_banners(rail: heiko.WorkspaceRail, nav: heiko.Navigation):
 		end
 	end
 
-	local outcome = rail.extract_outcome
-	if outcome then
-		if outcome.kind == "pending" then
-			table.insert(banners, ui.style(ui.text("Creating run from changes…"), { tone = "info" }))
-		elseif outcome.kind == "created" then
-			local detail = if outcome.file_count > 0
-				then string.format(
-					'Created run "%s" with %d %s (no agent turn started).',
-					outcome.title,
-					outcome.file_count,
-					if outcome.file_count == 1 then "file" else "files"
+	if window.workspace_extract then
+		local extract_outcome = workspace_extract.render_outcome(window.workspace_extract, nav)
+		if extract_outcome then
+			table.insert(banners, extract_outcome)
+		end
+	else
+		local outcome = rail.extract_outcome
+		if outcome then
+			if outcome.kind == "pending" then
+				table.insert(banners, ui.style(ui.text("Creating run from changes…"), { tone = "info" }))
+			elseif outcome.kind == "created" then
+				local detail = if outcome.file_count > 0
+					then string.format(
+						'Created run "%s" with %d %s (no agent turn started).',
+						outcome.title,
+						outcome.file_count,
+						if outcome.file_count == 1 then "file" else "files"
+					)
+					else string.format('Created run "%s" from your changes (no agent turn started).', outcome.title)
+				table.insert(
+					banners,
+					ui.style(
+						ui.row({
+							ui.text(detail),
+							ui.button(
+								"Open run",
+								nav.workspace_rail({ kind = "open_run", run = outcome.run }),
+								"ws-extract-open-run"
+							),
+						}),
+						{ spacing = "small" }
+					)
 				)
-				else string.format('Created run "%s" from your changes (no agent turn started).', outcome.title)
-			table.insert(
-				banners,
-				ui.style(
-					ui.row({
-						ui.text(detail),
-						ui.button(
-							"Open run",
-							nav.workspace_rail({ kind = "open_run", run = outcome.run }),
-							"ws-extract-open-run"
-						),
-					}),
-					{ spacing = "small" }
+			elseif outcome.kind == "failed" then
+				table.insert(
+					banners,
+					ui.style(ui.text(string.format("Could not create run: %s", outcome.message)), { tone = "bad" })
 				)
-			)
-		elseif outcome.kind == "failed" then
-			table.insert(
-				banners,
-				ui.style(ui.text(string.format("Could not create run: %s", outcome.message)), { tone = "bad" })
-			)
+			end
 		end
 	end
 
@@ -490,7 +502,7 @@ local function render(
 		return ui.with_header(header, ui.style(ui.stack(empty_items), { spacing = "normal" }))
 	end
 
-	local banners = render_banners(rail, nav)
+	local banners = render_banners(rail, window, nav)
 	local surface: heiko.Piece? = nil
 	if rail.surface == "combined_diff" and window.workspace_diff then
 		surface = workspace_diff.render(window.workspace_diff, window, nav, children)

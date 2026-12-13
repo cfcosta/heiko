@@ -170,7 +170,7 @@ t.screen(
 		t.equal(count_events(app:take_events(), "CreatePullRequest"), 0, "reopen does not emit CreatePullRequest")
 
 		-- 6. Existing Open handler receives exact edited titles and bodies (including sibling_edits).
-		app:click("ship-open")
+		click_button(app, "Open pull request", 244)
 		local open_events = app:take_events()
 		t.equal(count_events(open_events, "CreatePullRequest"), 1, "ship-open emits CreatePullRequest")
 		local created = find_create_pr(open_events)
@@ -249,7 +249,7 @@ t.screen(
 		t.equal(count_events(idle_events, "CreatePullRequest"), 0, "no implicit CreatePullRequest")
 
 		-- Explicit Open verifies no swapped fields and no cleared newer edits.
-		app:click("ship-open")
+		click_button(app, "Open pull request", 244)
 		local open_events = app:take_events()
 		t.equal(count_events(open_events, "CreatePullRequest"), 1, "explicit Open emits one CreatePullRequest")
 		local created = find_create_pr(open_events)

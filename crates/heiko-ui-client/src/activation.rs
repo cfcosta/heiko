@@ -107,6 +107,11 @@ pub enum Effect {
     PlanScreen(crate::plan_screen::Binding),
     ReviewDraft(crate::review_draft::Binding),
     ReviewMerge(crate::review_merge::Binding),
+    ReviewOpen(crate::review_open::Binding),
+    WorkspaceExtract(crate::workspace_extract::Binding),
+    WorkspaceDiscard(crate::workspace_discard::Binding),
+    IssueTriage(crate::issue_triage::Binding),
+    BeadsPage(crate::beads_page::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

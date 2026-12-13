@@ -1,6 +1,7 @@
 local heiko = require("heiko")
 local issues_graph = require("issues_graph")
 local issues_board = require("issues-board")
+local beads_page = require("beads-page")
 local issue_detail = require("issue-detail")
 local plan_screen = require("plan-screen")
 local agent_form = require("new-agent-form")
@@ -69,6 +70,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			start = function() return navigation.agent_form({ kind = "start" }) end,
 			select = navigation.agent_form,
 		})
+	end
+	if window.beads_page then
+		return beads_page.render(window.beads_page, window, navigation, children)
 	end
 	if window.issues_board then
 		return issues_board.render(window.issues_board, window, navigation, children)

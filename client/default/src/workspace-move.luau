@@ -2,6 +2,8 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local workspace_discard = require("workspace-discard")
+local workspace_extract = require("workspace-extract")
 
 local function truncate_label(raw: string, max_chars: number): string
 	local len = utf8.len(raw)
@@ -209,7 +211,9 @@ local function render(
 		table.insert(action_items, ui.style(ui.text(move_label), { text = "caption", tone = "info" }))
 	end
 
-	if move.can_start_new_run then
+	if window.workspace_extract then
+		table.insert(action_items, workspace_extract.render_control(window.workspace_extract, nav))
+	elseif move.can_start_new_run then
 		table.insert(
 			action_items,
 			ui.button(start_label, nav.workspace_move({ kind = "start_new_run" }), "ws-btn-start-new-run")
@@ -218,16 +222,18 @@ local function render(
 		table.insert(action_items, ui.style(ui.text(start_label), { text = "caption" }))
 	end
 
-	if move.can_discard then
-		table.insert(
-			action_items,
-			ui.style(
-				ui.button("Discard", nav.workspace_move({ kind = "click_discard" }), "ws-btn-discard"),
-				{ tone = "bad" }
+	if window.workspace_discard == nil then
+		if move.can_discard then
+			table.insert(
+				action_items,
+				ui.style(
+					ui.button("Discard", nav.workspace_move({ kind = "click_discard" }), "ws-btn-discard"),
+					{ tone = "bad" }
+				)
 			)
-		)
-	else
-		table.insert(action_items, ui.style(ui.text("Discard"), { text = "caption" }))
+		else
+			table.insert(action_items, ui.style(ui.text("Discard"), { text = "caption" }))
+		end
 	end
 
 	local action_per_row = if compact then 2 else 3
@@ -235,7 +241,9 @@ local function render(
 		table.insert(sections, line)
 	end
 
-	if move.confirming_discard then
+	if window.workspace_discard then
+		table.insert(sections, workspace_discard.render(window.workspace_discard, window, nav, children))
+	elseif move.confirming_discard then
 		local prompt = move.discard_prompt or "Discard workspace changes?"
 		table.insert(
 			sections,

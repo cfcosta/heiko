@@ -285,6 +285,7 @@ impl ReviewStatus {
             !matches!(
                 intent,
                 heiko_ui_state::ship::ShipIntent::Write
+                    | heiko_ui_state::ship::ShipIntent::Open
                     | heiko_ui_state::ship::ShipIntent::Merge
             )
         });

@@ -62,6 +62,13 @@ fn install_review_status_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "review-open".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/review-open.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),
@@ -300,7 +307,9 @@ fn review_status_drives_all_stages_multi_repo_overlong_branch_and_exact_actions(
         5,
     );
     runner.settle();
-    runner.click("ship-open").unwrap();
+    let open_id =
+        client_control_id(&runner, "ship-open").expect("Luau ship-open button");
+    runner.click(&open_id).unwrap();
     let open_events = runner.state_mut().take_workspace_events();
     assert!(open_events.iter().any(|ev| matches!(
         ev,

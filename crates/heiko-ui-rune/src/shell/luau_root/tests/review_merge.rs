@@ -62,6 +62,13 @@ fn install_review_merge_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "review-open".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/review-open.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),

@@ -1,6 +1,7 @@
 --!strict
 
 local heiko = require("heiko")
+local issue_triage = require("issue-triage")
 local ui = heiko.ui
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
@@ -63,7 +64,14 @@ local function render(
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
 
-	local triage = if detail.has_triage or detail.has_moves then children["native/issue-detail-triage"] else nil
+	local triage: heiko.Piece? = nil
+	local uses_native_triage = false
+	if window.issue_triage ~= nil then
+		triage = issue_triage.render(window.issue_triage, window, nav, children)
+	elseif detail.has_triage or detail.has_moves then
+		triage = children["native/issue-detail-triage"]
+		uses_native_triage = triage ~= nil
+	end
 
 	local meta_items: { heiko.Piece } = {
 		ui.button("← Issues", nav.issue_detail({ kind = "back" }), "issue-back-btn"),
@@ -77,7 +85,7 @@ local function render(
 	end
 
 	local action_items: { heiko.Piece } = {}
-	if detail.can_edit and triage == nil then
+	if detail.can_edit and not uses_native_triage then
 		table.insert(
 			action_items,
 			ui.button(

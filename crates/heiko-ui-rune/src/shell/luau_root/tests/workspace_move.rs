@@ -40,6 +40,20 @@ fn install_workspace_move_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "workspace-extract".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-extract.luau"
+                    )
+                    .into(),
+                ),
+                (
+                    "workspace-discard".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-discard.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),
@@ -351,7 +365,7 @@ fn client_workspace_move_rejects_dropped_target_stale_discard_and_resize_emits_z
     runner.settle();
     click_label(&mut runner, "Discard");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let stale_confirm = move_handle(&live, "ws-btn-confirm-discard");
+    assert!(button_by_label(&runner, "Confirm discard").is_some());
     let changed_files = vec![ProjectWorkspaceDirtyFile {
         repo: "api".into(),
         path: "src/newer.rs".into(),
@@ -369,9 +383,7 @@ fn client_workspace_move_rejects_dropped_target_stale_discard_and_resize_emits_z
         ))),
         0,
     );
-    live.lock()
-        .unwrap()
-        .press(runner.state_mut(), stale_confirm);
+    let _ = runner.click("ws-btn-confirm-discard");
     assert!(
         runner.state_mut().take_workspace_events().is_empty(),
         "stale ConfirmDiscard must be rejected after dirty files change"

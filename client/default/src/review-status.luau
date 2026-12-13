@@ -3,6 +3,7 @@
 local heiko = require("heiko")
 local review_draft = require("review-draft")
 local review_merge = require("review-merge")
+local review_open = require("review-open")
 local ui = heiko.ui
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
@@ -220,6 +221,14 @@ local function render(
 	-- Pull request write & per-repository draft editors (#357).
 	if window.review_draft then
 		table.insert(body_items, review_draft.render(window.review_draft, nav, children))
+	end
+
+	-- Pull request open control (#358).
+	if window.review_open then
+		local open = review_open.render(window.review_open, window, nav)
+		if open then
+			table.insert(body_items, open)
+		end
 	end
 
 	-- Pull request merge control (#359).
