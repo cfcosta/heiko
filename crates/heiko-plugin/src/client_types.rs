@@ -218,7 +218,6 @@ export type Navigation = {
     read project: (string) -> Action,
     read tab: (Tab) -> Action,
     read go: (Route) -> Action,
-    read open_search: () -> Action,
     read open_overlay: (string) -> Action,
     read dismiss_overlay: (string) -> Action,
     read workspace_repository: (string?) -> Action,

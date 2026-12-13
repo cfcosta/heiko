@@ -9,30 +9,24 @@ local function open(app)
 	t.equal(#root.digest, 64)
 end
 
-local function search(app, width)
-	app:resize(width or 390, 844)
-	local hit
-	for _, element in app:elements() do
-		if element.text == "Search" and element.kind == "button" then
-			hit = element.id
-		end
-	end
-	app:click(assert(hit, "missing phone Search action"))
-	app:assert_visible("search-input")
-	app:assert_visible("search-palette-dialog")
-end
-
 local function visible_button(app, label)
 	local hits = {}
 	local errors = {}
 	for _, element in app:elements() do
 		if element.kind == "button" and element.text == label then
-			local ok, error = pcall(function() app:assert_hittable(element.id) end)
-			if ok then table.insert(hits, element.id) else table.insert(errors, tostring(error)) end
+			local ok, failure = pcall(function() app:assert_hittable(element.id) end)
+			if ok then table.insert(hits, element.id) else table.insert(errors, tostring(failure)) end
 		end
 	end
 	t.equal(#hits, 1, label .. " " .. table.concat(errors, ", "))
 	return hits[1]
+end
+
+local function search(app, width)
+	app:resize(width or 390, 844)
+	app:click(visible_button(app, "Search"))
+	app:assert_visible("search-input")
+	app:assert_visible("search-palette-dialog")
 end
 
 t.screen("client_search keeps a result by identity when paging, resizing and editing", function(app)

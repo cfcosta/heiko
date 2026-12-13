@@ -755,21 +755,17 @@ fn navigation(
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
-    for (name, effect) in
-        [("back", Effect::Back), ("open_search", Effect::OpenSearch)]
-    {
-        let current = frame.clone();
-        nav.raw_set(
-            name,
-            lua.create_function(move |lua, ()| {
-                lua.create_userdata(Navigation {
-                    frame: current.clone(),
-                    key: name.to_owned(),
-                    effect: effect.clone(),
-                })
-            })?,
-        )?;
-    }
+    let current = frame.clone();
+    nav.raw_set(
+        "back",
+        lua.create_function(move |lua, ()| {
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: "back".to_owned(),
+                effect: Effect::Back,
+            })
+        })?,
+    )?;
     let current = frame.clone();
     nav.raw_set(
         "run",
