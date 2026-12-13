@@ -342,9 +342,14 @@ t.screen("client_sidebar keeps collapsed groups across the desktop breakpoint", 
 end)
 
 local function press_phone_nav(app, label)
-	local keys = sidebar_buttons(app, label)
-	t.equal(#keys, 1, label)
-	app:click(keys[1])
+	local hittable = {}
+	for _, key in sidebar_buttons(app, label) do
+		if pcall(function() app:assert_hittable(key) end) then
+			table.insert(hittable, key)
+		end
+	end
+	t.equal(#hittable, 1, label)
+	app:click(hittable[1])
 end
 
 t.screen("client_phone_navigation keeps cached projects, tabs and nested Back on the phone", function(app)
@@ -400,4 +405,73 @@ t.screen("client_phone_navigation composes compact preview and switches cleanly 
 	press_phone_nav(app, "Close menu")
 	t.equal(app:route(), "Inbox { done: false, item: None }")
 	t.equal(app:root().owner.contribution, "window")
+end)
+
+local function list_row(app, text)
+	for _, el in app:elements() do
+		if el.kind == "button" and el.text == text and string.sub(el.id, 1, 7) == "client-" then
+			return el
+		end
+	end
+	return nil
+end
+
+t.screen("client_phone_lists restores the last run and exact scroll position after Back", function(app)
+	app:resize(390, 844)
+	app:open("client-phone-lists-runs")
+	local root = app:root()
+	t.equal(root.owner.package, "heiko-default-root")
+	t.equal(root.body_adapter, false)
+	app:take_events()
+	t.equal(list_row(app, "Other project only"), nil)
+	app:open("client-phone-lists-last-run")
+	local last = assert(list_row(app, "Cached run 200"))
+	app:assert_hittable(last.id)
+	app:click(last.id)
+	t.equal(app:route(), 'Run(RunId("phone-list-run-200"))')
+	press_phone_nav(app, "Back")
+	t.equal(app:route(), "Runs")
+	local restored = assert(list_row(app, "Cached run 200"))
+	t.equal(restored.id, last.id)
+	assert(math.abs(restored.y - last.y) <= 1)
+	t.equal(list_row(app, "Other project only"), nil)
+	t.equal(#app:take_events(), 0)
+end)
+
+t.screen("client_phone_lists opens the exact More destinations and updates project scope", function(app)
+	app:resize(390, 844)
+	app:open("client-phone-lists-more")
+	t.equal(app:root().owner.package, "heiko-default-root")
+	t.equal(app:root().body_adapter, false)
+	app:take_events()
+	for _, case in {{"Repositories", "Repositories"}, {"Plugins", "Plugins"}, {"History", "History"}, {"Models and accounts", "Models"}} do
+		press_phone_nav(app, case[1])
+		t.equal(app:route(), case[2])
+		press_phone_nav(app, "Back")
+		t.equal(app:route(), "More")
+	end
+	t.equal(#app:take_events(), 0)
+
+	local contributed = sidebar_buttons(app, "MCP servers")
+	if app:root().platform == "desktop" then
+		t.equal(#contributed, 1)
+		app:click(contributed[1])
+		t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "phone-lists-work"} }')
+		press_phone_nav(app, "Back")
+	end
+	app:open("client-phone-lists-other-project")
+	t.equal(app:route(), "Inbox { done: false, item: None }")
+	press_phone_nav(app, "More")
+	press_phone_nav(app, "More options")
+	t.equal(app:route(), "More")
+	if app:root().platform == "desktop" then
+		local next = sidebar_buttons(app, "MCP servers")
+		t.equal(#next, 1)
+		assert(next[1] ~= contributed[1])
+		app:click(next[1])
+		t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "phone-lists-other"} }')
+	end
+	local events = app:take_events()
+	t.equal(#events, 1)
+	assert(table.find(events[1].OpenProjects, "phone-lists-other"))
 end)

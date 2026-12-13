@@ -118,8 +118,8 @@ impl RuneScreenRunner {
         self.runtime.invalidate();
     }
 
-    #[cfg(test)]
-    pub(crate) fn scroll_to_y(&mut self, key: &str, y: f32) {
+    /// Scrolls a headless fixture to an exact vertical position and settles.
+    pub fn scroll_to_y(&mut self, key: &str, y: f32) {
         self.runtime
             .update(|_, tx| tx.scroll_to_instant(key, 0.0, y));
         self.settle();

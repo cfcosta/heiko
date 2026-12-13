@@ -1546,7 +1546,7 @@ impl RuneShellState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
 
     use heiko_ui_client::{
@@ -1566,7 +1566,7 @@ mod tests {
     use super::*;
     use crate::{PluginEntry, RuneScreenRunner, ShellAction, shell::root};
 
-    fn checklist(package: &str, project: &str) -> Arc<Mounted> {
+    pub(crate) fn checklist(package: &str, project: &str) -> Arc<Mounted> {
         checklist_with_body(package, project, "return h.ui.text(row.title)")
     }
 

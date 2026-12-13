@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
+    phone_navigation::ListKind,
     plan::{MAX_VIRTUAL_ROWS, VirtualViewport},
+    route::Route as ClientRoute,
     sidebar::{Action, Binding, Kind, Row, Sidebar},
 };
 use heiko_ui_plugin::points::{self, AtApp, AtProject};
@@ -62,17 +64,21 @@ pub(super) struct Index {
 }
 
 impl Index {
+    fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            ids: HashSet::new(),
+            revision: String::new(),
+        }
+    }
+
     pub(super) fn capture(
         state: &RuneShellState,
         project: Option<&str>,
         pages: &[PageEntry],
         compact: bool,
     ) -> Self {
-        let mut index = Self {
-            rows: Vec::new(),
-            ids: HashSet::new(),
-            revision: String::new(),
-        };
+        let mut index = Self::empty();
         if compact && !state.projects.is_empty() {
             index.heading("heading-projects", "Projects");
             for entry in &state.projects {
@@ -248,9 +254,106 @@ impl Index {
             }
         }
 
+        index.finish(if compact { DRAWER_KEY } else { KEY }, project);
+        index
+    }
+
+    pub(super) fn phone_body(
+        state: &RuneShellState,
+        kind: ListKind,
+        project: Option<&str>,
+        pages: &[PageEntry],
+    ) -> Self {
+        let mut index = Self::empty();
+        match kind {
+            ListKind::Runs => {
+                for run in &state.runs {
+                    if project == Some(run.project_id.as_str()) {
+                        index.run(state, run, false, None);
+                    }
+                }
+            }
+            ListKind::More => index.more_links(state, project, pages),
+        }
+        index.finish(kind.key(), project);
+        index
+    }
+
+    fn more_links(
+        &mut self,
+        state: &RuneShellState,
+        project: Option<&str>,
+        pages: &[PageEntry],
+    ) {
+        for (label, route) in [
+            ("Active work", Route::Active),
+            ("Workspace", Route::Workspace),
+            ("Repositories", Route::Repositories),
+            ("Plugins", Route::Plugins),
+            ("History", Route::History),
+            ("Models and accounts", Route::Models),
+        ] {
+            self.more_link(
+                ClientRoute::from(&route),
+                label,
+                None,
+                Target::Workspace(route),
+            );
+        }
+        for entry in pages {
+            self.more_link(
+                ClientRoute::Plugin {
+                    address: entry.address.clone(),
+                },
+                &entry.title,
+                None,
+                Target::Listed(entry.clone()),
+            );
+        }
+        if let Some(project) = project {
+            for (plugin, link) in contributions_by(
+                state,
+                points::SIDEBAR_PROJECT,
+                &AtProject {
+                    project: project.into(),
+                },
+            ) {
+                let route = link_to_route(state, plugin, link.to);
+                self.more_link(
+                    ClientRoute::from(&route),
+                    &link.label,
+                    link.detail,
+                    Target::Workspace(route),
+                );
+            }
+        }
+        for (plugin, link) in
+            contributions_by(state, points::EVERYWHERE, &AtApp)
+        {
+            let route = link_to_route(state, plugin, link.to);
+            self.more_link(
+                ClientRoute::from(&route),
+                &link.label,
+                link.detail,
+                Target::Workspace(route),
+            );
+        }
+    }
+
+    fn more_link(
+        &mut self,
+        route: ClientRoute,
+        label: &str,
+        detail: Option<String>,
+        target: Target,
+    ) {
+        self.link(&address_id("more", &route), label, detail, false, target);
+    }
+
+    fn finish(&mut self, source: &str, project: Option<&str>) {
         // Hash identity, order and target authority, independently of selection,
         // status details and mutable labels that change during ordinary repaint.
-        let identity: Vec<_> = index
+        let identity: Vec<_> = self
             .rows
             .iter()
             .map(|(row, target)| {
@@ -263,8 +366,7 @@ impl Index {
                 (&row.id, install)
             })
             .collect();
-        index.revision = digest((project, identity));
-        index
+        self.revision = digest((source, project, identity));
     }
 
     pub(super) fn view(&self, viewport: Option<&VirtualViewport>) -> Sidebar {

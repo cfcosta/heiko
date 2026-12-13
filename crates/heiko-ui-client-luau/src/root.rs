@@ -290,6 +290,9 @@ impl Root {
             let phone_navigation = view.get("phone_navigation")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let phone_list = view.get("phone_list")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -318,6 +321,7 @@ impl Root {
                     sidebar,
                     project_picker,
                     phone_navigation,
+                    phone_list,
                 )?,
                 sealed,
                 slots,
@@ -683,6 +687,7 @@ fn navigation(
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
     project_picker: Option<heiko_ui_client::project_picker::View>,
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
+    phone_list: Option<heiko_ui_client::phone_navigation::List>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -946,6 +951,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("phone:{action:?}"),
                 effect: Effect::PhoneNavigation(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "phone_list",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = phone_list
+                .as_ref()
+                .and_then(|list| list.page.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this phone list row is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("phone-list:{:?}", binding.action),
+                effect: Effect::PhoneList(binding),
             })
         })?,
     )?;

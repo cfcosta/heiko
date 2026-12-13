@@ -6,9 +6,11 @@ use super::*;
 const ROOT: &str = r#"
 local ui = require("heiko").ui
 local phone = require("phone-navigation")
+local phone_lists = require("phone-lists")
 return ui.root { id = "window", render = function(window, nav)
     local body = ui.text("Native route fixture")
     if not window.phone_navigation then return body end
+    if window.phone_list then body = phone_lists.render(window, nav) end
     local content, drawer = phone.render(window, nav, body, nil)
     return ui.window(content, {drawer})
 end }
@@ -41,6 +43,10 @@ fn state() -> RuneShellState {
                 (
                     "phone-navigation".into(),
                     include_str!("../../../../../../client/default/src/phone-navigation.luau").into(),
+                ),
+                (
+                    "phone-lists".into(),
+                    include_str!("../../../../../../client/default/src/phone-lists.luau").into(),
                 ),
                 (
                     "sidebar".into(),
@@ -255,4 +261,160 @@ fn client_phone_navigation_header_dispatches_the_existing_local_and_run_actions(
             .with_workspace(|ws| ws.route() == &Route::Pair(PairStep::Paired))
     );
     assert!(runner.state_mut().take_workspace_events().is_empty());
+}
+
+fn capture_phone_list(
+    runner: &RuneScreenRunner,
+    label: &str,
+) -> (Arc<Mutex<Live>>, Handle) {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &runner.state().window_root
+    else {
+        panic!("installed phone list fixture");
+    };
+    let mounted = Arc::clone(live);
+    let guard = live.lock().unwrap();
+    let rendered = guard.rendered.as_ref().unwrap();
+    let input = guard.input.as_ref().unwrap();
+    let view = input.phone_list.as_ref().unwrap();
+    let row = view
+        .page
+        .rows
+        .iter()
+        .find(|row| row.label == label)
+        .unwrap();
+    let control = rendered.frame.base_controls.iter().find(|control| {
+        matches!(&rendered.frame.targets[*control], Effect::PhoneList(binding)
+            if matches!(&binding.action, Action::Open { row: id } if id == &row.id))
+    }).unwrap();
+    let handle = guard.registry.handle(rendered.mount, control).unwrap();
+    (mounted, handle)
+}
+
+#[test]
+fn client_phone_lists_rejects_removed_scrolled_runs_without_project_or_transcript_leaks()
+ {
+    use heiko_ui_state::view::Item;
+    const CANARY: &str = "phone-list-private-transcript-9481";
+    let mut state = state();
+    let mut history: Vec<_> = (0..201)
+        .map(|index| {
+            RunView::new(
+                RunId(format!("phone-list-{index}").into()),
+                format!("List run {index}"),
+                "coder",
+                "model",
+            )
+            .in_project("work", "work")
+        })
+        .collect();
+    history
+        .last_mut()
+        .unwrap()
+        .items
+        .push(Item::Text(CANARY.into()));
+    state.apply_host_update(&HostUpdate::History(history), 0);
+    state.switch_workspace_tab(heiko_ui_state::route::Tab::Runs);
+    let mut runner = RuneScreenRunner::new(state, (390., 844.));
+    runner.scroll_to_y("client-list-phone-runs", 100_000.);
+    let (live, stale) = capture_phone_list(&runner, "List run 200");
+    {
+        let live = live.lock().unwrap();
+        let input = live.input.as_ref().unwrap();
+        let view = input.phone_list.as_ref().unwrap();
+        assert!(view.page.rows.len() < view.page.count);
+        assert!(view.page.rows.iter().all(|row| row.label != "Open beta"));
+        assert!(!input.props().to_string().contains(CANARY));
+        assert_eq!(
+            live.rendered.as_ref().unwrap().owner.package.as_str(),
+            "phone-navigation-fixture"
+        );
+    }
+    runner.state_mut().update_workspace(|ws| {
+        ws.synced
+            .runs
+            .retain(|run| run.id.0.as_ref() != "phone-list-200");
+        ((), Vec::new())
+    });
+    live.lock()
+        .unwrap()
+        .activate(runner.state_mut(), stale, Source::Pointer);
+    assert_eq!(runner.state().route_debug(), "Runs");
+    runner.invalidate();
+    runner.settle();
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .all(|el| el.label.as_deref() != Some("List run 200"))
+    );
+    assert!(runner.state_mut().take_workspace_events().is_empty());
+}
+
+#[test]
+fn client_phone_lists_more_keeps_live_page_identity_and_rejects_replacement_or_project_switch()
+ {
+    use crate::shell::client_page::tests::checklist;
+    let mut state = state();
+    state.switch_workspace_tab(heiko_ui_state::route::Tab::More);
+    let work = checklist("phone-list-work-page", "work");
+    let home = checklist("phone-list-home-page", "home");
+    state.mount_client_page(work.clone()).unwrap();
+    state.mount_client_page(home).unwrap();
+    let mut entries = state.client_page_entries();
+    assert_eq!(entries.len(), 1);
+    entries.push(entries[0].clone());
+    let index = super::super::sidebar::Index::phone_body(
+        &state,
+        ListKind::More,
+        Some("work"),
+        &entries,
+    );
+    assert_eq!(
+        index
+            .view(None)
+            .rows
+            .iter()
+            .filter(|row| row.label == "Checklist")
+            .count(),
+        1
+    );
+    let mut runner = RuneScreenRunner::new(state, (390., 844.));
+    click(&mut runner, "Checklist");
+    assert!(
+        matches!(runner.state().with_workspace(|ws| ws.route().clone()), Route::Plugin { plugin, page, params }
+        if plugin == "phone-list-work-page" && page == "checklist" && params["project"] == "work")
+    );
+    click(&mut runner, "Back");
+    let (live, stale) = capture_phone_list(&runner, "Checklist");
+
+    assert!(runner.state_mut().unmount_client_page(&work));
+    runner
+        .state_mut()
+        .mount_client_page(checklist("phone-list-work-page", "work"))
+        .unwrap();
+    live.lock()
+        .unwrap()
+        .activate(runner.state_mut(), stale, Source::Pointer);
+    assert_eq!(runner.state().route_debug(), "More");
+    runner.state_mut().select_workspace_project(&"home".into());
+    runner
+        .state_mut()
+        .switch_workspace_tab(heiko_ui_state::route::Tab::More);
+    runner.state_mut().take_workspace_events();
+    live.lock()
+        .unwrap()
+        .activate(runner.state_mut(), stale, Source::Keyboard);
+    assert_eq!(runner.state().route_debug(), "More");
+
+    runner.invalidate();
+    runner.settle();
+    click(&mut runner, "Checklist");
+    assert!(
+        matches!(runner.state().with_workspace(|ws| ws.route().clone()), Route::Plugin { plugin, page, params }
+        if plugin == "phone-list-home-page" && page == "checklist" && params["project"] == "home")
+    );
+    assert!(runner.state_mut().take_workspace_events().is_empty());
+    assert!(runner.state_mut().take_client_submissions().is_empty());
 }

@@ -246,6 +246,7 @@ fn destination(
         | Effect::Sidebar(_)
         | Effect::ProjectPicker(_)
         | Effect::PhoneNavigation(_)
+        | Effect::PhoneList(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

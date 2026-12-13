@@ -171,6 +171,7 @@ export type Window = {
     read mcp_summary: McpSummary?,
     read sidebar: Sidebar?,
     read phone_drawer: Sidebar?,
+    read phone_list: { read kind: "runs" | "more", read page: Sidebar }?,
     read phone_navigation: {
         read revision: string, read tab: Tab, read title: string, read project: string?, read back: boolean,
         read drawer_open: boolean, read attention: number, read unsent: number,
@@ -220,6 +221,7 @@ export type Navigation = {
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,
     read phone: ("search" | "details" | "cancel_run" | "outbox") -> Action,
+    read phone_list: (SidebarAction) -> Action,
     read project_picker: ("submit" | "cancel") -> Action,
 }
 export type RootChildren = { read [string]: Piece? }

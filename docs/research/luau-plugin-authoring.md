@@ -292,6 +292,13 @@ addition to its primary `anchor`, and Rune restores focus to the control
 that opened it. The native frame applies safe insets and handles platform
 Back before changing route history.
 
+On the compact Runs and More routes, `window.phone_list` provides a
+bounded page. Its lists use the viewport keys `"phone-runs"` and
+`"phone-more"` respectively. Bind a visible row with
+`nav.phone_list({ kind = "open", row = row.id })`. The native window
+rechecks the row's current project and route before opening it and keeps
+the list's scroll position when Back returns to it.
+
 For large collections in a window body, use
 `ui.virtual_list(source, window.virtual_lists[source.key])`. Give the list a
 stable window-local `key`, its total `count`, a collection `revision`, and

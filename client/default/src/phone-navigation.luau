@@ -50,7 +50,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	if picker then
 		table.insert(tools, picker)
 	end
-	local rows = sidebar.rows(assert(window.phone_drawer), window.virtual_lists["phone-sidebar"], nav, "phone-sidebar")
+	local rows = sidebar.rows(assert(window.phone_drawer), window.virtual_lists["phone-sidebar"], nav.sidebar, "phone-sidebar", 48)
 	local menu = ui.with_header(ui.style(ui.row(tools), {spacing = "small"}), rows)
 	local drawer = ui.overlay({
 		id = DRAWER,

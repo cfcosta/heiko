@@ -80,6 +80,7 @@ pub enum Effect {
     Sidebar(crate::sidebar::Binding),
     ProjectPicker(crate::project_picker::Binding),
     PhoneNavigation(crate::phone_navigation::Binding),
+    PhoneList(crate::sidebar::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

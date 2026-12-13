@@ -3,12 +3,12 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local function row_piece(entry: heiko.SidebarRow, navigation: heiko.Navigation): heiko.Piece
+local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) -> heiko.Action): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
 		return ui.style(ui.text(entry.label), {text = "heading"})
 	end
-	local open = ui.style(ui.button(entry.label, navigation.sidebar({kind = "open", row = entry.id}), "open"), {
+	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), "open"), {
 		selected = entry.selected,
 	})
 	local pieces: {heiko.Piece} = {open}
@@ -20,7 +20,7 @@ local function row_piece(entry: heiko.SidebarRow, navigation: heiko.Navigation):
 		if kind.collapsed ~= nil then
 			local verb = if kind.collapsed then "Expand" else "Collapse"
 			local glyph = if kind.collapsed then "▸" else "▾"
-			table.insert(pieces, ui.style(ui.button(glyph, navigation.sidebar({kind = "toggle_group", row = entry.id}), "toggle"), {
+			table.insert(pieces, ui.style(ui.button(glyph, bind({kind = "toggle_group", row = entry.id}), "toggle"), {
 				accessible_name = verb .. " runs under " .. entry.label,
 			}))
 		end
@@ -30,12 +30,12 @@ local function row_piece(entry: heiko.SidebarRow, navigation: heiko.Navigation):
 	return ui.style(ui.row(pieces), {spacing = "small"})
 end
 
-local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, key: string): heiko.Piece
+local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
 	local source: heiko.VirtualSource = {
 		key = key,
 		count = sidebar.count,
 		revision = sidebar.revision,
-		row_height = 36,
+		row_height = row_height or 36,
 		locate = function(_)
 			return sidebar.anchor_index
 		end,
@@ -43,7 +43,7 @@ local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, na
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
 				local entry = sidebar.rows[index - sidebar.start + 1]
-				table.insert(rows, {id = entry.id, content = row_piece(entry, navigation)})
+				table.insert(rows, {id = entry.id, content = row_piece(entry, bind)})
 			end
 			return {revision = sidebar.revision, rows = rows}
 		end,
@@ -61,7 +61,7 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if project_picker then
 		table.insert(pieces, project_picker)
 	end
-	table.insert(pieces, rows(sidebar, viewport, navigation, "desktop-sidebar"))
+	table.insert(pieces, rows(sidebar, viewport, navigation.sidebar, "desktop-sidebar"))
 	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 

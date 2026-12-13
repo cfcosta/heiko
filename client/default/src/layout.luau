@@ -6,10 +6,14 @@ local mcp_summary = require("mcp-summary")
 local sidebar = require("sidebar")
 local project_picker = require("project-picker")
 local phone_navigation = require("phone-navigation")
+local phone_lists = require("phone-lists")
 
 local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece): heiko.Piece
+	if window.phone_list then
+		return phone_lists.render(window, navigation)
+	end
 	local mcp = window.mcp_summary
 	if mcp then
 		local route = window.navigation.route

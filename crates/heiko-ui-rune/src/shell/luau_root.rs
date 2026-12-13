@@ -12,7 +12,7 @@ use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
-    phone_navigation::DRAWER,
+    phone_navigation::{DRAWER, List as PhoneList, ListKind},
     plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
     project_picker::{Action as PickerAction, Phase as PickerPhase},
@@ -49,6 +49,13 @@ mod native_diff;
 mod overlays;
 mod phone_navigation;
 mod sidebar;
+
+const NAVIGATION_LISTS: [&str; 4] = [
+    sidebar::KEY,
+    sidebar::DRAWER_KEY,
+    ListKind::Runs.key(),
+    ListKind::More.key(),
+];
 
 fn phone_layout(state: &RuneShellState) -> bool {
     state.phone_preview
@@ -230,6 +237,7 @@ struct Input {
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
     phone_drawer: Option<heiko_ui_client::sidebar::Sidebar>,
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
+    phone_list: Option<PhoneList>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -249,7 +257,10 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
-        sidebar_viewport: Option<(Option<&str>, &VirtualViewport)>,
+        navigation_viewports: Option<(
+            Option<&str>,
+            &BTreeMap<NodeKey, VirtualViewport>,
+        )>,
     ) -> (Self, Option<StatusInput>) {
         Self::capture_with_children(
             state,
@@ -258,7 +269,7 @@ impl Input {
             selected,
             &state.public_children,
             None,
-            sidebar_viewport,
+            navigation_viewports,
         )
     }
 
@@ -270,7 +281,10 @@ impl Input {
         selected: &PackageId,
         children: &Children,
         staged_pages: Option<&ReleasePages>,
-        sidebar_viewport: Option<(Option<&str>, &VirtualViewport)>,
+        navigation_viewports: Option<(
+            Option<&str>,
+            &BTreeMap<NodeKey, VirtualViewport>,
+        )>,
     ) -> (Self, Option<StatusInput>) {
         let (
             navigation,
@@ -374,15 +388,35 @@ impl Input {
             viewport
         };
         let compact = crate::ShellLayout::from_width(viewport.0).is_phone();
-        let rows = sidebar::Index::capture(
-            state,
-            navigation.project.as_deref(),
-            &project_pages,
-            compact,
-        )
-        .view(sidebar_viewport.and_then(|(project, viewport)| {
-            (project == navigation.project.as_deref()).then_some(viewport)
-        }));
+        let project = navigation.project.as_deref();
+        let viewport_for = |key: &str| {
+            navigation_viewports
+                .filter(|(previous, _)| *previous == project)
+                .and_then(|(_, viewports)| {
+                    viewports.get(&NodeKey(key.to_owned()))
+                })
+        };
+        let key = if compact {
+            sidebar::DRAWER_KEY
+        } else {
+            sidebar::KEY
+        };
+        let rows =
+            sidebar::Index::capture(state, project, &project_pages, compact)
+                .view(viewport_for(key));
+        let phone_list = compact
+            .then(|| ListKind::for_route(&navigation.route))
+            .flatten()
+            .map(|kind| PhoneList {
+                kind,
+                page: sidebar::Index::phone_body(
+                    state,
+                    kind,
+                    project,
+                    &project_pages,
+                )
+                .view(viewport_for(kind.key())),
+            });
         let (sidebar, phone_drawer) = if compact {
             (None, Some(rows))
         } else {
@@ -398,6 +432,7 @@ impl Input {
                 mcp_summary,
                 sidebar,
                 phone_drawer,
+                phone_list,
                 phone_navigation: compact.then(|| phone_navigation::capture(state)),
                 project_picker: state.project_picker_view(mounting.map_or(0, |(_, installation)| installation)),
                 agent_form: state.agent_form_view(selected),
@@ -469,6 +504,10 @@ impl Input {
             props["mcp_summary"] =
                 serde_json::to_value(summary).expect("native MCP summary");
         }
+        if let Some(list) = &self.phone_list {
+            props["phone_list"] =
+                serde_json::to_value(list).expect("owned phone list");
+        }
         if let Some(drawer) = &self.phone_drawer {
             props["phone_drawer"] =
                 serde_json::to_value(drawer).expect("owned phone drawer");
@@ -507,8 +546,7 @@ pub(crate) struct Live {
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
-    sidebar_scroll: Arc<Mutex<f32>>,
-    drawer_scroll: Arc<Mutex<f32>>,
+    navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -546,8 +584,10 @@ impl Live {
             input: None,
             native_diff: None,
             native_mounts: NativeMounts::new(),
-            sidebar_scroll: Arc::new(Mutex::new(0.0)),
-            drawer_scroll: Arc::new(Mutex::new(0.0)),
+            navigation_scroll: NAVIGATION_LISTS
+                .into_iter()
+                .map(|key| (key, Arc::new(Mutex::new(0.0))))
+                .collect(),
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -581,18 +621,8 @@ impl Live {
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
                 &current.root.identity().package,
-                current.input.as_ref().and_then(|input| {
-                    current
-                        .viewports
-                        .get(&NodeKey(
-                            if frame.layout.is_phone() {
-                                sidebar::DRAWER_KEY
-                            } else {
-                                sidebar::KEY
-                            }
-                            .into(),
-                        ))
-                        .map(|view| (input.navigation.project.as_deref(), view))
+                current.input.as_ref().map(|input| {
+                    (input.navigation.project.as_deref(), &current.viewports)
                 }),
             );
             let _ = current.refresh(input);
@@ -616,15 +646,13 @@ impl Live {
                 self.suspend_overlays();
                 self.viewports.retain(|key, _| {
                     !changed_project
-                        && matches!(
-                            key.0.as_str(),
-                            sidebar::KEY | sidebar::DRAWER_KEY
-                        )
+                        && NAVIGATION_LISTS.contains(&key.0.as_str())
                 });
             }
             if changed_project {
-                self.sidebar_scroll = Arc::new(Mutex::new(0.0));
-                self.drawer_scroll = Arc::new(Mutex::new(0.0));
+                for scroll in self.navigation_scroll.values_mut() {
+                    *scroll = Arc::new(Mutex::new(0.0));
+                }
             }
         }
         if self
@@ -837,8 +865,7 @@ impl Live {
         // The sidebar's viewport also supplies its anchor after compact mode
         // removes the list from the plan.
         self.viewports.retain(|key, _| {
-            matches!(key.0.as_str(), sidebar::KEY | sidebar::DRAWER_KEY)
-                || lists.contains(key)
+            NAVIGATION_LISTS.contains(&key.0.as_str()) || lists.contains(key)
         });
         self.rendered = Some(Rendered {
             owner,
@@ -873,22 +900,18 @@ impl Live {
         let editing = state.client_editors.has_focused_editor();
         let remember_sidebar_scroll =
             |key: &NodeKey, list: &VirtualList, view: El| {
-                let (drawer, scroll) = match key.0.as_str() {
-                    sidebar::KEY => (false, Arc::clone(&self.sidebar_scroll)),
-                    sidebar::DRAWER_KEY => {
-                        (true, Arc::clone(&self.drawer_scroll))
-                    }
-                    _ => return view,
+                let Some(scroll) =
+                    self.navigation_scroll.get(key.0.as_str()).cloned()
+                else {
+                    return view;
                 };
                 let first = self
                     .input
                     .as_ref()
-                    .and_then(|input| {
-                        if drawer {
-                            input.phone_drawer.as_ref()
-                        } else {
-                            input.sidebar.as_ref()
-                        }
+                    .and_then(|input| match key.0.as_str() {
+                        sidebar::KEY => input.sidebar.as_ref(),
+                        sidebar::DRAWER_KEY => input.phone_drawer.as_ref(),
+                        _ => input.phone_list.as_ref().map(|list| &list.page),
                     })
                     .and_then(|sidebar| sidebar.anchor_index)
                     .or_else(|| {
@@ -1358,26 +1381,39 @@ impl Live {
             }
             return;
         }
-        if let Effect::Sidebar(binding) = effect {
+        if let Effect::Sidebar(binding) | Effect::PhoneList(binding) = effect {
             let compact = phone_layout(state);
-            let was_compact = self
-                .input
-                .as_ref()
-                .is_some_and(|input| input.phone_drawer.is_some());
-            if compact != was_compact
-                || (compact
-                    && !current.overlays.top().is_some_and(|id| id.0 == DRAWER))
-            {
-                return;
-            }
-            let project =
-                state.with_workspace(|workspace| workspace.active_project_id());
-            let index = sidebar::Index::capture(
-                state,
-                project.as_ref().map(|project| project.as_str()),
-                &state.client_page_entries(),
-                compact,
-            );
+            let (project, route) = state.with_workspace(|workspace| {
+                (
+                    workspace.active_project_id(),
+                    heiko_ui_client::route::Route::from(workspace.route()),
+                )
+            });
+            let project = project.as_ref().map(|project| project.as_str());
+            let pages = state.client_page_entries();
+            let index = if matches!(effect, Effect::PhoneList(_)) {
+                let Some(kind) = ListKind::for_route(&route)
+                    .filter(|_| compact && current.overlays.top().is_none())
+                else {
+                    return;
+                };
+                sidebar::Index::phone_body(state, kind, project, &pages)
+            } else {
+                let was_compact = self
+                    .input
+                    .as_ref()
+                    .is_some_and(|input| input.phone_drawer.is_some());
+                if compact != was_compact
+                    || (compact
+                        && !current
+                            .overlays
+                            .top()
+                            .is_some_and(|id| id.0 == DRAWER))
+                {
+                    return;
+                }
+                sidebar::Index::capture(state, project, &pages, compact)
+            };
             if let Some((target, toggle)) = index.resolve(binding)
                 && self
                     .dispatcher

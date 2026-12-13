@@ -57,3 +57,34 @@ impl View {
         })
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListKind {
+    Runs,
+    More,
+}
+
+impl ListKind {
+    pub fn for_route(route: &crate::route::Route) -> Option<Self> {
+        match route {
+            crate::route::Route::Runs => Some(Self::Runs),
+            crate::route::Route::More => Some(Self::More),
+            _ => None,
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Runs => "phone-runs",
+            Self::More => "phone-more",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct List {
+    pub kind: ListKind,
+    pub page: crate::sidebar::Sidebar,
+}
