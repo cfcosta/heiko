@@ -160,7 +160,7 @@ pub struct FieldId {
 
 impl FieldId {
     /// Key for the native draft replica. Private fields have no replica key.
-    pub fn shared_storage_key(&self) -> Option<String> {
+    pub(crate) fn shared_storage_key(&self) -> Option<String> {
         if self.namespace != Namespace::Shared {
             return None;
         }

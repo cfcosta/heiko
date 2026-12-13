@@ -27,7 +27,7 @@ pub struct FormVersion {
 }
 
 impl FormVersion {
-    pub fn capture(state: &ClassAState, session: &Session) -> Option<Self> {
+    pub(crate) fn capture(state: &ClassAState, session: &Session) -> Option<Self> {
         if state
             .shared_edit_session(session.scope(), session.id())
             .as_ref()
@@ -93,7 +93,7 @@ fn marker_key(fields: &SubmittedFields) -> Option<String> {
 pub struct SavedForm(String);
 
 impl Operations {
-    pub fn confirmed_form_save(
+    pub(crate) fn confirmed_form_save(
         &self,
         origin: &Origin,
         id: OperationId,
@@ -116,7 +116,7 @@ impl Operations {
 impl ClassAState {
     /// Mark the captured version from an authenticated native command result.
     /// It can still be recorded after edits have advanced the local draft.
-    pub fn mark_client_form_saved(
+    pub(crate) fn mark_client_form_saved(
         &mut self,
         save: &SavedForm,
         replica: ReplicaId,
@@ -138,7 +138,7 @@ impl ClassAState {
 
     /// Recomputed from all currently known field revisions after every join.
     /// Text and causality stay available through explicit recovery.
-    pub fn is_client_form_saved(&self, session: &Session) -> bool {
+    pub(crate) fn is_client_form_saved(&self, session: &Session) -> bool {
         FormVersion::capture(self, session)
             .and_then(|version| marker_key(&version.fields))
             .is_some_and(|key| {

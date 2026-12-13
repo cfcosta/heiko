@@ -72,7 +72,7 @@ impl Session {
         self.id
     }
 
-    pub fn base(&self) -> &Revision {
+    pub(crate) fn base(&self) -> &Revision {
         &self.entry.base
     }
 
@@ -127,7 +127,7 @@ pub enum Open {
 }
 
 impl ClassAState {
-    pub fn shared_edit_sessions(&self, scope: &Scope) -> Vec<Session> {
+    pub(crate) fn shared_edit_sessions(&self, scope: &Scope) -> Vec<Session> {
         let Ok(prefix) = index_prefix(scope) else {
             return Vec::new();
         };
@@ -173,7 +173,7 @@ impl ClassAState {
 
     /// Joins the sole compatible session. If offline creations meet, let
     /// the native caller offer them all for an explicit selection.
-    pub fn open_shared_edit_session(
+    pub(crate) fn open_shared_edit_session(
         &mut self,
         scope: Scope,
         base: Revision,
@@ -243,7 +243,7 @@ impl ClassAState {
 
     /// Records committed text under an existing session. An empty string is
     /// still an active draft, so concurrent edits can join its history.
-    pub fn set_shared_edit_text(
+    pub(crate) fn set_shared_edit_text(
         &mut self,
         session: &Session,
         field: &str,
@@ -266,7 +266,7 @@ impl ClassAState {
 
     /// A deliberate cancellation closes this session on every replica.
     /// Removing an editor from a layout never calls this.
-    pub fn cancel_shared_edit_session(
+    pub(crate) fn cancel_shared_edit_session(
         &mut self,
         session: &Session,
         replica: ReplicaId,
