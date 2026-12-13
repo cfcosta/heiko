@@ -386,8 +386,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::pull_request",
-        compat("pull request review rendered through legacy-root-body adapter"),
-        compat("pull request review rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(

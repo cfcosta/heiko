@@ -31,6 +31,7 @@ pub mod remote;
 pub mod repository_add;
 pub mod repository_rows;
 pub mod resolve;
+pub mod review_status;
 pub mod route;
 pub mod run_header;
 pub mod search;

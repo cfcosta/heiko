@@ -97,6 +97,7 @@ pub enum Effect {
     IssuesBoard(crate::issues_board::Binding),
     Inspector(crate::inspector::Binding),
     WorkspaceRail(crate::workspace_rail::Binding),
+    ReviewStatus(crate::review_status::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

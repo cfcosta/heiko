@@ -116,6 +116,7 @@ mod phone_navigation;
 mod plugin_directory;
 pub(crate) mod repository_add;
 pub(crate) mod repository_rows;
+mod review_status;
 mod run_header;
 mod scoped_plugin;
 mod settings;
@@ -379,6 +380,7 @@ struct NativeMounts {
     run_footer: MountId,
     inspector_panel: MountId,
     workspace_surface: MountId,
+    review_ship_controls: MountId,
 }
 
 impl NativeMounts {
@@ -414,6 +416,8 @@ impl NativeMounts {
                 .expect("inspector panel mount"),
             workspace_surface: MountId::allocate()
                 .expect("workspace surface mount"),
+            review_ship_controls: MountId::allocate()
+                .expect("review ship controls mount"),
         }
     }
 }
@@ -428,6 +432,7 @@ struct Input {
     transcript_page: Option<transcript_page::TranscriptPage>,
     inspector: Option<inspector::Inspector>,
     workspace_rail: Option<workspace_rail::WorkspaceRail>,
+    review_status: Option<review_status::ReviewStatus>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -485,6 +490,7 @@ impl Input {
             None,
             false,
             None,
+            None,
         )
     }
 
@@ -513,6 +519,7 @@ impl Input {
             None,
             false,
             None,
+            None,
         )
     }
 
@@ -532,6 +539,7 @@ impl Input {
         transcript_selected: Option<(&heiko_agent::tool::RunId, &str)>,
         inspector_drawer_open: bool,
         inspector_selected: Option<(&heiko_agent::tool::RunId, &str)>,
+        review_selected_repo: Option<(&heiko_agent::tool::RunId, &str)>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -557,6 +565,7 @@ impl Input {
             workspace_terminal,
             mcp_summary,
             native_diff,
+            review_status,
             project_pages,
             legacy_slots,
             public_slots,
@@ -643,6 +652,13 @@ impl Input {
                 workspace.route(),
                 navigation.project.as_deref(),
             );
+            let native_diff =
+                native_diff::Projection::capture(state, workspace);
+            let review_status = review_status::ReviewStatus::capture(
+                workspace,
+                review_selected_repo,
+                native_diff.is_some(),
+            );
             (
                 navigation,
                 workspace.route().clone(),
@@ -657,7 +673,8 @@ impl Input {
                     .then(|| workspace.client_workspace_terminal())
                     .flatten(),
                 super::mcp_summary::capture(state, workspace),
-                native_diff::Projection::capture(state, workspace),
+                native_diff,
+                review_status,
                 pages,
                 slots,
                 public_slots,
@@ -791,6 +808,7 @@ impl Input {
                 transcript_page,
                 inspector,
                 workspace_rail,
+                review_status,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -942,6 +960,16 @@ impl Input {
                 sidebar.workspace_surface,
             );
         }
+        if self
+            .review_status
+            .as_ref()
+            .is_some_and(|review| review.view.has_native_controls)
+        {
+            mounts.insert(
+                review_status::CONTROLS_SLOT.into(),
+                sidebar.review_ship_controls,
+            );
+        }
         mounts
     }
 
@@ -981,6 +1009,10 @@ impl Input {
         if let Some(rail) = &self.workspace_rail {
             props["workspace_rail"] = serde_json::to_value(&rail.view)
                 .expect("native workspace rail");
+        }
+        if let Some(review) = &self.review_status {
+            props["review_status"] = serde_json::to_value(&review.view)
+                .expect("native review status");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -1089,6 +1121,7 @@ pub(crate) struct Live {
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
     inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
+    review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -1141,6 +1174,7 @@ impl Live {
             )),
             transcript_selected: None,
             inspector_selected: None,
+            review_selected_repo: None,
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -1215,6 +1249,14 @@ impl Live {
                     current.inspector_selected = None;
                     current.inspector_panel = None;
                 }
+                if current_run.as_deref()
+                    != current
+                        .review_selected_repo
+                        .as_ref()
+                        .map(|(id, _)| id.0.as_ref())
+                {
+                    current.review_selected_repo = None;
+                }
             }
             let selected_item = current
                 .transcript_selected
@@ -1226,6 +1268,10 @@ impl Live {
                 .inspector_selected
                 .as_ref()
                 .map(|(run, section)| (run, section.as_str()));
+            let selected_review_repo = current
+                .review_selected_repo
+                .as_ref()
+                .map(|(run, repo)| (run, repo.as_str()));
             let (input, status_input) = Input::capture_with_transcript(
                 state,
                 frame.viewport,
@@ -1240,6 +1286,7 @@ impl Live {
                 selected_item,
                 inspector_drawer_open,
                 selected_inspector,
+                selected_review_repo,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1560,6 +1607,10 @@ impl Live {
                 (
                     &[self.native_mounts.client_releases],
                     "the legacy Plugins page already owns client releases",
+                ),
+                (
+                    &[self.native_mounts.review_ship_controls],
+                    "the legacy body already owns Review & ship controls",
                 ),
             ];
             for (mounts, message) in owned_by_legacy {
@@ -2042,6 +2093,14 @@ impl Live {
                             .workspace_rail
                             .as_ref()?
                             .draw_surface(state, frame.layout, frame.theme);
+                    }
+                    if *mount == self.native_mounts.review_ship_controls {
+                        return self
+                            .input
+                            .as_ref()?
+                            .review_status
+                            .as_ref()?
+                            .draw_controls(state, frame.layout, frame.theme);
                     }
                     if *mount == self.native_mounts.inbox_preview_body {
                         return self
@@ -2829,6 +2888,33 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     rail.apply(state, binding);
+                }
+                return;
+            }
+            Effect::ReviewStatus(binding) => {
+                let selected_repo = self
+                    .review_selected_repo
+                    .as_ref()
+                    .map(|(run, repo)| (run, repo.as_str()));
+                let review = state.with_workspace(|workspace| {
+                    let has_diff =
+                        native_diff::Projection::capture(state, workspace)
+                            .is_some();
+                    review_status::ReviewStatus::capture(
+                        workspace,
+                        selected_repo,
+                        has_diff,
+                    )
+                });
+                if let Some(review) = review
+                    && review.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    review.apply(
+                        state,
+                        binding,
+                        &mut self.review_selected_repo,
+                    );
                 }
                 return;
             }
@@ -4510,6 +4596,7 @@ end}
     mod phone_navigation;
     mod plugin_directory;
     mod project_picker;
+    mod review_status;
     mod run_header;
     mod shared_fields;
     mod sidebar;

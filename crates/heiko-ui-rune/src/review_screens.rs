@@ -1183,3 +1183,82 @@ pub(crate) fn pull_request_screen(
     body = body.child(action_bar(layout, buttons)).children(details);
     page_shell(layout, "Review & ship", body, t)
 }
+
+/// Native mutation-controls adapter for the Luau Review & ship screen (#356):
+/// renders only the ship action buttons (`ship-write` / `ship-open` /
+/// `ship-merge`) and editable draft title/description cards when the draft
+/// can still be edited.
+pub(crate) fn pull_request_mutation_controls(
+    s: &RuneShellState,
+    run_id: &RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> Option<El> {
+    let (pr_opt, view, editable) = s.with_workspace(|ws| {
+        let pr = ws.synced.pull_requests.get(run_id).cloned();
+        let view = ws.review_ship(run_id);
+        let editable = ws.can_edit_pull_request(run_id);
+        (pr, view, editable)
+    });
+
+    let sz = button_size(layout);
+    let buttons: Vec<El> = view
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(n, intent)| {
+            ship_button(run_id, *intent, view.stage, n == 0, sz, t)
+        })
+        .collect();
+
+    let mut cards: Vec<El> = Vec::new();
+    if editable && let Some(pr) = &pr_opt {
+        if !pr.repo.is_empty() {
+            cards.push(pr_text_card(
+                s,
+                run_id,
+                PrCardRepo {
+                    repo: &pr.repo,
+                    name: shown_name(&pr.repo_name, &pr.repo),
+                    head: &pr.head,
+                    base: &pr.base,
+                    state: None,
+                },
+                true,
+                t,
+            ));
+        }
+        for sib in &pr.siblings {
+            cards.push(pr_text_card(
+                s,
+                run_id,
+                PrCardRepo {
+                    repo: &sib.repo,
+                    name: shown_name(&sib.repo_name, &sib.repo),
+                    head: &sib.head,
+                    base: &sib.base,
+                    state: Some(pr_state_badge(&sib.state, t)),
+                },
+                true,
+                t,
+            ));
+        }
+    }
+
+    if buttons.is_empty() && cards.is_empty() {
+        return None;
+    }
+
+    let mut root = col()
+        .key("review-ship-controls")
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(3.0));
+    if !buttons.is_empty() {
+        root = root.child(action_bar(layout, buttons));
+    }
+    if !cards.is_empty() {
+        root = root.children(cards);
+    }
+    Some(root)
+}

@@ -262,7 +262,14 @@ fn expected_screen_decision(name: &str) -> SurfaceDecision {
         | "workspace-clean"
         | "workspace-dirty"
         | "workspace-queued"
-        | "workspace-conflict" => SurfaceDecision::LuauPackageOwned,
+        | "workspace-conflict"
+        | "pr"
+        | "pr-opened"
+        | "ship-review"
+        | "ship-draft"
+        | "ship-outdated"
+        | "ship-stale"
+        | "ship-ready" => SurfaceDecision::LuauPackageOwned,
 
         // Rendered through `legacy-root-body` compatibility adapter under `heiko-default-root`.
         _ => compat(

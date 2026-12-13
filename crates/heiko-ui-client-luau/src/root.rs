@@ -354,6 +354,9 @@ impl Root {
             let workspace_rail = view.get("workspace_rail")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let review_status = view.get("review_status")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -399,6 +402,7 @@ impl Root {
                     issues_board,
                     inspector,
                     workspace_rail,
+                    review_status,
                 )?,
                 sealed,
                 slots,
@@ -840,6 +844,7 @@ fn navigation(
     issues_board: Option<heiko_ui_client::issues_board::View>,
     inspector: Option<heiko_ui_client::inspector::View>,
     workspace_rail: Option<heiko_ui_client::workspace_rail::View>,
+    review_status: Option<heiko_ui_client::review_status::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1149,6 +1154,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("workspace-rail:{:?}", binding.action),
                 effect: Effect::WorkspaceRail(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "review_status",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = review_status
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this Review & ship action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("review-status:{:?}", binding.action),
+                effect: Effect::ReviewStatus(binding),
             })
         })?,
     )?;
