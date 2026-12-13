@@ -26,7 +26,7 @@ use serde_json::json;
 use super::{
     actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path},
     commands::{command_of, input_ids},
-    pages::{counts, plugin_row, reaches, standing_label},
+    manager::{counts, plugin_row, reaches, standing_label},
     state::MAX_LOGS,
     *,
 };
@@ -2258,7 +2258,7 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
         )
     };
     let mut view = view_of(&data);
-    let row = serde_json::to_value(pages::scopes("todo", &view)).unwrap();
+    let row = serde_json::to_value(manager::scopes("todo", &view)).unwrap();
     let text = row.to_string();
     assert!(text.contains(r#""label":"Acme""#), "{text}");
     // A segment each, which shows that scope's settings when clicked.
@@ -2269,12 +2269,12 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
         "its own project is no scope: {text}"
     );
     assert!(!text.contains(crate::REPO), "{text}");
-    let listed = serde_json::to_value(pages::chats(&view))
+    let listed = serde_json::to_value(manager::chats(&view))
         .unwrap()
         .to_string();
     assert!(listed.contains("chat r2"), "{listed}");
     assert!(!listed.contains("chat r1"), "{listed}");
-    pages::start_plugin_chat("a todo list", &mut view);
+    manager::start_plugin_chat("a todo list", &mut view);
     assert_eq!(
         asked.borrow().as_slice(),
         [Request::Start {
@@ -2288,14 +2288,14 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     asked.borrow_mut().clear();
     let unlisted = overview(None);
     let mut view = view_of(&unlisted);
-    pages::start_plugin_chat("a todo list", &mut view);
+    manager::start_plugin_chat("a todo list", &mut view);
     assert!(
         matches!(asked.borrow().as_slice(), [Request::Note(_)]),
         "{:?}",
         asked.borrow()
     );
     assert!(
-        !serde_json::to_value(pages::chats(&view))
+        !serde_json::to_value(manager::chats(&view))
             .unwrap()
             .to_string()
             .contains("chat r"),
