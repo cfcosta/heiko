@@ -19,60 +19,10 @@ use heiko_ai::{
 };
 use serde_json::json;
 
+use crate::common::openrouter_sse_payload;
+
 fn sample_openrouter_sse() -> Vec<u8> {
-    let frames = [
-        ": OPENROUTER PROCESSING\n\n".to_owned(),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.created",
-                "response": { "id": "resp_1", "status": "in_progress" }
-            })
-        ),
-        format!(
-            "data: {}\r\n\r\n",
-            json!({
-                "type": "response.output_item.added",
-                "output_index": 0,
-                "item": { "type": "message", "id": "msg_1", "role": "assistant", "content": [] }
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_text.delta",
-                "output_index": 0,
-                "content_index": 0,
-                "delta": "hello"
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_item.done",
-                "output_index": 0,
-                "item": {
-                    "type": "message",
-                    "id": "msg_1",
-                    "role": "assistant",
-                    "content": [{ "type": "output_text", "text": "hello" }]
-                }
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.completed",
-                "response": {
-                    "id": "resp_1",
-                    "status": "completed",
-                    "usage": { "input_tokens": 5, "output_tokens": 2, "total_tokens": 7 }
-                }
-            })
-        ),
-        "data: [DONE]\n\n".to_owned(),
-    ];
-    frames.concat().into_bytes()
+    openrouter_sse_payload("resp_1", &["hello"], true, 5, 2)
 }
 
 fn sample_google_sse() -> Vec<u8> {

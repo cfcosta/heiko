@@ -12,7 +12,6 @@ use heiko_ai::{
     chatgpt::{AccountId, CALLBACK_PATH, ChatGpt, Config, RedirectUri, Store},
     client::OpenAi,
     event::AssistantEvent,
-    message::{Message, UserContent, UserMessage},
     responses::request::{Lineage, Settings, ToolDefinition, Wire},
     retry::{Class, Recovery},
 };
@@ -21,6 +20,8 @@ use heiko_testing::{
     fake_openai::{FakeOpenAi, Refusal, Reply},
 };
 use serde_json::json;
+
+use crate::common::hello;
 
 /// Where the fake Responses WebSocket listens; `api.openai.com` is the
 /// fake auth server's API host, which serves plain HTTP.
@@ -67,13 +68,6 @@ where
         Ok(())
     });
     sim.run().unwrap();
-}
-
-fn hello() -> Vec<Message> {
-    vec![Message::User(UserMessage {
-        content: UserContent::Text("hello".into()),
-        timestamp: 0,
-    })]
 }
 
 fn settings() -> Settings {

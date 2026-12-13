@@ -6,15 +6,12 @@
     reason = "integration tests are synchronous entry points (ADR 0028)"
 )]
 
-use std::io;
-
 use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
 use heiko_ai::{
     event::{Accumulator, AssistantEvent, DoneReason},
-    http::Dialer,
     llm::Llm as _,
-    message::{Message, Timestamp, UserContent, UserMessage},
+    message::Timestamp,
     openrouter::{
         APP_REFERER,
         APP_TITLE,
@@ -30,32 +27,19 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{Class, Recovery},
 };
-use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
 };
 use url::Url;
 
-#[derive(Clone, Copy)]
-struct PlainTcp;
-
-impl Dialer for PlainTcp {
-    type Stream = TcpStream;
-
-    async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
-        let host = url.host_str().unwrap_or("127.0.0.1");
-        let port = url.port_or_known_default().unwrap_or(80);
-        TcpStream::connect((host, port)).await
-    }
-}
-
-fn user_msg(text: &str, timestamp: Timestamp) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.to_owned()),
-        timestamp,
-    })
-}
+use crate::common::{
+    MockReply,
+    PlainTcp,
+    openrouter_sse_payload,
+    spawn_mock_server,
+    user_msg,
+};
 
 fn sample_settings(model: &str) -> Settings {
     Settings {
@@ -71,72 +55,13 @@ fn sample_settings(model: &str) -> Settings {
 }
 
 fn sample_sse_payload() -> Vec<u8> {
-    let frames = [
-        ": OPENROUTER PROCESSING\n\n".to_owned(),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.created",
-                "response": { "id": "resp_or_1", "status": "in_progress" }
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_item.added",
-                "output_index": 0,
-                "item": { "type": "message", "id": "msg_1", "role": "assistant", "content": [] }
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_text.delta",
-                "output_index": 0,
-                "content_index": 0,
-                "delta": "Hello "
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_text.delta",
-                "output_index": 0,
-                "content_index": 0,
-                "delta": "from OpenRouter"
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.output_item.done",
-                "output_index": 0,
-                "item": {
-                    "type": "message",
-                    "id": "msg_1",
-                    "role": "assistant",
-                    "content": [{ "type": "output_text", "text": "Hello from OpenRouter" }]
-                }
-            })
-        ),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.completed",
-                "response": {
-                    "id": "resp_or_1",
-                    "status": "completed",
-                    "usage": {
-                        "input_tokens": 12,
-                        "output_tokens": 4,
-                        "total_tokens": 16
-                    }
-                }
-            })
-        ),
-        "data: [DONE]\n\n".to_owned(),
-    ];
-    frames.concat().into_bytes()
+    openrouter_sse_payload(
+        "resp_or_1",
+        &["Hello ", "from OpenRouter"],
+        false,
+        12,
+        4,
+    )
 }
 
 #[hegel::test(test_cases = 100)]
@@ -390,38 +315,21 @@ fn premature_sse_close_reports_openrouter_message_and_valid_grammar() {
 
 #[tokio::test]
 async fn last_refusal_records_request_id_and_clears_on_next_success() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let sse = sample_sse_payload();
-    let server = tokio::spawn(async move {
-        for attempt in 0..2 {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 8192];
-            let _ = socket.read(&mut buf).await;
-            if attempt == 0 {
-                let body = r#"{"error":{"message":"Out of credits"}}"#;
-                let resp = format!(
-                    "HTTP/1.1 402 Payment Required\r\n\
-                     Content-Type: application/json\r\n\
-                     x-request-id: req-or-402\r\n\
-                     Content-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-            } else {
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\n\
-                     Content-Type: text/event-stream\r\n\
-                     Content-Length: {}\r\n\
-                     Connection: close\r\n\r\n",
-                    sse.len()
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-                let _ = socket.write_all(&sse).await;
-            }
-        }
-    });
+    let sse = String::from_utf8(sample_sse_payload()).unwrap();
+    let (port, _recorded) = spawn_mock_server(vec![
+        MockReply::json_with_headers(
+            402,
+            vec![("x-request-id".into(), "req-or-402".into())],
+            r#"{"error":{"message":"Out of credits"}}"#,
+        ),
+        MockReply {
+            status: 200,
+            content_type: "text/event-stream",
+            headers: Vec::new(),
+            body: sse,
+        },
+    ])
+    .await;
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_async(dir.path().join("openrouter"))
@@ -437,7 +345,7 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
         })
         .await
         .unwrap();
-    let base = format!("http://{addr}");
+    let base = format!("http://127.0.0.1:{port}");
     let endpoints = Endpoints {
         auth_url: Url::parse(&format!("{base}/auth")).unwrap(),
         exchange_url: Url::parse(&format!("{base}/api/v1/auth/keys")).unwrap(),
@@ -466,6 +374,4 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
         .await;
     assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
     assert_eq!(client.last_refusal(), None);
-
-    let _ = server.await;
 }

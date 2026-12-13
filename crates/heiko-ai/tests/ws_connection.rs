@@ -1,41 +1,19 @@
 //! Connection tasks (`heiko_ai::ws::io::connection`) in a turmoil
 //! simulation: a real WebSocket codec over a simulated network.
 
-use std::{cell::RefCell, io, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use futures_util::{SinkExt, StreamExt};
 use hegel::{TestCase, generators as gs};
-use heiko_ai::ws::io::connection::{self, ConnectionEvent, Connector};
+use heiko_ai::ws::io::connection::{self, ConnectionEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::{Message, http};
+use tokio_tungstenite::tungstenite::Message;
 
-/// Connects to the host `server` on the simulated network.
-struct SimConnector;
+use crate::common::SimConnector;
 
-impl Connector for SimConnector {
-    type Stream = turmoil::net::TcpStream;
-
-    async fn connect(&self) -> io::Result<Self::Stream> {
-        turmoil::net::TcpStream::connect(("server", 80)).await
-    }
-
-    fn request(&self) -> http::Request<()> {
-        http::Request::builder()
-            .uri("ws://server/v1/responses")
-            .header("Host", "server")
-            .header("Authorization", "Bearer test")
-            .header("Connection", "Upgrade")
-            .header("Upgrade", "websocket")
-            .header("Sec-WebSocket-Version", "13")
-            .header(
-                "Sec-WebSocket-Key",
-                tokio_tungstenite::tungstenite::handshake::client::generate_key(
-                ),
-            )
-            .body(())
-            .unwrap()
-    }
+fn server_connector() -> Arc<SimConnector> {
+    Arc::new(SimConnector::new("server", 80))
 }
 
 /// What the server does after reading the client's frames.
@@ -107,7 +85,7 @@ fn frames_flow_in_order(tc: TestCase) {
         let events = events.clone();
         sim.client("client", async move {
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let handle = connection::spawn(7, Arc::new(SimConnector), tx);
+            let handle = connection::spawn(7, server_connector(), tx);
             // Queued before the connection opens; sent once it does.
             for frame in upstream {
                 assert!(handle.send(frame));
@@ -153,7 +131,7 @@ fn failed_connect_reports_closed_only() {
         });
         sim.client("client", async move {
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let _handle = connection::spawn(3, Arc::new(SimConnector), tx);
+            let _handle = connection::spawn(3, server_connector(), tx);
             if let Some(event) = rx.recv().await {
                 events.borrow_mut().push(event);
             }
@@ -196,7 +174,7 @@ fn dropping_the_handle_closes_the_socket() {
         });
         sim.client("client", async move {
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let handle = connection::spawn(1, Arc::new(SimConnector), tx);
+            let handle = connection::spawn(1, server_connector(), tx);
             assert_eq!(
                 rx.recv().await,
                 Some(ConnectionEvent::Opened { connection: 1 })
@@ -250,7 +228,7 @@ fn frames_queued_before_a_dropped_handle_are_never_sent() {
         });
         sim.client("client", async move {
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let handle = connection::spawn(5, Arc::new(SimConnector), tx);
+            let handle = connection::spawn(5, server_connector(), tx);
             assert!(handle.send(json!({"type": "response.create"})));
             drop(handle);
             while let Some(event) = rx.recv().await {

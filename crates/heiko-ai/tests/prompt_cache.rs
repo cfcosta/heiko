@@ -5,53 +5,24 @@
 //! request reads its parent's, and parallel forks get connections of
 //! their own.
 
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use hegel::TestCase;
 use heiko_ai::{
     client::{OpenAi, Session},
     event::{Accumulator, AssistantEvent},
-    message::{
-        AssistantBlock,
-        AssistantMessage,
-        Message,
-        StopReason,
-        UserContent,
-        UserMessage,
-    },
-    responses::{
-        input::response_items,
-        request::{Lineage, Settings, ToolDefinition},
-    },
-    ws::{io::connection::Connector, proto::pool::Limits},
+    message::{AssistantMessage, Message},
+    responses::request::{Lineage, Settings, ToolDefinition},
+    ws::proto::pool::Limits,
 };
-use heiko_testing::{
-    fake_openai::{FakeOpenAi, PORT, Received, Reply},
-    openai,
+use heiko_testing::fake_openai::{FakeOpenAi, Received, Reply};
+
+use crate::common::{
+    SimConnector,
+    draw_text_assistant_message,
+    reply_for,
+    user,
 };
-use tokio_tungstenite::tungstenite::http;
-
-struct SimConnector;
-
-impl Connector for SimConnector {
-    type Stream = turmoil::net::TcpStream;
-
-    async fn connect(&self) -> io::Result<Self::Stream> {
-        turmoil::net::TcpStream::connect(("api", PORT)).await
-    }
-
-    fn request(&self) -> http::Request<()> {
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-        "ws://api/v1/responses".into_client_request().unwrap()
-    }
-}
-
-fn user(text: &str) -> Message {
-    Message::User(UserMessage {
-        content: UserContent::Text(text.into()),
-        timestamp: 0,
-    })
-}
 
 fn tool(name: &str) -> ToolDefinition {
     ToolDefinition {
@@ -85,18 +56,9 @@ fn settings(path: &str, parent: Option<&str>, tools: &[&str]) -> Settings {
 fn replies(tc: &TestCase, n: usize) -> Vec<Reply> {
     (0..n)
         .map(|at| {
-            let mut message = tc.draw(openai::wire_assistant_message());
-            message.stop_reason = StopReason::Stop;
-            message.error_message = None;
-            message
-                .content
-                .retain(|block| !matches!(block, AssistantBlock::ToolCall(_)));
-            message.response_id = Some(format!("resp_{at}"));
-            Reply::Respond {
-                frames: openai::draw_response_frames(tc, &message),
-                response_id: format!("resp_{at}"),
-                output_items: response_items(&message),
-            }
+            let message =
+                draw_text_assistant_message(tc, &format!("resp_{at}"));
+            reply_for(tc, &message)
         })
         .collect()
 }
@@ -136,7 +98,8 @@ where
     let reported: Reported = Rc::default();
     let seen = reported.clone();
     sim.client("client", async move {
-        let client = OpenAi::with_connector(SimConnector, Limits::default());
+        let client =
+            OpenAi::with_connector(SimConnector::api(), Limits::default());
         scenario(client, seen).await;
         Ok(())
     });

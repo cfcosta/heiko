@@ -6,31 +6,11 @@
     reason = "integration tests are synchronous entry points (ADR 0028)"
 )]
 
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, Mutex},
-};
-
 use futures_util::StreamExt;
 use hegel::{Generator, TestCase, generators as gs};
 use heiko_ai::{
     event::Accumulator,
-    google::{
-        AccountRecord,
-        DpopBinding,
-        DpopKey,
-        Endpoints,
-        Google,
-        GoogleAuth,
-        InteractionsParser,
-        OAuthClientConfig,
-        SCOPES,
-        Store,
-        Tokens,
-        build_request_body,
-    },
-    http::Dialer,
+    google::{DpopKey, Google, InteractionsParser, Store, build_request_body},
     llm::{Llm, ReasoningEffort, Settings},
     message::{
         AssistantBlock,
@@ -50,151 +30,31 @@ use heiko_ai::{
     retry::Recovery,
 };
 use serde_json::{Map, Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+
+use crate::common::{
+    PlainTcp,
+    google_account_record,
+    google_auth,
+    spawn_one_shot_server,
+    sse_data_frame as sse_frame,
 };
-use url::Url;
-
-#[derive(Clone, Copy)]
-struct PlainTcp;
-
-impl Dialer for PlainTcp {
-    type Stream = TcpStream;
-
-    async fn dial(&self, url: &Url) -> io::Result<Self::Stream> {
-        let host = url.host_str().unwrap_or("127.0.0.1");
-        let port = url.port_or_known_default().unwrap_or(80);
-        TcpStream::connect((host, port)).await
-    }
-}
-
-#[derive(Debug, Clone)]
-struct RecordedRequest {
-    path: String,
-    headers: HashMap<String, String>,
-    body: String,
-}
-
-async fn spawn_one_shot_server(
-    status: u16,
-    content_type: &'static str,
-    response_body: String,
-) -> (u16, Arc<Mutex<Option<RecordedRequest>>>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let recorded = Arc::new(Mutex::new(None));
-    let recorded_out = recorded.clone();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let req = read_http_request(&mut socket).await;
-        *recorded.lock().unwrap() = Some(req);
-        let reason = match status {
-            200 => "OK",
-            403 => "Forbidden",
-            429 => "Too Many Requests",
-            _ => "Error",
-        };
-        let head = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n",
-            response_body.len()
-        );
-        socket.write_all(head.as_bytes()).await.unwrap();
-        socket.write_all(response_body.as_bytes()).await.unwrap();
-        let _ = socket.shutdown().await;
-    });
-    (port, recorded_out)
-}
-
-async fn read_http_request(socket: &mut TcpStream) -> RecordedRequest {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let header_end;
-    loop {
-        let n = socket.read(&mut chunk).await.unwrap();
-        assert!(n > 0);
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            header_end = pos + 4;
-            break;
-        }
-    }
-    let head = String::from_utf8_lossy(&buf[..header_end - 4]);
-    let mut lines = head.lines();
-    let path = lines
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("/")
-        .to_owned();
-    let mut headers = HashMap::new();
-    let mut content_len = 0usize;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().to_owned();
-            if key == "content-length" {
-                content_len = val.parse().unwrap_or(0);
-            }
-            headers.insert(key, val);
-        }
-    }
-    let mut body = buf[header_end..].to_vec();
-    while body.len() < content_len {
-        let n = socket.read(&mut chunk).await.unwrap();
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    RecordedRequest {
-        path,
-        headers,
-        body: String::from_utf8_lossy(&body[..content_len]).into_owned(),
-    }
-}
 
 async fn signed_in_google(port: u16) -> (tempfile::TempDir, Google<PlainTcp>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_async(dir.path()).await.unwrap();
     let key = DpopKey::generate().unwrap();
-    let record = AccountRecord {
-        subject: "sub-1".into(),
-        email: Some("u@example.com".into()),
-        label: "u@example.com".into(),
-        client_id: "cid".into(),
-        tokens: Some(Tokens {
-            access_token: "ya29.valid-token".into(),
-            refresh_token: "1//ref".into(),
-            expires_at_ms: i64::MAX,
-            refresh_expires_at_ms: None,
-            scope: SCOPES.into(),
-        }),
-        dpop: Some(DpopBinding {
-            pkcs8_b64: key.to_pkcs8_b64(),
-            nonce: None,
-        }),
-    };
+    let record = google_account_record(
+        "sub-1",
+        Some("u@example.com"),
+        "u@example.com",
+        "ya29.valid-token",
+        "1//ref",
+        i64::MAX,
+        &key,
+    );
     let id = record.id();
     store.save_account(&record).await.unwrap();
-    let endpoints = Endpoints {
-        api_base_url: Url::parse(&format!("http://127.0.0.1:{port}/v1beta"))
-            .unwrap(),
-        ..Endpoints::default()
-    };
-    let auth = GoogleAuth::with_endpoints(
-        store,
-        OAuthClientConfig::new("cid", "csec"),
-        endpoints,
-        PlainTcp,
-    );
-    (dir, Google::new(auth, id))
-}
-
-fn sse_frame(value: &Value) -> String {
-    format!("data: {value}\n\n")
+    (dir, Google::new(google_auth(store, port), id))
 }
 
 // ---------------------------------------------------------------------------

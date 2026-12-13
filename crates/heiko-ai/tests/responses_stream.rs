@@ -23,12 +23,12 @@ use serde_json::json;
 
 /// Runs `frames` through a fresh processor, checking every event against
 /// the [`Accumulator`] grammar as it goes (the "processor output always
-/// satisfies the grammar" property), and returns the accumulator.
-fn run(
+/// satisfies the grammar" property), and returns both processor and accumulator.
+fn run_with_processor(
     model: &str,
     timestamp: u64,
     frames: &[serde_json::Value],
-) -> Accumulator {
+) -> (StreamProcessor, Accumulator) {
     let mut processor = StreamProcessor::new(model.to_owned(), timestamp);
     let mut acc = Accumulator::new();
     for frame in frames {
@@ -37,7 +37,15 @@ fn run(
                 .expect("processor output must satisfy the grammar");
         }
     }
-    acc
+    (processor, acc)
+}
+
+fn run(
+    model: &str,
+    timestamp: u64,
+    frames: &[serde_json::Value],
+) -> Accumulator {
+    run_with_processor(model, timestamp, frames).1
 }
 
 // =============================================================================
@@ -81,15 +89,8 @@ fn strict_prefix_closed_always_ends_in_error(tc: TestCase) {
     // A strict prefix never includes the last (terminal) frame.
     let cut = tc.draw(gs::integers::<usize>().max_value(frames.len() - 1));
 
-    let mut processor =
-        StreamProcessor::new(message.model.clone(), message.timestamp);
-    let mut acc = Accumulator::new();
-    for frame in &frames[..cut] {
-        for event in processor.push(frame) {
-            acc.push(event)
-                .expect("prefix events must satisfy the grammar");
-        }
-    }
+    let (mut processor, mut acc) =
+        run_with_processor(&message.model, message.timestamp, &frames[..cut]);
     assert!(!processor.is_finished());
     let events = processor.close();
     for event in events.iter().cloned() {
@@ -181,13 +182,7 @@ fn stream_without_terminal_event_closes_as_error() {
             "delta": "partial reasoning before the stream ends",
         }),
     ];
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let mut acc = Accumulator::new();
-    for frame in &frames {
-        for event in processor.push(frame) {
-            acc.push(event).unwrap();
-        }
-    }
+    let (mut processor, mut acc) = run_with_processor("gpt-5-mini", 0, &frames);
     assert!(!processor.is_finished());
     let closing = processor.close();
     assert_eq!(closing.len(), 1);
@@ -231,14 +226,7 @@ fn incomplete_max_output_tokens_maps_to_length() {
             },
         },
     })];
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let mut acc = Accumulator::new();
-    for frame in &frames {
-        for event in processor.push(frame) {
-            acc.push(event).unwrap();
-        }
-    }
-    let result = acc.finish().unwrap();
+    let result = run("gpt-5-mini", 0, &frames).finish().unwrap();
     assert_eq!(result.stop_reason, StopReason::Length);
     assert_eq!(result.response_id.as_deref(), Some("resp_incomplete"));
     assert_eq!(
@@ -269,13 +257,7 @@ fn incomplete_content_filter_maps_to_error() {
             "incomplete_details": { "reason": "content_filter" },
         },
     })];
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let mut acc = Accumulator::new();
-    for frame in &frames {
-        for event in processor.push(frame) {
-            acc.push(event).unwrap();
-        }
-    }
+    let (processor, acc) = run_with_processor("gpt-5-mini", 0, &frames);
     assert_eq!(processor.error_code(), None);
     let result = acc.finish().unwrap();
     assert_eq!(result.stop_reason, StopReason::Error);
@@ -334,14 +316,7 @@ fn tool_call_scratch_buffer_never_reaches_the_emitted_call() {
             "response": { "id": "resp_test", "status": "completed" },
         }),
     ];
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let mut acc = Accumulator::new();
-    for frame in &frames {
-        for event in processor.push(frame) {
-            acc.push(event).unwrap();
-        }
-    }
-    let result = acc.finish().unwrap();
+    let result = run("gpt-5-mini", 0, &frames).finish().unwrap();
     assert_eq!(result.content.len(), 1);
     let heiko_ai::message::AssistantBlock::ToolCall(call) = &result.content[0]
     else {
@@ -731,13 +706,7 @@ fn reasoning_summary_array_wins_over_streamed_text() {
             },
         }),
     ];
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let mut acc = Accumulator::new();
-    for frame in &frames {
-        for event in processor.push(frame) {
-            acc.push(event).unwrap();
-        }
-    }
+    let acc = run("gpt-5-mini", 0, &frames);
     let partial = acc.partial().unwrap();
     let heiko_ai::message::AssistantBlock::Thinking(thinking) =
         &partial.content[0]

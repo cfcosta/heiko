@@ -7,6 +7,7 @@ mod chatgpt_properties;
 mod chatgpt_store;
 mod chatgpt_transport;
 mod client;
+mod common;
 mod continuation;
 mod cost;
 mod event;
