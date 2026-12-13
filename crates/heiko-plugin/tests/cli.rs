@@ -2465,6 +2465,115 @@ fn create_example_provider(dir: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn client_sdk_examples_install_commits_an_offline_layout_without_approving_a_provider()
+ {
+    use heiko_vcs::{Checkout, Identity};
+    use serde_json::{Value, json};
+
+    for (template, has_pin) in [
+        ("checklist", true),
+        ("checklist", false),
+        ("row-editor", true),
+        ("row-editor", false),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        let home = profile.path();
+        let mut args = vec!["new", "example-checklist", "--ui"];
+        if template == "row-editor" {
+            args.push("--row-editor");
+        }
+        assert_example_ok(&run_example_cli(home, &args));
+        let layout = home.join("example-checklist");
+        let readme = fs::read_to_string(layout.join("README.md")).unwrap();
+        for phrase in [
+            "for offline validation",
+            "install <provider-folder>",
+            "enable and approve",
+            "when it loads the installed packages",
+            "open Checklist",
+        ] {
+            assert!(readme.contains(phrase), "{template}: {readme}");
+        }
+        if !has_pin {
+            fs::rename(
+                layout.join("heiko.client.lock.json"),
+                home.join("offline-pin.json"),
+            )
+            .unwrap();
+        }
+        let data = home.join("data");
+        let runtime_data = data.join("heiko");
+        let repository = runtime_data.join("luau-plugins");
+        let receipts = runtime_data.join("tested-client-packages");
+        let approval = runtime_data.join("allowed.json");
+        let install = |args: &[&str]| {
+            example_command(&layout, args)
+                .env("HOME", home)
+                .env("XDG_DATA_HOME", &data)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("XDG_STATE_HOME", home.join("state"))
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .output()
+                .unwrap()
+        };
+        let report = install(&["install", ".", "--json"]);
+        assert_eq!(
+            report.status.success(),
+            has_pin,
+            "{template}, pin={has_pin}: {}",
+            text(&report),
+        );
+        assert!(!approval.exists());
+        if !has_pin {
+            let failure: Value =
+                serde_json::from_slice(&report.stdout).unwrap();
+            assert_eq!(failure["diagnostics"][0]["code"], "client_import_pin");
+            assert!(
+                !data.exists(),
+                "{template}: install changed the data directory"
+            );
+            continue;
+        }
+        let installed: Value = serde_json::from_slice(&report.stdout).unwrap();
+        assert_eq!(installed["name"], "example-checklist");
+        assert_eq!(installed["repository"], json!(repository));
+        assert_eq!(fs::read_dir(&receipts).unwrap().count(), 1);
+        let checkout = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(Checkout::open(repository, Identity::default()))
+            .unwrap();
+        let trunk = checkout.blocking().trunk().unwrap();
+        assert_eq!(installed["commit"], trunk);
+        let files = checkout.blocking().files_under(&trunk, "").unwrap();
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path == "example-checklist/README.md")
+        );
+        assert!(
+            !files
+                .iter()
+                .any(|(path, _)| path.starts_with("fixture-tasks/"))
+        );
+        let human = install(&["install", "."]);
+        assert_example_ok(&human);
+        let human = text(&human);
+        assert!(human.contains("after package checks"), "{human}");
+        assert!(
+            human.contains("when the running registry loads the package"),
+            "{human}"
+        );
+        assert!(
+            human.contains("enable and approve each matching provider"),
+            "{human}"
+        );
+        assert!(!approval.exists());
+    }
+}
+
+#[test]
 fn client_layout_check_prepares_the_declared_entry_without_installing() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("descriptor-test");

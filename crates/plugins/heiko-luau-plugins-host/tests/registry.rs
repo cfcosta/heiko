@@ -3087,6 +3087,26 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
     let lock = SchemaPins::from_resolutions(&pins);
     lock.check(&imports).unwrap();
     write(&panel, PIN_FILE, &serde_json::to_string(&lock).unwrap());
+    let Resolution::Available(pin) = &pins["tasks"] else {
+        panic!("the offline fixture must declare the exact provider schema");
+    };
+    let origin = Origin {
+        host: "native-host".into(),
+        principal: "heiko-local-install".into(),
+        package: PackageId::new("desk-panel"),
+    };
+    let read = Read {
+        project: "work".into(),
+        pin: pin.public.clone(),
+        method: "list".into(),
+        arguments: BTreeMap::new(),
+        cursor: None,
+    };
+    let projects = [ProjectCtx {
+        id: "work".into(),
+        name: "Work".into(),
+        repos: Vec::new(),
+    }];
 
     let vcs = jj_vcs();
     block_on_io(async {
@@ -3104,24 +3124,25 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
                 .role,
             packages::Role::Layout
         );
-        let (provider, shipped) = if as_built_in {
+        let shipped = if as_built_in {
             let loaded = heiko_luau_plugins_host::runtime::load(
                 "tracker",
                 packages::read(&tracker).unwrap(),
             )
             .await
             .unwrap();
-            (None, vec![loaded])
+            vec![loaded]
         } else {
-            (
-                Some(packages::install(&tracker, &data, &*vcs).await.unwrap()),
-                Vec::new(),
-            )
+            Vec::new()
         };
         let installed = packages::install(&panel, &data, &*vcs).await.unwrap();
-        if let Some(provider) = provider {
-            assert_eq!(provider.repository, installed.repository);
-        }
+        assert_eq!(
+            fs::read_dir(data.join("tested-client-packages"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert!(!data.join("allowed.json").exists());
         let repo = vcs
             .open(&installed.repository, Open::Existing)
             .await
@@ -3136,7 +3157,9 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         };
         let registry = registry_at();
         registry.load_built_in().await;
-        registry.reload(&*repo, &installed.commit).await;
+        registry.lists_projects(&projects);
+        let mut commit = installed.commit.clone();
+        registry.reload(&*repo, &commit).await;
         let approve =
             |name: &str, overview: heiko_luau_plugins::Overview| match overview
                 .plugins
@@ -3149,6 +3172,39 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
                 other => panic!("expected a review for {name}, got {other:?}"),
             };
         if !as_built_in {
+            let blocked = async |registry: &Registry| {
+                assert!(registry.installed_presentations().is_empty());
+                let overview = registry.overview().await;
+                let layout = overview
+                    .plugins
+                    .iter()
+                    .find(|entry| entry.name == "desk-panel")
+                    .unwrap();
+                assert!(
+                    matches!(&layout.standing, Standing::Broken { error } if error.contains("Missing")),
+                    "the layout unexpectedly resolved with {:?}",
+                    layout.standing
+                );
+                assert!(
+                    registry
+                        .client_service_port()
+                        .read_installed(origin.clone(), read.clone())
+                        .await
+                        .is_err()
+                );
+            };
+            blocked(&registry).await;
+            let before_install = fs::read(data.join("allowed.json")).ok();
+            let provider =
+                packages::install(&tracker, &data, &*vcs).await.unwrap();
+            assert_eq!(provider.repository, installed.repository);
+            assert_eq!(
+                fs::read(data.join("allowed.json")).ok(),
+                before_install
+            );
+            commit = provider.commit;
+            registry.reload(&*repo, &commit).await;
+            blocked(&registry).await;
             registry
                 .allow(
                     "tracker",
@@ -3156,7 +3212,7 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
                 )
                 .await
                 .unwrap();
-            registry.reload(&*repo, &installed.commit).await;
+            registry.reload(&*repo, &commit).await;
         }
         let scope = approve("desk-panel", registry.overview().await);
         assert_eq!(scope, ["read tracker.tasks.list through tracker"]);
@@ -3190,7 +3246,7 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
 
         let reopened = registry_at();
         reopened.load_built_in().await;
-        reopened.reload(&*repo, &installed.commit).await;
+        reopened.reload(&*repo, &commit).await;
         assert_eq!(reopened.active().await.len(), 1);
         let layouts = reopened.installed_presentations();
         assert_eq!(layouts.len(), 1);
@@ -3203,27 +3259,12 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
             layouts[0].archive.as_bytes(),
             cloned[0].archive.as_bytes()
         ));
-        reopened.lists_projects(&[ProjectCtx {
-            id: "work".into(),
-            name: "Work".into(),
-            repos: Vec::new(),
-        }]);
+        reopened.lists_projects(&projects);
         let store = reopened.stores().of("tracker", "work").await.unwrap();
         let mut edit = store.session().await;
         edit.put("task/one", serde_json::json!({"id":"one","revision":"r1","title":"Real stored task"}));
         edit.commit().await.unwrap();
-        let origin = Origin {
-            host: "native-host".into(),
-            principal: "heiko-local-install".into(),
-            package: PackageId::new("desk-panel"),
-        };
-        let read = Read {
-            project: "work".into(),
-            pin: layouts[0].pins["tasks"].clone(),
-            method: "list".into(),
-            arguments: BTreeMap::new(),
-            cursor: None,
-        };
+        assert_eq!(read.pin, layouts[0].pins["tasks"]);
         let port = reopened.client_service_port();
         let page = port
             .read_installed(origin.clone(), read.clone())
@@ -3494,7 +3535,7 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         );
 
         let trunk = repo.trunk().await.unwrap();
-        assert_eq!(trunk, installed.commit);
+        assert_eq!(trunk, commit);
         reopened.reload(&*repo, &trunk).await;
         assert_eq!(
             reopened.installed_presentations()[0].archive.digest(),

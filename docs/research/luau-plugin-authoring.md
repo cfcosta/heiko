@@ -408,8 +408,18 @@ heiko-plugin check .
 heiko-plugin types .
 heiko-plugin test . --jobs 1
 heiko-plugin preview . --headless
+heiko-plugin install ../fixture-tasks
 heiko-plugin install .
 ```
+
+These installs commit the tested packages to the computer's plugins
+repository. The schema pin and fixture make offline validation possible.
+Open **Plugins** in Heiko, enable and approve the matching `fixture-tasks`
+provider, then approve the checklist layout's requested access. Heiko
+resolves the live service when its registry loads the packages. Open
+**Checklist** in the project's contributed pages once the layout is active.
+If the page is missing, check the layout's status in Plugins. Generating
+the provider files or refreshing the pin alone leaves the service inactive.
 
 To restore the example preview records, run
 `heiko-plugin examples row-editor-preview > preview/default.json` from the

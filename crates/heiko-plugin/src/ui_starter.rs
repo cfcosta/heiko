@@ -130,17 +130,27 @@ heiko-plugin test . --filter '{test_name}'
 heiko-plugin preview .
 ```
 
-This layout imports the `tasks` service from another package. To install the
-layout, install and approve the matching provider in Heiko, then from this folder run:
+This layout imports the `tasks` service from another package. To refresh
+the public schema pin and commit the tested layout, run these commands from
+this folder.
 
 ```sh
 heiko-plugin pin-client . --provider <provider-folder> --update
 heiko-plugin install .
 ```
 
-The public lock describes the provider schema for offline authoring. Heiko
-checks the approved provider again during installation. `heiko-plugin pack-client`
-builds standalone layouts whose required imports come from their own exports.
+The lock describes the provider schema for offline validation. Creating a
+provider folder or refreshing the pin leaves the service inactive.
+
+To use the layout with live data, run `heiko-plugin install <provider-folder>`
+in the same computer profile. In Heiko's Plugins page, enable and approve
+the matching provider, then approve the layout's requested access. Heiko
+resolves the live service when it loads the installed packages. When both
+are active, open Checklist in the project's contributed pages. Check the
+layout's status in Plugins if Checklist is missing.
+
+`heiko-plugin pack-client` builds standalone layouts whose required imports
+come from their own exports.
 "#
     );
     let mut files = vec![

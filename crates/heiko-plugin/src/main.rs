@@ -5,8 +5,8 @@
 //!   and passes its tests; `--built-in` writes one of heiko's own into the
 //!   checkout's `plugins/` and lists it in `built-in.toml`.
 //! - `heiko-plugin install <folder>`: tests the package, then commits it to
-//!   the person's plugins repository; it is active once they allow what
-//!   it reaches on the Plugins page.
+//!   the person's plugins repository. The running registry resolves live
+//!   providers and applies the approvals from the Plugins page.
 //! - `heiko-plugin check [<folder>...]`: loads each as starting does and
 //!   says what it declares and what it reaches.
 //! - `heiko-plugin test [<folder>...]`: runs each package's tests, printing
@@ -664,6 +664,7 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
         Ok(Err(error)) => return fail(&error),
         Err(error) => return fail(&error.to_string()),
     };
+    let has_client = prepared.files().manifest.client.is_some();
     match packages::install_prepared(
         prepared,
         &packages::data_dir(),
@@ -677,13 +678,22 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
                 println!("{}", json!(installed));
             } else {
                 println!(
-                    "installed {} {} in {} at {}: it is active once you \
-                     allow what it reaches on the Plugins page",
+                    "installed {} {} in {} at {} after package checks",
                     installed.name,
                     installed.version,
                     installed.repository.display(),
                     &installed.commit[..installed.commit.len().min(12)]
                 );
+                if has_client {
+                    println!(
+                        "Heiko resolves required services when the running registry loads the package. \
+                         In Plugins on the computer, enable and approve each matching provider, then approve this package's access."
+                    );
+                } else {
+                    println!(
+                        "Review what the package reaches on Heiko's Plugins page to activate it."
+                    );
+                }
             }
             true
         }
