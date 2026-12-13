@@ -27,26 +27,24 @@ local function strip_file_tags(text)
 	return heiko.text.trim(text)
 end
 
+local function add_file_section(pieces, title, files)
+	if #files == 0 then
+		return
+	end
+	local paths = {}
+	for _, path in ipairs(files) do
+		table.insert(paths, ui.mono(path))
+	end
+	table.insert(pieces, ui.heading(title))
+	table.insert(pieces, ui.row(paths))
+end
+
 -- Compaction's expandable Spine card body: the summary as markdown,
 -- followed by any modified or read file lists.
 local function card_body(summary, read_files, modified_files)
 	local pieces = { ui.markdown(strip_file_tags(summary)) }
-	if #modified_files > 0 then
-		local paths = {}
-		for _, path in ipairs(modified_files) do
-			table.insert(paths, ui.mono(path))
-		end
-		table.insert(pieces, ui.heading("Modified"))
-		table.insert(pieces, ui.row(paths))
-	end
-	if #read_files > 0 then
-		local paths = {}
-		for _, path in ipairs(read_files) do
-			table.insert(paths, ui.mono(path))
-		end
-		table.insert(pieces, ui.heading("Read"))
-		table.insert(pieces, ui.row(paths))
-	end
+	add_file_section(pieces, "Modified", modified_files)
+	add_file_section(pieces, "Read", read_files)
 	return ui.stack(pieces)
 end
 
@@ -464,7 +462,8 @@ return heiko.plugin({
 			},
 			subject = "summary",
 			call = function(args, model)
-				local raw_summary = heiko.values.opt(args.summary)
+				local opt = heiko.values.opt
+				local raw_summary = opt(args.summary)
 				local summary = nil
 				if raw_summary ~= nil then
 					summary = heiko.text.trim(tostring(raw_summary))
@@ -472,13 +471,13 @@ return heiko.plugin({
 						error("summary must not be empty", 0)
 					end
 				end
-				local raw_keep = heiko.values.opt(args.keep_recent_tokens)
+				local raw_keep = opt(args.keep_recent_tokens)
 				local keep = raw_keep or 0
 				if type(keep) ~= "number" or keep < 0 or math.floor(keep) ~= keep then
 					error("keep_recent_tokens must be a non-negative integer", 0)
 				end
 
-				local raw_replace = heiko.values.opt(args.replace_calls)
+				local raw_replace = opt(args.replace_calls)
 				local replace_calls = {}
 				local replace_count = 0
 				if raw_replace ~= nil then
@@ -496,7 +495,7 @@ return heiko.plugin({
 					end
 				end
 
-				local raw_drop = heiko.values.opt(args.drop_calls)
+				local raw_drop = opt(args.drop_calls)
 				local drop_calls = {}
 				if raw_drop ~= nil then
 					if type(raw_drop) ~= "table" then
@@ -515,16 +514,13 @@ return heiko.plugin({
 					error("context_compact requires summary, replace_calls, or drop_calls", 0)
 				end
 
-				local pending = heiko.values.opt(model.pending_checkpoint) or {
-					replace_calls = {},
-					drop_calls = {},
-				}
-				pending.replace_calls = heiko.values.opt(pending.replace_calls) or {}
-				pending.drop_calls = heiko.values.opt(pending.drop_calls) or {}
+				local pending = opt(model.pending_checkpoint) or { replace_calls = {}, drop_calls = {} }
+				pending.replace_calls = opt(pending.replace_calls) or {}
+				pending.drop_calls = opt(pending.drop_calls) or {}
 				if summary ~= nil then
 					pending.summary = summary
 					pending.keep_recent_tokens = keep
-				elseif raw_keep ~= nil and heiko.values.opt(pending.summary) ~= nil then
+				elseif raw_keep ~= nil and opt(pending.summary) ~= nil then
 					pending.keep_recent_tokens = keep
 				end
 				for id, body in pairs(replace_calls) do
@@ -544,8 +540,8 @@ return heiko.plugin({
 				model.pending_checkpoint = pending
 
 				local out = { scheduled = true }
-				if heiko.values.opt(pending.summary) ~= nil then
-					out.keep_recent_tokens = heiko.values.opt(pending.keep_recent_tokens) or 0
+				if opt(pending.summary) ~= nil then
+					out.keep_recent_tokens = opt(pending.keep_recent_tokens) or 0
 				end
 				if replace_count > 0 then
 					out.replace_calls = replace_count
@@ -572,39 +568,30 @@ return heiko.plugin({
 			}
 			return rewritten
 		end
+		local function commit(rewritten)
+			model.failures = 0
+			model.retry_at = nil
+			return record_status(rewritten)
+		end
 		if view.trigger == "turn_end" and opt(model.pending_checkpoint) ~= nil then
 			local pending = opt(model.pending_checkpoint)
 			model.pending_checkpoint = nil
 			local rewritten = checkpoint(view, pending, model, env)
 			if rewritten ~= nil then
-				model.failures = 0
-				model.retry_at = nil
-				return record_status(rewritten)
+				return commit(rewritten)
 			end
 		end
-		if view.trigger == "overflow" then
-			local rewritten, why = compact(view, model, env)
-			if why ~= nil then
-				record_status(nil)
-				error(why, 0)
-			end
-			model.failures = 0
-			model.retry_at = nil
-			return record_status(rewritten)
-		end
-		-- Whoever offers an idle run judged it worth compacting.
-		if view.trigger == "idle" then
-			if not settings.idle then
+		if view.trigger == "overflow" or view.trigger == "idle" then
+			-- Whoever offers an idle run judged it worth compacting.
+			if view.trigger == "idle" and not settings.idle then
 				return record_status(nil)
 			end
-			local rewritten, why = compact_in_context(view, model, env)
+			local rewritten, why = (view.trigger == "overflow" and compact or compact_in_context)(view, model, env)
 			if why ~= nil then
 				record_status(nil)
 				error(why, 0)
 			end
-			model.failures = 0
-			model.retry_at = nil
-			return record_status(rewritten)
+			return commit(rewritten)
 		end
 		local due = view.turn >= (model.retry_at or 0)
 			and window ~= nil
@@ -615,16 +602,13 @@ return heiko.plugin({
 		local rewritten, why = compact(view, model, env)
 		-- A failing summary is not paid for every turn, and a run with no
 		-- turn cap is not left uncompacted for good.
-		-- The model as it is now, after the summary came back.
 		if why ~= nil then
 			model.failures = (model.failures or 0) + 1
 			model.retry_at = compaction.retry_at(view.turn, model.failures)
 			heiko.log(why)
 			return record_status(nil)
 		end
-		model.failures = 0
-		model.retry_at = nil
-		return record_status(rewritten)
+		return commit(rewritten)
 	end,
 	view = function(model, env)
 		return { status = ui.status_line("watching the window") }

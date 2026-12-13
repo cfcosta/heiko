@@ -16,16 +16,17 @@ local WIDE_SETTINGS = { window = WIDE, reserve_tokens = 100, keep_recent_tokens 
 
 local TOOLS = { read = "contents of {path}" }
 
-local function contains(text, part)
-	return string.find(text, part, 1, true) ~= nil
+-- A loop spec with default prompt, tools, and settings, overridden by `extra`.
+local function spec(model, extra)
+	local out = { settings = SETTINGS, prompt = "go", tools = TOOLS, model = model }
+	for key, value in pairs(extra or {}) do
+		out[key] = value
+	end
+	return out
 end
 
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
-local function ends_with(text, part)
-	return string.sub(text, -#part) == part
+local function not_contains(haystack, needle, what)
+	t.equal(string.find(haystack, needle, 1, true), nil, what or haystack)
 end
 
 -- A turn reading `path`, at 5,000 tokens in when `big`.
@@ -77,19 +78,11 @@ end
 -- message; the store holds the compaction record, pointing at the kept
 -- message, and the summary; a `ContextRewritten` event reports the size
 -- before; the summary's usage counts toward the run.
-t.loop("threshold compaction summarizes older messages", {
-	settings = SETTINGS,
-	name = "gpt-5.4-mini",
-	reasoning = "high",
-	prompt = "go",
-	steer = "and then this",
-	tools = TOOLS,
-	model = {
-		{ { tool = "read", args = { path = "src/lib.rs" } }, { usage = { input = 5000, output = 10 } }, { cost = 0.5 } },
-		{ { text = "## Goal\nship it" }, { cost = 0.25 } },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("threshold compaction summarizes older messages", spec({
+	{ { tool = "read", args = { path = "src/lib.rs" } }, { usage = { input = 5000, output = 10 } }, { cost = 0.5 } },
+	{ { text = "## Goal\nship it" }, { cost = 0.25 } },
+	{ text = "done" },
+}, { name = "gpt-5.4-mini", reasoning = "high", steer = "and then this" }), function(run)
 	t.equal(run.outcome.stop, "Stop")
 	t.equal(run.outcome.text, "done")
 	t.equal(run.outcome.usage.cost.total, 0.75)
@@ -106,16 +99,16 @@ t.loop("threshold compaction summarizes older messages", {
 	t.equal(summary.settings.reasoning, "high")
 	t.equal(#summary.messages, 1, "summary messages")
 	local asked = text(summary.messages[1])
-	t.equal(starts_with(asked, "<conversation>\n[User]: go"), true, asked)
-	t.equal(contains(asked, 'read(path="src/lib.rs")'), true, asked)
-	t.equal(contains(asked, "and then this"), false, asked)
+	t.starts_with(asked, "<conversation>\n[User]: go", asked)
+	t.contains(asked, 'read(path="src/lib.rs")', asked)
+	not_contains(asked, "and then this", asked)
 
 	local next = run.requests[3].messages
 	t.equal(#next, 2, "next messages")
 	local opening = text(next[1])
-	t.equal(starts_with(opening, compaction.SUMMARY_PREFIX), true, opening)
-	t.equal(contains(opening, "## Goal\nship it"), true, opening)
-	t.equal(contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>"), true, opening)
+	t.starts_with(opening, compaction.SUMMARY_PREFIX, opening)
+	t.contains(opening, "## Goal\nship it", opening)
+	t.contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>", opening)
 	t.equal(text(next[2]), "and then this")
 
 	t.equal(#run.rewrites, 1, "stored rewrites")
@@ -132,27 +125,21 @@ end)
 -- A second compaction updates the first summary: it uses the "update"
 -- prompt with the previous summary, never summarizes the previous summary
 -- message as conversation, and carries the file lists forward.
-t.loop("a second compaction updates the first summary", {
-	settings = SETTINGS,
-	prompt = "go",
-	steer = { "then b", "then finish" },
-	tools = TOOLS,
-	model = {
-		read("a.rs", true),
-		{ text = "first summary" },
-		read("b.rs", true),
-		{ text = "second summary" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("a second compaction updates the first summary", spec({
+	read("a.rs", true),
+	{ text = "first summary" },
+	read("b.rs", true),
+	{ text = "second summary" },
+	{ text = "done" },
+}, { steer = { "then b", "then finish" } }), function(run)
 	t.equal(run.outcome.text, "done")
 	local update = text(run.requests[4].messages[1])
-	t.equal(ends_with(update, compaction.UPDATE_SUMMARIZATION_PROMPT), true, update)
-	t.equal(contains(update, "<previous-summary>\nfirst summary"), true, update)
-	t.equal(contains(update, compaction.SUMMARY_PREFIX), false, update)
+	t.ends_with(update, compaction.UPDATE_SUMMARIZATION_PROMPT, update)
+	t.contains(update, "<previous-summary>\nfirst summary", update)
+	not_contains(update, compaction.SUMMARY_PREFIX, update)
 	local last = text(run.requests[5].messages[1])
-	t.equal(contains(last, "second summary"), true, last)
-	t.equal(contains(last, "<read-files>\na.rs\nb.rs\n</read-files>"), true, last)
+	t.contains(last, "second summary", last)
+	t.contains(last, "<read-files>\na.rs\nb.rs\n</read-files>", last)
 	-- Loading the run drops everything before the latest record.
 	local contexts = 0
 	for _, kind in ipairs(kinds(run)) do
@@ -167,43 +154,28 @@ end)
 -- the turn-prefix prompt and merged under the history, "No prior
 -- history.". Keeping 10 tokens keeps the last tool call and its result:
 -- the cut lands on the second assistant message.
-t.loop("a split turn gets a prefix summary", {
-	settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 10 },
-	prompt = "go",
-	tools = TOOLS,
-	model = {
-		read("a.rs", true),
-		read("b.rs", true),
-		{ text = "prefix summary" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("a split turn gets a prefix summary", spec({
+	read("a.rs", true),
+	read("b.rs", true),
+	{ text = "prefix summary" },
+	{ text = "done" },
+}, { settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 10 } }), function(run)
 	t.equal(run.outcome.text, "done")
 	local asked = text(run.requests[3].messages[1])
-	t.equal(ends_with(asked, compaction.TURN_PREFIX_SUMMARIZATION_PROMPT), true, asked)
+	t.ends_with(asked, compaction.TURN_PREFIX_SUMMARIZATION_PROMPT, asked)
 	local opening = text(run.requests[4].messages[1])
-	t.equal(
-		contains(opening, "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nprefix summary"),
-		true,
-		opening
-	)
+	t.contains(opening, "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nprefix summary", opening)
 end)
 
 -- A context overflow compacts once and retries the turn once; the
 -- threshold never fires, the window is huge. The failed response is not
 -- stored.
-t.loop("an overflow compacts and retries once", {
-	settings = WIDE_SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs"),
-		{ error = { code = "context_length_exceeded", message = "Your input exceeds the context window of this model" } },
-		{ text = "summary" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("an overflow compacts and retries once", spec({
+	read("a.rs"),
+	{ error = { code = "context_length_exceeded", message = "Your input exceeds the context window of this model" } },
+	{ text = "summary" },
+	{ text = "done" },
+}, { settings = WIDE_SETTINGS, steer = "then this" }), function(run)
 	t.equal(run.outcome.stop, "Stop")
 	t.equal(run.outcome.text, "done")
 	t.equal(#run.requests, 4, "requests")
@@ -218,40 +190,28 @@ t.loop("an overflow compacts and retries once", {
 end)
 
 -- A second overflow after compacting fails the run with it.
-t.loop("a second overflow fails the run", {
-	settings = WIDE_SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs"),
-		{ error = { code = "context_length_exceeded", message = "too long" } },
-		{ text = "summary" },
-		{ error = { code = "context_length_exceeded", message = "too long" } },
-	},
-}, function(run)
+t.loop("a second overflow fails the run", spec({
+	read("a.rs"),
+	{ error = { code = "context_length_exceeded", message = "too long" } },
+	{ text = "summary" },
+	{ error = { code = "context_length_exceeded", message = "too long" } },
+}, { settings = WIDE_SETTINGS, steer = "then this" }), function(run)
 	local message = failed(run)
-	t.equal(contains(message, "context_length_exceeded"), true, message)
+	t.contains(message, "context_length_exceeded", message)
 	-- Every scripted turn was drawn.
 	t.equal(#run.requests, 4, "requests")
 end)
 
 -- A rejected summary on overflow writes nothing and fails the run with
 -- both errors: here the summary hit the token cap.
-t.loop("a rejected summary on overflow fails the run", {
-	settings = WIDE_SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs"),
-		{ error = { code = "context_length_exceeded", message = "too long" } },
-		{ { text = "cut off" }, { stop = "length" } },
-	},
-}, function(run)
+t.loop("a rejected summary on overflow fails the run", spec({
+	read("a.rs"),
+	{ error = { code = "context_length_exceeded", message = "too long" } },
+	{ { text = "cut off" }, { stop = "length" } },
+}, { settings = WIDE_SETTINGS, steer = "then this" }), function(run)
 	local message = failed(run)
-	t.equal(contains(message, "context_length_exceeded"), true, message)
-	t.equal(contains(message, "heiko-compaction: Summarization failed: generation hit the token cap"), true, message)
+	t.contains(message, "context_length_exceeded", message)
+	t.contains(message, "heiko-compaction: Summarization failed: generation hit the token cap", message)
 	t.equal(#rewritten(run), 0, "rewrite events")
 	for at, kind in ipairs(kinds(run)) do
 		t.equal(kind, "message", "entry " .. at)
@@ -262,23 +222,17 @@ end)
 -- uncompacted, the turn after it sees the whole transcript, and the next
 -- turn does not try again. Compaction waits two turns, then tries again:
 -- a run with no turn cap is not left uncompacted for good.
-t.loop("a rejected summary is tried again after a wait", {
-	settings = SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs", true),
-		-- Rejected: a summary is text.
-		read("x"),
-		read("b.rs", true),
-		read("c.rs", true),
-		-- The history's summary, then the split turn's prefix.
-		{ text = "## Goal\nship it" },
-		{ text = "## Original Request\nread b.rs" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("a rejected summary is tried again after a wait", spec({
+	read("a.rs", true),
+	-- Rejected: a summary is text.
+	read("x"),
+	read("b.rs", true),
+	read("c.rs", true),
+	-- The history's summary, then the split turn's prefix.
+	{ text = "## Goal\nship it" },
+	{ text = "## Original Request\nread b.rs" },
+	{ text = "done" },
+}, { steer = "then this" }), function(run)
 	t.equal(run.outcome.text, "done")
 	t.equal(#rewritten(run), 1, "rewrite events")
 	-- The turn after the rejected summary saw the whole transcript.
@@ -290,19 +244,12 @@ end)
 -- A fork of a compacted run starts from the summary: the store drops
 -- everything before the record, and the fork's first request is the
 -- summary, the kept messages, and the fork's input.
-t.loop("a fork of a compacted run starts from the summary", {
-	settings = SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs", true),
-		{ text = "summary" },
-		{ text = "done" },
-		{ text = "forked" },
-	},
-	["then"] = { { prompt = "and now" } },
-}, function(run)
+t.loop("a fork of a compacted run starts from the summary", spec({
+	read("a.rs", true),
+	{ text = "summary" },
+	{ text = "done" },
+	{ text = "forked" },
+}, { steer = "then this", ["then"] = { { prompt = "and now" } } }), function(run)
 	t.equal(run.forks[1].outcome.text, "forked")
 	local seen = run.requests[4].messages
 	local before = run.requests[3].messages
@@ -313,18 +260,12 @@ end)
 
 -- An overflow is recognized by its wording too, when the failure has no
 -- code or class that says so.
-t.loop("an overflow is recognized by its wording", {
-	settings = WIDE_SETTINGS,
-	prompt = "go",
-	steer = "then this",
-	tools = TOOLS,
-	model = {
-		read("a.rs"),
-		{ failure = { message = "Your input exceeds the context window of this model", class = "fatal" } },
-		{ text = "summary" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("an overflow is recognized by its wording", spec({
+	read("a.rs"),
+	{ failure = { message = "Your input exceeds the context window of this model", class = "fatal" } },
+	{ text = "summary" },
+	{ text = "done" },
+}, { settings = WIDE_SETTINGS, steer = "then this" }), function(run)
 	t.equal(run.outcome.text, "done")
 	t.equal(#rewritten(run) > 0, true, "a rewrite event")
 end)
@@ -332,18 +273,13 @@ end)
 -- A context overflow reported by its class alone, in words that do not
 -- say so, compacts, and the summary request goes through the retry
 -- policy too.
-t.loop("an overflow code compacts and the summary is retried", {
-	settings = { window = WIDE, keep_recent_tokens = 1 },
-	prompt = "go",
-	steer = "more",
-	model = {
-		{ text = "first" },
-		{ failure = { message = "no room", class = "context_overflow" } },
-		{ error = { code = "server_error", message = "try again" } },
-		{ text = "summary" },
-		{ text = "done" },
-	},
-}, function(run)
+t.loop("an overflow code compacts and the summary is retried", spec({
+	{ text = "first" },
+	{ failure = { message = "no room", class = "context_overflow" } },
+	{ error = { code = "server_error", message = "try again" } },
+	{ text = "summary" },
+	{ text = "done" },
+}, { settings = { window = WIDE, keep_recent_tokens = 1 }, steer = "more", tools = nil }), function(run)
 	t.equal(run.outcome.text, "done")
 	t.equal(#rewritten(run) > 0, true, "a rewrite event")
 	-- Every scripted turn was drawn.
@@ -352,21 +288,15 @@ end)
 
 -- A summary request that keeps failing retryably is tried as many times
 -- as the policy allows, and then compaction fails.
-t.loop("a failing summary is tried as the policy allows", {
-	settings = { window = WIDE, keep_recent_tokens = 1 },
-	retry = { max_attempts = 2 },
-	prompt = "go",
-	steer = "more",
-	model = {
-		{ text = "first" },
-		{ error = { code = "context_length_exceeded", message = "no room" } },
-		{ error = { code = "server_error", message = "try again" } },
-		{ error = { code = "server_error", message = "try again" } },
-		{ text = "never" },
-	},
-}, function(run)
+t.loop("a failing summary is tried as the policy allows", spec({
+	{ text = "first" },
+	{ error = { code = "context_length_exceeded", message = "no room" } },
+	{ error = { code = "server_error", message = "try again" } },
+	{ error = { code = "server_error", message = "try again" } },
+	{ text = "never" },
+}, { settings = { window = WIDE, keep_recent_tokens = 1 }, retry = { max_attempts = 2 }, steer = "more", tools = nil }), function(run)
 	local message = failed(run)
-	t.equal(contains(message, "heiko-compaction: Summarization failed: server_error"), true, message)
+	t.contains(message, "heiko-compaction: Summarization failed: server_error", message)
 	-- One turn left: "never".
 	t.equal(#run.requests, 4, "requests")
 end)
@@ -378,20 +308,17 @@ end)
 -- finished; it goes on from the summary, and a second one updates the
 -- summary the conversation opens with. No window is known: nothing
 -- compacts at a turn's end.
-t.loop("an idle run is summarized in its own conversation", {
+t.loop("an idle run is summarized in its own conversation", spec({
+	{ text = "first" },
+	{ text = "done" },
+	{ text = "## Goal\nidle summary" },
+	{ text = "again" },
+	{ text = "## Goal\nupdated summary" },
+}, {
 	settings = { keep_recent_tokens = 1 },
-	prompt = "go",
 	steer = "and then this",
-	tools = TOOLS,
-	model = {
-		{ text = "first" },
-		{ text = "done" },
-		{ text = "## Goal\nidle summary" },
-		{ text = "again" },
-		{ text = "## Goal\nupdated summary" },
-	},
 	["then"] = { { idle = true }, { resume = true, prompt = "next" }, { idle = true } },
-}, function(run)
+}), function(run)
 	local idle = run.forks[1]
 	t.equal(idle.compacted.plugin, "heiko-luau-plugins")
 	local summary = run.requests[3]
@@ -399,8 +326,8 @@ t.loop("an idle run is summarized in its own conversation", {
 	-- All but the reply it keeps: what the last request sent.
 	t.equal({ summary.messages[1], summary.messages[2], summary.messages[3] }, run.requests[2].messages)
 	local prompt = text(summary.messages[4])
-	t.equal(starts_with(prompt, compaction.IN_CONTEXT_PREAMBLE), true, prompt)
-	t.equal(ends_with(prompt, compaction.SUMMARIZATION_PROMPT), true, prompt)
+	t.starts_with(prompt, compaction.IN_CONTEXT_PREAMBLE, prompt)
+	t.ends_with(prompt, compaction.SUMMARIZATION_PROMPT, prompt)
 	t.equal(#summary.messages, 4, "summary messages")
 
 	t.equal({ idle.record.status, idle.record.turns }, { idle.before.status, idle.before.turns })
@@ -408,33 +335,32 @@ t.loop("an idle run is summarized in its own conversation", {
 	t.equal(idle.transcript[1].trigger, "idle")
 	t.equal(#idle.transcript, 3, "entries")
 	t.equal(idle.transcript[2].kind, "message")
-	t.equal(contains(text(idle.transcript[2].message), "idle summary"), true)
+	t.contains(text(idle.transcript[2].message), "idle summary")
 	local reply = idle.transcript[3]
 	t.equal(reply.kind, "message")
 	t.equal(reply.message.role, "assistant")
 	t.equal(reply.message.content, { { type = "text", text = "done" } })
 
 	-- It goes on from the summary, and the next idle compaction updates it.
-	t.equal(contains(text(run.requests[4].messages[1]), "idle summary"), true)
+	t.contains(text(run.requests[4].messages[1]), "idle summary")
 	t.equal(type(run.forks[3].compacted), "table", "compacted again")
 	local update = run.requests[5].messages
-	t.equal(contains(text(update[1]), "idle summary"), true)
+	t.contains(text(update[1]), "idle summary")
 	local last = text(update[#update])
-	t.equal(contains(last, "existing summary in <summary> tags at the start of the conversation"), true, last)
+	t.contains(last, "existing summary in <summary> tags at the start of the conversation", last)
 end)
 
 -- With idle compaction off, an idle run is left as it is: no request,
 -- nothing stored.
-t.loop("idle compaction off leaves the run", {
+t.loop("idle compaction off leaves the run", spec({
+	{ text = "first" },
+	{ text = "done" },
+}, {
 	settings = { keep_recent_tokens = 1, idle = false },
-	prompt = "go",
 	steer = "and then this",
-	model = {
-		{ text = "first" },
-		{ text = "done" },
-	},
+	tools = nil,
 	["then"] = { { idle = true } },
-}, function(run)
+}), function(run)
 	local idle = run.forks[1]
 	t.equal(idle.compacted, json.null)
 	t.equal(#run.requests, 2, "requests")
@@ -446,16 +372,11 @@ end)
 -- Calling `context_compact` checkpoints earlier turns into the model's
 -- own summary at the end of the turn without any side LLM request, while
 -- preserving the active turn's tool call/result pair and tracked files.
-t.loop("context_compact checkpoints older turns in a real loop", {
-	settings = WIDE_SETTINGS,
-	prompt = "investigate src/lib.rs",
-	tools = TOOLS,
-	model = {
-		read("src/lib.rs"),
-		{ tool = "context_compact", args = { summary = "## Goal\nInvestigated src/lib.rs\n\n## Next\nAnswer" } },
-		{ text = "all clear" },
-	},
-}, function(run)
+t.loop("context_compact checkpoints older turns in a real loop", spec({
+	read("src/lib.rs"),
+	{ tool = "context_compact", args = { summary = "## Goal\nInvestigated src/lib.rs\n\n## Next\nAnswer" } },
+	{ text = "all clear" },
+}, { settings = WIDE_SETTINGS, prompt = "investigate src/lib.rs" }), function(run)
 	t.equal(run.outcome.stop, "Stop")
 	t.equal(run.outcome.text, "all clear")
 	-- Exactly 3 model requests: no side summarization request was made.
@@ -466,9 +387,9 @@ t.loop("context_compact checkpoints older turns in a real loop", {
 	-- [1] user(<summary>...), [2] assistant(context_compact), [3] toolResult(scheduled)
 	t.equal(#next, 3, "messages after checkpoint")
 	local opening = text(next[1])
-	t.equal(starts_with(opening, compaction.SUMMARY_PREFIX), true, opening)
-	t.equal(contains(opening, "Investigated src/lib.rs"), true, opening)
-	t.equal(contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>"), true, opening)
+	t.starts_with(opening, compaction.SUMMARY_PREFIX, opening)
+	t.contains(opening, "Investigated src/lib.rs", opening)
+	t.contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>", opening)
 	t.equal(#run.rewrites, 1, "stored rewrites")
 	t.equal(run.rewrites[1].plugin, "heiko-compaction")
 	t.equal(run.rewrites[1].details.read_files, { "src/lib.rs" })
@@ -477,24 +398,19 @@ end)
 -- Surgical `replace_calls` / `drop_calls` condenses bloated tool outputs and
 -- removes dead-end probes in place without summarizing or dropping the
 -- surrounding conversation prefix.
-t.loop("surgical context_compact prunes specific calls in a real loop", {
-	settings = WIDE_SETTINGS,
-	prompt = "fix the test failure",
-	tools = TOOLS,
-	model = {
-		{ tool = "read", args = { path = "huge.log" } },
-		{ tool = "read", args = { path = "dead_end.rs" } },
-		{
-			tool = "context_compact",
-			args = {
-				-- Exercises both full `call_0|fc_0` IDs and short `call_1` prefixes!
-				replace_calls = { ["call_0|fc_0"] = "Failed at line 42: expected 1, got 2" },
-				drop_calls = { "call_1" },
-			},
+t.loop("surgical context_compact prunes specific calls in a real loop", spec({
+	{ tool = "read", args = { path = "huge.log" } },
+	{ tool = "read", args = { path = "dead_end.rs" } },
+	{
+		tool = "context_compact",
+		args = {
+			-- Exercises both full `call_0|fc_0` IDs and short `call_1` prefixes!
+			replace_calls = { ["call_0|fc_0"] = "Failed at line 42: expected 1, got 2" },
+			drop_calls = { "call_1" },
 		},
-		{ text = "fixed line 42" },
 	},
-}, function(run)
+	{ text = "fixed line 42" },
+}, { settings = WIDE_SETTINGS, prompt = "fix the test failure" }), function(run)
 	t.equal(run.outcome.stop, "Stop")
 	t.equal(run.outcome.text, "fixed line 42")
 	t.equal(#run.requests, 4, "no side infer request")

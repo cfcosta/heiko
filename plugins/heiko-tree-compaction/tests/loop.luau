@@ -28,6 +28,10 @@ local function done(text)
 	return { { text = text or "done" }, { usage = { input = 10, output = 10 } } }
 end
 
+local function zoom_call(id, n)
+	return { { tool = "zoom", args = { id = id, n = n } }, { usage = { input = 10, output = 10 } } }
+end
+
 -- A run of `model`, steering "and then this" in, with `extra` over it.
 local function spec(model, extra)
 	local out = { prompt = "go", steer = "and then this", settings = ON, tools = TOOLS, model = model }
@@ -74,18 +78,6 @@ local function plugins_of(rewrites)
 	return out
 end
 
-local function has(list, name)
-	return table.find(list, name) ~= nil
-end
-
-local function starts(text, prefix)
-	return string.sub(text, 1, #prefix) == prefix
-end
-
-local function ends(text, suffix)
-	return suffix == "" or string.sub(text, -#suffix) == suffix
-end
-
 -- Past the threshold, the messages before the kept one fold into the
 -- history: a short one is its own line, word for word, a long one is
 -- compressed by a request of its own, and the next turn opens with the
@@ -105,10 +97,10 @@ t.loop(
 		t.equal(plugins_of(run.rewrites), { "heiko-tree-compaction" })
 		local requests = run.requests
 		t.equal(#requests, 3)
-		t.equal(has(requests[1].tools, "zoom"), true)
+		t.equal(heiko.values.contains(requests[1].tools, "zoom"), true)
 		-- The one request for a line: the result, whole.
 		local compactor = requests[2]
-		t.equal(starts(compactor.instructions, "You keep the memory of heiko"), true, compactor.instructions)
+		t.starts_with(compactor.instructions, "You keep the memory of heiko", compactor.instructions)
 		-- The run's clock stamps what the compactor is sent, and the view.
 		t.equal(compactor.messages[1].timestamp, 1234)
 		t.equal(requests[3].messages[1].timestamp, 1234)
@@ -116,13 +108,13 @@ t.loop(
 		t.equal(compactor.model, "gpt-5.4-mini")
 		t.equal(compactor.reasoning, "high")
 		t.equal(#compactor.tools, 0)
-		t.equal(ends(text(compactor.messages[1]), "echo: [read] " .. contents("src/lib.rs")), true)
+		t.ends_with(text(compactor.messages[1]), "echo: [read] " .. contents("src/lib.rs"))
 		-- The next turn: the view, then the kept message.
 		local next = requests[3].messages
 		local lines = lines_of(text(next[1]))
 		t.equal(lines[1], "0+1|user: go")
 		t.equal(lines[2], '1+1|tool: read {"path":"src/lib.rs"}')
-		t.equal(starts(lines[3], "2+1|echo: read gave "), true, lines[3])
+		t.starts_with(lines[3], "2+1|echo: read gave ", lines[3])
 		t.equal(#lines, 3)
 		t.equal(text(next[2]), "and then this")
 		t.equal(#next, 2)
@@ -142,7 +134,7 @@ t.loop(
 		t.equal(run.outcome.text, "done")
 		local requests = run.requests
 		local context = text(requests[4].messages[1])
-		t.equal(starts(context, "<chat>\nuser: go\ntool: read"), true, context)
+		t.starts_with(context, "<chat>\nuser: go\ntool: read", context)
 		local view = text(requests[5].messages[1])
 		local labels = {}
 		for _, line in lines_of(view) do
@@ -153,7 +145,7 @@ t.loop(
 		end
 		-- go, read a, its result; and then this, read b, its result.
 		t.equal(labels, { "0+1", "1+1", "2+1", "3+1", "4+1", "5+1" })
-		t.equal(string.find(view, "3+1|user: and then this", 1, true) ~= nil, true, view)
+		t.contains(view, "3+1|user: and then this", view)
 		-- The second compaction says it folded three messages, not counting
 		-- the view it opened with.
 		t.equal(run.state.compactions, 2)
@@ -170,9 +162,9 @@ t.loop(
 		read("src/lib.rs"),
 		LINE,
 		done(),
-		{ { tool = "zoom", args = { id = 2, n = 1 } }, { usage = { input = 10, output = 10 } } },
-		{ { tool = "zoom", args = { id = 0, n = 2 } }, { usage = { input = 10, output = 10 } } },
-		{ { tool = "zoom", args = { id = 1, n = 2 } }, { usage = { input = 10, output = 10 } } },
+		zoom_call(2, 1),
+		zoom_call(0, 2),
+		zoom_call(1, 2),
 		done("forked"),
 	}, { ["then"] = { { prompt = "and now" } } }),
 	function(run)
@@ -201,10 +193,7 @@ t.loop(
 -- nothing to open.
 t.loop(
 	"below the threshold nothing folds",
-	spec({
-		{ { tool = "zoom", args = { id = 0, n = 1 } }, { usage = { input = 10, output = 10 } } },
-		done(),
-	}),
+	spec({ zoom_call(0, 1), done() }),
 	function(run)
 		t.equal(run.outcome.text, "done")
 		t.equal(#run.rewrites, 0)
@@ -230,7 +219,7 @@ t.loop(
 	}),
 	function(run)
 		t.equal(run.outcome.text, "done")
-		t.equal(has(run.requests[1].tools, "zoom"), false)
+		t.equal(heiko.values.contains(run.requests[1].tools, "zoom"), false)
 		t.equal(#run.rewrites, 0)
 		t.equal(#run.requests, 2)
 	end
@@ -254,7 +243,7 @@ t.loop("the rewrite keeps the view", spec({ read("src/lib.rs"), LINE, done() }),
 	t.equal(#run.state.history.entries, 3)
 	t.equal(run.state.history.view, details.view)
 	local view = text(next[1])
-	t.equal(ends(view, "<chat>\n" .. table.concat(lines_of(view), "\n") .. "\n</chat>"), true, view)
+	t.ends_with(view, "<chat>\n" .. table.concat(lines_of(view), "\n") .. "\n</chat>", view)
 end)
 
 -- After a failed compaction, tree compaction waits two turns, then tries
@@ -298,7 +287,7 @@ t.loop(
 		t.equal(plugins_of(run.rewrites), { "heiko-compaction" })
 		local logged = false
 		for _, line in run.logs do
-			if starts(line, "the compactor failed on") then
+			if heiko.text.starts_with(line, "the compactor failed on") then
 				logged = true
 			end
 		end

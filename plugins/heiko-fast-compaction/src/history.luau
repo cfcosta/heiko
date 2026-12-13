@@ -8,6 +8,7 @@
 -- at. Offsets count characters, so a continuation never splits one.
 local estimate = require("estimate")
 local state = require("state")
+local plan = require("plan")
 
 local history = {}
 
@@ -199,6 +200,26 @@ function history.split(records, max_tokens)
 		table.insert(segments, current)
 	end
 	return segments
+end
+
+-- Reserves room in `max_state` for `item_jsons` alongside the history using
+-- `state_of(history_json, items_json)`, then splits `records` into segments
+-- that fit the remaining budget. Returns `segments`, or `nil, why`.
+function history.split_for_items(records, item_jsons, state_of, max_state, subject)
+	local fixed = estimate.div_ceil(estimate.json_tenths(state_of("[]", "[]")), 10)
+	local all = estimate.div_ceil(estimate.json_tenths(state_of("[]", state.list(item_jsons))), 10)
+	local largest = 0
+	for _, item_json in ipairs(item_jsons) do
+		local tokens = estimate.div_ceil(estimate.json_tenths(item_json) + history.COMMA_TENTHS, 10)
+		if fixed + tokens <= max_state then
+			largest = math.max(largest, tokens)
+		end
+	end
+	local room = max_state - plan.reserve(fixed, all, largest, max_state)
+	if room <= 0 then
+		return nil, subject .. " leave no room for the history (~" .. fixed .. " of " .. max_state .. " tokens)"
+	end
+	return history.split(records, room)
 end
 
 return history

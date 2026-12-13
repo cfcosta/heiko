@@ -11,20 +11,20 @@ local compaction = require("compaction")
 
 local SETTINGS = { idle = true, reserve_tokens = 100, keep_recent_tokens = 1, window = 1000 }
 
-local function contains(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
-local function ends_with(text, part)
-	return string.sub(text, -#part) == part
+local function settings_with(overrides)
+	local out = table.clone(SETTINGS)
+	for key, value in pairs(overrides or {}) do
+		out[key] = value
+	end
+	return out
 end
 
 local function user(text, tokens)
 	return { role = "user", text = text, tokens = tokens or 1 }
+end
+
+local function assistant(text, tokens)
+	return { role = "assistant", text = text, tokens = tokens or 1 }
 end
 
 local function read(id, path, tokens)
@@ -36,8 +36,21 @@ local function read(id, path, tokens)
 	}
 end
 
-local function result(id, text)
-	return { role = "toolResult", text = text, tokens = 1, call = id, name = "read", ok = true }
+local function tool_call(id, name, args, order, tokens)
+	return {
+		role = "assistant",
+		text = "",
+		tokens = tokens or 1,
+		calls = { { id = id, name = name, args = args or {}, order = order or {}, json = "{}" } },
+	}
+end
+
+local function result(id, text, extra)
+	local out = { role = "toolResult", text = text, tokens = 1, call = id, name = "read", ok = true }
+	for key, value in pairs(extra or {}) do
+		out[key] = value
+	end
+	return out
 end
 
 -- `messages` as `rewrite_context` reads them, after `turn`, at `tokens`.
@@ -89,18 +102,18 @@ t.case("past the threshold, the older messages become a summary of their own req
 	t.equal(summary.instructions, compaction.SYSTEM_PROMPT)
 	t.equal(summary.effort, "high")
 	t.equal(summary.conversation, nil)
-	t.equal(starts_with(summary.task, "<conversation>\n[User]: go"), true, summary.task)
-	t.equal(contains(summary.task, 'read(path="src/lib.rs")'), true)
-	t.equal(contains(summary.task, "and then this"), false)
-	t.equal(ends_with(summary.task, compaction.SUMMARIZATION_PROMPT), true)
+	t.starts_with(summary.task, "<conversation>\n[User]: go", summary.task)
+	t.contains(summary.task, 'read(path="src/lib.rs")')
+	t.equal(string.find(summary.task, "and then this", 1, true), nil)
+	t.ends_with(summary.task, compaction.SUMMARIZATION_PROMPT)
 	-- The summary goes first, then the message kept.
 	t.equal(rewrite.rewrite.keep, { 4 })
 	t.equal(#rewrite.rewrite.insert, 1)
 	local opening = rewrite.rewrite.insert[1]
 	t.equal(opening.before, 4)
-	t.equal(starts_with(opening.text, compaction.SUMMARY_PREFIX), true)
-	t.equal(contains(opening.text, "## Goal\nship it"), true)
-	t.equal(contains(opening.text, "<read-files>\nsrc/lib.rs\n</read-files>"), true)
+	t.starts_with(opening.text, compaction.SUMMARY_PREFIX)
+	t.contains(opening.text, "## Goal\nship it")
+	t.contains(opening.text, "<read-files>\nsrc/lib.rs\n</read-files>")
 	t.equal(rewrite.rewrite.drops_conversation, true)
 	local record = run.state.compacted
 	t.equal(record.tokens_before, 5010)
@@ -120,11 +133,11 @@ end)
 t.case("under the threshold, or with no window, nothing is asked", function()
 	local run, asked = compacting({ "s" })
 	t.equal(run:rewrite_context(view(first_run(), { tokens = 900 })), nil)
-	local open, nothing = compacting({ "s" }, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 1, window = 0 } })
+	local open, nothing = compacting({ "s" }, { settings = settings_with({ window = 0 }) })
 	t.equal(open:rewrite_context(view(first_run(), { tokens = 10 ^ 9 })), nil)
 	t.equal(#asked + #nothing, 0)
 	-- The model's window counts when the settings name none.
-	local known, by_model = compacting({ "s" }, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 1, window = 0 } })
+	local known, by_model = compacting({ "s" }, { settings = settings_with({ window = 0 }) })
 	t.equal(known:rewrite_context(view(first_run(), { tokens = 950, window = 1000 })) ~= nil, true)
 	t.equal(#by_model, 1)
 end)
@@ -142,21 +155,21 @@ t.case("a second compaction updates the first summary and carries its files", fu
 	}
 	local rewrite = run:rewrite_context(view(second, { turn = 2 }))
 	local update = asked[2].task
-	t.equal(ends_with(update, compaction.UPDATE_SUMMARIZATION_PROMPT), true)
-	t.equal(contains(update, "<previous-summary>\nfirst summary"), true)
-	t.equal(contains(update, compaction.SUMMARY_PREFIX), false, "the summary is not summarized again")
-	t.equal(starts_with(update, "<conversation>\n[User]: and then this"), true, update)
+	t.ends_with(update, compaction.UPDATE_SUMMARIZATION_PROMPT)
+	t.contains(update, "<previous-summary>\nfirst summary")
+	t.equal(string.find(update, compaction.SUMMARY_PREFIX, 1, true), nil, "the summary is not summarized again")
+	t.starts_with(update, "<conversation>\n[User]: and then this", update)
 	local last = rewrite.rewrite.insert[1].text
-	t.equal(contains(last, "second summary"), true)
-	t.equal(contains(last, "<read-files>\nb.rs\nsrc/lib.rs\n</read-files>"), true, last)
+	t.contains(last, "second summary")
+	t.contains(last, "<read-files>\nb.rs\nsrc/lib.rs\n</read-files>", last)
 end)
 
 t.case("a transcript another rewrite replaced is summarized afresh", function()
 	local run, asked = compacting({ "first summary", "fresh" })
 	run:rewrite_context(view(first_run()))
 	run:rewrite_context(view({ user("pruned"), user("next") }, { turn = 2 }))
-	t.equal(ends_with(asked[2].task, compaction.SUMMARIZATION_PROMPT), true)
-	t.equal(contains(asked[2].task, "[User]: pruned"), true)
+	t.ends_with(asked[2].task, compaction.SUMMARIZATION_PROMPT)
+	t.contains(asked[2].task, "[User]: pruned")
 end)
 
 t.case("a split turn's start is summarized on its own and merged under the history", function()
@@ -166,15 +179,12 @@ t.case("a split turn's start is summarized on its own and merged under the histo
 	-- Keeping 1 token keeps the last call and its result: the cut lands
 	-- inside the only turn, whose history is empty.
 	t.equal(#asked, 1)
-	t.equal(ends_with(asked[1].task, compaction.TURN_PREFIX_SUMMARIZATION_PROMPT), true)
-	t.equal(starts_with(asked[1].task, "# Conversation\n[User]: go"), true)
+	t.ends_with(asked[1].task, compaction.TURN_PREFIX_SUMMARIZATION_PROMPT)
+	t.starts_with(asked[1].task, "# Conversation\n[User]: go")
 	t.equal(rewrite.rewrite.keep, { 4, 5 })
-	t.equal(
-		contains(rewrite.rewrite.insert[1].text, "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nprefix summary"),
-		true
-	)
+	t.contains(rewrite.rewrite.insert[1].text, "No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nprefix summary")
 	-- The files of what it summarized: the call kept is not.
-	t.equal(contains(rewrite.rewrite.insert[1].text, "<read-files>\na.rs\n</read-files>"), true)
+	t.contains(rewrite.rewrite.insert[1].text, "<read-files>\na.rs\n</read-files>")
 end)
 
 t.case("a failed summary writes nothing, and is tried again after 2, then 4 turns", function()
@@ -196,26 +206,23 @@ t.case("a failed summary writes nothing, and is tried again after 2, then 4 turn
 end)
 
 t.case("an overflow compacts whatever the window, and fails with the summary's error", function()
-	local run, asked = compacting({ "summary" }, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 1, window = 0 } })
+	local run, asked = compacting({ "summary" }, { settings = settings_with({ window = 0 }) })
 	local rewrite = run:rewrite_context(view(first_run(), { trigger = "overflow", tokens = 3 }))
 	t.equal(#asked, 1)
 	t.equal(rewrite.rewrite.keep, { 4 })
 	local failing = compacting({ { ok = false, error = "cut", reason = "length" } })
-	local ok, why = pcall(function()
-		return failing:rewrite_context(view(first_run(), { trigger = "overflow" }))
-	end)
-	t.equal(ok, false)
-	t.equal(why, "Summarization failed: generation hit the token cap and the summary is incomplete")
+	t.equal(
+		t.errors(function()
+			return failing:rewrite_context(view(first_run(), { trigger = "overflow" }))
+		end),
+		"Summarization failed: generation hit the token cap and the summary is incomplete"
+	)
 	t.equal(failing.state.compacted, nil)
 end)
 
 t.case("an idle chat is summarized in its own conversation", function()
 	local run, asked = compacting({ "## Goal\nidle summary", "## Goal\nupdated" })
-	local messages = { user("go"), { role = "assistant", text = "first", tokens = 1 }, user("and then this"), {
-		role = "assistant",
-		text = "done",
-		tokens = 1,
-	} }
+	local messages = { user("go"), assistant("first"), user("and then this"), assistant("done") }
 	local rewrite = run:rewrite_context(view(messages, { trigger = "idle" }))
 	t.equal(#asked, 1)
 	-- What it drops goes first, as it was sent: all but the reply kept.
@@ -224,26 +231,22 @@ t.case("an idle chat is summarized in its own conversation", function()
 	t.equal(asked[1].task, compaction.in_context_request(false))
 	t.equal(rewrite.rewrite.keep, { 4 })
 	t.equal(rewrite.rewrite.says, "Compacted while idle")
-	t.equal(contains(rewrite.rewrite.insert[1].text, "idle summary"), true)
+	t.contains(rewrite.rewrite.insert[1].text, "idle summary")
 	-- The next one updates the summary the conversation opens with.
-	local next = { user(rewrite.rewrite.insert[1].text), { role = "assistant", text = "done", tokens = 1 }, user("next"), {
-		role = "assistant",
-		text = "again",
-		tokens = 1,
-	} }
+	local next = { user(rewrite.rewrite.insert[1].text), assistant("done"), user("next"), assistant("again") }
 	run:rewrite_context(view(next, { trigger = "idle" }))
 	t.equal(asked[2].task, compaction.in_context_request(true))
 	t.equal(asked[2].conversation, 3)
 end)
 
 t.case("with idle compaction off, an idle chat is left as it is", function()
-	local run, asked = compacting({ "s" }, { settings = { idle = false, reserve_tokens = 100, keep_recent_tokens = 1, window = 1000 } })
+	local run, asked = compacting({ "s" }, { settings = settings_with({ idle = false }) })
 	t.equal(run:rewrite_context(view(first_run(), { trigger = "idle" })), nil)
 	t.equal(#asked, 0)
 end)
 
 t.case("a cut that keeps everything asks nothing", function()
-	local run, asked = compacting({ "s" }, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 10 ^ 6, window = 1000 } })
+	local run, asked = compacting({ "s" }, { settings = settings_with({ keep_recent_tokens = 10 ^ 6 }) })
 	t.equal(run:rewrite_context(view(first_run())), nil)
 	t.equal(#asked, 0)
 end)
@@ -257,8 +260,10 @@ t.case("its settings pane switches idle compaction", function()
 	t.equal(t.load().settings.default.idle, true)
 end)
 
+local LARGE_SETTINGS = settings_with({ keep_recent_tokens = 20000, window = 200000 })
+
 t.case("context_compact checkpoints older messages at turn_end without an infer call", function()
-	local run, asked = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	local run, asked = compacting({}, { settings = LARGE_SETTINGS })
 	run:start({ input = "investigate", prefix_tokens = 1200 })
 	t.equal(run:tool("context_status", {}), {
 		turn = 0,
@@ -274,13 +279,8 @@ t.case("context_compact checkpoints older messages at turn_end without an infer 
 		user("investigate", 50),
 		read("c1", "src/lib.rs", 200),
 		result("c1", "contents of src/lib.rs"),
-		{
-			role = "assistant",
-			text = "",
-			tokens = 30,
-			calls = { { id = "c2", name = "context_compact", args = { summary = "..." }, order = { "summary" }, json = "{}" } },
-		},
-		{ role = "toolResult", text = '{"scheduled":true}', tokens = 10, call = "c2", name = "context_compact", ok = true },
+		tool_call("c2", "context_compact", { summary = "..." }, { "summary" }, 30),
+		result("c2", '{"scheduled":true}', { tokens = 10, name = "context_compact" }),
 	}
 	local rewrite = run:rewrite_context(view(messages, { turn = 2, tokens = 40000, window = 200000 }))
 	t.equal(#asked, 0, "model-written checkpoint makes no side infer request")
@@ -288,8 +288,8 @@ t.case("context_compact checkpoints older messages at turn_end without an infer 
 	t.equal(rewrite.rewrite.says, "Checkpointed the conversation so far")
 	t.equal(rewrite.rewrite.drops_conversation, true)
 	local opening = rewrite.rewrite.insert[1].text
-	t.equal(contains(opening, "## Goal\nFix parser\n\n## Findings\nsrc/lib.rs:42"), true, opening)
-	t.equal(contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>"), true, opening)
+	t.contains(opening, "## Goal\nFix parser\n\n## Findings\nsrc/lib.rs:42", opening)
+	t.contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>", opening)
 	t.equal(run.state.pending_checkpoint, nil)
 	t.equal(run:tool("context_status", {}), {
 		turn = 2,
@@ -303,36 +303,30 @@ end)
 
 t.case("context_compact rejects an empty summary or negative keep_recent_tokens", function()
 	local run = compacting({})
-	local ok_empty, why_empty = pcall(function()
+	t.equal(t.errors(function()
 		return run:tool("context_compact", { summary = "   " })
-	end)
-	t.equal(ok_empty, false)
-	t.equal(why_empty, "summary must not be empty")
-	local ok_neg, why_neg = pcall(function()
+	end), "summary must not be empty")
+	t.equal(t.errors(function()
 		return run:tool("context_compact", { summary = "checkpoint", keep_recent_tokens = -1 })
-	end)
-	t.equal(ok_neg, false)
-	t.equal(why_neg, "keep_recent_tokens must be a non-negative integer")
-	local ok_none, why_none = pcall(function()
+	end), "keep_recent_tokens must be a non-negative integer")
+	t.equal(t.errors(function()
 		return run:tool("context_compact", {})
-	end)
-	t.equal(ok_none, false)
-	t.equal(why_none, "context_compact requires summary, replace_calls, or drop_calls")
+	end), "context_compact requires summary, replace_calls, or drop_calls")
 end)
 
 t.case("context_status surfaces largest_results and surgical context_compact prunes in place", function()
-	local run, asked = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	local run, asked = compacting({}, { settings = LARGE_SETTINGS })
 	run:start({ input = "debug test failure" })
 
 	local turn1 = {
 		user("debug test failure", 20),
 		read("call_log", "build.log", 25),
-		{ role = "toolResult", text = string.rep("x", 18000), tokens = 4500, call = "call_log", name = "exec_command", ok = false },
+		result("call_log", string.rep("x", 18000), { tokens = 4500, name = "exec_command", ok = false }),
 		read("call_img", "shot.png", 15),
-		{ role = "toolResult", text = "[image]", tokens = 40, images = 1, call = "call_img", name = "read", ok = true },
+		result("call_img", "[image]", { tokens = 40, images = 1 }),
 		read("call_dead", "wrong.rs", 15),
-		{ role = "toolResult", text = string.rep("y", 1200), tokens = 300, call = "call_dead", name = "grep", ok = true },
-		{ role = "assistant", text = "inspected", tokens = 15 },
+		result("call_dead", string.rep("y", 1200), { tokens = 300, name = "grep" }),
+		assistant("inspected", 15),
 	}
 	t.equal(run:rewrite_context(view(turn1, { turn = 1, tokens = 5000, window = 200000 })), nil)
 	local status1 = run:tool("context_status", {})
@@ -357,22 +351,9 @@ t.case("context_status surfaces largest_results and surgical context_compact pru
 		}
 	)
 
-	local turn2 = {
-		turn1[1],
-		turn1[2],
-		turn1[3],
-		turn1[4],
-		turn1[5],
-		turn1[6],
-		turn1[7],
-		{
-			role = "assistant",
-			text = "",
-			tokens = 20,
-			calls = { { id = "call_prune", name = "context_compact", args = {}, order = {}, json = "{}" } },
-		},
-		{ role = "toolResult", text = '{"scheduled":true}', tokens = 10, call = "call_prune", name = "context_compact", ok = true },
-	}
+	local turn2 = table.move(turn1, 1, 7, 1, {})
+	table.insert(turn2, tool_call("call_prune", "context_compact", nil, nil, 20))
+	table.insert(turn2, result("call_prune", '{"scheduled":true}', { tokens = 10, name = "context_compact" }))
 	local pruned = run:rewrite_context(view(turn2, { turn = 2, tokens = 5030, window = 200000 }))
 	t.equal(#asked, 0, "surgical pruning makes no side infer call")
 	t.equal(pruned.rewrite.drops_conversation, false, "prefix stays intact")
@@ -393,21 +374,14 @@ end)
 t.property("surgical context_compact never drops the conversation prefix or touches the final message", function(draw)
 	local g = t.gen
 	local count = draw(g.integers({ min = 1, max = 5 }))
-	local run = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	local run = compacting({}, { settings = LARGE_SETTINGS })
 	local messages = { user("start", 10) }
 	local replace_calls, drop_calls = {}, {}
 	for i = 1, count do
 		local id = "c" .. i
 		local tok = draw(g.integers({ min = 50, max = 2000 }))
 		table.insert(messages, read(id, "f" .. i .. ".rs", 5))
-		table.insert(messages, {
-			role = "toolResult",
-			text = string.rep("z", tok * 4),
-			tokens = tok,
-			call = id,
-			name = "read",
-			ok = true,
-		})
+		table.insert(messages, result(id, string.rep("z", tok * 4), { tokens = tok }))
 		if i < count then
 			if draw(g.booleans()) then
 				replace_calls[id] = "summary for " .. id

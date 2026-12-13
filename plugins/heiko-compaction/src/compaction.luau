@@ -68,20 +68,6 @@ function compaction.slice(messages, range)
 	return table.move(messages, range[1], range[2], 1, {})
 end
 
--- `text` cut to its first `most` characters, with pi's note of how many
--- more there were.
-function compaction.truncate(text, most)
-	local total = utf8.len(text) or #text
-	if total <= most then
-		return text
-	end
-	local cut = utf8.offset(text, most + 1)
-	if cut == nil then
-		return string.sub(text, 1, most) .. "\n\n[... " .. (total - most) .. " more characters truncated]"
-	end
-	return string.sub(text, 1, cut - 1) .. "\n\n[... " .. (total - most) .. " more characters truncated]"
-end
-
 -- A call's arguments as pi writes them: `key=value, ...`, each value as
 -- compact JSON, in the model's order when known.
 compaction.arguments = heiko.compaction.format_call_args
@@ -126,15 +112,6 @@ function compaction.extract(files, messages)
 	end
 end
 
-local function sorted(set)
-	local list = {}
-	for path in pairs(set) do
-		table.insert(list, path)
-	end
-	table.sort(list)
-	return list
-end
-
 -- The files only read, and the files written or edited, each sorted
 -- (pi's `computeFileLists`).
 function compaction.file_lists(files)
@@ -151,7 +128,7 @@ function compaction.file_lists(files)
 			read_only[path] = true
 		end
 	end
-	return sorted(read_only), sorted(modified)
+	return heiko.values.sorted_keys(read_only), heiko.values.sorted_keys(modified)
 end
 
 -- The file lists in the tags a summary ends with (pi's

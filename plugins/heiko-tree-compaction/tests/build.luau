@@ -60,6 +60,10 @@ local function grown(entries, budget, ask, jobs)
 	return history, result, why
 end
 
+local function long_echo(ch)
+	return { kind = "echo", text = string.rep(ch or "v", 2 * N) }
+end
+
 -- An entry's text: words with no digits, `+` or `|`, so a label in a
 -- request can only come from the request itself.
 local entry = g.composite(function(draw)
@@ -114,7 +118,7 @@ t.property("growing builds every line within budget, asking only when needed", f
 		end
 		t.equal(request.instructions, build.COMPACT_PROMPT)
 		t.equal(#request.task, 2, "context, then the step")
-		t.equal(string.sub(request.task[1], 1, 6), "<chat>")
+		t.starts_with(request.task[1], "<chat>")
 	end
 end, { cases = 30 })
 
@@ -160,7 +164,7 @@ t.case("a long line goes back cut at the limit, and the shortest is kept", funct
 	local ask, asked = fake(function(_, n)
 		return string.rep("w", sizes[n])
 	end)
-	local history = grown({ { kind = "echo", text = string.rep("v", 2 * N) } }, 10000, ask)
+	local history = grown({ long_echo() }, 10000, ask)
 	t.equal(#asked, build.TRIES)
 	t.equal(#tree.text(history, tree.leaf(0)), 515)
 	local last = asked[#asked]
@@ -182,7 +186,7 @@ t.case("a line that fits stops the tries", function()
 	local ask, asked = fake(function(_, n)
 		return string.rep("w", n == 1 and 700 or 300)
 	end)
-	local history = grown({ { kind = "echo", text = string.rep("v", 2 * N) } }, 10000, ask)
+	local history = grown({ long_echo() }, 10000, ask)
 	t.equal(#asked, 2)
 	t.equal(#tree.text(history, tree.leaf(0)), 300)
 end)
@@ -191,13 +195,13 @@ t.case("a failed request, or an empty answer, fails the growth, naming the line"
 	local failing = fake(function()
 		return nil, "overloaded"
 	end)
-	local _, result, why = grown({ { kind = "echo", text = string.rep("v", 2 * N) } }, 10000, failing)
+	local _, result, why = grown({ long_echo() }, 10000, failing)
 	t.equal(result, nil)
 	t.equal(why, "the compactor failed on 0+1: overloaded")
 	local blank = fake(function()
 		return "  "
 	end)
-	_, result, why = grown({ { kind = "echo", text = string.rep("v", 2 * N) } }, 10000, blank)
+	_, result, why = grown({ long_echo() }, 10000, blank)
 	t.equal(why, "the compactor gave 0+1 an empty line")
 end)
 
@@ -205,13 +209,9 @@ t.case("a view that cannot fit says so", function()
 	local ask = fake(function(request)
 		return line_of(request, N)
 	end)
-	local entries = {}
-	for at = 1, 3 do
-		entries[at] = { kind = "echo", text = string.rep("v", 2 * N) }
-	end
-	local _, result, why = grown(entries, 10, ask)
+	local _, result, why = grown({ long_echo(), long_echo(), long_echo() }, 10, ask)
 	t.equal(result, nil)
-	t.equal(string.find(why, "over its 10, and nothing is left to merge", 1, true) ~= nil, true, why)
+	t.contains(why, "over its 10, and nothing is left to merge", why)
 end)
 
 t.case("a message is compressed with what came before it", function()
@@ -223,14 +223,14 @@ t.case("a message is compressed with what came before it", function()
 	build.grow(history, 10000, ask, { jobs = 8 })
 	local read = "read src/parse.rs " .. string.rep("p", N)
 	tree.push(history, { kind = "tool", text = read })
-	tree.push(history, { kind = "echo", text = string.rep("q", 2 * N) })
+	tree.push(history, long_echo("q"))
 	tree.push(history, { kind = "talk", text = "the parser bails on a closer" })
-	tree.push(history, { kind = "echo", text = string.rep("r", 2 * N) })
+	tree.push(history, long_echo("r"))
 	build.grow(history, 10000, ask, { jobs = 8 })
 	t.equal(#asked, 3)
 	local function context(message)
 		for _, request in ipairs(asked) do
-			if string.sub(step(request), -#message) == message then
+			if heiko.text.ends_with(step(request), message) then
 				return request.task[1]
 			end
 		end
@@ -244,12 +244,12 @@ t.case("a message is compressed with what came before it", function()
 	-- The talk line is built at once, needing no model; it still reads as
 	-- a message, after the tool line still being built.
 	local last = context(string.rep("r", 2 * N))
-	local head = "<chat>\nuser: fix the parser\n</chat>\n<recent>\ntool: read"
-	t.equal(string.sub(last, 1, #head), head)
-	local tail = "talk: the parser bails on a closer\n</recent>"
-	t.equal(string.sub(last, -#tail), tail)
-	local scale = "For scale, this line is exactly " .. N .. " bytes:\n" .. build.SCALE .. "\n\nCompress this message"
-	t.equal(string.sub(step(asked[1]), 1, #scale), scale)
+	t.starts_with(last, "<chat>\nuser: fix the parser\n</chat>\n<recent>\ntool: read")
+	t.ends_with(last, "talk: the parser bails on a closer\n</recent>")
+	t.starts_with(
+		step(asked[1]),
+		"For scale, this line is exactly " .. N .. " bytes:\n" .. build.SCALE .. "\n\nCompress this message"
+	)
 end)
 
 t.case("recent keeps the newest messages that fit in its 6,000 characters", function()

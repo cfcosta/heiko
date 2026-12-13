@@ -129,29 +129,15 @@ function decide.requests(entries, calls, goal, max_state, max_request)
 	if estimate.json_tenths(whole) <= max_state * 10 then
 		segments, alongside = { records }, false
 	else
-		local every = {}
+		local item_jsons = {}
 		for _, index in ipairs(candidates) do
-			table.insert(every, state.call_record(calls[index]))
-		end
-		local fixed = estimate.div_ceil(estimate.json_tenths(state_of("[]", "[]")), 10)
-		local all = estimate.div_ceil(estimate.json_tenths(state_of("[]", calls_json(every))), 10)
-		local largest = 0
-		for _, record in ipairs(every) do
-			local tokens = estimate.div_ceil(estimate.json_tenths(state.call_json(record)) + COMMA_TENTHS, 10)
-			if fixed + tokens <= max_state then
-				largest = math.max(largest, tokens)
-			end
-		end
-		local reserve = plan.reserve(fixed, all, largest, max_state)
-		local room = max_state - reserve
-		if room <= 0 then
-			return nil,
-				"the goal leaves no room for the history (~" .. fixed .. " of " .. max_state .. " tokens)"
+			table.insert(item_jsons, state.call_json(state.call_record(calls[index])))
 		end
 		local why
-		segments, why = history.split(records, room)
+		segments, why = history.split_for_items(records, item_jsons, state_of, max_state, "the goal")
 		if segments == nil then
-			return nil, why
+			-- Match the singular grammar when the goal alone fills the state.
+			return nil, string.gsub(why, "^the goal leave ", "the goal leaves ", 1)
 		end
 		alongside = true
 	end
@@ -217,25 +203,19 @@ function decide.ask(requests)
 		end
 		table.insert(commands, heiko.cmd.decide.ask({ state_json = request.state, questions = questions }))
 	end
-	local answers = heiko.all(commands)
-	local results = {}
-	for _, answer in ipairs(answers) do
+	local results, spent, first_error = {}, 0, nil
+	for _, answer in ipairs(heiko.all(commands)) do
 		if answer.ok then
 			local values = answer.values or {}
-			local cost = values[2]
-			table.insert(results, { answers = values[1], cost = type(cost) == "number" and cost or 0 })
-		else
-			table.insert(results, { error = tostring(answer.error) })
+			local cost = type(values[2]) == "number" and values[2] or 0
+			spent += cost
+			table.insert(results, { answers = values[1], cost = cost })
+		elseif first_error == nil then
+			first_error = tostring(answer.error)
 		end
 	end
-	local spent = 0
-	for _, result in ipairs(results) do
-		spent += result.cost or 0
-	end
-	for _, result in ipairs(results) do
-		if result.error ~= nil then
-			return nil, result.error, spent
-		end
+	if first_error ~= nil then
+		return nil, first_error, spent
 	end
 	return results, nil, spent
 end

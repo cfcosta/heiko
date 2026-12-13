@@ -170,25 +170,22 @@ return heiko.plugin({
 		if not settings.on or view.trigger == "idle" then
 			return nil
 		end
-		if view.trigger == "overflow" then
-			local rewritten, why = compact(view, model, env)
-			if why ~= nil then
-				error(why, 0)
+		local overflow = view.trigger == "overflow"
+		if not overflow then
+			local window = heiko.compaction.window_of(view, settings)
+			local due = view.turn >= (model.retry_at or 0)
+				and heiko.compaction.overfull(view.tokens, window, settings.reserve_tokens)
+			if not due then
+				return nil
 			end
-			model.failures = 0
-			model.retry_at = nil
-			return rewritten
-		end
-		local window = heiko.compaction.window_of(view, settings)
-		local due = view.turn >= (model.retry_at or 0)
-			and heiko.compaction.overfull(view.tokens, window, settings.reserve_tokens)
-		if not due then
-			return nil
 		end
 		local rewritten, why = compact(view, model, env)
-		-- When a line cannot be built the tree writes nothing, and the
-		-- summary after it steps in.
 		if why ~= nil then
+			if overflow then
+				error(why, 0)
+			end
+			-- When a line cannot be built the tree writes nothing, and the
+			-- summary after it steps in.
 			model.failures = (model.failures or 0) + 1
 			model.retry_at = heiko.compaction.backoff_turn(view.turn, model.failures)
 			heiko.log(why)

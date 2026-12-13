@@ -615,7 +615,7 @@ t.property("a cut result names an archive holding it", function(draw)
 		t.equal(last ~= nil, true, "no archive named in " .. text)
 		local rest = string.sub(text, last + #marker)
 		local ending = " (read or grep it if needed)]"
-		t.equal(string.sub(rest, -#ending), ending)
+		t.ends_with(rest, ending)
 		local named_path = string.sub(rest, 1, #rest - #ending)
 		t.equal(files[named_path], original)
 		t.equal(named[named_path], nil, named_path .. " named twice")

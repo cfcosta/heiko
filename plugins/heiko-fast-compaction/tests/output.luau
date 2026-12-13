@@ -11,14 +11,6 @@ local plan = require("plan")
 local decide = require("decide")
 local output = require("output")
 
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
-local function ends_with(text, part)
-	return string.sub(text, -#part) == part
-end
-
 -- `chars` characters of `pieces` repeated, from piece `from`, cut with
 -- `utf8.offset`.
 local function cycle(pieces, chars, from)
@@ -98,20 +90,6 @@ t.property("the gate passes only large successful text", function(draw)
 	end
 end, { cases = 200 })
 
--- `text` split at each new line.
-local function split_lines(text)
-	local out = {}
-	local at = 1
-	while true do
-		local found = string.find(text, "\n", at, true)
-		table.insert(out, string.sub(text, at, (found or #text + 1) - 1))
-		if found == nil then
-			return out
-		end
-		at = found + 1
-	end
-end
-
 -- The lines of an output make it up exactly, none over
 -- `MAX_LINE_CHARS`; its chunks cover them in order, at most
 -- `MAX_CHUNKS`. Rendering any choice of chunks keeps every kept line
@@ -149,8 +127,8 @@ t.property("rendering keeps lines verbatim and counts what it omits", function(d
 	local rendered = output.render(lines, chunks, keep, archive)
 	local header = output.HEADER .. "\n"
 	local footer = "\n\n[full output: " .. archive .. " (read or grep it if needed)]"
-	t.equal(starts_with(rendered, header), true)
-	t.equal(ends_with(rendered, footer), true)
+	t.starts_with(rendered, header)
+	t.ends_with(rendered, footer)
 	local body = string.sub(rendered, #header + 1, #rendered - #footer)
 
 	local expected = {}
@@ -177,7 +155,7 @@ t.property("rendering keeps lines verbatim and counts what it omits", function(d
 		end
 	end
 	local said = {}
-	for _, line in ipairs(split_lines(body)) do
+	for _, line in ipairs(string.split(body, "\n")) do
 		local count = string.match(line, "^%[(%d+) lines omitted%]$")
 		if count ~= nil then
 			table.insert(said, { omitted = tonumber(count) })
@@ -548,7 +526,7 @@ t.case("asking fails on an answer missing or out of range", function()
 	}
 	local asked, why = ask(missing, planned, 0.5)
 	t.equal(asked, nil)
-	t.equal(string.find(why, "The decider gave no yes/no answer", 1, true) ~= nil, true, why)
+	t.contains(why, "The decider gave no yes/no answer", why)
 	local wrong = {
 		ask = function(req)
 			return answering(req, function()
@@ -558,5 +536,5 @@ t.case("asking fails on an answer missing or out of range", function()
 	}
 	local again, out_of_range = ask(wrong, planned, 0.5)
 	t.equal(again, nil)
-	t.equal(string.find(out_of_range, "out of range", 1, true) ~= nil, true, out_of_range)
+	t.contains(out_of_range, "out of range", out_of_range)
 end)

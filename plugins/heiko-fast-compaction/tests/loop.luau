@@ -5,14 +5,6 @@
 local heiko = require("heiko")
 local t = heiko.test
 
-local function contains(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
 -- What a fake `read` of `path`, `size` characters long, answers.
 local function contents(path, size)
 	return "CONTENTS OF " .. path .. ": " .. string.rep("x", size)
@@ -99,8 +91,9 @@ t.loop(
 		t.equal(run.charged > 0, true, "charged")
 		local next = run.requests[3].messages
 		local first = result_text(next[3])
-		t.equal(starts_with(first, "CONTENTS OF a.rs: "), true, first)
-		t.equal(contains(first, "[fast-compaction truncated") and #first < 500, true, first)
+		t.starts_with(first, "CONTENTS OF a.rs: ", first)
+		t.contains(first, "[fast-compaction truncated", first)
+		t.equal(#first < 500, true, first)
 		-- The note names an archive holding the result whole.
 		local archive = string.match(first, "; full result: (.-) %(read or grep it if needed%)%]$")
 		t.equal(archive ~= nil, true, first)
@@ -110,8 +103,8 @@ t.loop(
 		t.equal(#run.decide, 1)
 		t.equal(run.decide[1].questions, { "call_t1", "result_t1" })
 		local state = json.encode(run.decide[1].state)
-		t.equal(contains(state, string.rep("x", 100)), false, "the output reached the decider")
-		t.equal(contains(state, "a.rs"), true, state)
+		t.equal(string.find(state, string.rep("x", 100), 1, true), nil, "the output reached the decider")
+		t.contains(state, "a.rs", state)
 
 		t.equal(#run.rewrites, 1)
 		t.equal(run.rewrites[1].plugin, "heiko-fast-compaction")
@@ -190,7 +183,7 @@ t.loop(
 	function(run)
 		t.equal(run.outcome.text, "done")
 		t.equal(#run.logs, 1, json.encode(run.logs))
-		t.equal(contains(run.logs[1], "The decider answered with status 503"), true, run.logs[1])
+		t.contains(run.logs[1], "The decider answered with status 503", run.logs[1])
 		t.equal(#run.requests[3].messages, 5)
 	end
 )
@@ -221,7 +214,7 @@ t.loop(
 		local fork = run.forks[1]
 		t.equal(fork.outcome.text, "forked")
 		local seen = run.requests[4].messages
-		t.equal(contains(result_text(seen[3]), "[fast-compaction truncated"), true, result_text(seen[3]))
+		t.contains(result_text(seen[3]), "[fast-compaction truncated", result_text(seen[3]))
 
 		local details = fork.rewrites[#fork.rewrites].details
 		local function action(call)

@@ -82,6 +82,12 @@ local function fitting(a, b)
 	return math.min(a + 1 + b, N)
 end
 
+local function build_fitting(history)
+	build_parents(history, function(_, a, b)
+		return fitting(a, b)
+	end)
+end
+
 t.property("node names round trip, and children tile their parent", function(draw)
 	local level = draw(g.integers({ min = 0, max = 12 }))
 	local index = draw(g.integers({ min = 0, max = 10000 }))
@@ -138,9 +144,7 @@ t.property("appending and fitting never splits a line", function(draw)
 		local before = tree.copy(history.view)
 		tree.push(history, { kind = "user", text = "m" .. id })
 		tree.set(history, tree.leaf(id), sized("l" .. id, bytes))
-		build_parents(history, function(_, a, b)
-			return fitting(a, b)
-		end)
+		build_fitting(history)
 		tree.fit(history, budget)
 		t.equal(tiles(history.view, id + 1), true)
 		for _, old in ipairs(before) do
@@ -187,9 +191,7 @@ end)
 
 t.property("zoom reaches every message under a line", function(draw)
 	local history = leaves(draw(lengths(64)))
-	build_parents(history, function(_, a, b)
-		return fitting(a, b)
-	end)
+	build_fitting(history)
 	tree.fit(history, draw(g.integers({ min = 0, max = 8000 })))
 	for _, line in ipairs(tree.copy(history.view)) do
 		local open = { line }
@@ -203,8 +205,8 @@ t.property("zoom reaches every message under a line", function(draw)
 				table.insert(reached, tree.first(node))
 			else
 				local first, second = string.match(shown, "^([^\n]*)\n([^\n]*)$")
-				t.equal(string.sub(first, 1, #tree.label(a) + 1), tree.label(a) .. "|")
-				t.equal(string.sub(second, 1, #tree.label(b) + 1), tree.label(b) .. "|")
+				t.starts_with(first, tree.label(a) .. "|")
+				t.starts_with(second, tree.label(b) .. "|")
 				table.insert(open, b)
 				table.insert(open, a)
 			end
@@ -225,9 +227,7 @@ end)
 t.property("render is one labelled line per part", function(draw)
 	local history = leaves(draw(lengths(100)))
 	tree.set(history, tree.leaf(0), "first\nline  with\tspaces")
-	build_parents(history, function(_, a, b)
-		return fitting(a, b)
-	end)
+	build_fitting(history)
 	tree.fit(history, draw(g.integers({ min = 0, max = 10000 })))
 	local rendered = tree.render(history)
 	local lines = string.split(rendered, "\n")
@@ -235,7 +235,7 @@ t.property("render is one labelled line per part", function(draw)
 	for at, line in ipairs(lines) do
 		local node = history.view[at]
 		local prefix = tree.label(node) .. "|"
-		t.equal(string.sub(line, 1, #prefix), prefix)
+		t.starts_with(line, prefix)
 		t.equal(string.sub(line, #prefix + 1), tree.flat(history, node))
 	end
 	if tree.same(history.view[1], tree.leaf(0)) then
@@ -247,9 +247,7 @@ end)
 
 t.property("restore gives back what was kept", function(draw)
 	local history = leaves(draw(lengths(100)))
-	build_parents(history, function(_, a, b)
-		return fitting(a, b)
-	end)
+	build_fitting(history)
 	tree.fit(history, draw(g.integers({ min = 0, max = 10000 })))
 	local restored = tree.restore(history.entries, history.nodes, history.view)
 	t.equal(restored, history)

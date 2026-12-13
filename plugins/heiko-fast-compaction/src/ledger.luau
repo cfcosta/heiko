@@ -4,6 +4,8 @@
 -- THIRD_PARTY_NOTICES.md). A ledger is the decisions by call id; a
 -- call's only ever escalates: keep, then drop its result, then drop the
 -- call.
+local heiko = require("heiko")
+
 local ledger = {}
 
 -- The note that marks a result this plugin cut, and its prefix, which
@@ -32,13 +34,8 @@ end
 
 -- The decisions, by call id in order.
 function ledger.list(by_id)
-	local ids = {}
-	for id in pairs(by_id) do
-		table.insert(ids, id)
-	end
-	table.sort(ids)
 	local out = {}
-	for _, id in ipairs(ids) do
+	for _, id in ipairs(heiko.values.sorted_keys(by_id)) do
 		table.insert(out, by_id[id])
 	end
 	return out

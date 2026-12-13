@@ -6,14 +6,6 @@ local t = heiko.test
 local g = t.gen
 local output = require("output")
 
-local function contains(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
 local ARCHIVE = "/tmp/a/heiko-"
 
 -- A read of `id`, its tool named after it so a fake decider can tell the
@@ -149,7 +141,7 @@ t.case("a pass marks what it drops on the calls' cards", function()
 	local cut = rewrite.rewrite.texts[1]
 	t.equal(cut.index, 5)
 	local archive = ARCHIVE .. "result-1.txt"
-	t.equal(contains(cut.text, "; full result: " .. archive .. " (read or grep it if needed)]"), true, cut.text)
+	t.contains(cut.text, "; full result: " .. archive .. " (read or grep it if needed)]", cut.text)
 	t.equal(written[archive], messages[5].text)
 	t.equal(#rewrite.rewrite.keep, #messages)
 	local view = run:view()
@@ -167,6 +159,10 @@ t.case("a pass marks what it drops on the calls' cards", function()
 	t.equal(rewrite.rewrite.says, "Rewrote the context to fit the window")
 end)
 
+local function ledger_row(call_id, tool, input, decision, matters, verbatim)
+	return { call_id = call_id, tool = tool, input = input, tokens = 1, matters = matters == nil and 0.9 or matters, verbatim = verbatim == nil and 0.9 or verbatim, decision = decision or "keep" }
+end
+
 -- The ledger keeps a call's short argument, not its input as JSON, and
 -- its page draws the argument of an input kept as JSON.
 t.case("the ledger shows a call's short argument", function()
@@ -180,11 +176,11 @@ t.case("the ledger shows a call's short argument", function()
 				{ before = 100, after = 50, results_dropped = 0, calls_dropped = 0, reduction_ratio = 0.5, detail = "d", window = 1000 },
 			},
 			ledger = {
-				{ call_id = "a", tool = "grep", input = '{"path":"src","pattern":"a|b"}', tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
-				{ call_id = "b", tool = "exec_command", input = '{"cmd":"make test"}', tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
-				{ call_id = "c", tool = "memory_read", input = '{"id":"n-1","title":"Retries"}', tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
-				{ call_id = "d", tool = "read", input = long, tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
-				{ call_id = "e", tool = "wait", input = '{"seconds":3}', tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
+				ledger_row("a", "grep", '{"path":"src","pattern":"a|b"}'),
+				ledger_row("b", "exec_command", '{"cmd":"make test"}'),
+				ledger_row("c", "memory_read", '{"id":"n-1","title":"Retries"}'),
+				ledger_row("d", "read", long),
+				ledger_row("e", "wait", '{"seconds":3}'),
 			},
 		},
 	}):view().page
@@ -204,10 +200,10 @@ t.case("each decision has its card label", function()
 				{ before = 100, after = 50, results_dropped = 1, calls_dropped = 1, reduction_ratio = 0.5, detail = "d", window = 1000 },
 			},
 			ledger = {
-				{ call_id = "p", tool = "read", input = "", tokens = 1, matters = json.null, verbatim = json.null, decision = "pinned" },
-				{ call_id = "k", tool = "read", input = "", tokens = 1, matters = 0.9, verbatim = 0.9, decision = "keep" },
-				{ call_id = "r", tool = "read", input = "", tokens = 1, matters = 0.9, verbatim = 0.1, decision = "drop_result" },
-				{ call_id = "d", tool = "read", input = "", tokens = 1, matters = 0.1, verbatim = 0.1, decision = "drop_call" },
+				ledger_row("p", "read", "", "pinned", json.null, json.null),
+				ledger_row("k", "read", "", "keep", 0.9, 0.9),
+				ledger_row("r", "read", "", "drop_result", 0.9, 0.1),
+				ledger_row("d", "read", "", "drop_call", 0.1, 0.1),
 			},
 		},
 	})
@@ -354,20 +350,28 @@ local function output_run(keep_all)
 	return run, asked, written
 end
 
+local function tool_event(id, extra)
+	local out = { id = id, name = "exec_command", args = { cmd = "make" }, ok = true, text = BUILD }
+	for key, value in pairs(extra or {}) do
+		out[key] = value
+	end
+	return out
+end
+
 -- An output cut as it arrived: the model reads the kept chunks, the
 -- whole output goes to its archive, and its card says what was kept of
 -- it and where the rest is.
 t.case("a cut output goes on its card", function()
 	local run, asked, written = output_run(false)
-	local answer = run:after_tool_result({ id = "x", name = "exec_command", args = { cmd = "make" }, ok = true, text = BUILD, truncated = false })
+	local answer = run:after_tool_result(tool_event("x", { truncated = false }))
 	t.equal(asked.count >= 1, true)
 	t.equal(answer.flag, false)
-	t.equal(starts_with(answer.text, output.HEADER .. "\n"), true)
-	t.equal(contains(answer.text, "step 0 of the build\n"), true)
-	t.equal(contains(answer.text, "step 39 of the build\n"), true)
-	t.equal(contains(answer.text, "step 40 of the build"), false)
-	t.equal(contains(answer.text, "step 399 of the build"), true)
-	t.equal(contains(answer.text, "[340 lines omitted]"), true)
+	t.starts_with(answer.text, output.HEADER .. "\n")
+	t.contains(answer.text, "step 0 of the build\n")
+	t.contains(answer.text, "step 39 of the build\n")
+	t.equal(string.find(answer.text, "step 40 of the build", 1, true), nil)
+	t.contains(answer.text, "step 399 of the build")
+	t.contains(answer.text, "[340 lines omitted]")
 	local archive = ARCHIVE .. "output-1.txt"
 	t.equal(written[archive], BUILD)
 	local cut = run:view().calls.x.cut
@@ -382,15 +386,15 @@ end)
 -- puts nothing on its card; one the gate stops never reaches the decider.
 t.case("an output kept whole or gated changes nothing", function()
 	local run, asked, written = output_run(true)
-	t.equal(run:after_tool_result({ id = "x", name = "exec_command", args = { cmd = "make" }, ok = true, text = BUILD }), nil)
+	t.equal(run:after_tool_result(tool_event("x")), nil)
 	t.equal(asked.count >= 1, true)
 	t.equal(next(written), nil)
 	t.equal(run.state.outputs[1].pruned, false)
 	t.equal(run:view().calls.x, nil)
 	local gated, never = output_run(false)
-	t.equal(gated:after_tool_result({ id = "y", name = "read", args = { path = "a" }, ok = true, text = BUILD }), nil)
-	t.equal(gated:after_tool_result({ id = "z", name = "exec_command", args = { cmd = "make" }, ok = false, text = BUILD }), nil)
-	t.equal(gated:after_tool_result({ id = "w", name = "exec_command", args = { cmd = "make" }, ok = true, text = BUILD, truncated = true }), nil)
+	t.equal(gated:after_tool_result(tool_event("y", { name = "read", args = { path = "a" } })), nil)
+	t.equal(gated:after_tool_result(tool_event("z", { ok = false })), nil)
+	t.equal(gated:after_tool_result(tool_event("w", { truncated = true })), nil)
 	t.equal(never.count, 0)
 end)
 
@@ -509,11 +513,9 @@ t.case("overflow always runs", function()
 	t.equal(run:rewrite_context(view_of(messages_of({ "a" }), { tokens = 1 })) ~= nil, true)
 	t.equal(asked.count, 1)
 	local failing = running({}, { fail = true })
-	local ok, why = pcall(function()
+	t.errors(function()
 		return failing:rewrite_context(view_of(messages_of({ "a" })))
-	end)
-	t.equal(ok, false)
-	t.equal(contains(tostring(why), "The decider answered with status 503"), true, tostring(why))
+	end, "The decider answered with status 503")
 	local quiet = running({}, { fail = true })
 	t.equal(quiet:rewrite_context(view_of(messages_of({ "a" }), { trigger = "turn_end", tokens = 900 })), nil)
 	t.equal(#quiet.logs, 1)

@@ -6,14 +6,6 @@ local t = heiko.test
 
 local HEADER = "[fast-compaction pruned this output: kept lines are verbatim, omitted lines are marked]"
 
-local function contains(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
-local function starts_with(text, part)
-	return string.sub(text, 1, #part) == part
-end
-
 -- A build log of `lines` lines, with an error halfway.
 local function build_log(lines)
 	local out = {}
@@ -84,9 +76,9 @@ local LOG = build_log(3000)
 t.loop("a large output reaches the model pruned", one_build(LOG), function(run)
 	t.equal(run.outcome.text, "done")
 	local seen = seen_result(run)
-	t.equal(starts_with(seen, HEADER), true, seen)
-	t.equal(contains(seen, "error[E0425]: cannot find value `widget`"), true, seen)
-	t.equal(contains(seen, " lines omitted]"), true, seen)
+	t.starts_with(seen, HEADER, seen)
+	t.contains(seen, "error[E0425]: cannot find value `widget`", seen)
+	t.contains(seen, " lines omitted]", seen)
 	t.equal(#seen < #LOG / 2, true, #seen .. " of " .. #LOG)
 	local archive = footer_archive(seen)
 	t.equal(archive ~= nil, true, seen)
@@ -99,7 +91,7 @@ t.loop("a large output reaches the model pruned", one_build(LOG), function(run)
 	t.equal(run.decide[1].state.command, "cargo build")
 	t.equal(run.decide[1].state.task, "fix the build")
 	local history = json.encode(run.decide[1].state.history)
-	t.equal(contains(history, "fix the build"), true, history)
+	t.contains(history, "fix the build", history)
 	t.equal(run.outcome.usage.cost.total > 0, true, "The decider's usage is charged")
 
 	local reports = outputs(run)
@@ -133,8 +125,8 @@ t.loop(
 	}),
 	function(run)
 		local seen = seen_result(run)
-		t.equal(starts_with(seen, HEADER), true, seen)
-		t.equal(contains(seen, "error[E0425]"), true, seen)
+		t.starts_with(seen, HEADER, seen)
+		t.contains(seen, "error[E0425]", seen)
 		t.equal(run.decide[1].state.command, "write_stdin: y\n")
 		t.equal(outputs(run)[1].pruned, true)
 	end
@@ -167,7 +159,7 @@ t.loop("a decide failure leaves the output", one_build(LOG, { decide = { error =
 	t.equal(run.outcome.text, "done")
 	t.equal(seen_result(run), LOG)
 	t.equal(#run.logs, 1, json.encode(run.logs))
-	t.equal(contains(run.logs[1], "The decider answered with status 503"), true, run.logs[1])
+	t.contains(run.logs[1], "The decider answered with status 503", run.logs[1])
 	t.equal(archived(run), {})
 end)
 

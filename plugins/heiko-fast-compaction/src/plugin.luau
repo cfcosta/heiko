@@ -178,25 +178,20 @@ local function pass(view, model, settings)
 			end
 		end
 	end
-	local function counted(action)
-		local n = 0
-		for at, decision in ipairs(decided.decisions) do
-			if not calls[at].pinned and decision.action == action then
-				n += 1
-			end
+	local pinned, counts = 0, { keep = 0, drop_result = 0, drop_call = 0 }
+	for at, decision in ipairs(decided.decisions) do
+		if calls[at].pinned then
+			pinned += 1
+		else
+			counts[decision.action] = (counts[decision.action] or 0) + 1
 		end
-		return n
-	end
-	local pinned = 0
-	for _, call in ipairs(calls) do
-		pinned += call.pinned and 1 or 0
 	end
 	local stats = {
 		calls = #calls,
 		pinned = pinned,
-		kept = counted("keep"),
-		results_dropped = counted("drop_result"),
-		calls_dropped = counted("drop_call"),
+		kept = counts.keep,
+		results_dropped = counts.drop_result,
+		calls_dropped = counts.drop_call,
 		requests = decided.requests,
 		state_tokens = decided.state_tokens,
 		state_stage = decided.segments == 1 and "whole" or (decided.segments .. " segments"),
@@ -379,39 +374,27 @@ local function ledger_page(state_now)
 	if last == nil then
 		return ui.empty("Nothing pruned in this run yet.")
 	end
-	local kept, pinned, results, calls = 0, 0, 0, 0
-	for _, entry in ipairs(state_now.ledger or {}) do
-		if entry.decision == "keep" then
-			kept += 1
-		elseif entry.decision == "pinned" then
-			pinned += 1
-		elseif entry.decision == "drop_result" then
-			results += 1
-		else
-			calls += 1
-		end
-	end
-	local saved = 0
+	local saved, pruned_outputs = 0, 0
 	for _, cut in ipairs(state_now.outputs or {}) do
 		if cut.pruned then
 			saved += cut.tokens_before - cut.tokens_after
+			pruned_outputs += 1
 		end
 	end
-	local pruned_outputs = 0
-	for _, cut in ipairs(state_now.outputs or {}) do
-		pruned_outputs += cut.pruned and 1 or 0
+	local function odds(p)
+		if p == nil or p == json.null then
+			return ui.toned("·", "neutral", true)
+		end
+		return ui.row({
+			ui.bars(math.floor(p * ODDS_TICKS + 0.5), { total = ODDS_TICKS }),
+			ui.mono(string.format("%.2f", p)),
+		})
 	end
+	local counts = { keep = 0, pinned = 0, drop_result = 0, drop_call = 0 }
 	local rows = {}
 	for _, entry in ipairs(state_now.ledger or {}) do
-		local odds = function(p)
-			if p == nil or p == json.null then
-				return ui.toned("·", "neutral", true)
-			end
-			return ui.row({
-				ui.bars(math.floor(p * ODDS_TICKS + 0.5), { total = ODDS_TICKS }),
-				ui.mono(string.format("%.2f", p)),
-			})
-		end
+		local bucket = counts[entry.decision] ~= nil and entry.decision or "drop_call"
+		counts[bucket] += 1
 		table.insert(rows, {
 			ui.mono(entry.tool),
 			ui.mono(heiko.text.cut(argument(entry.input), ARGUMENT_CHARS)),
@@ -433,10 +416,10 @@ local function ledger_page(state_now)
 				ui.stack({
 					ui.table({}, {
 						{
-							counted(pinned, "pinned"),
-							counted(kept, "kept"),
-							counted(results, "result dropped"),
-							counted(calls, "call dropped"),
+							counted(counts.pinned, "pinned"),
+							counted(counts.keep, "kept"),
+							counted(counts.drop_result, "result dropped"),
+							counted(counts.drop_call, "call dropped"),
 						},
 					}),
 					ui.rows({

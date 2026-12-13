@@ -10,6 +10,8 @@ local tree = require("tree")
 local build = require("build")
 
 local ON = { on = true, reserve_tokens = 100, keep_recent_tokens = 1, window = 1000, view_bytes = 64000, jobs = 8 }
+local NO_WINDOW = table.clone(ON)
+NO_WINDOW.window = 0
 
 local function contents(path)
 	return "contents of " .. path .. ": " .. string.rep("fn main() {} ", 60)
@@ -90,15 +92,14 @@ t.case("past the threshold, the older messages fold into the view", function()
 	t.equal(#asked, 1)
 	t.equal(asked[1].instructions, build.COMPACT_PROMPT)
 	t.equal(asked[1].effort, "high")
-	local wanted = "echo: [read] " .. contents("src/lib.rs")
-	t.equal(string.sub(asked[1].task[2], -#wanted), wanted)
+	t.ends_with(asked[1].task[2], "echo: [read] " .. contents("src/lib.rs"))
 	-- The view, then the kept message.
 	t.equal(rewrite.keep, { 4 })
 	t.equal(rewrite.insert[1].before, 4)
 	local lines = lines_of(rewrite.insert[1].text)
 	t.equal(lines[1], "0+1|user: go")
 	t.equal(lines[2], '1+1|tool: read {"path":"src/lib.rs"}')
-	t.equal(string.sub(lines[3], 1, 20), "2+1|echo: read gave ")
+	t.starts_with(lines[3], "2+1|echo: read gave ")
 	t.equal(#lines, 3)
 	t.equal(rewrite.drops_conversation, true)
 	t.equal(rewrite.details.entries, 3)
@@ -120,7 +121,7 @@ t.case("a second compaction folds only what came since", function()
 		user("and also this"),
 	}
 	local rewrite = run:rewrite_context(view(second, { turn = 2 })).rewrite
-	t.equal(string.sub(asked[2].task[1], 1, 27), "<chat>\nuser: go\ntool: read ")
+	t.starts_with(asked[2].task[1], "<chat>\nuser: go\ntool: read ")
 	local labels = {}
 	for _, line in ipairs(lines_of(rewrite.insert[1].text)) do
 		table.insert(labels, string.split(line, "|")[1])
@@ -140,17 +141,13 @@ end)
 t.case("under the threshold, or with no window, nothing folds", function()
 	local run, asked = folding()
 	t.equal(run:rewrite_context(view(first_run(), { tokens = 900 })), nil)
-	local unknown = tree.copy(ON)
-	unknown.window = 0
-	local open = folding({ settings = unknown })
+	local open = folding({ settings = NO_WINDOW })
 	t.equal(open:rewrite_context(view(first_run(), { tokens = 10 ^ 9 })), nil)
 	t.equal(#asked, 0)
 end)
 
 t.case("an overflow folds whatever the window, and fails with the line's error", function()
-	local unknown = tree.copy(ON)
-	unknown.window = 0
-	local run, asked = folding({ settings = unknown })
+	local run, asked = folding({ settings = NO_WINDOW })
 	t.equal(run:rewrite_context(view(first_run(), { trigger = "overflow", tokens = 3 })) ~= nil, true)
 	t.equal(#asked, 1)
 	local failing = folding({
@@ -158,11 +155,12 @@ t.case("an overflow folds whatever the window, and fails with the line's error",
 			return { ok = false, error = "refused", reason = "error" }
 		end,
 	})
-	local ok, why = pcall(function()
-		return failing:rewrite_context(view(first_run(), { trigger = "overflow" }))
-	end)
-	t.equal(ok, false)
-	t.equal(why, "the compactor failed on 2+1: refused")
+	t.equal(
+		t.errors(function()
+			return failing:rewrite_context(view(first_run(), { trigger = "overflow" }))
+		end),
+		"the compactor failed on 2+1: refused"
+	)
 end)
 
 t.case("a failed line writes nothing, and is tried again after 2 turns", function()
@@ -185,11 +183,12 @@ end)
 
 t.case("zoom opens what was folded, and says when there is nothing", function()
 	local run = folding()
-	local ok, why = pcall(function()
-		return run:tool("zoom", { id = 0, n = 1 })
-	end)
-	t.equal(ok, false)
-	t.equal(why, "Nothing has been compacted yet: there is no line to open.")
+	t.equal(
+		t.errors(function()
+			return run:tool("zoom", { id = 0, n = 1 })
+		end),
+		"Nothing has been compacted yet: there is no line to open."
+	)
 	run:rewrite_context(view(first_run()))
 	t.equal(run:tool("zoom", { id = 2, n = 1 }), "2+1|echo: [read] " .. contents("src/lib.rs"))
 	t.equal(run:tool("zoom", { id = 0, n = 2 }), '0+1|user: go\n1+1|tool: read {"path":"src/lib.rs"}')
@@ -200,10 +199,12 @@ t.case("zoom opens what was folded, and says when there is nothing", function()
 		receipt = { heiko.ui.receipt.count(2, "message") },
 		body = heiko.ui.form.code(nil, opened),
 	})
-	ok, why = pcall(function()
-		return run:tool("zoom", { id = 1, n = 2 })
-	end)
-	t.equal(why, "No line 1+2.")
+	t.equal(
+		t.errors(function()
+			return run:tool("zoom", { id = 1, n = 2 })
+		end),
+		"No line 1+2."
+	)
 end)
 
 t.case("zoom is offered while the tree is on, and its pane switches it", function()

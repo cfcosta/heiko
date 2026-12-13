@@ -201,26 +201,11 @@ function output.plan(lines, records, task, command, settings)
 		return state.list(parts)
 	end
 	local max_state = settings.max_state_tokens
-	local all = {}
-	for index in ipairs(texts) do
-		all[index] = index
+	local item_jsons = {}
+	for index, chunk in ipairs(texts) do
+		item_jsons[index] = chunk_json(chunk)
 	end
-	local fixed = estimate.div_ceil(estimate.json_tenths(state_of("[]", "[]")), 10)
-	local everything = estimate.div_ceil(estimate.json_tenths(state_of("[]", chunks_json(all))), 10)
-	local largest = 0
-	for _, chunk in ipairs(texts) do
-		local tokens = estimate.div_ceil(estimate.json_tenths(chunk_json(chunk)) + COMMA_TENTHS, 10)
-		if fixed + tokens <= max_state then
-			largest = math.max(largest, tokens)
-		end
-	end
-	local reserve = plan.reserve(fixed, everything, largest, max_state)
-	local room = max_state - reserve
-	if room <= 0 then
-		return nil,
-			"the task and command leave no room for the history (~" .. fixed .. " of " .. max_state .. " tokens)"
-	end
-	local segments, why = history.split(records, room)
+	local segments, why = history.split_for_items(records, item_jsons, state_of, max_state, "the task and command")
 	if segments == nil then
 		return nil, why
 	end
@@ -228,7 +213,7 @@ function output.plan(lines, records, task, command, settings)
 	for index, chunk in ipairs(texts) do
 		local question = output.question(chunk.id)
 		items[index] = {
-			state_tenths = estimate.json_tenths(chunk_json(chunk)) + COMMA_TENTHS,
+			state_tenths = estimate.json_tenths(item_jsons[index]) + COMMA_TENTHS,
 			question_tenths = estimate.json_tenths(decide.questions_json({ { id = question.id, json = question.json } })),
 		}
 	end
