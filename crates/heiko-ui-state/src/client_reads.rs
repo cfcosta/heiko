@@ -174,11 +174,6 @@ impl Subscriptions {
         }
         Changes::default()
     }
-    pub(crate) fn forget_host(&mut self) {
-        self.reads.clear();
-        self.by_mount.clear();
-    }
-
     /// Replaces the authorized query set of one committed component frame.
     pub fn select(
         &mut self,
@@ -432,23 +427,22 @@ mod tests {
 
     #[test]
     fn client_subscriptions_deliver_after_unlock_and_discard_revoked_results() {
-        let workspace =
-            Mutex::new(HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16])));
+        let workspace = Mutex::new((
+            HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16])),
+            Subscriptions::default(),
+        ));
         let mut registry = Registry::default();
         let first = mount(&mut registry, 1);
         let second = mount(&mut registry, 2);
         let work = key("work");
         let home = key("home");
-        let first_select = workspace
-            .lock()
-            .unwrap()
-            .client_reads
-            .select(first, [work.clone()]);
+        let first_select =
+            workspace.lock().unwrap().1.select(first, [work.clone()]);
         assert!(
             workspace
                 .lock()
                 .unwrap()
-                .client_reads
+                .1
                 .select(second, [work.clone()])
                 .requests
                 .is_empty()
@@ -459,17 +453,13 @@ mod tests {
         // The reader can reenter the actual workspace before returning its payload.
         let read = |ticket: &Ticket, revision| {
             assert_eq!(
-                workspace.try_lock().unwrap().route(),
+                workspace.try_lock().unwrap().0.route(),
                 &crate::route::Route::inbox()
             );
             Reply::Ready(page(&ticket.key, revision))
         };
         let reply = read(ticket, 1);
-        let notices = workspace
-            .lock()
-            .unwrap()
-            .client_reads
-            .deliver(ticket, reply);
+        let notices = workspace.lock().unwrap().1.deliver(ticket, reply);
         assert_eq!(
             notices
                 .iter()
@@ -477,7 +467,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [first, second]
         );
-        let refresh = workspace.lock().unwrap().client_reads.refresh(&work);
+        let refresh = workspace.lock().unwrap().1.refresh(&work);
         let [Request::Fetch(latest)] = refresh.requests.as_slice() else {
             panic!("one refresh")
         };
@@ -485,26 +475,20 @@ mod tests {
             workspace
                 .lock()
                 .unwrap()
-                .client_reads
+                .1
                 .select(first, [home.clone()])
                 .requests
                 .iter()
                 .all(|request| matches!(request, Request::Fetch(_)))
         );
-        let denied = workspace.lock().unwrap().client_reads.revoke(&work.scope);
+        let denied = workspace.lock().unwrap().1.revoke(&work.scope);
         assert_eq!(denied.requests, [Request::Cancel(latest.clone())]);
         assert_eq!(denied.notices.len(), 1);
         let reply = read(latest, 2);
         let mut state = workspace.lock().unwrap();
-        assert!(state.client_reads.deliver(latest, reply).is_empty());
-        assert_eq!(
-            *state.client_reads.snapshot(second)[&work],
-            ReadState::Denied
-        );
-        assert_eq!(
-            *state.client_reads.snapshot(first)[&home],
-            ReadState::Loading
-        );
+        assert!(state.1.deliver(latest, reply).is_empty());
+        assert_eq!(*state.1.snapshot(second)[&work], ReadState::Denied);
+        assert_eq!(*state.1.snapshot(first)[&home], ReadState::Loading);
     }
 
     #[hegel::test(test_cases = 72)]

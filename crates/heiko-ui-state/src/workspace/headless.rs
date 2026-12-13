@@ -585,8 +585,6 @@ struct NavigationEntry {
 
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
-    /// Subscriptions of the device-local client presentation.
-    pub client_reads: crate::client_reads::Subscriptions,
     client_release: NoticeHistory,
     client_release_host: Option<ReplicaId>,
     client_graph: crate::client_graph_replica::Replica,
@@ -677,7 +675,6 @@ impl HeadlessWorkspace {
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
-            client_reads: crate::client_reads::Subscriptions::default(),
             client_release: NoticeHistory::default(),
             client_release_host: None,
             client_graph: crate::client_graph_replica::Replica::default(),
@@ -986,7 +983,6 @@ impl HeadlessWorkspace {
     /// state and cached plugin views, composer draft, and causal HLC clock)
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
-        self.client_reads.forget_host();
         self.client_release = NoticeHistory::default();
         self.bind_client_release_host(self.client_release_host);
         self.client_graph = Default::default();
