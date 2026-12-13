@@ -450,9 +450,7 @@ impl Mounted {
         if !self.is_visible(state) {
             return;
         }
-        let Ok(event) = Event::capture(handle, Source::Pointer) else {
-            return;
-        };
+        let event = Event::capture(handle, Source::Pointer);
         let mut live = self.live.lock().expect("mounted project page");
         if !live.active {
             return;
@@ -463,7 +461,7 @@ impl Mounted {
             ..
         } = &mut *live;
         let accepted = dispatcher.activate(
-            bindings, &self.owner, event,
+            bindings, &self.owner, &event,
             |effect| matches!(effect, Effect::Service(proposal) if proposal.scope == self.query.scope),
             |_| unreachable!("client list pages use direct service bindings"),
         );

@@ -36,7 +36,7 @@ impl RuneShellState {
         dispatcher: &mut Dispatcher,
         registry: &Registry<Target>,
         owner: &Owner,
-        input: Event,
+        input: &Event,
         pages: &KnownPages,
         update: impl FnOnce(
             &LocalEvent,
@@ -277,7 +277,7 @@ mod tests {
         let handle = registry
             .paint(mount, [(control.clone(), Target::Direct(effect))])
             .unwrap()[&control];
-        Event::capture(handle, Source::Keyboard).unwrap()
+        Event::capture(handle, Source::Keyboard)
     }
 
     #[test]
@@ -312,7 +312,7 @@ mod tests {
                     &mut dispatcher,
                     &bindings,
                     &owner,
-                    event,
+                    &event,
                     &pages,
                     |_| unreachable!(),
                 )
@@ -366,7 +366,7 @@ mod tests {
                     &mut dispatcher,
                     &registry,
                     &owner,
-                    event,
+                    &event,
                     &pages,
                     |_| unreachable!()
                 ),
@@ -393,7 +393,7 @@ mod tests {
                     &mut dispatcher,
                     &registry,
                     &owner,
-                    stale,
+                    &stale,
                     &pages,
                     |_| unreachable!()
                 )
@@ -409,7 +409,7 @@ mod tests {
                     &mut dispatcher,
                     &registry,
                     &owner,
-                    stale_scope,
+                    &stale_scope,
                     &pages,
                     |_| unreachable!()
                 )

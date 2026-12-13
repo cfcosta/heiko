@@ -784,13 +784,12 @@ end) }
         )
         .unwrap();
     let direct_event =
-        Event::capture(*handles.values().next().unwrap(), Source::Pointer)
-            .unwrap();
+        Event::capture(*handles.values().next().unwrap(), Source::Pointer);
     let direct_op = dispatch
         .activate(
             &registry,
             &owner("direct"),
-            direct_event,
+            &direct_event,
             |_| true,
             |_| panic!("direct callback"),
         )
@@ -805,7 +804,6 @@ end) }
                 mount.handle(binding).unwrap(),
                 Source::Accessibility,
             )
-            .unwrap()
         };
     let review = event(&local);
     assert!(
@@ -813,7 +811,7 @@ end) }
             .activate(
                 &mut registry,
                 &mut dispatch,
-                review,
+                &review,
                 &inputs,
                 &edits,
                 &fields,
@@ -836,7 +834,7 @@ end) }
         .activate(
             &mut registry,
             &mut dispatch,
-            save,
+            &save,
             &newer,
             &edits,
             &fields,
@@ -857,7 +855,7 @@ end) }
         local.activate(
             &mut registry,
             &mut dispatch,
-            save,
+            &save,
             &newer,
             &edits,
             &fields,
@@ -963,7 +961,6 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
     let event = |mount: &ActionMount| {
         let binding = *mount.frame().bindings.keys().next().unwrap();
         Event::capture(mount.handle(binding).unwrap(), Source::Keyboard)
-            .unwrap()
     };
 
     let mut registry = Registry::default();
@@ -1003,7 +1000,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         .activate(
             &mut registry,
             &mut dispatch,
-            event(&active),
+            &event(&active),
             &inputs,
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -1058,7 +1055,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         .activate(
             &mut registry,
             &mut dispatch,
-            save,
+            &save,
             &inputs,
             &edits,
             &BTreeMap::new(),
@@ -1077,7 +1074,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
     let failure = replacement.activate(
         &mut registry,
         &mut dispatch,
-        save,
+        &save,
         &inputs,
         &edits,
         &BTreeMap::new(),
@@ -1093,7 +1090,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         .activate(
             &mut registry,
             &mut dispatch,
-            event(&replacement),
+            &event(&replacement),
             &inputs,
             &edits,
             &BTreeMap::new(),
@@ -1104,7 +1101,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
     let failure = replacement.activate(
         &mut registry,
         &mut dispatch,
-        event(&replacement),
+        &event(&replacement),
         &inputs,
         &edits,
         &BTreeMap::new(),

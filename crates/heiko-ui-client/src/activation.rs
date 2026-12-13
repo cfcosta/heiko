@@ -1,8 +1,8 @@
 //! One native gate for pointer, keyboard and accessibility activations.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::atomic::{AtomicU64, Ordering},
+    collections::BTreeMap,
+    sync::{Arc, Mutex, Weak},
 };
 
 use serde_json::Value;
@@ -11,14 +11,12 @@ use crate::{
     PackageId,
     RecordId,
     RecordRef,
-    binding::{Handle, MountId, Owner, Registry},
+    binding::{Handle, Owner, Registry},
     operation::OperationId,
     read::QueryScope,
     resolve::PublicPin,
     route::Route,
 };
-
-static NEXT_EVENT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -27,21 +25,32 @@ pub enum Source {
     Accessibility,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Event {
-    identity: u64,
+    deliveries: Arc<Mutex<Vec<Weak<()>>>>,
     handle: Handle,
     pub source: Source,
 }
 
 impl Event {
-    /// Captures the native event once. Re-delivery keeps the same value.
-    pub fn capture(handle: Handle, source: Source) -> Result<Self, Refusal> {
-        Ok(Self {
-            identity: allocate(&NEXT_EVENT)?,
+    /// All deliveries of a captured native event share its replay state.
+    pub fn capture(handle: Handle, source: Source) -> Self {
+        Self {
+            deliveries: Arc::default(),
             handle,
             source,
-        })
+        }
+    }
+
+    fn claim(&self, dispatcher: &Arc<()>) -> Result<(), Refusal> {
+        let mut delivered = self.deliveries.lock().expect("event deliveries");
+        let identity = Arc::downgrade(dispatcher);
+        delivered.retain(|entry| entry.strong_count() > 0);
+        if delivered.iter().any(|entry| entry.ptr_eq(&identity)) {
+            return Err(Refusal::Duplicate);
+        }
+        delivered.push(identity);
+        Ok(())
     }
 }
 
@@ -94,7 +103,6 @@ pub enum Refusal {
     Revoked,
     Invalid,
     NoEffect,
-    Exhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,8 +131,9 @@ impl From<&Proposal> for Pending {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Dispatcher {
-    seen: BTreeMap<MountId, BTreeSet<u64>>,
+    identity: Arc<()>,
     pending: BTreeMap<Pending, RequestId>,
     by_request: BTreeMap<RequestId, Pending>,
 }
@@ -137,18 +146,14 @@ impl Dispatcher {
         &mut self,
         registry: &Registry<Target>,
         owner: &Owner,
-        event: Event,
+        event: &Event,
         authorize: impl FnOnce(&Effect) -> bool,
         update: impl FnOnce(&LocalEvent) -> Result<Option<Effect>, Refusal>,
     ) -> Result<Accepted, Refusal> {
-        self.seen.retain(|mount, _| registry.is_mounted(*mount));
         let binding = registry
             .resolve(owner, event.handle)
             .ok_or(Refusal::Expired)?;
-        let seen = self.seen.entry(event.handle.mount()).or_default();
-        if !seen.insert(event.identity) {
-            return Err(Refusal::Duplicate);
-        }
+        event.claim(&self.identity)?;
         let effect = match binding {
             Target::Direct(effect) => effect.clone(),
             Target::Local(event) => update(event)?.ok_or(Refusal::NoEffect)?,
@@ -201,14 +206,6 @@ impl Dispatcher {
         self.pending.remove(&key);
         true
     }
-}
-
-fn allocate(sequence: &AtomicU64) -> Result<u64, Refusal> {
-    sequence
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-            id.checked_add(1)
-        })
-        .map_err(|_| Refusal::Exhausted)
 }
 
 #[cfg(test)]
@@ -311,14 +308,13 @@ mod tests {
         let b7 = Event::capture(
             registry.handle(mount, &b).unwrap(),
             Source::Pointer,
-        )
-        .unwrap();
+        );
         let mut dispatch = Dispatcher::default();
         let direct = dispatch
             .activate(
                 &registry,
                 &owner,
-                b7,
+                &b7,
                 |_| true,
                 |_| panic!("ran both updates"),
             )
@@ -328,7 +324,7 @@ mod tests {
             dispatch.activate(
                 &registry,
                 &owner,
-                b7,
+                &b7,
                 |_| true,
                 |_| unreachable!()
             ),
@@ -338,13 +334,12 @@ mod tests {
         let a_event = Event::capture(
             registry.handle(mount, &a).unwrap(),
             Source::Keyboard,
-        )
-        .unwrap();
+        );
         assert_eq!(
             dispatch.activate(
                 &registry,
                 &owner,
-                a_event,
+                &a_event,
                 |_| true,
                 |_| Err(Refusal::Invalid)
             ),
@@ -353,13 +348,12 @@ mod tests {
         let retry = Event::capture(
             registry.handle(mount, &a).unwrap(),
             Source::Accessibility,
-        )
-        .unwrap();
+        );
         let separate = dispatch
             .activate(
                 &registry,
                 &owner,
-                retry,
+                &retry,
                 |_| true,
                 |event| {
                     assert_eq!(event.name, "finish");
@@ -386,13 +380,12 @@ mod tests {
         let b8 = Event::capture(
             registry.handle(mount, &b).unwrap(),
             Source::Accessibility,
-        )
-        .unwrap();
+        );
         assert_eq!(
             dispatch.activate(
                 &registry,
                 &owner,
-                b8,
+                &b8,
                 |_| true,
                 |_| unreachable!()
             ),
@@ -405,13 +398,12 @@ mod tests {
         let revoked = Event::capture(
             registry.handle(mount, &b).unwrap(),
             Source::Pointer,
-        )
-        .unwrap();
+        );
         assert_eq!(
             dispatch.activate(
                 &registry,
                 &owner,
-                revoked,
+                &revoked,
                 |_| false,
                 |_| unreachable!()
             ),
@@ -420,11 +412,10 @@ mod tests {
         let new = Event::capture(
             registry.handle(mount, &b).unwrap(),
             Source::Pointer,
-        )
-        .unwrap();
+        );
         assert_eq!(
             dispatch
-                .activate(&registry, &owner, new, |_| true, |_| unreachable!())
+                .activate(&registry, &owner, &new, |_| true, |_| unreachable!())
                 .unwrap()
                 .effect,
             effect("b", "r8")
@@ -434,7 +425,7 @@ mod tests {
             dispatch.activate(
                 &registry,
                 &owner,
-                b7,
+                &b7,
                 |_| true,
                 |_| unreachable!()
             ),
@@ -442,69 +433,252 @@ mod tests {
         );
     }
 
+    fn paint(
+        registry: &mut Registry<Target>,
+        mount: crate::binding::MountId,
+        revisions: &[u32; 3],
+    ) {
+        registry
+            .paint(
+                mount,
+                [
+                    (
+                        key("a"),
+                        Target::Direct(effect("a", &revisions[0].to_string())),
+                    ),
+                    (
+                        key("b"),
+                        Target::Direct(effect("b", &revisions[1].to_string())),
+                    ),
+                    (
+                        key("local"),
+                        Target::Local(LocalEvent {
+                            name: format!("local-{}", revisions[2]),
+                            data: Value::Null,
+                        }),
+                    ),
+                ],
+            )
+            .unwrap();
+    }
+
     #[hegel::test(test_cases = 48)]
     fn client_activation_gate_matches_pending_and_replayed_event_model(
         tc: TestCase,
     ) {
-        let steps =
-            tc.draw(gs::vecs(gs::integers::<u8>().max_value(7)).max_size(60));
+        struct Captured {
+            event: Event,
+            mount: u32,
+            revision: u32,
+            control: usize,
+            delivered: bool,
+        }
+
+        let step = |op, slot: u16, control: u16| op + 9 * slot + 54 * control;
+        let prefix = [
+            step(0, 0, 0),
+            step(0, 1, 1),
+            step(1, 1, 0),
+            step(1, 0, 0),
+            step(1, 0, 0),
+            step(5, 1, 0),
+            step(5, 0, 0),
+            step(0, 2, 2),
+            step(3, 2, 0),
+            step(1, 2, 0),
+            step(0, 3, 2),
+            step(4, 3, 0),
+            step(1, 3, 0),
+            step(0, 4, 0),
+            step(2, 4, 0),
+            step(1, 4, 0),
+            step(0, 5, 1),
+            step(8, 5, 0),
+            step(1, 5, 0),
+            step(7, 0, 1),
+            step(1, 5, 0),
+            step(6, 0, 0),
+            step(1, 0, 0),
+        ];
+        let steps = tc
+            .draw(gs::vecs(gs::integers::<u16>().max_value(161)).max_size(75));
         let owner = owner();
+        let wrong_owner = Owner {
+            project: None,
+            ..owner.clone()
+        };
         let mut registry = Registry::default();
-        let mount = registry.mount(owner.clone()).unwrap();
-        let controls = [key("a"), key("b")];
-        registry
-            .paint(
-                mount,
-                ["a", "b"]
-                    .map(|id| (key(id), Target::Direct(effect(id, "r7")))),
-            )
-            .unwrap();
+        let mut mount = registry.mount(owner.clone()).unwrap();
+        let mut mount_epoch = 0;
+        let mut revisions = [0_u32; 3];
+        paint(&mut registry, mount, &revisions);
+        let controls = [key("a"), key("b"), key("local")];
         let mut gate = Dispatcher::default();
         let mut pending = [None; 2];
-        let mut previous = [None; 2];
-        for step in steps {
-            let index = usize::from(step & 1);
-            match step >> 1 {
-                0 | 1 => {
+        let mut completed = [None; 2];
+        let mut captures: [Option<Captured>; 6] = std::array::from_fn(|_| None);
+
+        for step in prefix.into_iter().chain(steps) {
+            let slot = usize::from(step / 9 % 6);
+            let control = usize::from(step / 54 % 3);
+            let op = step % 9;
+            match op {
+                0 => {
                     let event = Event::capture(
-                        registry.handle(mount, &controls[index]).unwrap(),
-                        Source::Pointer,
-                    )
-                    .unwrap();
-                    previous[index] = Some(event);
-                    let result = gate.activate(
-                        &registry,
-                        &owner,
-                        event,
-                        |_| true,
-                        |_| unreachable!(),
+                        registry.handle(mount, &controls[control]).unwrap(),
+                        [
+                            Source::Pointer,
+                            Source::Keyboard,
+                            Source::Accessibility,
+                        ][control],
                     );
-                    if pending[index].is_some() {
-                        assert_eq!(result, Err(Refusal::Pending));
-                    } else {
-                        pending[index] = Some(result.unwrap().request);
-                    }
+                    captures[slot] = Some(Captured {
+                        event,
+                        mount: mount_epoch,
+                        revision: revisions[control],
+                        control,
+                        delivered: false,
+                    });
                 }
-                2 => {
-                    if let Some(event) = previous[index] {
-                        assert_eq!(
-                            gate.activate(
-                                &registry,
-                                &owner,
-                                event,
-                                |_| true,
-                                |_| unreachable!()
-                            ),
-                            Err(Refusal::Duplicate)
-                        );
-                    }
-                }
-                _ => {
+                5 => {
+                    let index = slot % 2;
                     if let Some(request) = pending[index].take() {
                         assert!(gate.finish(request));
+                        completed[index] = Some(request);
+                    }
+                    if let Some(request) = completed[index] {
+                        assert!(!gate.finish(request));
+                    }
+                }
+                6 => {
+                    registry.unmount(mount);
+                    mount = registry.mount(owner.clone()).unwrap();
+                    mount_epoch += 1;
+                    paint(&mut registry, mount, &revisions);
+                }
+                7 => {
+                    revisions[control] += 1;
+                    paint(&mut registry, mount, &revisions);
+                }
+                _ => {
+                    let Some(captured) = &mut captures[slot] else {
+                        continue;
+                    };
+                    let control = captured.control;
+                    let index = usize::from(control == 1);
+                    let is_local = control == 2;
+                    let revision = &revisions[control].to_string();
+                    let expected_effect = effect(["a", "b"][index], revision);
+                    let can_deliver = op != 8
+                        && captured.mount == mount_epoch
+                        && captured.revision == revisions[control];
+                    let fresh = can_deliver && !captured.delivered;
+                    let refusal = if !can_deliver {
+                        Some(Refusal::Expired)
+                    } else if !fresh {
+                        Some(Refusal::Duplicate)
+                    } else if is_local && op == 3 {
+                        Some(Refusal::NoEffect)
+                    } else if is_local && op == 4 {
+                        Some(Refusal::Invalid)
+                    } else if op == 2 {
+                        Some(Refusal::Revoked)
+                    } else if pending[index].is_some() {
+                        Some(Refusal::Pending)
+                    } else {
+                        None
+                    };
+                    captured.delivered |= can_deliver;
+                    let mut updates = 0;
+                    let result = gate.activate(
+                        &registry,
+                        if op == 8 { &wrong_owner } else { &owner },
+                        &captured.event.clone(),
+                        |_| op != 2,
+                        |event| {
+                            updates += 1;
+                            assert_eq!(event.name, format!("local-{revision}"));
+                            match op {
+                                3 => Ok(None),
+                                4 => Err(Refusal::Invalid),
+                                _ => Ok(Some(expected_effect.clone())),
+                            }
+                        },
+                    );
+                    assert_eq!(updates, usize::from(fresh && is_local));
+                    if let Some(refusal) = refusal {
+                        assert_eq!(result, Err(refusal));
+                    } else {
+                        let accepted = result.unwrap();
+                        assert_eq!(accepted.effect, expected_effect);
+                        pending[index] = Some(accepted.request);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn client_activation_lifetime_releases_100000_transient_captures() {
+        let owner = owner();
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner.clone()).unwrap();
+        let key = key("back");
+        registry
+            .paint(mount, [(key.clone(), Target::Direct(Effect::Back))])
+            .unwrap();
+        let capture = || {
+            Event::capture(
+                registry.handle(mount, &key).unwrap(),
+                Source::Pointer,
+            )
+        };
+        let mut gate = Dispatcher::default();
+        let baseline = format!("{gate:?}");
+        let oldest = capture();
+        let delayed = capture();
+        let replay = oldest.clone();
+        let accept = |gate: &mut Dispatcher, event: &Event| {
+            gate.activate(
+                &registry,
+                &owner,
+                event,
+                |_| true,
+                |_| unreachable!(),
+            )
+        };
+        assert_eq!(accept(&mut gate, &oldest).unwrap().effect, Effect::Back);
+        for _ in 0..100_000 {
+            let transient = capture();
+            let allocation = Arc::downgrade(&transient.deliveries);
+            assert_eq!(
+                accept(&mut gate, &transient).unwrap().effect,
+                Effect::Back
+            );
+            drop(transient);
+            assert!(allocation.upgrade().is_none());
+        }
+        assert!(
+            format!("{gate:?}") == baseline,
+            "dispatcher retained transient deliveries"
+        );
+        assert_eq!(accept(&mut gate, &replay), Err(Refusal::Duplicate));
+        assert_eq!(accept(&mut gate, &delayed).unwrap().effect, Effect::Back);
+        assert_eq!(oldest.deliveries.lock().unwrap().len(), 1);
+
+        // The same capture can be delivered once to each independent dispatcher.
+        let mut independent = Dispatcher::default();
+        assert_eq!(
+            accept(&mut independent, &oldest).unwrap().effect,
+            Effect::Back
+        );
+        assert_eq!(accept(&mut independent, &replay), Err(Refusal::Duplicate));
+        drop(independent);
+        let mut replacement = Dispatcher::default();
+        assert_eq!(
+            accept(&mut replacement, &oldest).unwrap().effect,
+            Effect::Back
+        );
+        assert_eq!(oldest.deliveries.lock().unwrap().len(), 2);
     }
 }

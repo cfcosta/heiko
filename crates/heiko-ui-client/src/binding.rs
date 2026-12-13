@@ -62,10 +62,6 @@ pub enum BindingError {
 }
 
 impl Handle {
-    pub(crate) fn mount(self) -> MountId {
-        self.mount
-    }
-
     /// Stable for the current native binding. Rebinding the control produces a new key.
     pub fn render_key(self) -> String {
         format!(
@@ -203,10 +199,6 @@ impl<T: Eq> Registry<T> {
         }
         let bound = current.slots.get(&handle.slot)?;
         (bound.generation == handle.generation).then_some(&bound.target)
-    }
-
-    pub(crate) fn is_mounted(&self, mount: MountId) -> bool {
-        self.mounts.contains_key(&mount)
     }
 
     pub fn unmount(&mut self, mount: MountId) {

@@ -290,7 +290,7 @@ impl ActionMount {
         &mut self,
         registry: &mut Registry<Target>,
         dispatcher: &mut Dispatcher,
-        event: Event,
+        event: &Event,
         inputs: &Data,
         edits: &BTreeMap<String, Edit>,
         submitted_fields: &SubmittedFields,

@@ -757,9 +757,7 @@ impl Live {
         {
             return;
         }
-        let Ok(event) = Event::capture(handle, source) else {
-            return;
-        };
+        let event = Event::capture(handle, source);
         let Some(Target::Direct(effect)) =
             self.registry.resolve(&current.owner, handle)
         else {
@@ -785,7 +783,7 @@ impl Live {
             let accepted = self.dispatcher.activate(
                 &self.registry,
                 &current.owner,
-                event,
+                &event,
                 |candidate| candidate == effect,
                 |_| unreachable!("root navigation uses direct bindings"),
             );
@@ -815,7 +813,7 @@ impl Live {
             &mut self.dispatcher,
             &self.registry,
             &current.owner,
-            event,
+            &event,
             &pages,
             |_| unreachable!("root navigation uses direct bindings"),
         );
@@ -1084,6 +1082,49 @@ end }}
         let actual = runner.state_mut().take_workspace_events();
         assert_eq!(actual, state.take_workspace_events());
         actual
+    }
+
+    #[test]
+    fn client_activation_lifetime_repeats_native_clicks_on_one_root_mount() {
+        for width in [390.0, 1440.0] {
+            let mut roots = Roots::default();
+            package(&mut roots, "activation-lifetime", 1, "bar");
+            let mut runner = RuneScreenRunner::with_root(
+                workspace(width),
+                (width, 900.0),
+                &roots,
+                &choice("activation-lifetime"),
+            )
+            .unwrap();
+            let ActiveRoot::Installed {
+                client: Some(live), ..
+            } = &runner.state().window_root
+            else {
+                panic!("expected the installed Luau root");
+            };
+            let live = Arc::clone(live);
+            let mount =
+                || live.lock().unwrap().rendered.as_ref().unwrap().mount;
+            let original = mount();
+            for _ in 0..128 {
+                click(&mut runner, "Open alpha");
+                assert_eq!(
+                    route(runner.state()),
+                    Route::Run(RunId("run-a".into()))
+                );
+                click(&mut runner, "Layout back");
+                assert_eq!(route(runner.state()), Route::inbox());
+                assert_eq!(mount(), original);
+                runner.state_mut().take_workspace_events();
+            }
+            click(&mut runner, "Home layout");
+            click(&mut runner, "Open beta");
+            assert_eq!(
+                route(runner.state()),
+                Route::Run(RunId("run-b".into()))
+            );
+            assert_ne!(mount(), original);
+        }
     }
 
     #[test]
