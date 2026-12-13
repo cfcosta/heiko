@@ -84,12 +84,35 @@ struct Loaded {
     fetch: Option<Notice>,
 }
 
+struct Download {
+    task: AbortHandle,
+    token: Arc<()>,
+}
+
+struct FailedDownload {
+    notice: Notice,
+    ticket: Ticket,
+    token: Arc<()>,
+}
+
+#[derive(Debug)]
+enum DownloadFailure {
+    Exhausted,
+    Other(io::Error),
+}
+
+impl From<io::Error> for DownloadFailure {
+    fn from(error: io::Error) -> Self {
+        Self::Other(error)
+    }
+}
+
 enum Update {
     Loaded(Box<io::Result<Loaded>>),
     Committed(io::Result<bool>),
     Recovered(io::Result<bool>),
     ClearedDownload(io::Result<()>),
-    Downloaded(Notice, io::Result<()>),
+    Downloaded(Notice, Arc<()>, Result<(), DownloadFailure>),
 }
 
 pub(super) struct Activation {
@@ -99,8 +122,9 @@ pub(super) struct Activation {
     waker: Arc<Mutex<Option<Waker>>>,
     events: RemoteEventsTx,
     connection: Option<(u64, ClientScope)>,
-    downloading: Option<AbortHandle>,
+    downloading: Option<Download>,
     downloaded: Option<Notice>,
+    failed_download: Option<FailedDownload>,
     tx: mpsc::Sender<(Ticket, Update)>,
     rx: mpsc::Receiver<(Ticket, Update)>,
     epoch: Epoch,
@@ -127,6 +151,7 @@ impl Activation {
             connection: None,
             downloading: None,
             downloaded: None,
+            failed_download: None,
             tx,
             rx,
             epoch: Epoch::default(),
@@ -151,9 +176,10 @@ impl Activation {
 
     fn cancel_download(&mut self) {
         if let Some(job) = self.downloading.take() {
-            job.abort();
+            job.task.abort();
         }
         self.downloaded = None;
+        self.failed_download = None;
     }
 
     #[cfg(test)]
@@ -172,6 +198,7 @@ impl Activation {
         if shell.take_phone_native_request() {
             self.native_requested = true;
             self.cancel_download();
+            shell.clear_client_release_download_failure();
             self.active = None;
             self.staged = None;
             let ticket = self.epoch.advance();
@@ -214,6 +241,7 @@ impl Activation {
             return false;
         }
         self.cancel_download();
+        let cleared_failure = shell.clear_client_release_download_failure();
         let lost_active = self
             .active
             .as_ref()
@@ -269,11 +297,23 @@ impl Activation {
             });
         }
         self.input = Some(input);
-        lost_active
+        lost_active || cleared_failure
     }
 
     pub(super) fn poll(&mut self, shell: &mut RuneShellState) -> bool {
         let mut changed = self.observe(shell);
+        if let Some(token) = shell.take_client_release_download_retry() {
+            if self
+                .failed_download
+                .as_ref()
+                .is_some_and(|failure| Arc::ptr_eq(&failure.token, &token))
+                && let Some(failure) = self.failed_download.take()
+            {
+                self.start_download(shell, failure.notice, failure.ticket);
+            }
+            changed = true;
+        }
+
         while let Ok((ticket, update)) = self.rx.try_recv() {
             if !ticket.is_current() {
                 continue;
@@ -296,13 +336,34 @@ impl Activation {
                         Err(error) => changed |= self.failed(shell, &error),
                     }
                 }
-                Update::Downloaded(notice, result) => {
+                Update::Downloaded(notice, token, result) => {
+                    if !self
+                        .downloading
+                        .as_ref()
+                        .is_some_and(|job| Arc::ptr_eq(&job.token, &token))
+                    {
+                        continue;
+                    }
                     self.downloading = None;
                     match result {
                         Ok(()) if self.permits(shell, &notice) => {
                             changed |= self.stage_downloaded(notice, ticket);
                         }
-                        Err(error) => eprintln!(
+                        Err(DownloadFailure::Exhausted)
+                            if self.can_download(shell, &notice, &ticket) =>
+                        {
+                            shell.show_client_release_download_failure(
+                                notice.clone(),
+                                token.clone(),
+                            );
+                            self.failed_download = Some(FailedDownload {
+                                notice,
+                                ticket,
+                                token,
+                            });
+                            changed = true;
+                        }
+                        Err(DownloadFailure::Other(error)) => eprintln!(
                             "heiko-phone: could not download client archive: {error}"
                         ),
                         _ => {}
@@ -322,6 +383,49 @@ impl Activation {
             }
         }
         changed
+    }
+
+    fn can_download(
+        &self,
+        shell: &RuneShellState,
+        notice: &Notice,
+        ticket: &Ticket,
+    ) -> bool {
+        ticket.is_current()
+            && !self.native_requested
+            && self.downloading.is_none()
+            && self.input.as_ref().is_some_and(|input| {
+                input.connection.is_some()
+                    && input.history.latest() == Some(notice)
+            })
+            && self.permits(shell, notice)
+    }
+
+    fn start_download(
+        &mut self,
+        shell: &RuneShellState,
+        notice: Notice,
+        ticket: Ticket,
+    ) {
+        if !self.can_download(shell, &notice, &ticket) {
+            return;
+        }
+        let scope = self
+            .input
+            .as_ref()
+            .and_then(|input| input.scope.clone())
+            .expect("permitted connection has a scope");
+        let cache = Cache::at(&self.dir);
+        let events = self.events.clone();
+        let fence = ticket.clone();
+        let token = Arc::new(());
+        let completion = token.clone();
+        let task = self.spawn(ticket, async move {
+            let result =
+                download(&cache, &events, &scope, &notice, &fence).await;
+            Update::Downloaded(notice, completion, result)
+        });
+        self.downloading = Some(Download { task, token });
     }
 
     fn stage_downloaded(&mut self, notice: Notice, ticket: Ticket) -> bool {
@@ -394,22 +498,8 @@ impl Activation {
             Ok(None) => {}
             Err(error) => changed |= self.failed(shell, &error),
         }
-        if let Some(notice) = loaded.fetch
-            && self.permits(shell, &notice)
-            && let Some(scope) = self
-                .input
-                .as_ref()
-                .filter(|input| input.connection.is_some())
-                .and_then(|input| input.scope.clone())
-        {
-            let cache = Cache::at(&self.dir);
-            let events = self.events.clone();
-            let fence = ticket.clone();
-            self.downloading = Some(self.spawn(ticket.clone(), async move {
-                let result =
-                    download(&cache, &events, &scope, &notice, &fence).await;
-                Update::Downloaded(notice, result)
-            }));
+        if let Some(notice) = loaded.fetch {
+            self.start_download(shell, notice, ticket.clone());
         }
         let next = match loaded.next {
             Ok(Some(next))
@@ -611,7 +701,7 @@ async fn download(
     scope: &ClientScope,
     notice: &Notice,
     ticket: &Ticket,
-) -> io::Result<()> {
+) -> Result<(), DownloadFailure> {
     current(ticket)?;
     let transfer = cache
         .begin_phone_download(scope.clone(), notice.clone(), ticket.clone())
@@ -626,7 +716,7 @@ async fn download(
                 match receive_range(events, scope, notice, request, ticket)
                     .await
                 {
-                    Err(error)
+                    Err(DownloadFailure::Other(error))
                         if error.kind() == io::ErrorKind::PermissionDenied =>
                     {
                         cache
@@ -635,13 +725,13 @@ async fn download(
                                 ticket.clone(),
                             )
                             .await?;
-                        return Err(error);
+                        return Err(error.into());
                     }
                     result => result?,
                 };
             current(ticket)?;
             match transfer.accept(reply).await {
-                Ok(Some(_)) => return current(ticket),
+                Ok(Some(_)) => return current(ticket).map_err(Into::into),
                 Ok(None) => {}
                 Err(error)
                     if attempt == 0
@@ -649,17 +739,18 @@ async fn download(
                 {
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
         }
         if transfer.ready().await? {
-            return current(ticket);
+            return current(ticket).map_err(Into::into);
         }
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         "the archive did not verify",
-    ))
+    )
+    .into())
 }
 
 async fn receive_range(
@@ -668,7 +759,7 @@ async fn receive_range(
     notice: &Notice,
     request: ChunkRequest,
     ticket: &Ticket,
-) -> io::Result<ChunkReply> {
+) -> Result<ChunkReply, DownloadFailure> {
     for delay in [
         Duration::ZERO,
         Duration::from_millis(60),
@@ -688,13 +779,15 @@ async fn receive_range(
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         "the host denied this release range",
-                    ));
+                    )
+                    .into());
                 }
                 ChunkAnswer::Invalid => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "the host rejected this release range",
-                    ));
+                    )
+                    .into());
                 }
                 ChunkAnswer::Unavailable => {}
             },
@@ -702,7 +795,8 @@ async fn receive_range(
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "the release range reply is invalid",
-                ));
+                )
+                .into());
             }
             Err(
                 ReleaseChunkError::Cancelled | ReleaseChunkError::Disconnected,
@@ -710,15 +804,13 @@ async fn receive_range(
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
                     "the release connection ended",
-                ));
+                )
+                .into());
             }
             Err(ReleaseChunkError::Busy | ReleaseChunkError::TimedOut) => {}
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::TimedOut,
-        "the release range could not be downloaded",
-    ))
+    Err(DownloadFailure::Exhausted)
 }
 
 fn authorized(approval: Approval) -> bool {
@@ -736,3 +828,6 @@ fn approved_archive() -> Inspection {
         component: Component::Unspecified,
     }
 }
+
+#[cfg(test)]
+mod tests;

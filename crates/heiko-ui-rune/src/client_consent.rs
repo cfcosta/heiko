@@ -219,12 +219,20 @@ pub(crate) struct Offer {
 
 type SaveResult = (Decisions, io::Result<()>);
 
+#[derive(Clone)]
+pub(crate) struct DownloadRetry {
+    pub token: Arc<()>,
+    pub notice: Notice,
+    pub requested: bool,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Consent {
     store: Option<Arc<dyn Store>>,
     decisions: Decisions,
     pub notice: Option<Notice>,
     pub offer: Option<Offer>,
+    pub download_retry: Option<DownloadRetry>,
     save: Option<Arc<std::sync::Mutex<mpsc::Receiver<SaveResult>>>>,
     pending_denial: Option<Key>,
     pub error: Option<String>,
@@ -260,6 +268,28 @@ impl Consent {
             return Approval::Denied;
         }
         self.decisions.approval(notice)
+    }
+
+    pub(crate) fn visible_retry(&self) -> Option<&DownloadRetry> {
+        self.download_retry.as_ref().filter(|retry| {
+            !retry.requested
+                && self.notice.as_ref() == Some(&retry.notice)
+                && matches!(
+                    self.approval(),
+                    Some(Approval::AllowedOnce | Approval::AllowedFollow)
+                )
+        })
+    }
+
+    pub(crate) fn request_retry(&mut self, token: &Arc<()>) {
+        if self.offer.is_none()
+            && self
+                .visible_retry()
+                .is_some_and(|retry| Arc::ptr_eq(&retry.token, token))
+            && let Some(retry) = &mut self.download_retry
+        {
+            retry.requested = true;
+        }
     }
 
     pub(super) fn review(&mut self) {

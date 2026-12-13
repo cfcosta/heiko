@@ -2,7 +2,7 @@
 
 use std::{io, sync::Arc};
 
-use heiko_ui_client::release::{Operation, Release};
+use heiko_ui_client::release::{Notice, Operation, Release};
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::root;
 use crate::{
     RuneShellState,
-    client_consent::{Approval, Choice, Offer, Store},
+    client_consent::{Approval, Choice, DownloadRetry, Offer, Store},
 };
 
 impl RuneShellState {
@@ -47,6 +47,39 @@ impl RuneShellState {
         notice: &heiko_ui_client::release::Notice,
     ) -> Approval {
         self.client_consent.approval_for(notice)
+    }
+
+    /// Retains one connection-scoped native retry capability for an approved notice.
+    pub fn show_client_release_download_failure(
+        &mut self,
+        notice: Notice,
+        token: Arc<()>,
+    ) {
+        self.client_consent.download_retry = Some(DownloadRetry {
+            notice,
+            token,
+            requested: false,
+        });
+    }
+
+    pub fn clear_client_release_download_failure(&mut self) -> bool {
+        self.client_consent.download_retry.take().is_some()
+    }
+
+    pub fn take_client_release_download_retry(&mut self) -> Option<Arc<()>> {
+        if self
+            .client_consent
+            .download_retry
+            .as_ref()
+            .is_some_and(|retry| retry.requested)
+        {
+            return self
+                .client_consent
+                .download_retry
+                .take()
+                .map(|retry| retry.token);
+        }
+        None
     }
 
     fn respond_to_client_offer(&mut self, shown: Uuid, choice: Choice) {
@@ -223,11 +256,37 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
             }),
         );
     }
+    let retry = state.client_consent.visible_retry();
+    if let Some(retry) = retry {
+        let token = Arc::clone(&retry.token);
+        controls = controls.child(
+            pieces::btn(
+                "Retry download",
+                BtnKind::Secondary,
+                BtnSize::Small,
+                theme,
+            )
+            .key("client-release-download-retry")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.client_consent.request_retry(&token);
+            }),
+        );
+    }
     if let Some(error) = &state.client_consent.error {
         controls = controls
             .child(text(error).font(text_style(Type::BODY)).color(theme.text));
     }
-    Some(controls)
+    Some(if retry.is_some() {
+        col().w_full().child(controls).child(
+            text("Could not download the client release")
+                .font(text_style(Type::BODY))
+                .color(theme.text)
+                .px(sp(2.0)),
+        )
+    } else {
+        controls
+    })
 }
 
 #[cfg(test)]

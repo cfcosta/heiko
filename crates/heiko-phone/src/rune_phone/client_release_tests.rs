@@ -1175,16 +1175,31 @@ return ui.contributions({
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
 {
-    release_download(true, false).await;
+    release_download(true, false, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn client_release_activate_completed_download_replaces_the_previous_frame()
  {
-    release_download(false, true).await;
+    release_download(false, true, None).await;
 }
 
-async fn release_download(restart: bool, previous: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_release_download_survives_two_transient_answers() {
+    release_download(false, false, Some((0, 2))).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_release_download_retries_exhaustion_on_the_same_connection() {
+    release_download(false, false, Some((0, 3))).await;
+    release_download(false, true, Some((1, 3))).await;
+}
+
+async fn release_download(
+    restart: bool,
+    previous: bool,
+    fault: Option<(usize, usize)>,
+) {
     use heiko_crdt::{canonical, dot::ReplicaId};
     use heiko_remote::{
         Address,
@@ -1250,21 +1265,24 @@ async fn release_download(restart: bool, previous: bool) {
     async fn reply(
         server: &ServerHandle,
         frame: (ClientReplyTarget, u64, ChunkRequest),
-        bytes: &[u8],
+        bytes: Option<&[u8]>,
     ) {
         let (target, correlation, request) = frame;
-        let total = bytes.len() as u64;
-        let range = request.checked_range(total).unwrap();
-        let body = ChunkReply {
-            answer: ChunkAnswer::Ready {
-                chunk: Chunk {
-                    total,
-                    offset: request.offset,
-                    bytes: bytes[range].to_vec(),
-                },
-            },
-            request,
+        let answer = match bytes {
+            Some(bytes) => {
+                let total = bytes.len() as u64;
+                let range = request.checked_range(total).unwrap();
+                ChunkAnswer::Ready {
+                    chunk: Chunk {
+                        total,
+                        offset: request.offset,
+                        bytes: bytes[range].to_vec(),
+                    },
+                }
+            }
+            None => ChunkAnswer::Unavailable,
         };
+        let body = ChunkReply { answer, request };
         server
             .send_client_reply(
                 target,
@@ -1273,6 +1291,27 @@ async fn release_download(restart: bool, previous: bool) {
             )
             .await
             .unwrap();
+    }
+
+    async fn quiet(
+        phone: &mut PhoneRuneState,
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
+    ) {
+        for _ in 0..16 {
+            phone.poll();
+            while let Ok(event) = events.try_recv() {
+                if let ServerEvent::Up { body, .. } = event {
+                    assert!(
+                        !matches!(
+                            body.decode::<ClientRequest>(),
+                            Ok(ClientRequest::ReleaseChunk { .. })
+                        ),
+                        "polling or following again must not retry the download"
+                    );
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
     }
 
     let directory = tempfile::tempdir().unwrap();
@@ -1389,38 +1428,109 @@ async fn release_download(restart: bool, previous: bool) {
         assert!(cache.installed_notices(&host).unwrap().is_empty());
         click(&mut phone, "client-consent-follow");
     }
-    let first = fetch(&mut phone, &server, &mut events, &catalog).await;
-    assert_eq!(first.2.offset, 0);
-    assert_eq!(first.2.length, MAX_CHUNK_BYTES);
-    assert_eq!(first.2.generation, notice.generation);
-    reply(&server, first, &bytes).await;
-    let second = fetch(&mut phone, &server, &mut events, &catalog).await;
-    assert_eq!(second.2.offset, u64::from(MAX_CHUNK_BYTES));
-    assert!(!shown(&phone, "Downloaded root"));
-    assert_eq!(shown(&phone, FIRST), previous);
-    assert!(
-        cache
-            .installed_notices(&host)
-            .unwrap()
-            .iter()
-            .all(|cached| cached != &notice)
-    );
-    let (mut restarted, missing) = if restart {
-        checkpoint(&phone, &path);
-        phone.stop();
-        let mut reopened = open(&path, &credentials);
-        let resume = fetch(&mut reopened, &server, &mut events, &catalog).await;
-        assert_eq!(resume.2, second.2);
-        assert_ne!(resume.0, second.0);
-        (reopened, resume)
-    } else {
-        (phone, second)
-    };
-    reply(&server, missing, &bytes).await;
-    let last = fetch(&mut restarted, &server, &mut events, &catalog).await;
-    assert_eq!(last.2.offset, 2 * u64::from(MAX_CHUNK_BYTES));
-    assert_ne!(last.2.length, MAX_CHUNK_BYTES);
-    reply(&server, last, &bytes).await;
+    let mut offsets = Vec::new();
+    let mut connection = None;
+    for index in 0..3 {
+        let expected = index as u64 * u64::from(MAX_CHUNK_BYTES);
+        let mut frame = fetch(&mut phone, &server, &mut events, &catalog).await;
+        assert_eq!(frame.2.offset, expected);
+        assert_eq!(frame.2.generation, notice.generation);
+        assert_eq!(
+            frame.2.length,
+            if index < 2 {
+                MAX_CHUNK_BYTES
+            } else {
+                (bytes.len() as u64 - expected) as u32
+            }
+        );
+        offsets.push(frame.2.offset);
+        if let Some(target) = &connection {
+            assert_eq!(&frame.0, target);
+        } else {
+            connection = Some(frame.0.clone());
+        }
+        assert!(!shown(&phone, "Downloaded root"));
+        assert_eq!(shown(&phone, FIRST), previous);
+        assert!(
+            cache
+                .installed_notices(&host)
+                .unwrap()
+                .iter()
+                .all(|cached| cached != &notice)
+        );
+
+        if restart && index == 1 {
+            checkpoint(&phone, &path);
+            phone.stop();
+            phone = open(&path, &credentials);
+            let resume =
+                fetch(&mut phone, &server, &mut events, &catalog).await;
+            assert_eq!(resume.2, frame.2);
+            assert_ne!(resume.0, frame.0);
+            connection = Some(resume.0.clone());
+            frame = resume;
+            offsets.push(frame.2.offset);
+        }
+
+        let failures = fault
+            .filter(|(range, _)| *range == index)
+            .map_or(0, |(_, count)| count);
+        for failure in 1..=failures {
+            let correlation = frame.1;
+            reply(&server, frame, None).await;
+            if failure == 3 {
+                until(&mut phone, |phone| {
+                    shown(phone, "Could not download the client release")
+                });
+                quiet(&mut phone, &mut events).await;
+                assert_eq!(
+                    phone.shell.client_release_approval(),
+                    Some(
+                        heiko_ui_rune::client_consent::Approval::AllowedFollow
+                    )
+                );
+                assert_eq!(shown(&phone, FIRST), previous);
+                assert_eq!(
+                    Store::at(&path).reopen(&host).await.unwrap().is_some(),
+                    previous
+                );
+                assert!(
+                    cache.installed_archive(&host, &notice).unwrap().is_none()
+                );
+                assert!(Outbox::load(&path).is_empty());
+                click(&mut phone, "client-consent-review");
+                click(&mut phone, "client-consent-follow");
+                quiet(&mut phone, &mut events).await;
+                assert!(shown(&phone, "Could not download the client release"));
+
+                click(&mut phone, "client-release-download-retry");
+                let mut runner =
+                    RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+                assert!(runner.click("client-release-download-retry").is_err());
+            }
+            frame = fetch(&mut phone, &server, &mut events, &catalog).await;
+            assert_eq!(Some(&frame.0), connection.as_ref());
+            assert_ne!(frame.1, correlation);
+            assert_eq!(frame.2.offset, expected);
+            offsets.push(frame.2.offset);
+        }
+        assert!(!shown(&phone, "Could not download the client release"));
+        reply(&server, frame, Some(&bytes)).await;
+    }
+    let expected: Vec<_> = (0..3)
+        .flat_map(|index| {
+            let repeats = usize::from(restart && index == 1)
+                + fault
+                    .filter(|(range, _)| *range == index)
+                    .map_or(0, |(_, count)| count);
+            std::iter::repeat_n(
+                index as u64 * u64::from(MAX_CHUNK_BYTES),
+                repeats + 1,
+            )
+        })
+        .collect();
+    assert_eq!(offsets, expected);
+    let mut restarted = phone;
 
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -1476,7 +1586,17 @@ async fn release_download(restart: bool, previous: bool) {
         pointer.modified().unwrap()
     );
     assert!(Outbox::load(&path).is_empty());
-    restarted.stop();
+    if fault.is_some() {
+        checkpoint(&restarted, &path);
+        restarted.stop();
+        let mut reopened = open(&path, &credentials);
+        until(&mut reopened, |phone| shown(phone, "Downloaded root"));
+        quiet(&mut reopened, &mut events).await;
+        assert!(!shown(&reopened, "Could not download the client release"));
+        reopened.stop();
+    } else {
+        restarted.stop();
+    }
 }
 
 #[tokio::test]
