@@ -83,6 +83,11 @@ pub(super) fn render(
         return prompt;
     }
 
+    if let Some(prompt) = super::create_confirmation::prompt(s, cx, &t) {
+        super::luau_root::suspend_overlays(s);
+        return prompt;
+    }
+
     let titlebar_inset = if s.phone_preview {
         0.0
     } else {

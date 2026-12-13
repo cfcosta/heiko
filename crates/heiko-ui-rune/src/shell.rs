@@ -43,6 +43,8 @@ use crate::{
 
 pub(crate) mod client_children;
 mod client_consent;
+pub(crate) mod create_confirmation;
+pub use create_confirmation::{Decision as EffectDecision, EffectWindow};
 pub(crate) mod client_fields;
 pub mod client_page;
 pub(crate) mod desktop_layout;
@@ -107,7 +109,7 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 
 /// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.client_consent.offer.is_some() {
+    if s.client_consent.offer.is_some() || s.effect_confirmations.is_active() {
         return false;
     }
     shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)

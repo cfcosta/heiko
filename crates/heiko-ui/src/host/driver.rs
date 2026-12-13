@@ -17,6 +17,8 @@ use tokio::sync::{mpsc, oneshot};
 use super::*;
 
 mod client;
+mod create_confirmation;
+pub use create_confirmation::LocalEffectSession;
 #[cfg(test)]
 mod client_tests;
 pub use client::{

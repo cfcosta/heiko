@@ -500,7 +500,7 @@ fn valid_installed_origin(host: &Host, origin: &Origin) -> bool {
         && origin.principal == client_services::INSTALLED_PRINCIPAL
 }
 
-fn port(host: &Arc<Host>) -> Result<Port, Error> {
+pub(super) fn port(host: &Arc<Host>) -> Result<Port, Error> {
     client_services::port(&host.provided(Services::default())).cloned()
 }
 

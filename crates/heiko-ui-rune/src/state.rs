@@ -818,6 +818,8 @@ pub struct RuneShellState {
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) desktop_releases: crate::shell::release_controls::Controls,
     pub(crate) client_consent: crate::client_consent::Consent,
+    pub(crate) effect_confirmations:
+        crate::shell::create_confirmation::Confirmations,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -958,6 +960,7 @@ impl RuneShellState {
             client_scope: None,
             desktop_releases: Default::default(),
             client_consent: Default::default(),
+            effect_confirmations: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),

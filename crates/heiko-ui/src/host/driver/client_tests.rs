@@ -39,6 +39,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{Admission, Host, HostEventsTx, LocalClient, tests::test_host};
 
+mod create_confirmation;
+
 fn fixture() -> (Origin, PublicPin) {
     read_pin("tracker", 1)
 }

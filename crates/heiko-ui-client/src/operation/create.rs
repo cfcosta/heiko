@@ -1,5 +1,7 @@
 //! An online creation request has a host-scoped pin and no prior resource.
 
+pub mod confirmation;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

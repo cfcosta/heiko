@@ -344,3 +344,220 @@ end }
             .contains("mount token")
     );
 }
+
+#[test]
+fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
+    use std::time::{Duration, Instant};
+
+    use heiko_ui_client::{
+        ContributionId,
+        binding::{MountId, Owner},
+        contract::ServiceContract,
+        imports::ServiceImport,
+        operation::{
+            OperationId,
+            create::{
+                Frozen,
+                confirmation::{
+                    Context,
+                    Gate,
+                    GrantRevision,
+                    Refusal,
+                    Summary,
+                },
+            },
+        },
+        resolve::{PublishedService, Resolution, Resolutions, resolve},
+    };
+
+    use crate::shell::{EffectDecision, EffectWindow};
+
+    const CANARY: &str = "private-create-argument-canary";
+    let contract = ServiceContract::parse_json(r#"{
+        "manage": {"version":1, "scope":"host", "row":{}, "commands":{
+            "create":{"target":"create", "returns":"repository", "handler":"effect",
+                "arguments":{"name":"nonempty_string","purpose":"nonempty_string"}}
+        }}
+    }"#).unwrap();
+    let schema = &contract.0["manage"];
+    let package = PackageId::new("modal-root");
+    let resolved = resolve(
+        &package,
+        &[],
+        &[PublishedService {
+            provider: PackageId::new("agents-provider"),
+            name: "agents.manage".into(),
+            schema: schema.clone(),
+        }],
+        &BTreeMap::new(),
+        [(
+            "agents".into(),
+            ServiceImport {
+                service: "agents.manage".into(),
+                version: schema.version,
+                queries: Default::default(),
+                commands: ["create".into()].into(),
+                optional: false,
+            },
+        )],
+        &Resolutions::new(),
+    )
+    .unwrap();
+    let Resolution::Available(pin) = &resolved["agents"] else {
+        panic!("expected available effect provider");
+    };
+    let pin = &pin.public;
+    let request = |name: &str| {
+        Frozen::submit(
+            OperationId::new(),
+            pin,
+            "create",
+            &[
+                ("name".into(), serde_json::json!(name)),
+                ("purpose".into(), serde_json::json!(CANARY)),
+            ]
+            .into(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let owner = Owner {
+        window: 1,
+        surface: "root".into(),
+        package,
+        contribution: ContributionId::new("window"),
+        project: None,
+    };
+    let context = Context {
+        host: "native-computer".into(),
+        principal: "paired-phone".into(),
+        owner,
+        mount: MountId::allocate().unwrap(),
+        grant_revision: GrantRevision::new(),
+    };
+    let window = EffectWindow {
+        window: context.owner.window,
+        host: context.host.clone(),
+        principal: context.principal.clone(),
+    };
+    let a = request("Agent A");
+    let b = request("Agent B");
+    let mut host = Gate::default();
+    let now = Instant::now();
+    let summary = |target: &str| Summary {
+        purpose: "Create an agent",
+        target: target.to_owned(),
+        options: 2,
+    };
+    let review_a = host
+        .review(context.clone(), pin, a.clone(), summary("Agent A"), now)
+        .unwrap();
+    let review_b = host
+        .review(context.clone(), pin, b.clone(), summary("Agent B"), now)
+        .unwrap();
+    let (mut runner, live, _) = fixture(390.0);
+    click(&mut runner, "Open options");
+    click(&mut runner, "Review draft");
+    let imitation = handle(&live, "overlay-route");
+    runner.state_mut().bind_effect_window(Some(window.clone()));
+    assert!(
+        runner
+            .state_mut()
+            .present_effect_confirmation(review_a.clone())
+    );
+    assert!(
+        runner
+            .state_mut()
+            .present_effect_confirmation(review_b.clone())
+    );
+    runner.invalidate();
+    runner.settle();
+
+    let native = find(&runner, "effect-confirmation-dialog").unwrap();
+    assert_eq!(native.role, "dialog");
+    assert!(find(&runner, "client-overlay-review").is_none());
+    for element in runner.elements() {
+        for text in [element.text, element.label].into_iter().flatten() {
+            assert!(!text.contains(CANARY));
+        }
+    }
+    replay(&mut runner, &live, imitation);
+    assert!(runner.state_mut().take_effect_decisions().is_empty());
+    assert_eq!(route(runner.state()), Route::inbox());
+    key(&mut runner, Key::Tab);
+    assert!(runner.elements().iter().any(|element| {
+        element.focused
+            && element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("effect-"))
+    }));
+    runner
+        .click(&format!("effect-confirm-{}", b.request().id))
+        .unwrap();
+    let [EffectDecision::Confirm(confirmed)] =
+        runner.state_mut().take_effect_decisions()[..]
+    else {
+        panic!("expected only B's native confirmation");
+    };
+    assert_eq!(confirmed, review_b.decision());
+    let approved = host.approve(confirmed, &context, pin, &b, now).unwrap();
+    assert_eq!(approved.request(), &b);
+    assert!(approved.is_current(now));
+    assert!(matches!(
+        host.approve(confirmed, &context, pin, &b, now),
+        Err(Refusal::Retired)
+    ));
+
+    key(&mut runner, Key::Escape);
+    let [EffectDecision::Cancel(canceled)] =
+        runner.state_mut().take_effect_decisions()[..]
+    else {
+        panic!("expected only A's native cancellation");
+    };
+    assert_eq!(canceled, review_a.decision());
+    host.decline(canceled, &context, now).unwrap();
+    assert!(matches!(
+        host.approve(canceled, &context, pin, &a, now),
+        Err(Refusal::Retired)
+    ));
+    assert!(find(&runner, "effect-confirmation-dialog").is_none());
+    assert!(runner.state_mut().take_workspace_events().is_empty());
+
+    let c = request("Agent C");
+    let review = host
+        .review(context.clone(), pin, c.clone(), summary("Agent C"), now)
+        .unwrap();
+    runner.state_mut().bind_effect_window(Some(EffectWindow {
+        window: 2,
+        ..window.clone()
+    }));
+    assert!(
+        !runner
+            .state_mut()
+            .present_effect_confirmation(review.clone())
+    );
+    runner.state_mut().bind_effect_window(Some(window));
+    assert!(
+        runner
+            .state_mut()
+            .present_effect_confirmation(review.clone())
+    );
+    assert!(matches!(
+        host.approve(
+            review.decision(),
+            &context,
+            pin,
+            &c,
+            now + Duration::from_secs(121)
+        ),
+        Err(Refusal::Retired)
+    ));
+    runner.state_mut().bind_effect_window(None);
+    host.disconnect();
+    assert!(!approved.is_current(now));
+    runner.invalidate();
+    runner.settle();
+    assert!(find(&runner, "effect-confirmation-dialog").is_none());
+    assert!(runner.state_mut().take_effect_decisions().is_empty());
+}

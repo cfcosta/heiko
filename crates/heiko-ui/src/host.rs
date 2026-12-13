@@ -410,6 +410,7 @@ pub use self::{
         HostEventsTx,
         HostOut,
         LocalClient,
+        LocalEffectSession,
         LocalSubmission,
         ReadAnswer,
         StatusAnswer,

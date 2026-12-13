@@ -151,7 +151,33 @@ impl PreviewedRelease {
     }
 }
 
+pub struct EffectAuthority {
+    pub pin: heiko_ui_client::resolve::PublicPin,
+    pub revision:
+        heiko_ui_client::operation::create::confirmation::GrantRevision,
+    pub summary: heiko_ui_client::operation::create::confirmation::Summary,
+}
+
 pub trait ClientServices: Send + Sync {
+    fn effect_authority(
+        &self,
+        _origin: &Origin,
+        _request: &heiko_ui_client::operation::create::Frozen,
+    ) -> Result<EffectAuthority, Error> {
+        Err(Error::Unavailable)
+    }
+
+    /// The implementation rechecks the current grant when admitting a side effect.
+    fn create_approved(
+        &self,
+        _approval: heiko_ui_client::operation::create::confirmation::Approved,
+    ) -> HostFuture<
+        '_,
+        Result<heiko_ui_client::operation::create::Outcome, Error>,
+    > {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
     fn installed_presentations(&self) -> Vec<InstalledPresentation> {
         Vec::new()
     }
