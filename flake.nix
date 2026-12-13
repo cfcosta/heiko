@@ -441,11 +441,19 @@
                   # current_exe() sees the original binary, not the join.
                   for program in heiko heiko-plugin; do
                     rm "$out/bin/$program"
+                    authorEnv=()
+                    if [[ "$program" == heiko-plugin ]]; then
+                      authorEnv=(
+                        --run 'if [[ -z $HEIKO_LUAU_ANALYZE ]]; then unset HEIKO_LUAU_ANALYZE; fi'
+                        --set-default HEIKO_LUAU_ANALYZE ${pkgs.luau}/bin/luau-analyze
+                      )
+                    fi
                     makeWrapper "${heikoBin}/bin/$program" "$out/bin/$program" \
                       --run 'if [[ -z $HEIKO_PLUGINS_DIR ]]; then unset HEIKO_PLUGINS_DIR; fi' \
                       --run 'if [[ -z $HEIKO_CLIENT_BUNDLE ]]; then unset HEIKO_CLIENT_BUNDLE; fi' \
                       --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins" \
-                      --set-default HEIKO_CLIENT_BUNDLE "$out/share/heiko/client/default.bundle"
+                      --set-default HEIKO_CLIENT_BUNDLE "$out/share/heiko/client/default.bundle" \
+                      "''${authorEnv[@]}"
                   done
 
                   unset HEIKO_PLUGINS_DIR HEIKO_CLIENT_BUNDLE

@@ -49,6 +49,7 @@ fixture=crates/heiko-demo/tests/fixtures/client-checklist/provider/src/plugin.lu
 bin=$(build heiko-bin)
 client=$(build heiko-client-bundle)
 joined=$(build heiko)
+bash "$work/source/scripts/check-installed-author-cli.sh" "$joined"
 if [[ "$system" == x86_64-linux ]]; then
   apk="$(build heiko-phone-apk)/heiko-phone-debug.apk"
   python3 - "$apk" "$client" <<'PYAPK'

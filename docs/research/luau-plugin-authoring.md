@@ -81,6 +81,10 @@ by the [example tests](../../crates/heiko-plugin/examples/client-sdk/).
 Use `heiko-plugin examples external-layout` to print the starter page or
 `heiko-plugin examples commands` to print the offline workflow.
 
+The installed Nix CLI supplies the strict Luau analyzer. When running a
+Cargo-built CLI directly, use the development shell or set
+`HEIKO_LUAU_ANALYZE` to the absolute path of `luau-analyze`.
+
 ```sh
 heiko-plugin new example-checklist --ui
 cd example-checklist
