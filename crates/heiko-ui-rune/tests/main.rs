@@ -21,7 +21,6 @@ use heiko_ui_rune::{
     RunnerCommand,
     RunnerResponse,
     ShellAction,
-    ShellCommand,
     ShellLayout,
     ShellRoute,
 };
@@ -316,30 +315,138 @@ fn sidebar_nav_and_back_button_navigate_between_routes() {
     });
     assert_eq!(runner.state().route, ShellRoute::History);
 
+    runner.open(ShellRoute::Run("run-1".into()));
     runner.click("btn-inspector").expect("toggle inspector off");
     assert!(!runner.state().inspector_open);
     assert!(!runner.state().inspector_visible());
 }
 
 #[test]
-fn submitting_new_run_emits_new_run_command_and_opens_run() {
-    let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+fn submitting_new_run_from_sample_workspace_opens_only_the_matching_reply() {
+    for viewport in [(1440.0, 900.0), (900.0, 800.0), (390.0, 844.0)] {
+        let mut runner = RuneScreenRunner::sample(viewport);
+        assert!(runner.state().workspace_backed);
+        assert_eq!(runner.state().with_workspace(|ws| ws.synced.runs.len()), 3);
+        runner.open(ShellRoute::NewRun);
+        runner.state_mut().take_workspace_events();
+
+        let request =
+            launch::submit(&mut runner, "Add keyboard shortcuts for search");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert_eq!(runner.state().route, ShellRoute::NewRun);
+        assert_eq!(runner.state().runs.len(), 3);
+
+        runner.state_mut().apply_host_update(
+            &launch::started("unrelated", "heiko", Some("other-request")),
+            1,
+        );
+        assert_eq!(runner.state().route, ShellRoute::NewRun);
+
+        let success = launch::started("from-host", "heiko", Some(&request));
+        runner.state_mut().apply_host_update(&success, 2);
+        assert_eq!(runner.state().route, ShellRoute::Run("from-host".into()));
+        runner.open(ShellRoute::History);
+        runner.state_mut().apply_host_update(&success, 3);
+        assert_eq!(runner.state().route, ShellRoute::History);
+    }
+}
+
+#[hegel::test(test_cases = 24)]
+fn sample_workspace_replies_preserve_drafts_and_decide_navigation_at_delivery(
+    tc: TestCase,
+) {
+    use heiko_ui_state::update::HostUpdate;
+
+    let viewport =
+        tc.draw(gs::sampled_from(vec![(1440, 900), (900, 800), (390, 844)]));
+    let away = tc.draw(gs::booleans());
+    let fail_first = tc.draw(gs::booleans());
+    let unrelated = tc.draw(gs::vecs(gs::booleans()).max_size(5));
+    let mut runner =
+        RuneScreenRunner::sample((viewport.0 as f32, viewport.1 as f32));
     runner.open(ShellRoute::NewRun);
-    runner.state_mut().drain_commands();
+    runner.state_mut().take_workspace_events();
+    let request = launch::submit(&mut runner, "Keep this draft");
+    for (i, reply) in unrelated.into_iter().enumerate() {
+        let update = if reply {
+            launch::started(
+                &format!("unrelated-{i}"),
+                "heiko",
+                Some("another-launch"),
+            )
+        } else {
+            HostUpdate::LaunchFailed {
+                request: "another-launch".into(),
+                error: "unrelated refusal".into(),
+            }
+        };
+        runner.state_mut().apply_host_update(&update, i as u64 + 1);
+        assert_eq!(runner.state().route, ShellRoute::NewRun);
+    }
+    if fail_first {
+        let update = HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "no model access".into(),
+        };
+        runner.state_mut().apply_host_update(&update, 10);
+        runner.state_mut().apply_host_update(&update, 11);
+        runner.invalidate();
+        runner.settle();
+        assert!(launch::has_key(
+            &runner,
+            &format!("launch-reason-{request}")
+        ));
+        runner.click(&format!("launch-edit-{request}")).unwrap();
+        assert_eq!(runner.state().composer_text(), "Keep this draft");
+        assert!(runner.state().with_workspace(|ws| ws.launches.is_empty()));
+        assert!(runner.state_mut().take_workspace_events().iter().all(
+            |event| !matches!(
+                event,
+                heiko_ui_state::workspace::WorkspaceEvent::NewRun { .. }
+            )
+        ));
+        let retry = launch::submit(&mut runner, "Keep this draft");
+        assert_ne!(request, retry);
+        runner.state_mut().apply_host_update(
+            &launch::started("superseded", "heiko", Some(&request)),
+            12,
+        );
+        assert_eq!(runner.state().route, ShellRoute::NewRun);
+        finish_sample_launch(&mut runner, &retry, away);
+    } else {
+        finish_sample_launch(&mut runner, &request, away);
+    }
+}
 
-    runner.set_composer("Add keyboard shortcuts for search");
-    runner.click("composer-submit").expect("click Start run");
-
-    let commands = runner.state_mut().drain_commands();
-    assert!(
-        commands.iter().any(|cmd| matches!(
-            cmd,
-            ShellCommand::NewRun { prompt, .. }
-                if prompt == "Add keyboard shortcuts for search"
-        )),
-        "expected ShellCommand::NewRun, got {commands:?}"
+fn finish_sample_launch(
+    runner: &mut RuneScreenRunner,
+    request: &str,
+    away: bool,
+) {
+    if away {
+        runner.open(ShellRoute::History);
+    }
+    let success = launch::started("from-host", "heiko", Some(request));
+    runner.state_mut().apply_host_update(&success, 20);
+    let expected = if away {
+        ShellRoute::History
+    } else {
+        ShellRoute::Run("from-host".into())
+    };
+    assert_eq!(runner.state().route, expected);
+    runner.open(ShellRoute::History);
+    runner.state_mut().apply_host_update(&success, 21);
+    assert_eq!(runner.state().route, ShellRoute::History);
+    assert!(runner.state().with_workspace(|ws| ws.launches.is_empty()));
+    assert_eq!(
+        runner
+            .state()
+            .runs
+            .iter()
+            .filter(|run| run.id == "from-host")
+            .count(),
+        1
     );
-    assert!(matches!(runner.state().route, ShellRoute::Run(_)));
 }
 
 #[test]
@@ -700,11 +807,13 @@ fn sample_clipboard_png() -> rune::clipboard::ClipboardImage {
 
 #[test]
 fn new_run_composer_image_paste_preview_remove_and_submit() {
+    use heiko_ui_state::workspace::WorkspaceEvent;
+
     let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
     let clipboard = rune::clipboard::memory();
     runner.use_clipboard(&clipboard);
     runner.open(ShellRoute::NewRun);
-    runner.state_mut().drain_commands();
+    runner.state_mut().take_workspace_events();
 
     // Focus the composer input and paste a PNG image via Cmd/Ctrl+V.
     runner
@@ -745,7 +854,7 @@ fn new_run_composer_image_paste_preview_remove_and_submit() {
     assert_eq!(runner.state().composer_images.len(), 1);
     assert_eq!(runner.state().composer_images[0].label, "Image 2");
 
-    // Submit and verify ShellCommand::NewRun carries the image and clears draft.
+    // Submit and verify WorkspaceEvent::NewRun carries the image and clears draft.
     runner.set_composer("Inspect this screenshot");
     runner.click("composer-submit").expect("click Start run");
 
@@ -753,17 +862,17 @@ fn new_run_composer_image_paste_preview_remove_and_submit() {
         runner.state().composer_images.is_empty(),
         "attached images must clear after submit"
     );
-    let commands = runner.state_mut().drain_commands();
+    let events = runner.state_mut().take_workspace_events();
     assert!(
-        commands.iter().any(|cmd| matches!(
+        events.iter().any(|cmd| matches!(
             cmd,
-            ShellCommand::NewRun { prompt, images, .. }
+            WorkspaceEvent::NewRun { prompt, images, .. }
                 if prompt == "Inspect this screenshot"
                     && images.len() == 1
                     && images[0].mime_type == "image/png"
                     && !images[0].data.is_empty()
         )),
-        "expected ShellCommand::NewRun with attached image, got {commands:?}"
+        "expected WorkspaceEvent::NewRun with attached image, got {events:?}"
     );
 }
 
@@ -923,7 +1032,7 @@ fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
         update::HostUpdate,
     };
 
-    // 1. Sample (non-workspace-backed) phone mode: "Issues" tab navigates to Issues, never NewRun.
+    // The sample phone displays the seeded project.
     let mut sample_runner = RuneScreenRunner::sample((390.0, 844.0));
     sample_runner
         .click("tab-issues")
@@ -932,7 +1041,7 @@ fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
     assert_ne!(sample_runner.state().route, ShellRoute::NewRun);
     assert!(sample_runner.overflow_boxes().is_empty());
 
-    // 2. Workspace-backed phone mode: all four bottom tabs route to canonical project screens.
+    // A minimally seeded catalog uses the same project routes.
     let mut catalog = Catalog::default();
     catalog
         .projects

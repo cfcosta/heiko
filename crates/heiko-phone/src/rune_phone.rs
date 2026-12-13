@@ -120,7 +120,7 @@ impl PhoneRuneState {
         let mut shell = RuneShellState::sample();
         shell.local_repo_folders_available = false;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-        shell.drain_commands();
+        shell.take_workspace_events();
         Self {
             shell,
             phone_name: "Heiko Phone".to_owned(),
@@ -1019,6 +1019,21 @@ mod tests {
         assert!(spec.on_key.is_some());
         assert!(spec.poll.is_some());
         assert!(spec.setup.is_some());
+    }
+
+    #[test]
+    fn sample_workspace_phone_spec_uses_the_seeded_catalog() {
+        let spec = phone_app_spec();
+        let shell = (spec.init)();
+        assert!(shell.workspace_backed);
+        assert_eq!(shell.layout, ShellLayout::Phone);
+        assert!(shell.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .project(&heiko_ui_plugin::ProjectId::from("heiko"))
+                .is_some()
+        }));
+        assert_eq!(shell.with_workspace(|ws| ws.synced.runs.len()), 3);
     }
 
     #[test]

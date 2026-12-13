@@ -54,19 +54,22 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
     runner.set_composer(prompt);
     runner.click("composer-submit").expect("composer submit");
     let events = runner.state_mut().take_workspace_events();
-    let requests: Vec<String> = events
+    let launches = events
         .iter()
-        .filter_map(|event| match event {
-            WorkspaceEvent::NewRun {
-                request: Some(request),
-                prompt: sent,
-                ..
-            } if sent == prompt => Some(request.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(requests.len(), 1, "one NewRun per submit: {events:?}");
-    requests[0].clone()
+        .filter(|event| matches!(event, WorkspaceEvent::NewRun { .. }))
+        .collect::<Vec<_>>();
+    let [
+        WorkspaceEvent::NewRun {
+            request: Some(request),
+            prompt: sent,
+            ..
+        },
+    ] = launches.as_slice()
+    else {
+        panic!("expected one correlated NewRun per submit: {events:?}");
+    };
+    assert_eq!(sent, prompt);
+    request.clone()
 }
 
 pub(crate) fn started(

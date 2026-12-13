@@ -2418,6 +2418,21 @@ mod tests {
     }
 
     #[test]
+    fn sample_workspace_desktop_spec_uses_the_seeded_catalog() {
+        let spec = desktop_app_spec((1440.0, 900.0));
+        let shell = (spec.init)();
+        assert!(shell.workspace_backed);
+        assert_eq!(shell.route, ShellRoute::Inbox);
+        assert!(shell.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .project(&heiko_ui_plugin::ProjectId::from("heiko"))
+                .is_some()
+        }));
+        assert_eq!(shell.with_workspace(|ws| ws.synced.runs.len()), 3);
+    }
+
+    #[test]
     fn wires_demo_open_steps_finished_and_centered_phone_preview() {
         for (screen, finished, steps, expected_route) in [
             (

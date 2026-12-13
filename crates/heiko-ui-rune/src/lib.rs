@@ -11,6 +11,7 @@ mod pending_changes;
 pub mod plugins;
 mod repos_plugins_screens;
 mod review_screens;
+mod sample;
 pub mod screen_runner;
 pub mod screens;
 pub mod setup_screen;
