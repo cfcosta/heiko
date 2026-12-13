@@ -26,40 +26,39 @@ local DEMO_WAKES = {
 local DEMO_WOKEN = "[scheduled · look-at-415 · 2026-10-12 14:00]\n"
 	.. "Read #415's review. Answer what you can; if a change is asked for, make it and push."
 
-t.fixture("scheduled", function()
+local function demo_chat()
 	local r = t.run({ id = "scheduled-review", kind = "chat", now = DEMO_NOW, offset = 0 })
 	for _, w in DEMO_WAKES do
 		r:tool("schedule", { name = w[1], note = w[3], ["in"] = w[2] })
 	end
 	r:start({ input = DEMO_WOKEN })
-	local view = r:view()
-	return { now = r.data.now.unix, state = r.state, view = view }
+	return r
+end
+
+local function snapshot(r)
+	return { now = r.data.now.unix, state = r.state, view = r:view() }
+end
+
+t.fixture("scheduled", function()
+	return snapshot(demo_chat())
 end)
 
 -- The same chat, with a follow-up the person scheduled from the form,
 -- and one of the model's being moved to another time.
 t.fixture("rescheduling", function()
-	local r = t.run({ id = "scheduled-review", kind = "chat", now = DEMO_NOW, offset = 0 })
-	for _, w in DEMO_WAKES do
-		r:tool("schedule", { name = w[1], note = w[3], ["in"] = w[2] })
-	end
-	r:start({ input = DEMO_WOKEN })
+	local r = demo_chat()
 	r:action("compose", {})
 	r:action("create", {
 		seconds = 4 * 3600,
 		drafts = { ["heiko-schedule-note"] = "If CI on #415 is still red, read the failing job and tell me what broke." },
 	})
 	r:action("reschedule_open", { name = "release-notes" })
-	return { now = r.data.now.unix, state = r.state, view = r:view() }
+	return snapshot(r)
 end)
 
 -- The same chat with the person's form open.
 t.fixture("composing", function()
-	local r = t.run({ id = "scheduled-review", kind = "chat", now = DEMO_NOW, offset = 0 })
-	for _, w in DEMO_WAKES do
-		r:tool("schedule", { name = w[1], note = w[3], ["in"] = w[2] })
-	end
-	r:start({ input = DEMO_WOKEN })
+	local r = demo_chat()
 	r:action("compose", {})
-	return { now = r.data.now.unix, state = r.state, view = r:view() }
+	return snapshot(r)
 end)

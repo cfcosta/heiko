@@ -6,20 +6,8 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local goal = require("goal")
-
--- A decider that answers every check `p()`.
-local function decide(p)
-	return {
-		ask = function()
-			return { met = { probability = p() } }, 0
-		end,
-	}
-end
-
-local function stopping(r, turn, tokens)
-	r:turn_end({ turn = turn, text = "", calls = array({}), cost = 0, tokens = tokens or 0 })
-	return r:before_stop({ text = "done", turn = turn, reason = "stop" })
-end
+local H = require("test_helpers")
+local decide, stopping = H.decide, H.stopping
 
 -- What the row says waits, held to the goal as the state keeps it.
 local function check_waits(r)
@@ -109,25 +97,9 @@ t.machine("the goal words its run's item only once it is met or stopped", {
 
 -- The demo's two goals, as its inbox says them (docs/design/0075).
 t.case("the demo's goals word their items as the boards do", function()
-	local function goal_run(command, answers, turns)
-		local n = 0
-		local r = t.run({
-			id = "demo",
-			decide = decide(function()
-				n += 1
-				return answers[n]
-			end),
-		})
-		r:start({ input = command })
-		for _, turn in ipairs(turns) do
-			stopping(r, turn, 120000)
-		end
-		r:run_end({ stop = "Stop", turns = 0, cost = 0, text = "done" })
-		return r
-	end
-	local triage = goal_run("/goal Every mutant in retry.rs is caught", { 0.2, 0.96 }, { 6, 9 })
+	local triage = H.goal_run("/goal Every mutant in retry.rs is caught", { 0.2, 0.96 }, { 6, 9 })
 	t.equal(triage:view().row.waits, { line = "Goal met at check 2" })
-	local lanes = goal_run("/goal --continuations 2 Every lane has an owner in lanes.toml", { 0.12, 0.11, 0.11 }, { 9, 11, 13 })
+	local lanes = H.goal_run("/goal --continuations 2 Every lane has an owner in lanes.toml", { 0.12, 0.11, 0.11 }, { 9, 11, 13 })
 	local waits = lanes:view().row.waits
 	t.equal(waits.line, "The goal is not met, 2 of 2 continuations used")
 	t.equal(waits.prompt, "The goal is not met")
@@ -138,12 +110,7 @@ t.case("the demo's goals word their items as the boards do", function()
 end)
 
 t.case("a goal out of budget says so, and going on raises both limits", function()
-	local r = t.run({
-		id = "r1",
-		decide = decide(function()
-			return 0.1
-		end),
-	})
+	local r = t.run({ id = "r1", decide = decide(0.1) })
 	r:start({ input = "/goal --budget 300k the tests pass" })
 	stopping(r, 1, 250000)
 	stopping(r, 2, 250000)
@@ -158,12 +125,7 @@ end)
 -- A goal given no continuations stops at its first check: going on
 -- still grants one.
 t.case("a goal with no continuations grants one more", function()
-	local r = t.run({
-		id = "r1",
-		decide = decide(function()
-			return 0.1
-		end),
-	})
+	local r = t.run({ id = "r1", decide = decide(0.1) })
 	r:start({ input = "/goal --continuations 0 the tests pass" })
 	t.equal(r.state.goal.max_continuations, 0)
 	stopping(r, 1)

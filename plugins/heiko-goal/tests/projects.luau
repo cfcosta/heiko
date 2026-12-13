@@ -5,6 +5,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local goal = require("goal")
+local H = require("test_helpers")
 
 local PROJECTS = { "alpha", "beta", "gamma" }
 
@@ -17,12 +18,10 @@ local function open()
 		m.runs[project] = t.run({
 			id = "r1",
 			project = project,
-			decide = {
-				ask = function(request)
-					table.insert(m.asked[project], request.state.goal)
-					return { met = { probability = 0 } }, 0
-				end,
-			},
+			decide = H.decide(function(request)
+				table.insert(m.asked[project], request.state.goal)
+				return 0
+			end),
 		})
 	end
 	return m
@@ -63,16 +62,15 @@ t.machine("a goal set in one project is in no other", {
 				local project = d(g.sampled_from(PROJECTS))
 				local run = m.runs[project]
 				run:start({ input = "Go on" })
-				run:turn_end({ turn = 1, text = "Done?", calls = {}, cost = 0, tokens = 10 })
 				local before = #m.asked[project]
-				local decision = run:before_stop({ text = "Done?", turn = 1, reason = "stop" })
+				local decision = H.stopping(run, 1, 10, "Done?")
 				local kept = run.state.goal
 				if m.goals[project] == nil then
 					t.equal(decision, nil)
 					t.equal(#m.asked[project], before)
 				elseif kept.status == "active" then
 					t.equal(decision.decision, "continue")
-					t.equal(string.find(decision.message, "Goal: " .. m.goals[project], 1, true) ~= nil, true)
+					t.contains(decision.message, "Goal: " .. m.goals[project])
 				end
 			end,
 		},

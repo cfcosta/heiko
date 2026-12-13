@@ -9,10 +9,6 @@ local SKILLS = {
 	["code-review/SKILL.md"] = "---\nname: code-review\ndescription: Reviews the diff\n---\n\nLook for bugs.\n",
 }
 
-local function has(text, part)
-	return string.find(text, part, 1, true) ~= nil
-end
-
 t.loop("the model loads a listed skill", {
 	skills = SKILLS,
 	model = {
@@ -22,18 +18,18 @@ t.loop("the model loads a listed skill", {
 }, function(run)
 	-- The instructions list both, and keep the skills' own text out.
 	local instructions = run.requests[1].instructions
-	t.equal(has(instructions, "# Skills"), true, instructions)
-	t.equal(has(instructions, "- code-review: Reviews the diff"), true)
-	t.equal(has(instructions, "- release-notes: Writes release notes between two tags"), true)
-	t.equal(has(instructions, "Group the commits"), false)
+	t.contains(instructions, "# Skills", instructions)
+	t.contains(instructions, "- code-review: Reviews the diff")
+	t.contains(instructions, "- release-notes: Writes release notes between two tags")
+	t.equal(string.find(instructions, "Group the commits", 1, true), nil)
 	-- The call gives its instructions, without the frontmatter, and its
 	-- folder, for the files it names.
 	t.equal(#run.results, 1)
 	local result = run.results[1]
 	t.equal(result.error, false, result.text)
-	t.equal(has(result.text, "Group the commits by kind."), true)
-	t.equal(has(result.text, "description:"), false)
-	t.equal(has(result.text, "/skills/release-notes\n\n"), true, result.text)
+	t.contains(result.text, "Group the commits by kind.")
+	t.equal(string.find(result.text, "description:", 1, true), nil)
+	t.contains(result.text, "/skills/release-notes\n\n", result.text)
 end)
 
 t.loop("an unknown skill names the ones there are", {
@@ -47,8 +43,8 @@ t.loop("an unknown skill names the ones there are", {
 	t.equal(#run.results, 1)
 	local result = run.results[1]
 	t.equal(result.error, true)
-	t.equal(has(result.text, 'no skill "../code-review"'), true, result.text)
-	t.equal(has(result.text, "The skills are: "), true, result.text)
-	t.equal(has(result.text, "code-review, "), true, result.text)
-	t.equal(has(result.text, "release-notes"), true, result.text)
+	t.contains(result.text, 'no skill "../code-review"', result.text)
+	t.contains(result.text, "The skills are: ", result.text)
+	t.contains(result.text, "code-review, ", result.text)
+	t.contains(result.text, "release-notes", result.text)
 end)

@@ -154,6 +154,14 @@ local function parse_skill(dir, name, ok, front)
 	}
 end
 
+local function duplicate_problem(dir, name)
+	return { dir = dir, reason = "another skill is named " .. name .. "; this one is not offered" }
+end
+
+local function by_name(a, b)
+	return a.name < b.name
+end
+
 -- `dir`'s skills: every folder in it, by name, with a `SKILL.md` that has
 -- a description. A folder without one, or with a name another skill
 -- has, is a problem. A missing folder holds nothing.
@@ -166,7 +174,7 @@ function scan.scan(dir)
 	local folders = {}
 	for _, entry in ipairs(entries) do
 		-- A link to a folder counts: skills are often linked in.
-		if entry.dir and string.sub(entry.name, 1, 1) ~= "." then
+		if entry.dir and not heiko.text.starts_with(entry.name, ".") then
 			table.insert(folders, entry.name)
 		end
 	end
@@ -187,17 +195,12 @@ function scan.scan(dir)
 			names[skill.name] = true
 			table.insert(skills.found, skill)
 		elseif skill then
-			table.insert(skills.problems, {
-				dir = dir .. "/" .. name,
-				reason = "another skill is named " .. skill.name .. "; this one is not offered",
-			})
+			table.insert(skills.problems, duplicate_problem(dir .. "/" .. name, skill.name))
 		else
 			table.insert(skills.problems, { dir = dir .. "/" .. name, reason = why })
 		end
 	end
-	table.sort(skills.found, function(a, b)
-		return a.name < b.name
-	end)
+	table.sort(skills.found, by_name)
 	return skills
 end
 
@@ -216,10 +219,7 @@ function scan.all(dir, builtins)
 			if shipped[skill.name] then
 				-- Two folders heiko ships with one name: as a folder holding
 				-- both would say.
-				table.insert(found.problems, {
-					dir = skill.dir,
-					reason = "another skill is named " .. skill.name .. "; this one is not offered",
-				})
+				table.insert(found.problems, duplicate_problem(skill.dir, skill.name))
 			elseif not mine[skill.name] then
 				shipped[skill.name] = true
 				skill.builtin = true
@@ -232,9 +232,7 @@ function scan.all(dir, builtins)
 			table.insert(skills.problems, problem)
 		end
 	end
-	table.sort(skills.found, function(a, b)
-		return a.name < b.name
-	end)
+	table.sort(skills.found, by_name)
 	return skills
 end
 
@@ -256,7 +254,7 @@ scan.KINDS = {
 
 local function kind_of(skill)
 	for at, kind in ipairs(scan.KINDS) do
-		if string.sub(skill.name, 1, #kind.prefix) == kind.prefix then
+		if heiko.text.starts_with(skill.name, kind.prefix) then
 			return at
 		end
 	end
@@ -329,6 +327,14 @@ function scan.section(skills, budget_chars)
 	return text
 end
 
+local function take_matches(list, cap)
+	local out = {}
+	for i = 1, math.min(#list, cap) do
+		table.insert(out, { name = list[i].name, description = list[i].description })
+	end
+	return array(out)
+end
+
 -- Searches `found` skills (`{ name, description }`) by `query`, returning up
 -- to `limit` (default 8, 1..50) matching entries ranked by name/description
 -- match. An empty query returns the first `limit` skills in order.
@@ -336,11 +342,7 @@ function scan.search(found, query, limit)
 	local cap = math.max(1, math.min(50, math.floor(tonumber(limit) or 8)))
 	local trimmed = string.lower(heiko.text.trim(tostring(query or "")))
 	if trimmed == "" then
-		local out = {}
-		for i = 1, math.min(#found, cap) do
-			table.insert(out, { name = found[i].name, description = found[i].description })
-		end
-		return array(out)
+		return take_matches(found, cap)
 	end
 	local terms = {}
 	for word in string.gmatch(trimmed, "%S+") do
@@ -353,7 +355,7 @@ function scan.search(found, query, limit)
 		local score = 0
 		if name == trimmed then
 			score += 100
-		elseif string.sub(name, 1, #trimmed) == trimmed then
+		elseif heiko.text.starts_with(name, trimmed) then
 			score += 30
 		end
 		for _, term in ipairs(terms) do
@@ -378,11 +380,7 @@ function scan.search(found, query, limit)
 		end
 		return a.name < b.name
 	end)
-	local out = {}
-	for i = 1, math.min(#scored, cap) do
-		table.insert(out, { name = scored[i].name, description = scored[i].description })
-	end
-	return array(out)
+	return take_matches(scored, cap)
 end
 
 return scan

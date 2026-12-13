@@ -35,6 +35,11 @@ local function run(spec)
 	return t.run(spec), asked
 end
 
+local function finish_and_suggest(r)
+	r:run_end({ stop = "Stop", text = "done" })
+	r:job("suggest")
+end
+
 t.case("a run that ends keeps a request and asks no model", function()
 	local r, asked = run()
 	r:run_end({ stop = "Stop", text = "done" })
@@ -45,8 +50,7 @@ end)
 
 t.case("the tick asks, and the composer says the newest", function()
 	local r, asked = run()
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	t.equal(asked.n, 1)
 	t.equal(asked.last.effort, "low")
 	t.equal(r.store.request, nil, "asked once")
@@ -67,23 +71,20 @@ end)
 
 t.case("a run that starts with a suggestion's prompt took it", function()
 	local r = run()
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	r:start({ input = "Find other tests that read the wall clock." })
 	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
 	-- Taken, it is turned down for the next request.
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	t.equal(r.store.suggestions[1].status, "taken")
 end)
 
 t.case("the page dismisses one, and asks again from the last run", function()
 	local r, asked = run()
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	local page = json.encode(r:page("suggested", {}))
-	t.equal(string.find(page, "Check the other clock users", 1, true) ~= nil, true)
-	t.equal(string.find(page, "heiko.composer", 1, true) ~= nil, true)
+	t.contains(page, "Check the other clock users")
+	t.contains(page, "heiko.composer")
 	local newest = r.store.suggestions[2].id
 	r:action("dismiss", { id = newest })
 	t.equal(r:project_data().composer.placeholder, "Add a regression test for the race")
@@ -91,7 +92,7 @@ t.case("the page dismisses one, and asks again from the last run", function()
 	r:action("again", {})
 	r:job("suggest")
 	t.equal(asked.n, 2)
-	t.equal(string.find(asked.last.task, "- Check the other clock users", 1, true) ~= nil, true, "turned down")
+	t.contains(asked.last.task, "- Check the other clock users", "turned down")
 end)
 
 t.case("asking again before any run ended says why", function()
@@ -121,8 +122,7 @@ t.case("a refused request keeps the list, and is not asked again", function()
 		end,
 		store = { suggestions = { { id = "1-1", title = "Older", prompt = "p", why = "", run = "r0", model = "m", at = 1767603000, status = "pending" } } },
 	})
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	t.equal(r.store.request, nil)
 	t.equal(r:project_data().composer.placeholder, "Older")
 	t.equal(r.job_state.answered, nil)
@@ -131,11 +131,10 @@ end)
 -- The demo's heiko-agent: a run on the retry policy ended, and the model
 -- answered with what may come next.
 local function demo_run()
-	local r = t.run({
+	local r = run({
 		now = "2026-01-05T09:00:00Z",
 		project = "heiko-agent",
 		project_name = "heiko-agent",
-		models = { { id = "gpt-6-luna", family = "luna" } },
 		transcript = array({
 			{ role = "user", text = "Make the retry wait the server's Retry-After header." },
 			{ role = "assistant", text = "", calls = { { name = "exec_command" } } },
@@ -162,8 +161,7 @@ local function demo_run()
 			}
 		end,
 	})
-	r:run_end({ stop = "Stop", text = "done" })
-	r:job("suggest")
+	finish_and_suggest(r)
 	return r
 end
 

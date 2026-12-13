@@ -6,19 +6,10 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local wake = require("wake")
+local h = require("test_support")
 
--- 2026-01-05 09:00 UTC, three hours east: 12:00 local.
-local NOW = "2026-01-05T09:00:00Z"
-local OFFSET = 3 * 3600
-local NOW_UNIX = 1767603600
-
-local function chat(spec)
-	spec = spec or {}
-	spec.id = spec.id or "r1"
-	spec.now = spec.now or NOW
-	spec.offset = spec.offset or OFFSET
-	return t.run(spec)
-end
+local NOW_UNIX = h.NOW_UNIX
+local chat = h.chat
 
 local function drafts(note, when)
 	return { [wake.NOTE_INPUT] = note, [wake.WHEN_INPUT] = when }

@@ -42,7 +42,7 @@ end)
 t.case("next_due enforces minimum interval and weekday selection", function()
 	local r = t.run({})
 	local bad = r:agent_policy("next_due", { every = "30s", after = MONDAY, day_midnights = {}, day_weekdays = {} })
-	t.equal(string.find(bad.error, "shorter than a minute", 1, true) ~= nil, true)
+	t.contains(bad.error, "shorter than a minute")
 
 	-- Monday 10:00 UTC, schedule at 09:00 on Wed & Fri -> Wednesday 09:00 UTC.
 	local after = MONDAY + 10 * 3600
@@ -60,49 +60,35 @@ end)
 t.case("validate_plan enforces name, note, bounds, declared collision, and max count", function()
 	local r = t.run({})
 	local midnights, weekdays = utc_week(MONDAY)
-	local ok = r:agent_policy("validate_plan", {
-		name = "follow-up_1",
-		note = "check PR",
-		["in"] = "2h",
-		on_example = "2026-10-13 00:00",
-		now = MONDAY,
-		declared_triggers = { "morning" },
-		current_count = 0,
-		replacing = false,
-		day_midnights = midnights,
-		day_weekdays = weekdays,
-	})
+	local function plan(overrides)
+		local spec = {
+			name = "follow-up_1",
+			note = "check PR",
+			["in"] = "2h",
+			on_example = "2026-10-13 00:00",
+			now = MONDAY,
+			declared_triggers = { "morning" },
+			current_count = 0,
+			replacing = false,
+			day_midnights = midnights,
+			day_weekdays = weekdays,
+		}
+		for k, v in pairs(overrides or {}) do
+			spec[k] = v
+		end
+		return r:agent_policy("validate_plan", spec)
+	end
+
+	local ok = plan()
 	t.equal(ok.name, "follow-up_1")
 	t.equal(ok.next, MONDAY + 7200)
 	t.equal(ok.when.kind, "once")
 
-	local dup = r:agent_policy("validate_plan", {
-		name = "morning",
-		note = "hi",
-		["in"] = "2h",
-		on_example = "2026-10-13 00:00",
-		now = MONDAY,
-		declared_triggers = { "morning" },
-		current_count = 0,
-		replacing = false,
-		day_midnights = midnights,
-		day_weekdays = weekdays,
-	})
-	t.equal(string.find(dup.error, "trigger of yours already", 1, true) ~= nil, true)
+	local dup = plan({ name = "morning", note = "hi" })
+	t.contains(dup.error, "trigger of yours already")
 
-	local full = r:agent_policy("validate_plan", {
-		name = "extra",
-		note = "hi",
-		["in"] = "2h",
-		on_example = "2026-10-13 00:00",
-		now = MONDAY,
-		declared_triggers = {},
-		current_count = 100,
-		replacing = false,
-		day_midnights = midnights,
-		day_weekdays = weekdays,
-	})
-	t.equal(string.find(full.error, "100 scheduled", 1, true) ~= nil, true)
+	local full = plan({ name = "extra", note = "hi", declared_triggers = {}, current_count = 100 })
+	t.contains(full.error, "100 scheduled")
 end)
 
 t.property("interval catch-up moves strictly past now on exact interval multiples", function(draw)

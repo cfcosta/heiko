@@ -5,6 +5,12 @@
 local heiko = require("heiko")
 local cmd = heiko.cmd
 
+local EMPTY_PARAMS = {
+	type = "object",
+	properties = {},
+	additionalProperties = false,
+}
+
 local function require_string(args, key)
 	local val = heiko.values.opt(args and args[key])
 	if type(val) ~= "string" then
@@ -106,11 +112,7 @@ return heiko.plugin({
 			description = "What you left the person that they have not dealt with yet: your "
 				.. "questions still waiting for an answer, and your notes they have "
 				.. "not dismissed. Look before you ask or tell them something again.",
-			parameters = {
-				type = "object",
-				properties = {},
-				additionalProperties = false,
-			},
+			parameters = EMPTY_PARAMS,
 			call = function()
 				local waiting = heiko.await(cmd.agents.waiting({}))
 				if type(waiting) ~= "table" or #waiting == 0 then
@@ -119,27 +121,11 @@ return heiko.plugin({
 				local lines = {}
 				for _, notice in ipairs(waiting) do
 					local choices = heiko.values.opt(notice.choices)
-					if type(choices) == "table" then
-						if #choices > 0 then
-							table.insert(
-								lines,
-								"- "
-									.. tostring(notice.id)
-									.. " · question · "
-									.. tostring(notice.text)
-									.. " (choices: "
-									.. table.concat(choices, " / ")
-									.. ")"
-							)
-						else
-							table.insert(
-								lines,
-								"- " .. tostring(notice.id) .. " · question · " .. tostring(notice.text)
-							)
-						end
-					else
-						table.insert(lines, "- " .. tostring(notice.id) .. " · note · " .. tostring(notice.text))
-					end
+					local kind = type(choices) == "table" and "question" or "note"
+					local suffix = type(choices) == "table" and #choices > 0
+							and (" (choices: " .. table.concat(choices, " / ") .. ")")
+						or ""
+					table.insert(lines, "- " .. tostring(notice.id) .. " · " .. kind .. " · " .. tostring(notice.text) .. suffix)
 				end
 				return table.concat(lines, "\n")
 			end,
@@ -244,11 +230,7 @@ return heiko.plugin({
 			description = "What you scheduled for yourself with `schedule` that is still to "
 				.. "come, soonest first, and the host's local time now. Look before "
 				.. "you schedule something again.",
-			parameters = {
-				type = "object",
-				properties = {},
-				additionalProperties = false,
-			},
+			parameters = EMPTY_PARAMS,
 			call = function()
 				local res = heiko.await(cmd.agents.scheduled({}))
 				local now = tostring(res and res.now_local or "")

@@ -8,24 +8,15 @@
 local heiko = require("heiko")
 local t = heiko.test
 local wake = require("wake")
+local h = require("test_support")
 
--- 2026-01-05 09:00 UTC, three hours east: 12:00 local.
-local NOW = "2026-01-05T09:00:00Z"
-local OFFSET = 3 * 3600
-
-local function chat(spec)
-	spec = spec or {}
-	spec.id = spec.id or "r1"
-	spec.now = spec.now or NOW
-	spec.offset = spec.offset or OFFSET
-	return t.run(spec)
-end
+local chat = h.chat
 
 -- Why `run:tool(name, args)` failed; it must fail.
 local function refused(run, name, args)
-	local ok, why = pcall(run.tool, run, name, args)
-	t.equal(ok, false, "expected " .. name .. " to refuse")
-	return why
+	return t.errors(function()
+		run:tool(name, args)
+	end, nil, "expected " .. name .. " to refuse")
 end
 
 t.case("a wake-up is scheduled in a while or on a local time, and listed", function()
@@ -343,8 +334,8 @@ end)
 t.hooks("concurrent schedule, cancel, and wake preserve future wake-ups", {
 	run = {
 		id = "r1",
-		now = NOW,
-		offset = OFFSET,
+		now = h.NOW,
+		offset = h.OFFSET,
 	},
 	may_fail = function(hook, _)
 		return hook == "cancel"
@@ -376,10 +367,7 @@ t.hooks("concurrent schedule, cancel, and wake preserve future wake-ups", {
 			weight = 3,
 			run = function(r, draw, world)
 				world.minutes = (world.minutes or 0) + draw(t.gen.sampled_from({ 1, 3, 10 }))
-				local total = 9 * 60 + world.minutes
-				local day = 5 + math.floor(total / (24 * 60))
-				local rem = total % (24 * 60)
-				r:at(string.format("2026-01-%02dT%02d:%02d:00Z", day, math.floor(rem / 60), rem % 60))
+				r:at(h.iso(h.NOW_UNIX + world.minutes * 60))
 				r:job("wake")
 			end,
 		},

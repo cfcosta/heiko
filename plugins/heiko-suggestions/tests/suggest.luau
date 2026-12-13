@@ -60,8 +60,8 @@ t.case("a long message keeps its end, where the person's words are", function()
 	local long = string.rep("x", 1000) .. " fix the flaky test"
 	local ask = suggest.digest({ said("user", long) }).asks[1]
 	t.equal(utf8.len(ask), suggest.ASK_CHARS + 1)
-	t.equal(string.sub(ask, 1, #"…"), "…")
-	t.equal(string.sub(ask, -#"fix the flaky test"), "fix the flaky test")
+	t.starts_with(ask, "…")
+	t.ends_with(ask, "fix the flaky test")
 end)
 
 t.case("the request has its rules, what was turned down and the conversation", function()
@@ -78,7 +78,7 @@ t.case("the request has its rules, what was turned down and the conversation", f
 		"- exec_command: FAILED",
 		"<answer>\nIt races on the clock.\n</answer>",
 	}) do
-		t.equal(string.find(request, part, 1, true) ~= nil, true, part)
+		t.contains(request, part, part)
 	end
 	t.equal(suggest.schema(2).properties.suggestions.maxItems, 2)
 end)

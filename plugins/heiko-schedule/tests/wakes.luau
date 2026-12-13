@@ -13,35 +13,14 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local wake = require("wake")
+local h = require("test_support")
 
 local CHATS = { "chat-a", "chat-b" }
 local NAMES = { "recheck", "merge", "ping" }
 
 -- 2026-10-12T08:00:00Z.
 local START = 1791792000
-
--- `unix` as an ISO time, in UTC.
-local function iso(unix)
-	local days, seconds = unix // 86400, unix % 86400
-	local z = days + 719468
-	local era = z // 146097
-	local doe = z - era * 146097
-	local yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
-	local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
-	local mp = (5 * doy + 2) // 153
-	local d = doy - (153 * mp + 2) // 5 + 1
-	local m = mp < 10 and mp + 3 or mp - 9
-	local y = yoe + era * 400 + (m <= 2 and 1 or 0)
-	return string.format(
-		"%04d-%02d-%02dT%02d:%02d:%02dZ",
-		y,
-		m,
-		d,
-		seconds // 3600,
-		seconds % 3600 // 60,
-		seconds % 60
-	)
-end
+local iso = h.iso
 
 -- Each chat's run, and the host's, which runs the job: one store.
 local function open()

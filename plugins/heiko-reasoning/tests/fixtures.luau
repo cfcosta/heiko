@@ -2,6 +2,7 @@
 -- draws from each.
 local heiko = require("heiko")
 local t = heiko.test
+local h = require("test_helpers")
 
 -- gpt-5.5's levels.
 local EFFORTS = { "none", "low", "medium", "high", "xhigh" }
@@ -33,59 +34,34 @@ local function wire(request)
 	return { state = request.state, questions = questions }
 end
 
--- A decider `confidence` sure of `probabilities`, one per level, charging
--- for the bytes of the request it gets.
-local function decide(probabilities, confidence)
-	return {
-		ask = function(request)
-			local p = {}
-			for n, value in ipairs(probabilities) do
-				p[tostring(n - 1)] = value
-			end
-			local cost = #json.encode(wire(request)) * PRICE_PER_MILLION_INPUT / 1000000
-			return { effort = { score = 0, confidence = confidence, probabilities = p } }, cost
-		end,
-	}
+local function wire_cost(request)
+	return #json.encode(wire(request)) * PRICE_PER_MILLION_INPUT / 1000000
 end
 
-local function run(id, state, fake)
-	return t.run({
-		id = id,
-		settings = { redecide = false, threshold = 0.7 },
-		state = state,
-		decide = fake,
-	})
-end
-
--- A message coming in on auto, with `prefix` tokens before it.
-local function message(task, prefix)
-	return {
+local function demo_run(id, state, probs, confidence, task, prefix)
+	local fake = h.decide(probs, confidence, { cost = wire_cost })
+	local r = h.run({ id = id, state = state, decide = fake })
+	r:start(h.starting({
 		input = task,
 		instructions = "You are a coding agent.",
 		model = "gpt-5.5",
 		efforts = EFFORTS,
-		prefix_tokens = prefix,
-	}
-end
-
-local function drawn(r)
-	return { state = r.state, view = r:view() }
+		prefix = prefix,
+	}))
+	return r
 end
 
 -- High picked as the run starts.
 t.fixture("chose", function()
-	local r = run("demo", {}, decide({ 0.01, 0.02, 0.09, 0.84, 0.04 }, 0.84))
-	r:start(message("Fix the flaky retry test", 0))
-	return drawn(r)
+	local r = demo_run("demo", {}, { 0.01, 0.02, 0.09, 0.84, 0.04 }, 0.84, "Fix the flaky retry test", 0)
+	return { state = r.state, view = r:view() }
 end)
 
 -- A later message of a 48k-token conversation keeps medium over the decider's
 -- high.
 t.fixture("kept", function()
-	local earlier = run("earlier", {}, decide({ 0.01, 0.03, 0.9, 0.05, 0.01 }, 0.9))
-	earlier:start(message("Design the retry pool", 0))
-	earlier:run_end({ stop = "Stop", turns = 3, cost = 0, text = "Done." })
-	local r = run("demo", earlier.state, decide({ 0.01, 0.03, 0.11, 0.81, 0.04 }, 0.81))
-	r:start(message("Fix the flaky retry test", 48213))
-	return drawn(r)
+	local earlier = demo_run("earlier", {}, { 0.01, 0.03, 0.9, 0.05, 0.01 }, 0.9, "Design the retry pool", 0)
+	h.finish(earlier, "Done.", 3)
+	local r = demo_run("demo", earlier.state, { 0.01, 0.03, 0.11, 0.81, 0.04 }, 0.81, "Fix the flaky retry test", 48213)
+	return { state = r.state, view = r:view() }
 end)

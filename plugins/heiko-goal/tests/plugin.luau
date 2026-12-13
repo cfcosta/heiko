@@ -7,34 +7,19 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local goal = require("goal")
+local H = require("test_helpers")
 
--- A decider answering each check with the next of `answers`, the last for
--- every later one, and keeping each request in `asked`.
 local function decide(answers)
-	local asked = {}
-	local fake = {
-		ask = function(request)
-			table.insert(asked, request)
-			local p = answers[math.min(#asked, #answers)]
-			return { met = { probability = p } }, 0.001
-		end,
-	}
-	return fake, asked
+	return H.decide(answers, 0.001)
 end
 
 local function run(spec)
-	return t.run({
-		id = spec.id or "r1",
-		state = spec.state,
-		decide = spec.decide,
-		kind = spec.kind,
-		live = spec.live,
-	})
+	spec.id = spec.id or "r1"
+	return t.run(spec)
 end
 
 local function stopping(r, text, turn, tokens)
-	r:turn_end({ turn = turn, text = text, calls = {}, cost = 0, tokens = tokens or 0 })
-	return r:before_stop({ text = text, turn = turn, reason = "stop" })
+	return H.stopping(r, turn, tokens, text)
 end
 
 t.case("the run goes on until the decider says the goal holds", function()
@@ -45,10 +30,10 @@ t.case("the run goes on until the decider says the goal holds", function()
 	t.equal(started, heiko.start({ input = goal.set_input("the tests pass") }))
 	local first = stopping(r, "done?", 1, 1200)
 	t.equal(first.decision, "continue")
-	t.equal(string.sub(first.message, 1, #goal.CONTINUATION_PREFIX), goal.CONTINUATION_PREFIX)
-	t.equal(string.find(first.message, "Goal: the tests pass", 1, true) ~= nil, true)
+	t.starts_with(first.message, goal.CONTINUATION_PREFIX)
+	t.contains(first.message, "Goal: the tests pass")
 	local second = stopping(r, "done now?", 2)
-	t.equal(string.find(second.message, "Continuation 2 of 10", 1, true) ~= nil, true)
+	t.contains(second.message, "Continuation 2 of 10")
 	r:after_tool_result({ id = "c1", name = "bash", args = { command = "cargo nextest run" }, ok = true, text = "14 tests run: 14 passed" })
 	t.equal(stopping(r, "14 passed.", 4), nil)
 	-- The last check saw the tests' output.
@@ -154,7 +139,7 @@ t.case("no goal means no checks, and a failed check stops", function()
 	failing:start({ input = "/goal it works" })
 	t.equal(stopping(failing, "hello", 1), nil)
 	t.equal(failing.state.goal.status, "active", "still set, just unchecked")
-	t.equal(string.find(failing.state.goal.error, "503", 1, true) ~= nil, true)
+	t.contains(failing.state.goal.error, "503")
 	t.equal(failing:view().notes.g0 ~= nil, true)
 end)
 
@@ -173,7 +158,7 @@ t.case("a /goal message draws as the goal it set, typed or as the model reads it
 	local view = r:view()
 	local typed = view.messages["/goal --continuations 3 the tests pass"]
 	t.equal(typed, view.messages[goal.set_input("the tests pass")])
-	t.equal(string.find(json.encode(typed), "up to 3 continuations", 1, true) ~= nil, true)
+	t.contains(json.encode(typed), "up to 3 continuations")
 	t.equal(view.row.count, "0/3")
 	t.equal(view.row.icon, "target")
 end)
@@ -232,12 +217,12 @@ t.property("the banner's buttons follow the goal", function(draw)
 		stopped = { "raise the limit", "edit", "clear" },
 	}
 	for _, label in ipairs(labels[status]) do
-		t.equal(string.find(banner, '"label":"' .. label .. '"', 1, true) ~= nil, true, label)
+		t.contains(banner, '"label":"' .. label .. '"', label)
 	end
 	if not state.checks and (status == "active" or status == "paused") then
-		t.equal(string.find(banner, "TypeSafe key", 1, true) ~= nil, true)
+		t.contains(banner, "TypeSafe key")
 	elseif state.goal.error ~= nil then
-		t.equal(string.find(banner, "the last check failed", 1, true) ~= nil, true)
+		t.contains(banner, "the last check failed")
 	end
 	r:action("act", { what = "edit" })
 	t.equal(r.interfaces[#r.interfaces], { action = "composer", args = { text = "/goal " .. (status == "met" and "" or condition) } })

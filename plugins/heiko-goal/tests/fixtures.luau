@@ -1,32 +1,10 @@
 -- The goals the demo shows, as the plugin leaves and draws them.
 local heiko = require("heiko")
 local t = heiko.test
+local H = require("test_helpers")
 
--- A decider that answers each check with the next of `answers`.
-local function decide(answers)
-	local n = 0
-	return {
-		ask = function()
-			n += 1
-			local p = answers[n]
-			if p == nil then
-				error("no answer left", 0)
-			end
-			return { met = { probability = p } }, 0
-		end,
-	}
-end
-
--- A run on `command` that stops after each of `turns` with the decider's
--- answers, then ends: the state it leaves, and the view drawn from it.
 local function goal_run(command, answers, turns)
-	local r = t.run({ id = "demo", decide = decide(answers) })
-	r:start({ input = command })
-	for _, turn in ipairs(turns) do
-		r:turn_end({ turn = turn, text = "", calls = array({}), cost = 0, tokens = 120000 })
-		r:before_stop({ text = "done", turn = turn, reason = "stop" })
-	end
-	r:run_end({ stop = "Stop", turns = 0, cost = 0, text = "done" })
+	local r = H.goal_run(command, answers, turns)
 	return { state = r.state, view = r:view() }
 end
 

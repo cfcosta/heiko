@@ -200,10 +200,15 @@ t.machine("what a project is suggested never shows in another", {
 	end,
 })
 
-t.case("a run that ends in one project suggests nothing in another", function()
+local function seed(project, home, tick_project, tick_home)
 	local w = world()
-	run_in(w, "alpha", 1, 1):run_end({ stop = "Stop", text = "done" })
-	run_in(w, "beta", 2, 1):job("suggest")
+	run_in(w, project, home, 1):run_end({ stop = "Stop", text = "done" })
+	run_in(w, tick_project or project, tick_home or 1):job("suggest")
+	return w
+end
+
+t.case("a run that ends in one project suggests nothing in another", function()
+	local w = seed("alpha", 1, "beta", 2)
 	t.contains(run_in(w, "alpha", 1):project_data().composer.placeholder, "tag:alpha:1")
 	t.equal(run_in(w, "alpha-2", 2):project_data(), {})
 	t.equal(run_in(w, "beta", 3):project_data(), {})
@@ -212,18 +217,14 @@ t.case("a run that ends in one project suggests nothing in another", function()
 end)
 
 t.case("a project's suggestions are the same from each of its repositories", function()
-	local w = world()
-	run_in(w, "beta", 2, 1):run_end({ stop = "Stop", text = "done" })
-	run_in(w, "beta", 1):job("suggest")
+	local w = seed("beta", 2)
 	local from_api = run_in(w, "beta", 1):project_data()
 	t.equal(run_in(w, "beta", 3):project_data(), from_api)
 	t.contains(from_api.composer.placeholder, "tag:beta:1")
 end)
 
 t.case("a prompt suggested in one project is not taken by a run of another", function()
-	local w = world()
-	run_in(w, "alpha", 1, 1):run_end({ stop = "Stop", text = "done" })
-	run_in(w, "alpha", 1):job("suggest")
+	local w = seed("alpha", 1)
 	local prompt = w.stores.alpha.suggestions[1].prompt
 	run_in(w, "alpha-2", 1):start({ input = prompt })
 	t.equal(w.stores.alpha.suggestions[1].status, "pending")
@@ -233,9 +234,7 @@ t.case("a prompt suggested in one project is not taken by a run of another", fun
 end)
 
 t.case("the page starts a run in its own project", function()
-	local w = world()
-	run_in(w, "beta", 1, 1):run_end({ stop = "Stop", text = "done" })
-	run_in(w, "beta", 1):job("suggest")
+	local w = seed("beta", 1)
 	local start = t.ui.find(run_in(w, "beta", 2):page("suggested", {}), "button", function(node)
 		return node.action == "heiko.start"
 	end)[1]

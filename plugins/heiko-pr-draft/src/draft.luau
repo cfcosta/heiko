@@ -65,6 +65,23 @@ function M.tests_passed(answer: string): string?
 	return nil
 end
 
+local function unique_strings(list, exclude)
+	local out, seen = {}, {}
+	if type(list) ~= "table" then
+		return out
+	end
+	for _, value in ipairs(list) do
+		if type(value) == "string" then
+			local trimmed = heiko.text.trim(value)
+			if trimmed ~= "" and trimmed ~= exclude and not seen[trimmed] then
+				seen[trimmed] = true
+				table.insert(out, trimmed)
+			end
+		end
+	end
+	return out
+end
+
 -- Composes the full `heiko.pr-draft` output from the host's input table.
 function M.compose(input: { [string]: any }): { [string]: any }
 	local prompt = tostring(heiko.values.opt(input.prompt) or "")
@@ -90,32 +107,12 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	end
 	local target_repo = heiko.text.trim(tostring(heiko.values.opt(input.repo) or ""))
 	local extras = {}
-	if type(input.closes) == "table" then
-		local seen_closes = {}
-		for _, ref in ipairs(input.closes) do
-			if type(ref) == "string" then
-				local trimmed = heiko.text.trim(ref)
-				if trimmed ~= "" and not seen_closes[trimmed] then
-					seen_closes[trimmed] = true
-					table.insert(extras, "Closes " .. trimmed)
-				end
-			end
-		end
+	for _, ref in ipairs(unique_strings(input.closes)) do
+		table.insert(extras, "Closes " .. ref)
 	end
-	if type(input.sibling_repos) == "table" and #input.sibling_repos > 0 then
-		local siblings, seen_siblings = {}, {}
-		for _, repo_name in ipairs(input.sibling_repos) do
-			if type(repo_name) == "string" then
-				local trimmed = heiko.text.trim(repo_name)
-				if trimmed ~= "" and trimmed ~= target_repo and not seen_siblings[trimmed] then
-					seen_siblings[trimmed] = true
-					table.insert(siblings, trimmed)
-				end
-			end
-		end
-		if #siblings > 0 then
-			table.insert(extras, "Paired repositories in this change set: `" .. table.concat(siblings, "`, `") .. "`.")
-		end
+	local siblings = unique_strings(input.sibling_repos, target_repo)
+	if #siblings > 0 then
+		table.insert(extras, "Paired repositories in this change set: `" .. table.concat(siblings, "`, `") .. "`.")
 	end
 	local footer = "Made with heiko from run `" .. run_id .. "`"
 	if type(issue_id) == "string" and issue_id ~= "" then

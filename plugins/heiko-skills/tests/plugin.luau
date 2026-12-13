@@ -20,8 +20,8 @@ end
 t.case("a run lists the skills and loads one by name", function()
 	local r = run()
 	local plan = r:start({})
-	t.equal(string.find(plan.instructions, "- release-notes: Writes release notes", 1, true) ~= nil, true)
-	t.equal(string.find(plan.instructions, "## Principles", 1, true) ~= nil, true)
+	t.contains(plan.instructions, "- release-notes: Writes release notes")
+	t.contains(plan.instructions, "## Principles")
 	local text, loaded = r:tool("skill", { name = "release-notes" }, "c1")
 	t.equal(
 		text,
@@ -50,10 +50,10 @@ t.case("the page shows each skill, and the folder's button reveals it", function
 	t.equal(app.nav, { detail = "2 skills" })
 	local page = r:app_page(app)
 	local text = json.encode(page)
-	t.equal(string.find(text, '"text":"built in"', 1, true) ~= nil, true, text)
-	t.equal(string.find(text, "1 file", 1, true) ~= nil, true, text)
-	t.equal(string.find(text, "2 files", 1, true) ~= nil, true, text)
-	t.equal(string.find(text, '"action":"heiko.reveal"', 1, true) ~= nil, true, text)
+	t.contains(text, '"text":"built in"', text)
+	t.contains(text, "1 file", text)
+	t.contains(text, "2 files", text)
+	t.contains(text, '"action":"heiko.reveal"', text)
 end)
 
 t.case("each skill but the principles is a command that sends its name", function()

@@ -151,13 +151,8 @@ function M.validate_plan(input: { [string]: any }): { [string]: any }
 				.. "` cannot name a schedule: lower-case letters, digits, `-` and `_`, starting with a letter, at most 40",
 		}
 	end
-	if name == "ask" then
+	if name == "ask" or heiko.values.contains(input.declared_triggers, name) then
 		return { error = "`" .. name .. "` is a trigger of yours already: name it otherwise" }
-	end
-	for _, declared in ipairs(input.declared_triggers or {}) do
-		if declared == name then
-			return { error = "`" .. name .. "` is a trigger of yours already: name it otherwise" }
-		end
 	end
 	local note = trim(tostring(input.note or ""))
 	if note == "" then

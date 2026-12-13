@@ -5,26 +5,11 @@
 local heiko = require("heiko")
 local t = heiko.test
 local github = require("github")
-
-local function route(routes)
-	local asked = {}
-	return function(request)
-		local path = string.match(request.url, "^https?://[^/]+(/.*)$") or request.url
-		table.insert(asked, { method = request.method, path = path, body = request.body })
-		local answer = routes[request.method .. " " .. path]
-		if type(answer) == "function" then
-			return answer(request)
-		end
-		return answer or { status = 404, json = { message = "Not Found" } }
-	end, asked
-end
-
-local function repo(name, pushed)
-	return { full_name = name, default_branch = "main", pushed_at = pushed, clone_url = "https://github.com/" .. name .. ".git" }
-end
+local h = require("test_support")
+local repo = h.repo
 
 t.case("the account is who signed in, none signed out", function()
-	local r = t.run({ http = route({}), secrets = { github = true } })
+	local r = h.authed({})
 	-- None comes back as nil: the harness gives a hook's JSON null so.
 	t.equal(r:forge("account", {}), nil)
 	r.store.account = { user = "octo" }
@@ -32,7 +17,7 @@ t.case("the account is who signed in, none signed out", function()
 end)
 
 t.case("repositories come from the app's installations, one of each, the newest first", function()
-	local http = route({
+	local r = h.authed({
 		["GET /user/installations?per_page=100&page=1"] = { json = { installations = { { id = 1 }, { id = 2 } } } },
 		["GET /user/installations/1/repositories?per_page=100&page=1"] = {
 			json = { repositories = { repo("a/old", "2026-01-01"), repo("a/new", "2026-11-01") } },
@@ -41,7 +26,6 @@ t.case("repositories come from the app's installations, one of each, the newest 
 			json = { repositories = { repo("a/new", "2026-11-01"), repo("b/mid", "2026-06-01") } },
 		},
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	local names = {}
 	for _, found in ipairs(r:forge("repos", {})) do
 		table.insert(names, found.name)
@@ -54,12 +38,11 @@ t.case("every page of repositories is read, and the person's own without install
 	for n = 1, github.PER_PAGE do
 		table.insert(first, repo("o/r" .. n, string.format("2026-01-%02d", 1 + n % 28)))
 	end
-	local http, asked = route({
+	local r, asked = h.authed({
 		["GET /user/installations?per_page=100&page=1"] = { status = 403, json = {} },
 		["GET /user/repos?sort=pushed&per_page=100&page=1"] = { json = first },
 		["GET /user/repos?sort=pushed&per_page=100&page=2"] = { json = { repo("o/last", "2026-12-01") } },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	local found = r:forge("repos", {})
 	t.equal(#found, github.PER_PAGE + 1)
 	t.equal(found[1].name, "o/last")
@@ -67,18 +50,17 @@ t.case("every page of repositories is read, and the person's own without install
 end)
 
 t.case("a failed page is an error", function()
-	local http = route({
+	local r = h.authed({
 		["GET /user/installations?per_page=100&page=1"] = { json = { installations = { { id = 7 } } } },
 		["GET /user/installations/7/repositories?per_page=100&page=1"] = { status = 502, json = {} },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
-	local ok, why = pcall(r.forge, r, "repos", {})
-	t.equal(ok, false)
-	t.equal(string.find(tostring(why), "GitHub answered 502 for the repositories of installation 7", 1, true) ~= nil, true, why)
+	t.errors(function()
+		r:forge("repos", {})
+	end, "GitHub answered 502 for the repositories of installation 7")
 end)
 
 t.case("can push needs the person's right and the app's, which writes only where it is installed", function()
-	local http = route({
+	local r = h.authed({
 		["GET /repos/o/yes"] = { json = { permissions = { push = true } } },
 		["GET /repos/o/read"] = { json = { permissions = { push = false } } },
 		-- The person may push, but the app is not installed on it.
@@ -102,61 +84,48 @@ t.case("can push needs the person's right and the app's, which writes only where
 			json = { repositories = { repo("o/reads", "2026-01-01") } },
 		},
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(r:forge("can_push", { repo = "o/yes" }), true)
 	t.equal(r:forge("can_push", { repo = "o/read" }), false)
 	t.equal(r:forge("can_push", { repo = "o/elsewhere" }), false)
 	t.equal(r:forge("can_push", { repo = "o/reads" }), false)
 	t.equal(r:forge("can_push", { repo = "o/gone" }), false)
-	local ok, why = pcall(r.forge, r, "can_push", { repo = "o/bad" })
-	t.equal(ok, false)
-	t.equal(string.find(tostring(why), "GitHub did not accept the token.", 1, true) ~= nil, true)
+	t.errors(function()
+		r:forge("can_push", { repo = "o/bad" })
+	end, "GitHub did not accept the token.")
 end)
 
 t.case("can push trusts repository permissions for personal access tokens", function()
-	local http = route({
+	local r = h.authed({
 		["GET /repos/o/yes"] = { json = { permissions = { push = true } } },
 		["GET /repos/o/read"] = { json = { permissions = { push = false } } },
 		["GET /user/installations?per_page=100&page=1"] = { status = 403, json = {} },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(r:forge("can_push", { repo = "o/yes" }), true)
 	t.equal(r:forge("can_push", { repo = "o/read" }), false)
 end)
 
 t.case("a pull request opens and asks its reviewers", function()
-	local http, asked = route({
+	local r, asked = h.authed({
 		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 42, html_url = "https://github.com/o/r/pull/42" } },
 		["POST /repos/o/r/pulls/42/requested_reviewers"] = { status = 201, json = {} },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(
 		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", base = "main", draft = false, reviewers = { "ann" } }),
 		{ number = 42, url = "https://github.com/o/r/pull/42" }
 	)
 	t.equal(json.decode(asked[1].body), { title = "T", body = "B", head = "h", base = "main", draft = false })
 	t.equal(json.decode(asked[2].body), { reviewers = { "ann" } })
-	local refused = route({ ["POST /repos/o/r/pulls"] = { status = 403, json = { message = "Resource not accessible" } } })
-	local ok, why = pcall(t.run({ http = refused, secrets = { github = true } }).forge, t.run({ http = refused, secrets = { github = true } }), "open_pull", { repo = "o/r", title = "T", body = "", head = "h", base = "main" })
-	t.equal(ok, false)
-	t.equal(
-		string.find(
-			tostring(why),
-			"GitHub refused to open the pull request (403: Resource not accessible). heiko's app needs contents and pull requests write access to the repository.",
-			1,
-			true
-		) ~= nil,
-		true,
-		why
-	)
+	local refused = h.authed({ ["POST /repos/o/r/pulls"] = { status = 403, json = { message = "Resource not accessible" } } })
+	t.errors(function()
+		refused:forge("open_pull", { repo = "o/r", title = "T", body = "", head = "h", base = "main" })
+	end, "GitHub refused to open the pull request (403: Resource not accessible). heiko's app needs contents and pull requests write access to the repository.")
 end)
 
 t.case("open_pull keeps an opened pull request when requesting reviewers fails", function()
-	local http, asked = route({
+	local r, asked = h.authed({
 		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 77, html_url = "https://github.com/o/r/pull/77" } },
 		["POST /repos/o/r/pulls/77/requested_reviewers"] = { status = 422, json = { message = "Reviews may only be requested from collaborators." } },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(
 		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", base = "main", draft = false, reviewers = { "outsider" } }),
 		{ number = 77, url = "https://github.com/o/r/pull/77" }
@@ -171,8 +140,8 @@ local CONCLUSIONS = { "success", "failure", "neutral", "cancelled", "skipped", "
 local FAILING = { failure = true, cancelled = true, timed_out = true, action_required = true, stale = true }
 
 local function checks(runs)
-	local http = route({ ["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = { check_runs = runs } } })
-	return t.run({ http = http, secrets = { github = true } }):forge("checks", { repo = "o/r", head = "abc" })
+	return h.authed({ ["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = { check_runs = runs } } })
+		:forge("checks", { repo = "o/r", head = "abc" })
 end
 
 -- What the runs come to: any failing run fails them, else any run not
@@ -246,13 +215,12 @@ t.case("checks paginate across more than 100 check runs", function()
 	for _ = 1, github.PER_PAGE do
 		table.insert(page1, { status = "completed", conclusion = "success" })
 	end
-	local http = route({
+	local r = h.authed({
 		["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = { check_runs = page1 } },
 		["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=2"] = {
 			json = { check_runs = { { status = "completed", conclusion = "failure" } } },
 		},
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(r:forge("checks", { repo = "o/r", head = "abc" }), "failed")
 end)
 
@@ -273,14 +241,14 @@ t.property("a form value encodes to unreserved characters and escapes, and back"
 end)
 
 t.case("a refused push says the app writes only where it is installed, and where to add it", function()
-	local r = t.run({ http = route({}), secrets = { github = true } })
+	local r = h.authed({})
 	local why = r:forge("refused", { repo = "cfcosta/rust-dev-tools.nix" })
-	t.equal(string.find(why, "GitHub refused the push to cfcosta/rust-dev-tools.nix", 1, true) ~= nil, true, why)
-	t.equal(string.find(why, "/installations/new", 1, true) ~= nil, true, why)
+	t.contains(why, "GitHub refused the push to cfcosta/rust-dev-tools.nix")
+	t.contains(why, "/installations/new")
 end)
 
 t.case("pull_status reports open/draft/merged/closed, reviews, and check standing", function()
-	local http = route({
+	local r = h.authed({
 		["GET /repos/o/r/pulls/10"] = {
 			json = {
 				state = "open",
@@ -309,7 +277,6 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 			},
 		},
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(r:forge("pull_status", { repo = "o/r", number = 10 }), {
 		state = "open",
 		head_sha = "sha10",
@@ -327,7 +294,7 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 end)
 
 t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints", function()
-	local http, asked = route({
+	local r, asked = h.authed({
 		["PUT /repos/o/r/pulls/10/merge"] = { json = { sha = "merged-sha", merged = true } },
 		["PATCH /repos/o/r/pulls/10"] = { json = { number = 10 } },
 		["GET /repos/o/r/issues/7"] = {
@@ -340,7 +307,6 @@ t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints
 			},
 		},
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	t.equal(
 		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "sha10", method = "squash" }),
 		{ sha = "merged-sha" }
@@ -396,7 +362,7 @@ t.property("pull_status review standing follows latest non-comment verdict per r
 	local draft = draw(t.gen.booleans())
 	local pr_state = draw(t.gen.sampled_from({ "open", "closed", "merged" }))
 	local requested = waiting and { { login = "dan" } } or {}
-	local http = route({
+	local r = h.authed({
 		["GET /repos/o/r/pulls/42"] = {
 			json = {
 				state = pr_state == "open" and "open" or "closed",
@@ -410,7 +376,6 @@ t.property("pull_status review standing follows latest non-comment verdict per r
 		["GET /repos/o/r/pulls/42/reviews?per_page=100&page=1"] = { json = reviews },
 		["GET /repos/o/r/commits/sha42/check-runs?per_page=100&page=1"] = { json = { check_runs = {} } },
 	})
-	local r = t.run({ http = http, secrets = { github = true } })
 	local status = r:forge("pull_status", { repo = "o/r", number = 42 })
 	if pr_state == "merged" then
 		t.equal(status.state, "merged")

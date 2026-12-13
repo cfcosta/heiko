@@ -6,49 +6,14 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local effort = require("effort")
+local h = require("test_helpers")
 
-local EFFORTS = { "low", "medium", "high" }
+local EFFORTS = h.EFFORTS
+local run = h.run
+local starting = h.starting
 
--- A decider that scores `probabilities` (one per level) at `confidence`,
--- leases `lease`, and keeps every request in `asked`.
 local function decide(probabilities, confidence, lease)
-	local asked = {}
-	local fake = {
-		ask = function(request)
-			table.insert(asked, request)
-			local p = {}
-			for n, value in ipairs(probabilities) do
-				p[tostring(n - 1)] = value
-			end
-			local answers = { effort = { score = 0, confidence = confidence, probabilities = p } }
-			if request.questions.lease then
-				answers.lease = { choice = lease or "tool_chain", confidence = 1, probabilities = {} }
-			end
-			return answers, 0.001
-		end,
-	}
-	return fake, asked
-end
-
-local function run(spec)
-	return t.run({
-		id = spec.id or "r1",
-		settings = spec.settings or { redecide = false, threshold = 0.7 },
-		state = spec.state,
-		decide = spec.decide,
-		transcript = spec.transcript,
-	})
-end
-
-local function starting(spec)
-	return {
-		input = spec.input or "fix the flaky test",
-		instructions = spec.instructions or "You are a careful coding agent.",
-		model = "m",
-		efforts = spec.efforts or EFFORTS,
-		effort = spec.effort,
-		prefix_tokens = spec.prefix or 100,
-	}
+	return h.decide(probabilities, confidence, lease and { lease = lease } or nil)
 end
 
 t.case("a confident score sets the effort", function()
@@ -84,7 +49,7 @@ t.case("the levels are the model's efforts", function()
 	local fake, asked = decide({ 0.5, 0.5 }, 0.9)
 	run({ decide = fake }):start(starting({ efforts = { "minimal", "high" } }))
 	t.equal(#asked[1].questions.effort.levels, 2)
-	t.equal(string.find(asked[1].questions.effort.levels[1], "lookups", 1, true) ~= nil, true)
+	t.contains(asked[1].questions.effort.levels[1], "lookups")
 end)
 
 t.case("a chosen effort stands, a model with no effort to choose is not scored, and no key is off", function()
@@ -105,14 +70,14 @@ t.case("a failed request keeps the default and says so", function()
 	local r = run({ decide = failing })
 	t.equal(r:start(starting({})), nil)
 	t.equal(r.state.notes.n0.kind, "failed")
-	t.equal(string.find(r.state.notes.n0.message, "The decider could not score the task: the decider is down", 1, true) ~= nil, true)
+	t.contains(r.state.notes.n0.message, "The decider could not score the task: the decider is down")
 	t.equal(r.state.notes.n0.detail, "kept the default")
 end)
 
 t.case("an unsure message goes on as the last one ran", function()
 	local first = run({ decide = decide({ 0, 0, 1 }, 0.9) })
 	first:start(starting({}))
-	first:run_end({ stop = "Stop", turns = 1, cost = 0, text = "Done." })
+	h.finish(first)
 	local second = run({ id = "r2", state = first.state, decide = decide({ 1, 0, 0 }, 0.3) })
 	t.equal(second:start(starting({ input = "and the other one" })), heiko.start({ effort = "high" }))
 	t.equal(second:view().status.text, "stayed at high")
@@ -121,7 +86,7 @@ end)
 t.case("a short ask brings the task it answers", function()
 	local first = run({ decide = decide({ 0, 1, 0 }, 0.9) })
 	first:start(starting({ input = "refactor the store layer" }))
-	first:run_end({ stop = "Stop", turns = 1, cost = 0, text = "Shall I also move the tests?" })
+	h.finish(first, "Shall I also move the tests?")
 	local fake, asked = decide({ 0, 1, 0 }, 0.9)
 	run({ id = "r2", state = first.state, decide = fake }):start(starting({ input = "yes, do it" }))
 	t.equal(asked[1].state.previous_task, "refactor the store layer")
@@ -131,13 +96,13 @@ end)
 t.case("a long conversation keeps its effort for the cache", function()
 	local first = run({ decide = decide({ 0, 1, 0 }, 0.9) })
 	first:start(starting({}))
-	first:run_end({ stop = "Stop", turns = 1, cost = 0, text = "Done." })
+	h.finish(first)
 	local second = run({ id = "r2", state = first.state, decide = decide({ 0, 0, 1 }, 0.95) })
 	t.equal(second:start(starting({ prefix = 48000 })), heiko.start({ effort = "medium" }))
 	t.equal(second:view().status.text, "kept medium")
 	local entry = second.state.notes.n1
 	t.equal(entry.text, "kept **medium** reasoning for this message")
-	t.equal(string.find(entry.outcome, "would resend 48k tokens uncached", 1, true) ~= nil, true, entry.outcome)
+	t.contains(entry.outcome, "would resend 48k tokens uncached", entry.outcome)
 end)
 
 local TOOLS = {
@@ -179,39 +144,6 @@ t.case("a lease says when the decider picks again, and a failed tool ends it", f
 	t.equal(#held, 2, "a failed tool ends even a user-turn lease")
 end)
 
--- Notes show only where the effort changes, whatever the choices.
-t.property("notes show only where the effort changes", function(draw)
-	local state = effort.state({})
-	local before = nil
-	local notes = 0
-	for _ = 1, draw(g.integers({ min = 1, max = 8 })) do
-		local runs_at = draw(g.optional(g.sampled_from(EFFORTS)))
-		local chose = draw(g.booleans())
-		local choice = {
-			verdict = chose and "chose" or "kept",
-			effort = runs_at or "low",
-			confidence = 0.8,
-			threshold = 0.7,
-			levels = {},
-			cost = 0,
-			step = "user_turn",
-			runs_at = runs_at,
-		}
-		local key = effort.record_choice(state, choice)
-		local ran = effort.ran_at(choice)
-		t.equal(key ~= nil, ran ~= before, "a note where it changed")
-		if key then
-			notes += 1
-		end
-		before = ran
-	end
-	local count = 0
-	for _ in pairs(state.notes) do
-		count += 1
-	end
-	t.equal(count, notes)
-end)
-
 local function chosen(chose, level, runs_at)
 	return {
 		verdict = chose and "chose" or "kept",
@@ -224,6 +156,25 @@ local function chosen(chose, level, runs_at)
 		runs_at = runs_at,
 	}
 end
+
+-- Notes show only where the effort changes, whatever the choices.
+t.property("notes show only where the effort changes", function(draw)
+	local state = effort.state({})
+	local before = nil
+	local notes = 0
+	for _ = 1, draw(g.integers({ min = 1, max = 8 })) do
+		local runs_at = draw(g.optional(g.sampled_from(EFFORTS)))
+		local choice = chosen(draw(g.booleans()), runs_at or "low", runs_at)
+		local key = effort.record_choice(state, choice)
+		local ran = effort.ran_at(choice)
+		t.equal(key ~= nil, ran ~= before, "a note where it changed")
+		if key then
+			notes += 1
+		end
+		before = ran
+	end
+	t.equal(heiko.values.count(state.notes), notes)
+end)
 
 -- The text of each note `choices` leave, in order.
 local function texts(choices)
@@ -325,7 +276,7 @@ t.property("a long conversation keeps its effort", function(draw)
 	local started = first:start(starting({ effort = chose }))
 	local ran = chose or EFFORTS[first_pick]
 	t.equal(started, chose == nil and heiko.start({ effort = ran }) or nil)
-	first:run_end({ stop = "Stop", turns = 1, cost = 0, text = "Done." })
+	h.finish(first)
 	local second = run({ id = "r2", state = first.state, decide = sure(next_pick) })
 	local next = second:start(starting({ input = "and the lanes", prefix = prefix }))
 	local picked = EFFORTS[next_pick]
@@ -348,12 +299,8 @@ t.case("rewritten ends the lease so before_request redecides on the next turn", 
 		ask = function()
 			calls += 1
 			local p = calls == 1 and { 1, 0, 0 } or { 0, 0, 1 }
-			local probs = {}
-			for n, v in ipairs(p) do
-				probs[tostring(n - 1)] = v
-			end
 			return {
-				effort = { probabilities = probs, confidence = 0.95 },
+				effort = { probabilities = h.probs(p), confidence = 0.95 },
 				lease = { choice = "user_turn" },
 			}, 0.001
 		end,

@@ -28,6 +28,16 @@ local function has_token()
 	return heiko.await(cmd.secrets.has(github.SECRET))
 end
 
+local function forget_account()
+	heiko.give(cmd.secrets.forget(github.SECRET))
+	heiko.store.delete("account")
+end
+
+local function cancel_check()
+	check_generation += 1
+	check_in_flight = false
+end
+
 -- How the sign-in stands, as the setup step and the Models screen draw
 -- it: `{ state, code?, user?, error? }`.
 local function standing()
@@ -95,8 +105,7 @@ local function step(env, event)
 				signed(env, user, effect[2])
 				step(env, { event = "checked", ok = true })
 			else
-				heiko.give(cmd.secrets.forget(github.SECRET))
-				heiko.store.delete("account")
+				forget_account()
 				step(env, { event = "checked", ok = false, error = tostring(user) })
 			end
 		end
@@ -120,8 +129,7 @@ return heiko.plugin({
 			run = function(_, _, env)
 				local account = heiko.store.get("account")
 				if account and account.expires_at and heiko.now(env) >= account.expires_at then
-					heiko.give(cmd.secrets.forget(github.SECRET))
-					heiko.store.delete("account")
+					forget_account()
 					return
 				end
 				if flow.machine:is(heiko.store.get("sign_in"), "waiting") then
@@ -138,8 +146,7 @@ return heiko.plugin({
 		-- the page to paste it on, as a browser sign-in opens its page; the
 		-- job polls until the person approves.
 		sign_in = function(_, _, env)
-			check_generation += 1
-			check_in_flight = false
+			cancel_check()
 			heiko.store.put("token_form", false)
 			step(env, { event = "start" })
 			local ok, start = pcall(github.start_device)
@@ -163,10 +170,8 @@ return heiko.plugin({
 			heiko.give(cmd.interface("copy", { text = code.code, url = "https://" .. code.url }))
 		end,
 		sign_out = function(_, _, env)
-			check_generation += 1
-			check_in_flight = false
-			heiko.give(cmd.secrets.forget(github.SECRET))
-			heiko.store.delete("account")
+			cancel_check()
+			forget_account()
 			step(env, { event = "sign_out" })
 		end,
 		-- Shows the token form, or the device code again.

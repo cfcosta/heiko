@@ -11,18 +11,10 @@ return heiko.plugin({
 	fills = { "heiko.agent-policy" },
 
 	agent_policy = {
-		next_due = function(input)
-			return schedule.next_due(input)
-		end,
-		validate_plan = function(input)
-			return schedule.validate_plan(input)
-		end,
-		decide_delivery = function(input)
-			return delivery.decide(input)
-		end,
-		format_batch = function(input)
-			return batch.format_batch(input)
-		end,
+		next_due = schedule.next_due,
+		validate_plan = schedule.validate_plan,
+		decide_delivery = delivery.decide,
+		format_batch = batch.format_batch,
 		hops_of = function(input)
 			return batch.hops_of(tostring((input and input.input) or ""))
 		end,

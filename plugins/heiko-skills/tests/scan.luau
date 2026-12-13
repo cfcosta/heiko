@@ -71,12 +71,12 @@ t.case("the instructions list each skill, principles and playbooks apart", funct
 			{ name = "tdd", description = "Test first" },
 		},
 	})
-	t.equal(string.sub(section, 1, 10), "# Skills\n\n")
-	t.equal(string.find(section, "\n- tdd: Test first\n\n## Principles\n\n", 1, true) ~= nil, true, section)
-	t.equal(string.find(section, "\n- principle-small: Keep it small\n\n## Playbooks\n\n", 1, true) ~= nil, true, section)
+	t.starts_with(section, "# Skills\n\n")
+	t.contains(section, "\n- tdd: Test first\n\n## Principles\n\n", section)
+	t.contains(section, "\n- principle-small: Keep it small\n\n## Playbooks\n\n", section)
 	t.equal(string.find(section, "copy its steps", 1, true), nil, section)
 	t.equal(string.find(section, "changed a decision", 1, true), nil, section)
-	t.equal(string.sub(section, -35), "\n- playbook-feature: Ship a feature")
+	t.ends_with(section, "\n- playbook-feature: Ship a feature")
 	t.equal(scan.section({ found = {} }), nil)
 end)
 
@@ -88,17 +88,12 @@ t.case("skills past the section budget appear by name in the overflow footer", f
 			{ name = "gamma", description = "Deploy gamma service safely" },
 		},
 	}, 480)
-	t.equal(string.find(section, "- alpha: ", 1, true) ~= nil, true, section)
+	t.contains(section, "- alpha: ", section)
 	t.equal(string.find(section, "- beta: ", 1, true), nil, section)
 	t.equal(string.find(section, "- gamma: ", 1, true), nil, section)
-	t.equal(
-		string.find(
-			section,
-			"Also available (use `search_skills` to search descriptions or `skill` to load by name): beta, gamma.",
-			1,
-			true
-		) ~= nil,
-		true,
+	t.contains(
+		section,
+		"Also available (use `search_skills` to search descriptions or `skill` to load by name): beta, gamma.",
 		section
 	)
 	local matches = scan.search({

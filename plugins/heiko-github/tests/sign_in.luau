@@ -4,58 +4,14 @@
 -- and what the setup step and the Models screen draw of it.
 local heiko = require("heiko")
 local t = heiko.test
+local h = require("test_support")
 
-local START = "2026-11-10T12:00:00Z"
-
--- A fake GitHub: each request is answered by `routes`, by its method and
--- the path after the host, and kept in `asked`.
-local function fake(routes)
-	local asked = {}
-	return function(request)
-		local path = string.match(request.url, "^https?://[^/]+(/.*)$") or request.url
-		table.insert(asked, request.method .. " " .. path)
-		local route = routes[request.method .. " " .. path]
-		if route == nil then
-			return { status = 404, json = { message = "Not Found" } }
-		end
-		if type(route) == "function" then
-			return route(request, #asked)
-		end
-		return route
-	end, asked
-end
-
-local DEVICE = {
-	json = {
-		device_code = "dev-1",
-		user_code = "ABCD-1234",
-		verification_uri = "https://github.com/login/device",
-		expires_in = 900,
-		interval = 5,
-	},
-}
-
-local USER = { json = { login = "octo" } }
-
-local function run(spec)
-	spec.now = spec.now or START
-	return t.run(spec)
-end
-
-local function find(tree, kind, found)
-	found = found or {}
-	if type(tree) == "table" then
-		if tree.piece == kind then
-			table.insert(found, tree)
-		end
-		for key, value in pairs(tree) do
-			if key ~= "piece" then
-				find(value, kind, found)
-			end
-		end
-	end
-	return found
-end
+local START = h.START
+local DEVICE = h.DEVICE
+local USER = h.USER
+local fake = h.route
+local run = h.run
+local find = t.ui.find
 
 local function labels(tree)
 	local out = {}
@@ -102,7 +58,7 @@ t.case("a device sign-in polls until approved, the token past the plugin", funct
 	t.equal(polls, 3)
 	t.equal(r.secrets.github, true)
 	t.equal(r:app().sign_in, { state = "signed_in", user = "octo" })
-	t.equal(asked[#asked], "GET /user")
+	t.equal(asked[#asked].key, "GET /user")
 	-- The token lasts eight hours: then it is forgotten.
 	r:at("2026-11-10T20:00:20Z"):job("sign_in")
 	t.equal(r.secrets.github, nil)
@@ -235,7 +191,7 @@ t.hooks("signing out during concurrent token checks leaves no stale account", {
 		now = START,
 		secrets = { github = true },
 		http = function(request, draw)
-			local path = string.match(request.url, "^https?://[^/]+(/.*)$") or request.url
+			local path = h.path(request.url)
 			if path == "/user" then
 				if draw(t.gen.booleans({ p = 0.7 })) then
 					return USER

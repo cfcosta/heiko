@@ -153,17 +153,15 @@ t.property("takes a list of steps iff it is one, and says why not", function(dra
 	if ok then
 		t.equal(run.state.steps, want, "kept")
 	else
-		t.equal(string.find(tostring(err), why, 1, true) ~= nil, true, tostring(err) .. " says " .. why)
+		t.contains(tostring(err), why, tostring(err) .. " says " .. why)
 		t.equal(run.state.steps, BEFORE, "unchanged")
 	end
 end, { cases = 300 })
 
 t.case("refuses two steps in progress, and says how many are", function()
-	local ok, err = pcall(function()
+	t.errors(function()
 		t.run({}):tool("todo_write", { steps = { { text = "a", status = "in_progress" }, { text = "b", status = "in_progress" } } })
-	end)
-	t.equal(ok, false)
-	t.equal(string.find(err, "at most one step is in progress; 2 are", 1, true) ~= nil, true, err)
+	end, "at most one step is in progress; 2 are")
 end)
 
 t.case("its band says the step it is on and which of how many", function()
@@ -182,7 +180,7 @@ end)
 t.case("a message keeps a list with steps left", function()
 	local run = t.run({ state = { steps = { { text = "read", status = "done" }, { text = "fix", status = "pending" } } } })
 	local started = run:start({ input = "go on" })
-	t.equal(string.find(started.instructions, "todo_write", 1, true) ~= nil, true, started.instructions)
+	t.contains(started.instructions, "todo_write", started.instructions)
 	t.equal(#run:view().band.children, 2)
 end)
 

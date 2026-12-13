@@ -4,6 +4,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local steps_mod = require("steps")
 
 local PROJECTS = { "alpha", "beta", "gamma" }
 
@@ -15,13 +16,8 @@ local function open()
 	return m
 end
 
-local function all_done(steps)
-	for _, step in ipairs(steps) do
-		if step.status ~= "done" then
-			return false
-		end
-	end
-	return true
+local function all_done(list)
+	return steps_mod.done(list) == #list
 end
 
 local function check(m)

@@ -116,16 +116,15 @@ return heiko.plugin({
 		local skills = skills_of()
 		local listed = {}
 		local catalog = {}
+		local order = {}
 		for _, skill in ipairs(skills.found) do
 			listed[skill.name] = { dir = skill.dir, description = skill.description }
 			table.insert(catalog, { name = skill.name, description = skill.description })
+			table.insert(order, skill.name)
 		end
 		model.skills = listed
 		model.catalog = array(catalog)
-		model.order = array({})
-		for _, skill in ipairs(skills.found) do
-			table.insert(model.order, skill.name)
-		end
+		model.order = array(order)
 		local section = scan.section(skills)
 		if section == nil then
 			return nil
@@ -265,7 +264,7 @@ return heiko.plugin({
 		list = function(app)
 			local listed = {}
 			for _, skill in ipairs(app.skills.found) do
-				if string.sub(skill.name, 1, #scan.PRINCIPLE) ~= scan.PRINCIPLE then
+				if not heiko.text.starts_with(skill.name, scan.PRINCIPLE) then
 					listed[skill.name] = { description = skill.description, args = "what to do", icon = "skill" }
 				end
 			end

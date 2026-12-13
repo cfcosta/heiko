@@ -244,15 +244,20 @@ function goal.state(state)
 	return state
 end
 
+-- Whether each of `g`'s checks was met, oldest first.
+function goal.met_checks(g)
+	local out = array({})
+	for _, check in ipairs(g and g.checks or {}) do
+		table.insert(out, check.met == true)
+	end
+	return out
+end
+
 -- Puts a note in the transcript: what happened (`kind`: "met",
 -- "not_met", "stopped" or "failed"), and whether each check so far was
 -- met, oldest first.
 local function note(state, text, detail, tone, kind)
-	local checks = array({})
-	for _, check in ipairs(state.goal and state.goal.checks or {}) do
-		table.insert(checks, check.met == true)
-	end
-	state.notes["g" .. heiko.values.count(state.notes)] = { text = text, detail = detail, tone = tone, kind = kind, checks = checks }
+	state.notes["g" .. heiko.values.count(state.notes)] = { text = text, detail = detail, tone = tone, kind = kind, checks = goal.met_checks(state.goal) }
 end
 
 -- The fields every goal carries, whatever its status.

@@ -184,6 +184,21 @@ local function all_pages(path, key)
 	return items
 end
 
+local function str_field(tbl, key, fallback)
+	if type(tbl) == "table" and type(tbl[key]) == "string" then
+		return tbl[key]
+	end
+	return fallback
+end
+
+local function int_id(number)
+	return string.format("%d", math.floor(tonumber(number) or 0))
+end
+
+local function pull_path(repo, number, suffix)
+	return "/repos/" .. repo .. "/pulls/" .. int_id(number) .. (suffix or "")
+end
+
 -- A repository as GitHub lists it, as the forge gives one.
 local function forge_repo(repo)
 	if type(repo.full_name) ~= "string" then
@@ -191,11 +206,20 @@ local function forge_repo(repo)
 	end
 	return {
 		name = repo.full_name,
-		description = type(repo.description) == "string" and repo.description or "",
-		branch = type(repo.default_branch) == "string" and repo.default_branch or "main",
-		pushed_at = type(repo.pushed_at) == "string" and repo.pushed_at or "",
-		remote = type(repo.clone_url) == "string" and repo.clone_url or nil,
+		description = str_field(repo, "description", ""),
+		branch = str_field(repo, "default_branch", "main"),
+		pushed_at = str_field(repo, "pushed_at", ""),
+		remote = str_field(repo, "clone_url", nil),
 	}
+end
+
+local function append_repos(found, repositories)
+	for _, repo in ipairs(repositories) do
+		local made = forge_repo(repo)
+		if made then
+			table.insert(found, made)
+		end
+	end
 end
 
 -- The repositories the sign-in reaches: through the app's installations,
@@ -218,12 +242,7 @@ function github.repos()
 						0
 					)
 				end
-				for _, repo in ipairs(repositories) do
-					local made = forge_repo(repo)
-					if made then
-						table.insert(found, made)
-					end
-				end
+				append_repos(found, repositories)
 			end
 		end
 	else
@@ -231,12 +250,7 @@ function github.repos()
 		if repositories == nil then
 			error("GitHub answered " .. tostring(status) .. " for your repositories", 0)
 		end
-		for _, repo in ipairs(repositories) do
-			local made = forge_repo(repo)
-			if made then
-				table.insert(found, made)
-			end
-		end
+		append_repos(found, repositories)
 	end
 	-- One of each, the first found of a name, the most recently pushed
 	-- first.
@@ -327,7 +341,7 @@ local function expect(method, path, body, what)
 	if status >= 200 and status < 300 then
 		return value
 	end
-	local message = type(value) == "table" and type(value.message) == "string" and value.message or "no reason given"
+	local message = str_field(value, "message", "no reason given")
 	if status == 403 or status == 404 then
 		error(
 			"GitHub refused to "
@@ -361,12 +375,12 @@ function github.open_pull(pull)
 		pcall(
 			expect,
 			"POST",
-			"/repos/" .. pull.repo .. "/pulls/" .. string.format("%d", number) .. "/requested_reviewers",
+			pull_path(pull.repo, number, "/requested_reviewers"),
 			{ reviewers = reviewers },
 			"ask for reviews"
 		)
 	end
-	return { number = number, url = type(value) == "table" and type(value.html_url) == "string" and value.html_url or "" }
+	return { number = number, url = str_field(value, "html_url", "") }
 end
 
 -- How the check runs on `commit` stand: "none", "failed", "passed" or
@@ -406,8 +420,7 @@ end
 
 -- Aggregate review standing from `/pulls/{n}/reviews` and `requested_reviewers`.
 local function review_standing(repo, number, requested_reviewers)
-	local path = "/repos/" .. repo .. "/pulls/" .. string.format("%d", number) .. "/reviews"
-	local reviews, status = all_pages(path)
+	local reviews, status = all_pages(pull_path(repo, number, "/reviews"))
 	if reviews == nil then
 		if status == 404 or status == 403 then
 			return "none"
@@ -417,9 +430,9 @@ local function review_standing(repo, number, requested_reviewers)
 	local latest = {}
 	local order = {}
 	for _, r in ipairs(reviews) do
-		local login = type(r.user) == "table" and r.user.login or nil
+		local login = str_field(r.user, "login", nil)
 		local state = r.state
-		if type(login) == "string" and (state == "APPROVED" or state == "CHANGES_REQUESTED" or state == "DISMISSED") then
+		if login and (state == "APPROVED" or state == "CHANGES_REQUESTED" or state == "DISMISSED") then
 			if latest[login] == nil then
 				table.insert(order, login)
 			end
@@ -447,11 +460,10 @@ end
 -- Live state, head SHA, mergeability, review standing, and checks of a pull
 -- request (ADR 0077).
 function github.pull_status(repo, number)
-	local n = math.floor(tonumber(number) or 0)
-	local value = expect("GET", "/repos/" .. repo .. "/pulls/" .. string.format("%d", n), nil, "read the pull request")
+	local value = expect("GET", pull_path(repo, number), nil, "read the pull request")
 	local merged = type(value) == "table" and value.merged == true
 	local draft = type(value) == "table" and value.draft == true
-	local raw = type(value) == "table" and value.state or "open"
+	local raw = str_field(value, "state", "open")
 	local state
 	if merged then
 		state = "merged"
@@ -462,7 +474,7 @@ function github.pull_status(repo, number)
 	else
 		state = "open"
 	end
-	local head_sha = (type(value) == "table" and type(value.head) == "table" and type(value.head.sha) == "string") and value.head.sha or ""
+	local head_sha = str_field(type(value) == "table" and value.head or nil, "sha", "")
 	local mergeable = json.null
 	if type(value) == "table" and type(value.mergeable) == "boolean" then
 		mergeable = value.mergeable
@@ -470,7 +482,7 @@ function github.pull_status(repo, number)
 	local review = "none"
 	local checks = "none"
 	if state == "open" or state == "draft" then
-		review = review_standing(repo, n, type(value) == "table" and value.requested_reviewers or nil)
+		review = review_standing(repo, number, type(value) == "table" and value.requested_reviewers or nil)
 		if head_sha ~= "" then
 			checks = github.checks(repo, head_sha)
 		end
@@ -487,30 +499,18 @@ end
 -- Merges pull request `number` guarded by `sha` using `method` ("squash",
 -- "merge", or "rebase").
 function github.merge_pull(repo, number, sha, method)
-	local n = math.floor(tonumber(number) or 0)
 	local body = { merge_method = method or "squash" }
 	if type(sha) == "string" and sha ~= "" then
 		body.sha = sha
 	end
-	local value = expect(
-		"PUT",
-		"/repos/" .. repo .. "/pulls/" .. string.format("%d", n) .. "/merge",
-		body,
-		"merge the pull request"
-	)
-	return { sha = (type(value) == "table" and type(value.sha) == "string") and value.sha or "" }
+	local value = expect("PUT", pull_path(repo, number, "/merge"), body, "merge the pull request")
+	return { sha = str_field(value, "sha", "") }
 end
 
 -- Updates the Markdown body of pull request `number` (for cross-linking
 -- sibling multi-repo pull requests).
 function github.update_pull(repo, number, body)
-	local n = math.floor(tonumber(number) or 0)
-	expect(
-		"PATCH",
-		"/repos/" .. repo .. "/pulls/" .. string.format("%d", n),
-		{ body = tostring(body or "") },
-		"update the pull request"
-	)
+	expect("PATCH", pull_path(repo, number), { body = tostring(body or "") }, "update the pull request")
 	return { ok = true }
 end
 
@@ -518,13 +518,13 @@ end
 -- linking (ADR 0077).
 function github.fetch_issue(repo, number)
 	local n = math.floor(tonumber(number) or 0)
-	local value = expect("GET", "/repos/" .. repo .. "/issues/" .. string.format("%d", n), nil, "read the issue")
+	local value = expect("GET", "/repos/" .. repo .. "/issues/" .. int_id(n), nil, "read the issue")
 	return {
 		number = (type(value) == "table" and type(value.number) == "number") and value.number or n,
-		title = (type(value) == "table" and type(value.title) == "string") and value.title or "",
-		body = (type(value) == "table" and type(value.body) == "string") and value.body or "",
-		state = (type(value) == "table" and type(value.state) == "string") and value.state or "open",
-		url = (type(value) == "table" and type(value.html_url) == "string") and value.html_url or "",
+		title = str_field(value, "title", ""),
+		body = str_field(value, "body", ""),
+		state = str_field(value, "state", "open"),
+		url = str_field(value, "html_url", ""),
 	}
 end
 
