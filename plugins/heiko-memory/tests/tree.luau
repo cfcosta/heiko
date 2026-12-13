@@ -126,21 +126,7 @@ t.property("pending_count equals #pending and total tree blocks never exceed T -
 	end
 	local list = tree.pending(T, levels)
 	t.equal(tree.pending_count(T, levels), #list)
-	t.equal(#tree.pending(T, {}), math.max(0, T - math.max(1, select(2, string.gsub(
-		(function(n)
-			if n == 0 then
-				return ""
-			end
-			local s = ""
-			while n > 0 do
-				s ..= tostring(n % 2)
-				n //= 2
-			end
-			return s
-		end)(T),
-		"1",
-		""
-	)))))
+	t.equal(#tree.pending(T, {}), math.max(0, T - math.max(1, popcount(T))))
 end, { cases = 150 })
 
 t.case("appending 512 memories builds at most 10 blocks on any single step and drains via pending_level", function()

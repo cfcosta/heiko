@@ -443,20 +443,14 @@ end
 -- is walked up.
 function read.remote(files, folder)
 	local path = folder
-	while true do
+	while path ~= nil do
 		local ok, found = pcall(files.remote, path)
 		if ok then
 			return found and found.url or nil
 		end
-		if path == "/" then
-			return nil
-		end
-		local parent = string.match(path, "^(.*)/[^/]*$")
-		if parent == nil then
-			return nil
-		end
-		path = parent == "" and "/" or parent
+		path = parent_dir(path)
 	end
+	return nil
 end
 
 -- The whole lines of the file at `path` from `offset`, and the offset
@@ -1352,25 +1346,30 @@ local function is_gemini_internal(path)
 	return string.find(path, "/.gemini/", 1, true) ~= nil or ends(path, "/.gemini")
 end
 
+local function workspace_path(raw)
+	local clean = normalize_local_path(raw)
+	if clean ~= nil and not is_gemini_internal(clean) then
+		return clean
+	end
+	return nil
+end
+
 -- Extracts a workspace folder hint from an Antigravity transcript event's
 -- text or tool call arguments, ignoring `.gemini` internal paths.
 local function antigravity_cwd_from_event(event)
-	local direct = normalize_local_path(field(event, "cwd") or field(event, "workspace"))
-	if direct ~= nil and not is_gemini_internal(direct) then
+	local direct = workspace_path(field(event, "cwd") or field(event, "workspace"))
+	if direct ~= nil then
 		return direct
 	end
 	local content = str(field(event, "content"))
 	if content ~= nil then
-		local cmd_cwd = string.match(content, "Command Working Directory:%s*(/[^\r\n]+)")
+		local cmd_cwd = workspace_path(string.match(content, "Command Working Directory:%s*(/[^\r\n]+)"))
 		if cmd_cwd ~= nil then
-			local clean = normalize_local_path(cmd_cwd)
-			if clean ~= nil and not is_gemini_internal(clean) then
-				return clean
-			end
+			return cmd_cwd
 		end
 		for uri in string.gmatch(content, "file://(/[^\"'%s<>%)%]]+)") do
-			local clean = normalize_local_path(uri)
-			if clean ~= nil and not is_gemini_internal(clean) then
+			local clean = workspace_path(uri)
+			if clean ~= nil then
 				return clean
 			end
 		end
@@ -1382,14 +1381,14 @@ local function antigravity_cwd_from_event(event)
 				local args = field(tc, "args")
 				if type(args) == "table" then
 					for _, key in ipairs({ "Cwd", "cwd", "DirectoryPath", "SearchPath" }) do
-						local clean = normalize_local_path(args[key])
-						if clean ~= nil and not is_gemini_internal(clean) then
+						local clean = workspace_path(args[key])
+						if clean ~= nil then
 							return clean
 						end
 					end
 					for _, key in ipairs({ "Path", "AbsolutePath", "TargetFile", "path" }) do
-						local clean = normalize_local_path(args[key])
-						if clean ~= nil and not is_gemini_internal(clean) then
+						local clean = workspace_path(args[key])
+						if clean ~= nil then
 							return parent_dir(clean) or clean
 						end
 					end

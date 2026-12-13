@@ -2,7 +2,7 @@
 -- SQLite-backed `Scope`, tree summaries, and UI functions of `heiko-memory`.
 local heiko = require("heiko")
 local t = heiko.test
-local memory = require("memory")
+local support = require("test_support")
 local tree = require("tree")
 local ui_import = require("ui_import")
 local ui_notes = require("ui_notes")
@@ -243,17 +243,13 @@ local function build_demo()
 	local app_store = {}
 
 	local function with_project(project, fn)
-		local r = t.run({
+		return support.with_scope(t, fn, {
 			project = project,
 			store = stores[project],
 			stores = stores,
 			app_store = app_store,
 			models = MODELS,
-		})
-		return r:call(function()
-			local scopes = memory.scopes({ project = { id = project, name = project, repos = {} } })
-			return fn(scopes.project, scopes.user)
-		end)
+		}, project)
 	end
 
 	local function populate(scope, list, compress)
@@ -271,14 +267,9 @@ local function build_demo()
 			assert(ok ~= nil, tostring(err))
 		end
 		if compress then
-			local function infer_all(reqs)
-				local out = {}
-				for i, req in ipairs(reqs) do
-					local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "#0-1"
-					out[i] = { ok = true, value = SUMMARIES[range] or ("Summary of " .. range) }
-				end
-				return out
-			end
+			local infer_all = support.range_infer_all(function(range)
+				return SUMMARIES[range] or ("Summary of " .. range)
+			end, "#0-1")
 			while scope:nap_batch(infer_all, { model = "gpt-6-luna", effort = "low" }, tree.NAP_BATCH, NOW - DAY) > 0 do
 			end
 		end

@@ -194,28 +194,21 @@ function M.entry_tree(entry, now, project)
 	if entry.stale ~= nil then
 		table.insert(article, ui.toned("May be stale: " .. entry.stale .. ".", "warn"))
 	end
-	if entry.superseded_by ~= nil then
-		table.insert(
-			article,
-			ui.row({
-				ui.toned("Superseded by", "neutral"),
-				ui.link("#" .. tostring(entry.superseded_by), "notes", {
-					params = link_params(project, tostring(entry.superseded_by)),
-				}),
-			})
-		)
+	local function add_ref(label, id)
+		if id ~= nil then
+			table.insert(
+				article,
+				ui.row({
+					ui.toned(label, "neutral"),
+					ui.link("#" .. tostring(id), "notes", {
+						params = link_params(project, tostring(id)),
+					}),
+				})
+			)
+		end
 	end
-	if entry.supersedes ~= nil then
-		table.insert(
-			article,
-			ui.row({
-				ui.toned("Supersedes", "neutral"),
-				ui.link("#" .. tostring(entry.supersedes), "notes", {
-					params = link_params(project, tostring(entry.supersedes)),
-				}),
-			})
-		)
-	end
+	add_ref("Superseded by", entry.superseded_by)
+	add_ref("Supersedes", entry.supersedes)
 	table.insert(article, ui.title(entry.text or ""))
 	if entry.detail ~= nil and heiko.text.trim(entry.detail) ~= "" then
 		table.insert(article, ui.rule())
@@ -387,10 +380,7 @@ function M.page(scope, budget, now, params, top, button)
 end
 
 local function note_link_of(label, id, project)
-	local raw = tostring(id or "")
-	if string.sub(raw, 1, 1) == "#" then
-		raw = string.sub(raw, 2)
-	end
+	local raw = tree.strip_hash(tostring(id or ""))
 	local to
 	if heiko.text.starts_with(raw, USER) then
 		to = { page = "notes", params = { note = string.sub(raw, #USER + 1) } }

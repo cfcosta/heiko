@@ -80,12 +80,9 @@ local function parse_supersedes(raw, want_user_scope)
 	if type(raw) ~= "string" then
 		error("`supersedes` must be a memory id such as `12` or `#12`", 0)
 	end
-	local s = heiko.text.trim(raw)
+	local s = tree.strip_hash(heiko.text.trim(raw))
 	if s == "" then
 		return nil
-	end
-	if string.sub(s, 1, 1) == "#" then
-		s = string.sub(s, 2)
 	end
 	if heiko.text.starts_with(s, USER) then
 		if not want_user_scope then
@@ -122,34 +119,15 @@ local function saving(name, call)
 	end
 end
 
-local function select_write_scope(scopes, scope_arg)
-	local name = scope_arg
-	if name == nil or name == "repository" then
-		name = "project"
-	end
-	if name == "user" then
-		if scopes.user == nil then
-			error("user memory store is unavailable", 0)
-		end
-		return scopes.user, true
-	elseif name == "project" then
-		if scopes.project == nil then
-			if scope_arg == nil and scopes.user ~= nil then
-				return scopes.user, true
-			end
-			error("this run is not inside a project; pass `scope = \"user\"`", 0)
-		end
-		return scopes.project, false
-	end
-	error(string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg)), 0)
-end
-
 local function note_call(args, env, request)
 	refuse_if_sub_agent(env, "memory_note")
 	local text = need_string(args, "text")
 	local scopes = memory.scopes(env)
-	local scope, is_user = select_write_scope(scopes, args.scope)
-	local supersedes = parse_supersedes(args.supersedes, is_user)
+	local scope, _, scope_err = memory.resolve(scopes, "", args.scope)
+	if scope == nil then
+		error(scope_err, 0)
+	end
+	local supersedes = parse_supersedes(args.supersedes, scope == scopes.user)
 	local at_ms = now_ms(env)
 	local date_str = memory.date_of(env, at_ms)
 	local by = request and request.by or "agent"
@@ -433,19 +411,7 @@ local function env_of(env, roots)
 			if scope == "you" then
 				return opened(memory.user_scope())
 			end
-			local opt = heiko.values.opt
-			local listed = {}
-			for _, repo in ipairs(repos) do
-				table.insert(listed, {
-					id = opt(repo.id),
-					name = opt(repo.name),
-					project = opt(repo.project),
-					folder = opt(repo.folder),
-					remote = opt(repo.remote),
-					normalized = opt(repo.normalized),
-				})
-			end
-			local by = import.claim(scope.place, listed)
+			local by = import.claim(scope.place, import.normalize_repos(repos))
 			if by == nil then
 				return nil
 			end
@@ -862,23 +828,19 @@ local plugin = heiko.plugin({
 					with = { model = first and first.id or nil, effort = nil }
 				end
 				local at_ms = now_ms(env)
-				local user = memory.user_scope()
-				if user ~= nil then
-					local meta = user:meta()
-					if tree.pending_count(meta.count, meta.levels) > 0 then
-						user:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
+				local function nap_if_pending(scope)
+					if scope ~= nil then
+						local meta = scope:meta()
+						if tree.pending_count(meta.count, meta.levels) > 0 then
+							scope:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
+						end
 					end
 				end
+				nap_if_pending(memory.user_scope())
 				for _, entry in ipairs(heiko.store.projects() or {}) do
 					local pid = type(entry) == "table" and entry.id or entry
 					if type(pid) == "string" and pid ~= "" and pid ~= ".app" then
-						local scope = memory.project_scope(pid)
-						if scope ~= nil then
-							local meta = scope:meta()
-							if tree.pending_count(meta.count, meta.levels) > 0 then
-								scope:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
-							end
-						end
+						nap_if_pending(memory.project_scope(pid))
 					end
 				end
 			end,
@@ -932,14 +894,7 @@ local plugin = heiko.plugin({
 			local saved = saved_setup_choice()
 			local request = nil
 			if saved ~= nil then
-				local any_part = false
-				for _, on in pairs(saved.parts) do
-					if on then
-						any_part = true
-						break
-					end
-				end
-				if any_part then
+				if ui_import.any_part(saved) then
 					request = {
 						parts = saved.parts,
 						others = saved.others,

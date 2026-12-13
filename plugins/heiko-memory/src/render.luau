@@ -99,38 +99,25 @@ function M.start_context(project_wake, user_wake, can_write)
 		how ..= ", and record new durable findings with `memory_note`"
 	end
 	local out = { '<memory note="' .. how .. '">\n' }
-	if p_count > 0 then
-		table.insert(
-			out,
-			string.format('<wake scope="project" memories="%d">\n', p_count)
-		)
-		if (project_wake.omitted_before or 0) > 0 then
+	local function append_wake(scope_name, prefix, wake)
+		if not wake or (wake.count or 0) <= 0 then
+			return
+		end
+		table.insert(out, string.format('<wake scope="%s" memories="%d">\n', scope_name, wake.count))
+		if (wake.omitted_before or 0) > 0 then
 			table.insert(
 				out,
 				string.format(
-					"(memories #0-%d are merging in the background; use memory_recall to search them)\n",
-					project_wake.omitted_before - 1
+					"(memories #%s0-%d are merging in the background; use memory_recall to search them)\n",
+					prefix,
+					wake.omitted_before - 1
 				)
 			)
 		end
-		table.insert(out, table.concat(project_wake.lines, "\n") .. "\n</wake>\n")
+		table.insert(out, table.concat(wake.lines, "\n") .. "\n</wake>\n")
 	end
-	if u_count > 0 then
-		table.insert(
-			out,
-			string.format('<wake scope="user" memories="%d">\n', u_count)
-		)
-		if (user_wake.omitted_before or 0) > 0 then
-			table.insert(
-				out,
-				string.format(
-					"(memories #user:0-%d are merging in the background; use memory_recall to search them)\n",
-					user_wake.omitted_before - 1
-				)
-			)
-		end
-		table.insert(out, table.concat(user_wake.lines, "\n") .. "\n</wake>\n")
-	end
+	append_wake("project", "", project_wake)
+	append_wake("user", "user:", user_wake)
 	table.insert(out, "</memory>")
 	return table.concat(out)
 end

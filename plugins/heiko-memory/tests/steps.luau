@@ -2,6 +2,7 @@
 -- `memory_note`, `memory_recall`, `memory_zoom`, and `memory_forget`.
 local heiko = require("heiko")
 local t = heiko.test
+local support = require("test_support")
 
 local GOTCHA = {
 	text = "Release tests time out when the test binary is built in debug",
@@ -15,9 +16,7 @@ local SECOND = {
 
 local function calls()
 	local run = t.run({
-		models = {
-			{ id = "gpt-6-luna", family = "luna", efforts = { "low", "medium", "high" } },
-		},
+		models = support.LUNA_MODELS,
 		infer = function()
 			return "Release tests need nextest --release; plain cargo test breaks heiko-ui process globals"
 		end,

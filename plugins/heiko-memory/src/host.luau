@@ -18,114 +18,83 @@ local function batch_run(commands)
 	return out
 end
 
+local function batch_map(items, build, parse)
+	if #items == 0 then
+		return {}
+	end
+	local commands = {}
+	for i, item in ipairs(items) do
+		commands[i] = build(item)
+	end
+	local answers = batch_run(commands)
+	local out = {}
+	for i, answer in ipairs(answers) do
+		out[i] = parse(answer)
+	end
+	return out
+end
+
 local files = table.clone(heiko.files)
 
 -- Lists each directory in `dirs` in batched `heiko.all` rounds, returning
 -- an entry list (or `{}` on error) in the same order.
 function files.list_many(dirs)
-	if #dirs == 0 then
-		return {}
-	end
-	local commands = {}
-	for i, dir in ipairs(dirs) do
-		commands[i] = heiko.cmd.files.list(dir)
-	end
-	local answers = batch_run(commands)
-	local out = {}
-	for i, answer in ipairs(answers) do
+	return batch_map(dirs, heiko.cmd.files.list, function(answer)
 		if answer.ok and type(answer.values) == "table" and type(answer.values[1]) == "table" then
-			out[i] = answer.values[1]
-		else
-			out[i] = {}
+			return answer.values[1]
 		end
-	end
-	return out
+		return {}
+	end)
 end
 
 -- Reads each `{ path, options }` spec in batched `heiko.all` rounds, returning
 -- `{ ok = true, text = ... }` or `{ ok = false, error = ... }` in order.
 function files.read_many(specs)
-	if #specs == 0 then
-		return {}
-	end
-	local commands = {}
-	for i, spec in ipairs(specs) do
-		commands[i] = heiko.cmd.files.read(spec.path, spec.options)
-	end
-	local answers = batch_run(commands)
-	local out = {}
-	for i, answer in ipairs(answers) do
+	return batch_map(specs, function(spec)
+		return heiko.cmd.files.read(spec.path, spec.options)
+	end, function(answer)
 		if answer.ok and type(answer.values) == "table" and type(answer.values[1]) == "string" then
-			out[i] = { ok = true, text = answer.values[1] }
-		else
-			out[i] = { ok = false, error = answer.error }
+			return { ok = true, text = answer.values[1] }
 		end
-	end
-	return out
+		return { ok = false, error = answer.error }
+	end)
 end
 
 -- Resolves the Git remote of each path in `paths` in batched `heiko.all`
 -- rounds, returning `{ ok = true, url = ... }` or `{ ok = false, error = ... }`
 -- in order.
 function files.remote_many(paths)
-	if #paths == 0 then
-		return {}
-	end
-	local commands = {}
-	for i, path in ipairs(paths) do
-		commands[i] = heiko.cmd.files.remote(path)
-	end
-	local answers = batch_run(commands)
-	local out = {}
-	for i, answer in ipairs(answers) do
+	return batch_map(paths, heiko.cmd.files.remote, function(answer)
 		if answer.ok then
 			local found = type(answer.values) == "table" and answer.values[1] or nil
-			out[i] = { ok = true, url = type(found) == "table" and found.url or nil }
-		else
-			out[i] = { ok = false, error = answer.error }
+			return { ok = true, url = type(found) == "table" and found.url or nil }
 		end
-	end
-	return out
+		return { ok = false, error = answer.error }
+	end)
 end
 
 -- Decodes each Claude Code encoded project name in `names` in batched
 -- `heiko.all` rounds, returning the matched directory path or nil in order.
 function files.decode_many(names)
-	if #names == 0 then
-		return {}
-	end
-	local commands = {}
-	for i, name in ipairs(names) do
-		commands[i] = heiko.cmd.files.decode_path(name)
-	end
-	local answers = batch_run(commands)
-	local out = {}
-	for i, answer in ipairs(answers) do
+	return batch_map(names, heiko.cmd.files.decode_path, function(answer)
 		if answer.ok and type(answer.values) == "table" and type(answer.values[1]) == "string" then
-			out[i] = answer.values[1]
-		else
-			out[i] = nil
+			return answer.values[1]
 		end
-	end
-	return out
+		return nil
+	end)
 end
 
 -- Writes each `{ path, text }` spec in batched `heiko.all` rounds, raising
 -- the first error if any write fails.
 function files.write_many(writes)
-	if #writes == 0 then
-		return
-	end
-	local commands = {}
-	for i, spec in ipairs(writes) do
-		commands[i] = heiko.cmd.files.write(spec.path, spec.text)
-	end
-	local answers = batch_run(commands)
-	for _, answer in ipairs(answers) do
+	batch_map(writes, function(spec)
+		return heiko.cmd.files.write(spec.path, spec.text)
+	end, function(answer)
 		if not answer.ok then
 			error(tostring(answer.error), 0)
 		end
-	end
+		return true
+	end)
 end
 
 return { files = files }

@@ -41,6 +41,14 @@ function M.tree_key(lo, hi)
 	return "tree:" .. M.pad_id(size) .. ":" .. M.pad_id(lo // size)
 end
 
+function M.block_key(lo, hi)
+	return (hi - lo == 1) and M.log_key(lo) or M.tree_key(lo, hi)
+end
+
+function M.strip_hash(s)
+	return string.sub(s, 1, 1) == "#" and string.sub(s, 2) or s
+end
+
 -- Formats `[lo, hi)` as printed in `wake` and accepted by `zoom`: `"42"` for a
 -- single memory, `"16-31"` (inclusive endpoints) for a summary block.
 function M.format_id(lo, hi)
@@ -66,10 +74,7 @@ function M.parse_target(raw, block_only)
 	if type(raw) ~= "string" then
 		return nil, "target id must be a string, such as `42` or `16-31`"
 	end
-	local s = heiko.text.trim(raw)
-	if string.sub(s, 1, 1) == "#" then
-		s = string.sub(s, 2)
-	end
+	local s = M.strip_hash(heiko.text.trim(raw))
 	local single = string.match(s, "^(%d+)$")
 	if single ~= nil then
 		if block_only then

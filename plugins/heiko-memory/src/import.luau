@@ -111,10 +111,10 @@ local function place_less(a, b)
 	return option_less(a.remote, b.remote)
 end
 
-local function listed(env)
+function import.normalize_repos(repos)
 	local opt = heiko.values.opt
 	local out = {}
-	for _, repo in ipairs(env.repos or {}) do
+	for _, repo in ipairs(repos or {}) do
 		table.insert(out, {
 			id = opt(repo.id),
 			project = opt(repo.project),
@@ -125,6 +125,10 @@ local function listed(env)
 		})
 	end
 	return out
+end
+
+local function listed(env)
+	return import.normalize_repos(env.repos)
 end
 
 function import.claim(place, repos)
@@ -148,11 +152,7 @@ local function parse_entry_id(raw)
 	if type(raw) ~= "string" then
 		return nil
 	end
-	local s = heiko.text.trim(raw)
-	if string.sub(s, 1, 1) == "#" then
-		s = string.sub(s, 2)
-	end
-	s = without_prefix(s, USER)
+	local s = without_prefix(tree.strip_hash(heiko.text.trim(raw)), USER)
 	local n = string.match(s, "^(%d+)$")
 	return n and tonumber(n) or nil
 end
@@ -258,15 +258,35 @@ function import.tally_key(tool, material)
 	return tool .. "." .. (material == read.SAVED and "saved" or "chats")
 end
 
+import.PART_KEYS = {
+	"claude_saved",
+	"claude_chats",
+	"codex_saved",
+	"codex_chats",
+	"antigravity_saved",
+	"antigravity_chats",
+}
+
 local PART_PREFIX = {
 	[read.CLAUDE] = "claude_",
 	[read.CODEX] = "codex_",
 	[read.ANTIGRAVITY] = "antigravity_",
 }
 
+function import.part_key(tool, material)
+	return (PART_PREFIX[tool] or (tool .. "_")) .. (material == read.SAVED and "saved" or "chats")
+end
+
+function import.default_parts(raw)
+	local parts = {}
+	for _, key in ipairs(import.PART_KEYS) do
+		parts[key] = not (raw and raw[key] == false)
+	end
+	return parts
+end
+
 function import.reads(parts, tool, material)
-	local key = (PART_PREFIX[tool] or (tool .. "_")) .. (material == read.SAVED and "saved" or "chats")
-	return parts == nil or parts[key] ~= false
+	return parts == nil or parts[import.part_key(tool, material)] ~= false
 end
 
 local function same_origin(a, b)
@@ -845,23 +865,20 @@ end
 
 -- Acting ----------------------------------------------------------------------
 
+local function stop_import(env, checkpoint)
+	clear_reading_chunks(env, checkpoint.reading)
+	checkpoint.running = nil
+	checkpoint.reading = nil
+	save_checkpoint(env, checkpoint)
+	remove(env, "todo")
+end
+
 local function request_of(act)
 	local only = array({})
 	for _, place in ipairs(act.only or {}) do
 		table.insert(only, place_json(place))
 	end
-	local parts = {}
-	for _, key in ipairs({
-		"claude_saved",
-		"claude_chats",
-		"codex_saved",
-		"codex_chats",
-		"antigravity_saved",
-		"antigravity_chats",
-	}) do
-		parts[key] = not (act.parts and act.parts[key] == false)
-	end
-	return { parts = parts, only = only, others = act.others == true }
+	return { parts = import.default_parts(act.parts), only = only, others = act.others == true }
 end
 
 function import.act(env, act)
@@ -878,12 +895,7 @@ function import.act(env, act)
 		remove(env, "todo")
 		save_checkpoint(env, checkpoint)
 	elseif kind == "stop" then
-		local checkpoint = import.checkpoint(env)
-		clear_reading_chunks(env, checkpoint.reading)
-		checkpoint.running = nil
-		checkpoint.reading = nil
-		save_checkpoint(env, checkpoint)
-		remove(env, "todo")
+		stop_import(env, import.checkpoint(env))
 	elseif kind == "not_now" then
 		local found = nil
 		for _, repo in ipairs(listed(env)) do
@@ -1038,10 +1050,7 @@ local function tools_for(env, item, proposals)
 			end
 			local same_as = nil
 			if type(args.same_as) == "string" then
-				same_as = heiko.text.trim(args.same_as)
-				if string.sub(same_as, 1, 1) == "#" then
-					same_as = string.sub(same_as, 2)
-				end
+				same_as = tree.strip_hash(heiko.text.trim(args.same_as))
 				if not starts(same_as, "p-") then
 					same_as = without_prefix(same_as, USER)
 				end
@@ -1128,11 +1137,7 @@ local function report(env, todo, line)
 end
 
 local function finish(env, checkpoint)
-	clear_reading_chunks(env, checkpoint.reading)
-	checkpoint.running = nil
-	checkpoint.reading = nil
-	save_checkpoint(env, checkpoint)
-	remove(env, "todo")
+	stop_import(env, checkpoint)
 	import.rescan(env)
 end
 
@@ -1293,11 +1298,7 @@ local function keep_going(env, tick)
 end
 
 local function give_up(env, checkpoint, why)
-	clear_reading_chunks(env, checkpoint.reading)
-	checkpoint.running = nil
-	checkpoint.reading = nil
-	save_checkpoint(env, checkpoint)
-	remove(env, "todo")
+	stop_import(env, checkpoint)
 	error(why, 0)
 end
 
@@ -1437,14 +1438,10 @@ function import.tick(env, model)
 		return
 	end
 	if env.signed_in == false then
-		clear_reading_chunks(env, checkpoint.reading)
-		checkpoint.running = nil
-		checkpoint.reading = nil
-		save_checkpoint(env, checkpoint)
-		remove(env, "todo")
-		error(
-			"heiko reads Codex's memories, Antigravity's artifacts and the chats with your model: sign in, then import again from Memory",
-			0
+		give_up(
+			env,
+			checkpoint,
+			"heiko reads Codex's memories, Antigravity's artifacts and the chats with your model: sign in, then import again from Memory"
 		)
 	end
 	if env.writer == nil then

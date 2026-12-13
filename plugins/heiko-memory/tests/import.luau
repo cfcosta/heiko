@@ -7,59 +7,37 @@
 --   `memory_propose`).
 local heiko = require("heiko")
 local t = heiko.test
+local import = require("import")
 local memory = require("memory")
 local read = require("import_read")
 local safety = require("safety")
+local support = require("test_support")
 
-local HOME = "/home/p"
-local ROOTS = {
-	["~/.claude"] = HOME .. "/.claude",
-	["~/.codex"] = HOME .. "/.codex",
-	["~/.gemini/antigravity"] = HOME .. "/.gemini/antigravity",
-	["~/.gemini/antigravity-cli"] = HOME .. "/.gemini/antigravity-cli",
-}
-
-local MODELS = {
-	{ id = "gpt-6-luna", family = "luna", efforts = { "low", "medium", "high" } },
-}
+local HOME = support.HOME
 
 local function claude_note_text(name, kind, body, description)
-	return "---\nname: "
-		.. name
-		.. "\ndescription: "
-		.. (description or (name .. " summary"))
-		.. "\nmetadata:\n  type: "
-		.. kind
-		.. "\n---\n\n"
-		.. body
-		.. "\n"
+	return support.claude_note(name, kind, body, { description = description })
 end
 
 local function claude_chat(folder, said)
-	local out = {}
+	local events = {}
 	for _, text in ipairs(said) do
-		table.insert(
-			out,
-			json.encode({
-				type = "user",
-				cwd = folder,
-				timestamp = "2026-10-04T10:00:00Z",
-				message = { role = "user", content = text },
-			}) .. "\n"
-		)
+		table.insert(events, {
+			type = "user",
+			cwd = folder,
+			timestamp = "2026-10-04T10:00:00Z",
+			message = { role = "user", content = text },
+		})
 	end
-	return table.concat(out)
+	return support.jsonl(events)
 end
 
-local function only_saved()
-	return {
-		claude_saved = true,
-		claude_chats = false,
-		codex_saved = false,
-		codex_chats = false,
-		antigravity_saved = false,
-		antigravity_chats = false,
-	}
+local function parts_only(enabled_key)
+	local parts = {}
+	for _, key in ipairs(import.PART_KEYS) do
+		parts[key] = (key == enabled_key)
+	end
+	return parts
 end
 
 local World = {}
@@ -107,14 +85,14 @@ function World:runner(project)
 	return t.run({
 		now = self.now_iso,
 		project = p,
-		roots = ROOTS,
+		roots = support.ROOTS,
 		repos = self.repos,
 		files = self.files,
 		remotes = self.remotes,
 		store = self.stores[p],
 		stores = self.stores,
 		app_store = self.app_store,
-		models = self.signed_in and MODELS or {},
+		models = self.signed_in and support.LUNA_MODELS or {},
 		infer = function(request)
 			if #request.turns == 0 then
 				table.insert(requests, request)
@@ -132,25 +110,29 @@ function World:assert_no_disk_writes(runner, expected_files)
 	t.equal(count, expected_files, "import must write zero files to disk")
 end
 
+function World:run_import(runner, request, ticks)
+	runner:action("import", { request = request })
+	for _ = 1, ticks or 3 do
+		runner:job("import")
+	end
+end
+
+local function scope_snapshot(sc)
+	return {
+		count = sc:count(),
+		entries = sc:entries({ limit = 100, reverse = false }),
+	}
+end
+
 function World:inspect_project(project)
-	local r = self:runner(project)
-	return r:call(function()
-		local sc = memory.scopes({ project = { id = project, name = project, repos = {} } }).project
-		return {
-			count = sc:count(),
-			entries = sc:entries({ limit = 100, reverse = false }),
-		}
+	return self:runner(project):call(function()
+		return scope_snapshot(memory.scopes({ project = { id = project, name = project, repos = {} } }).project)
 	end)
 end
 
 function World:inspect_user()
-	local r = self:runner("default")
-	return r:call(function()
-		local sc = memory.user_scope()
-		return {
-			count = sc:count(),
-			entries = sc:entries({ limit = 100, reverse = false }),
-		}
+	return self:runner("default"):call(function()
+		return scope_snapshot(memory.user_scope())
 	end)
 end
 
@@ -175,10 +157,7 @@ t.case("Claude Code saved notes import directly into SQLite project and user sco
 	end
 
 	local runner = w:runner("shop")
-	runner:action("import", { request = { parts = only_saved() } })
-	runner:job("import")
-	runner:job("import")
-	runner:job("import")
+	w:run_import(runner, { parts = parts_only("claude_saved") }, 3)
 	w:assert_no_disk_writes(runner, expected_files)
 
 	local summary = runner:app().imports
@@ -197,9 +176,7 @@ t.case("Claude Code saved notes import directly into SQLite project and user sco
 	t.contains(user_data.entries[1].text, "Lead with the outcome")
 
 	-- Re-running import skips already-checkpointed files and avoids duplicates.
-	runner:action("import", { request = { parts = only_saved() } })
-	runner:job("import")
-	runner:job("import")
+	w:run_import(runner, { parts = parts_only("claude_saved") }, 2)
 	t.equal(w:inspect_project("shop").count, 2)
 	t.equal(w:inspect_user().count, 1)
 end)
@@ -207,15 +184,11 @@ end)
 t.case("held memories for unadded folders wait in SQLite app_store and flush automatically once the project is added", function()
 	local w = new_world()
 	local future = w:folder("future-repo", "git@github.com:acme/future.git")
-	local claude_proj = HOME .. "/.claude/projects/" .. read.encode(future) .. "/memory"
-	w.files[claude_proj .. "/gotcha.md"] =
+	w.files[support.claude_memory_path(future, "gotcha", HOME)] =
 		claude_note_text("Future repo uses port 4321", "project", "Port 4000 collides locally.")
 
 	local r1 = w:runner("default")
-	r1:action("import", { request = { parts = only_saved(), others = true } })
-	r1:job("import")
-	r1:job("import")
-	r1:job("import")
+	w:run_import(r1, { parts = parts_only("claude_saved"), others = true }, 3)
 	t.equal(r1:app().imports.held, 1, "held in app_store while project is unlisted")
 
 	-- Now the user adds `future-repo` to Heiko; the next idle tick flushes it into `future-repo`'s SQLite store!
@@ -265,20 +238,10 @@ t.case("chat transcripts stream through model extraction using memory_search and
 	local first_part = claude_chat(app, { "Remember: SQLite WAL needs 5s busy_timeout" })
 	w.files[chat_path] = first_part
 
-	local chat_only = {
-		claude_saved = false,
-		claude_chats = true,
-		codex_saved = false,
-		codex_chats = false,
-		antigravity_saved = false,
-		antigravity_chats = false,
-	}
+	local chat_only = parts_only("claude_chats")
 
 	local r1 = w:runner("app")
-	r1:action("import", { request = { parts = chat_only } })
-	r1:job("import")
-	r1:job("import")
-	r1:job("import")
+	w:run_import(r1, { parts = chat_only }, 3)
 
 	local proj1 = w:inspect_project("app")
 	t.equal(proj1.count, 1)
@@ -290,10 +253,7 @@ t.case("chat transcripts stream through model extraction using memory_search and
 	w.now_iso = "2026-10-05T10:05:00Z"
 	w.files[chat_path] = first_part .. claude_chat(app, { "Also enable PRAGMA foreign_keys = ON" })
 	local r2 = w:runner("app")
-	r2:action("import", { request = { parts = chat_only } })
-	r2:job("import")
-	r2:job("import")
-	r2:job("import")
+	w:run_import(r2, { parts = chat_only }, 3)
 
 	local proj2 = w:inspect_project("app")
 	t.equal(proj2.count, 2)

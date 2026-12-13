@@ -8,6 +8,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local render = require("render")
+local support = require("test_support")
 local tree = require("tree")
 
 local NO_PASS = { after_each_run = false }
@@ -17,8 +18,14 @@ local COMPACTION = {
 	settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 1 },
 }
 
-local function contains(s, part)
-	return type(s) == "string" and string.find(s, part, 1, true) ~= nil
+local contains = support.contains
+
+local function tool_names_of(request)
+	local names = {}
+	for _, tool in ipairs(request.tools) do
+		table.insert(names, type(tool) == "table" and tool.name or tool)
+	end
+	return names
 end
 
 local function times(s, part)
@@ -97,10 +104,7 @@ t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed tur
 	t.equal(contains(wake_msg, "Retry-After header can be seconds or an HTTP-date [+detail]"), true, wake_msg)
 	t.equal(contains(wake_msg, "#user:0"), true, wake_msg)
 
-	local tool_names = {}
-	for _, tool in ipairs(run.requests[4].tools) do
-		table.insert(tool_names, type(tool) == "table" and tool.name or tool)
-	end
+	local tool_names = tool_names_of(run.requests[4])
 	for _, name in ipairs({ "memory_note", "memory_zoom", "memory_recall", "memory_forget" }) do
 		t.equal(table.find(tool_names, name) ~= nil, true, name)
 	end
@@ -142,11 +146,7 @@ t.loop("compaction flushes durable findings before dropping turns and re-wakes o
 	t.equal(#run.requests, 5, "turn 1, compaction summary, memory flush, turn 2, resumed turn")
 	local flush = run.requests[3]
 	t.equal(flush.instructions, render.FLUSH_PROMPT)
-	local flush_tools = {}
-	for _, tool in ipairs(flush.tools) do
-		table.insert(flush_tools, type(tool) == "table" and tool.name or tool)
-	end
-	t.equal(flush_tools, { "memory_recall", "memory_zoom", "memory_note" })
+	t.equal(tool_names_of(flush), { "memory_recall", "memory_zoom", "memory_note" })
 
 	local entry = run.store[tree.log_key(0)]
 	t.equal(entry ~= nil, true)

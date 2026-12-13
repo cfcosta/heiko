@@ -81,20 +81,31 @@ function M.progress(imports)
 	})
 end
 
+local TOOL_META = {
+	claude_code = {
+		path = "~/.claude",
+		banner_noun = { "note", "notes" },
+		row_noun = { "note", "notes" },
+	},
+	codex = {
+		path = "~/.codex",
+		banner_noun = { "task summary", "task summaries" },
+		row_noun = { "summary", "summaries" },
+	},
+	antigravity = {
+		path = "~/.gemini/antigravity",
+		banner_noun = { "artifact", "artifacts" },
+		row_noun = { "artifact", "artifacts" },
+	},
+}
+
 -- What the tools kept for the repository, in words.
 local function kept(banner)
 	local parts, tools = {}, {}
 	for _, saved in ipairs(banner.saved) do
 		local tool, n = saved[1], saved[2]
-		local count
-		if tool == "codex" then
-			count = plural(n, "task summary", "task summaries")
-		elseif tool == "antigravity" then
-			count = plural(n, "artifact", "artifacts")
-		else
-			count = plural(n, "note", "notes")
-		end
-		table.insert(parts, count)
+		local noun = (TOOL_META[tool] or TOOL_META.claude_code).banner_noun
+		table.insert(parts, plural(n, noun[1], noun[2]))
 		table.insert(tools, import.label(tool))
 	end
 	if #tools == 1 then
@@ -149,21 +160,10 @@ end
 -- What the person chose so far, as the setup step keeps it: every part,
 -- and not the folders heiko does not have.
 function M.choice(kept_)
-	local parts = {}
-	for _, key in ipairs({ "claude_saved", "claude_chats", "codex_saved", "codex_chats", "antigravity_saved", "antigravity_chats" }) do
-		parts[key] = not (kept_ and kept_.parts and kept_.parts[key] == false)
-	end
-	return { parts = parts, others = (kept_ and kept_.others) == true }
-end
-
-local PART_PREFIX = {
-	claude_code = "claude_",
-	codex = "codex_",
-	antigravity = "antigravity_",
-}
-
-local function parts_key(tool, material)
-	return (PART_PREFIX[tool] or (tool .. "_")) .. (material == "saved" and "saved" or "chats")
+	return {
+		parts = import.default_parts(kept_ and kept_.parts),
+		others = (kept_ and kept_.others) == true,
+	}
 end
 
 local function with(choice, change)
@@ -217,19 +217,15 @@ local function card(found, picked, choice)
 		chats_detail = "Read in full by your model. It keeps going after setup."
 	end
 	local function what(material, label, detail)
-		local key = parts_key(tool, material)
+		local key = import.part_key(tool, material)
 		local on = choice.parts[key] ~= false
 		local next = with(choice, function(next)
 			next.parts[key] = not on
 		end)
 		return tick(label, detail, on, "setup_choose", { choice = next })
 	end
-	local one, many = "note", "notes"
-	if tool == "codex" then
-		one, many = "summary", "summaries"
-	elseif tool == "antigravity" then
-		one, many = "artifact", "artifacts"
-	end
+	local meta = TOOL_META[tool] or TOOL_META.claude_code
+	local one, many = meta.row_noun[1], meta.row_noun[2]
 	local rows = {}
 	local claimed = {}
 	for _, repo in ipairs(picked) do
@@ -264,15 +260,9 @@ local function card(found, picked, choice)
 	for _, r in ipairs(rows) do
 		table.insert(table_rows, { ui.mono(r[1]), ui.text("→"), ui.text(r[2]) })
 	end
-	local path_label = "~/.claude"
-	if tool == "codex" then
-		path_label = "~/.codex"
-	elseif tool == "antigravity" then
-		path_label = "~/.gemini/antigravity"
-	end
 	return ui.card({
 		ui.heading(import.label(tool)),
-		ui.mono(path_label),
+		ui.mono(meta.path),
 		what("saved", saved, saved_detail),
 		what("chat", chats, chats_detail),
 		ui.table({}, table_rows, { widths = { 4, 0.5, 4 } }),
@@ -280,7 +270,7 @@ local function card(found, picked, choice)
 end
 
 -- Whether any part of `choice` is read.
-local function any(choice)
+function M.any_part(choice)
 	for _, on in pairs(choice.parts) do
 		if on then
 			return true
@@ -309,7 +299,7 @@ function M.setup_tree(found, picked, choice)
 		)
 	)
 	local request = nil
-	if any(choice) then
+	if M.any_part(choice) then
 		local only = {}
 		for _, repo in ipairs(picked) do
 			table.insert(only, { folder = repo.folder, remote = repo.remote })

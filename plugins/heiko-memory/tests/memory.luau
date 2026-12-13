@@ -6,14 +6,10 @@ local t = heiko.test
 local g = t.gen
 local memory = require("memory")
 local safety = require("safety")
-local tree = require("tree")
+local support = require("test_support")
 
 local function with_scope(fn, spec)
-	local run = t.run(spec or {})
-	return run:call(function()
-		local scopes = memory.scopes({ project = { id = "test", name = "test", repos = {} } })
-		return fn(scopes.project, scopes.user, scopes)
-	end)
+	return support.with_scope(t, fn, spec)
 end
 
 t.case("note appends chronological entries, enforces safety, and links supersessions", function()
@@ -83,8 +79,7 @@ t.case("nap_batch builds RAW_MAX=16 blocks from raw entries, >=32 from child hal
 			elseif req.messages ~= nil then
 				out[i] = { ok = true, value = "retried compact summary for #0-1" }
 			else
-				local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "?"
-				out[i] = { ok = true, value = "summary of " .. range }
+				out[i] = { ok = true, value = "summary of " .. support.compress_range(req) }
 			end
 		end
 		return out
@@ -151,14 +146,7 @@ t.case("nap_batch builds RAW_MAX=16 blocks from raw entries, >=32 from child hal
 end)
 
 t.case("zoom halves power-of-two summary blocks down to raw entries and opens detail cards", function()
-	local function fast_infer_all(reqs)
-		local out = {}
-		for i, req in ipairs(reqs) do
-			local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "?"
-			out[i] = { ok = true, value = "compressed " .. range }
-		end
-		return out
-	end
+	local fast_infer_all = support.range_infer_all("compressed ")
 
 	with_scope(function(project)
 		for i = 0, 19 do
@@ -204,14 +192,7 @@ t.case("zoom halves power-of-two summary blocks down to raw entries and opens de
 end)
 
 t.case("forget invalidates only the target block and its ancestors while preserving raw memories", function()
-	local function fast_infer_all(reqs)
-		local out = {}
-		for i, req in ipairs(reqs) do
-			local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "?"
-			out[i] = { ok = true, value = "built " .. range }
-		end
-		return out
-	end
+	local fast_infer_all = support.range_infer_all("built ")
 
 	with_scope(function(project)
 		for i = 0, 31 do
@@ -301,10 +282,7 @@ end)
 
 t.property("every written memory can be zoomed by id and found by recall", function(draw)
 	local words = draw(g.lists(g.from_regex("^[a-z]{5,10}$"), { min = 2, max = 5 }))
-	local run = t.run({})
-	run:call(function()
-		local scopes = memory.scopes({ project = { id = "test", name = "test", repos = {} } })
-		local project = scopes.project
+	with_scope(function(project)
 		for i, w in ipairs(words) do
 			local headline = string.format("Subsystem %d uses token %s in tests", i, w)
 			local written, err = project:note({ text = headline }, 1000 * i, "2026-12-11")

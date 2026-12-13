@@ -206,7 +206,7 @@ function Scope:note(draft, now_ms, date_str)
 		clean_detail = cd
 	end
 
-	local date = date_str or string.sub(rfc3339.format(math.floor((now_ms or 0) / 1000)), 1, 10)
+	local date = date_str or M.date_of(nil, now_ms)
 	local src_in = draft.source or { by = "agent" }
 	local source = {
 		by = src_in.by or "agent",
@@ -312,12 +312,7 @@ function Scope:wake(budget)
 	local blocks, omitted_before = tree.resolved_cover(T, budget, meta.levels)
 	local keys = {}
 	for _, b in ipairs(blocks) do
-		local lo, hi = b[1], b[2]
-		if hi - lo == 1 then
-			table.insert(keys, tree.log_key(lo))
-		else
-			table.insert(keys, tree.tree_key(lo, hi))
-		end
+		table.insert(keys, tree.block_key(b[1], b[2]))
 	end
 	local fetched = self.store.get_many(keys)
 	local items, lines = {}, {}
@@ -402,13 +397,8 @@ function Scope:zoom(target_str)
 	local halves = { { lo, mid }, { mid, hi } }
 	local keys = {}
 	for _, h in ipairs(halves) do
-		local a, b = h[1], h[2]
-		if a < T then
-			if b - a == 1 then
-				table.insert(keys, tree.log_key(a))
-			else
-				table.insert(keys, tree.tree_key(a, b))
-			end
+		if h[1] < T then
+			table.insert(keys, tree.block_key(h[1], h[2]))
 		end
 	end
 	local fetched = self.store.get_many(keys)
@@ -888,10 +878,7 @@ end
 -- - otherwise selects `scopes.project` (falling back to `scopes.user` only when
 --   outside any project and `scope_arg` was nil).
 function M.resolve(scopes, raw_id, scope_arg)
-	local id = type(raw_id) == "string" and heiko.text.trim(raw_id) or ""
-	if string.sub(id, 1, 1) == "#" then
-		id = string.sub(id, 2)
-	end
+	local id = type(raw_id) == "string" and tree.strip_hash(heiko.text.trim(raw_id)) or ""
 	if heiko.text.starts_with(id, M.USER) then
 		if scopes.user == nil then
 			return nil, nil, "user memory store is unavailable"

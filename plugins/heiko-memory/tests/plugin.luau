@@ -3,17 +3,11 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
-local render = require("render")
 local safety = require("safety")
+local support = require("test_support")
 
-local MODELS = {
-	{ id = "gpt-6.2-sol", family = "sol", efforts = { "low", "medium", "high" } },
-	{ id = "gpt-6-luna", family = "luna", efforts = { "low", "medium", "high" } },
-}
-
-local function contains(s, part)
-	return type(s) == "string" and string.find(s, part, 1, true) ~= nil
-end
+local MODELS = support.MODELS
+local contains = support.contains
 
 t.property("memories written through memory_note zoom and recall across project and user scopes", function(draw)
 	local run = t.run({ models = MODELS })
@@ -162,8 +156,7 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all pr
 			batches += 1
 			t.equal(req.model, "gpt-6-luna")
 			t.equal(req.effort, "low")
-			local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "?"
-			return "Summary for " .. range
+			return "Summary for " .. support.compress_range(req)
 		end,
 	})
 

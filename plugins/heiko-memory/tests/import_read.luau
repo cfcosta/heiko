@@ -9,20 +9,20 @@ local g = t.gen
 local host = require("host")
 local import = require("import")
 local read = require("import_read")
+local support = require("test_support")
 
-local HOME = "/home/p"
-
-local function lines(events)
-	local out = {}
-	for _, event in ipairs(events) do
-		table.insert(out, json.encode(event) .. "\n")
-	end
-	return table.concat(out)
-end
+local HOME = support.HOME
+local lines = support.jsonl
 
 -- `f()` in a run of the plugin over `files`, reading through `host.files`.
 local function with(files, f, remotes)
 	return t.run({ files = files, remotes = remotes or {} }):call(f)
+end
+
+local function scan_with(files, remotes)
+	return with(files, function()
+		return read.scan(host.files, HOME)
+	end, remotes)
 end
 
 local function of(items, tool, material)
@@ -39,33 +39,42 @@ local function name_of(path)
 	return string.match(path, "([^/]+)$")
 end
 
--- Formats `value` as a YAML scalar that decodes back to the string `value`.
--- Plain scalars stay unquoted unless `quoted` is set or YAML 1.2 would decode
--- them as a non-string scalar (e.g. `00`, `1.0`, `True`, `null`) or fail.
-local function yaml_string(value, quoted)
-	if not quoted then
-		local ok, decoded = pcall(yaml.decode, value)
-		if ok and decoded == value then
-			return value
-		end
-	end
-	return json.encode(value)
-end
-
 -- A note as Claude Code writes it, with its type under `metadata` or at
 -- the top.
 local function note_file(name, description, kind, body, nested, quoted)
-	local typed = nested and ("metadata:\n  node_type: memory\n  type: " .. kind .. "\n  originSessionId: s-1\n")
-		or ("type: " .. kind .. "\n")
-	return "---\nname: "
-		.. yaml_string(name, quoted)
-		.. "\ndescription: "
-		.. yaml_string(description, quoted)
-		.. "\n"
-		.. typed
-		.. "---\n\n"
-		.. body
-		.. "\n"
+	return support.claude_note(name, kind, body, {
+		description = description,
+		nested = nested,
+		quoted = quoted,
+	})
+end
+
+local function codex_meta_line(id, cwd, timestamp)
+	return json.encode({
+		type = "session_meta",
+		payload = { id = id, cwd = cwd, timestamp = timestamp },
+	}) .. "\n"
+end
+
+local function assert_incremental_chat(tool, path, first, more, partial_tail, want_first, want_more)
+	local function chat(text)
+		return { tool = tool, material = read.CHAT, path = path, size = #text }
+	end
+	local partial = first .. partial_tail
+	local got = with({ [path] = partial }, function()
+		return read.item(host.files, chat(partial), 0)
+	end)
+	t.equal(got.text, want_first)
+	t.equal(got.offset, #first)
+	local again = with({ [path] = first .. more }, function()
+		return read.item(host.files, chat(first .. more), got.offset)
+	end)
+	t.equal(again.text, want_more)
+	t.equal(again.offset, #first + #more)
+	local bad = with({ [path] = "not json\n" }, function()
+		return read.item(host.files, chat("not json\n"), 0)
+	end)
+	t.equal(bad, nil)
 end
 
 t.property("every folder Claude Code names reads back as that folder, while it is there", function(draw)
@@ -185,9 +194,7 @@ local function claude_home()
 end
 
 t.case("Claude Code's scan finds its notes and chats and their folders", function()
-	local scan = with(claude_home(), function()
-		return read.scan(host.files, HOME)
-	end, { [REPO .. "/src"] = "git@github.com:acme/shop-api.git" })
+	local scan = scan_with(claude_home(), { [REPO .. "/src"] = "git@github.com:acme/shop-api.git" })
 	local saved = of(scan.items, read.CLAUDE, read.SAVED)
 	local names = {}
 	for _, item in ipairs(saved) do
@@ -234,30 +241,17 @@ t.case("a Claude Code chat reads as text, and again from where it stopped", func
 		{ type = "assistant", isSidechain = true, message = { content = { { type = "text", text = "side" } } } },
 	})
 	local more = lines({ { type = "user", message = { content = "And the lints." } } })
-	local path = "/c/chat.jsonl"
-	local function chat(text)
-		return { tool = read.CLAUDE, material = read.CHAT, path = path, size = #text }
-	end
 	-- A line still being written is not read.
-	local partial = first .. '{"type": "us'
-	local got = with({ [path] = partial }, function()
-		return read.item(host.files, chat(partial), 0)
-	end)
-	t.equal(
-		got.text,
+	assert_incremental_chat(
+		read.CLAUDE,
+		"/c/chat.jsonl",
+		first,
+		more,
+		'{"type": "us',
 		"[user]\nPin the toolchain.\n\n[assistant]\nPinning it to 1.92.\n\n"
-			.. '[call edit] {"path":"rust-toolchain.toml"}\n\n[result]\nok\n\n'
+			.. '[call edit] {"path":"rust-toolchain.toml"}\n\n[result]\nok\n\n',
+		"[user]\nAnd the lints.\n\n"
 	)
-	t.equal(got.offset, #first)
-	local again = with({ [path] = first .. more }, function()
-		return read.item(host.files, chat(first .. more), got.offset)
-	end)
-	t.equal(again.text, "[user]\nAnd the lints.\n\n")
-	t.equal(again.offset, #first + #more)
-	local bad, why = with({ [path] = "not json\n" }, function()
-		return read.item(host.files, chat("not json\n"), 0)
-	end)
-	t.equal(bad, nil)
 end)
 
 -- A home with Codex's files.
@@ -303,9 +297,7 @@ end
 
 t.case("Codex's scan reads each thing once", function()
 	-- The jj repository's Git store says where it pushes.
-	local scan = with(codex_home(), function()
-		return read.scan(host.files, HOME)
-	end, { [BILLING] = "https://github.com/acme/billing" })
+	local scan = scan_with(codex_home(), { [BILLING] = "https://github.com/acme/billing" })
 	local saved = of(scan.items, read.CODEX, read.SAVED)
 	local keys = {}
 	for _, item in ipairs(saved) do
@@ -411,9 +403,7 @@ t.case("Antigravity's scan finds artifacts and transcripts across CLI and IDE ro
 			},
 		}),
 	}
-	local scan = with(files, function()
-		return read.scan(host.files, HOME)
-	end, {
+	local scan = scan_with(files, {
 		[app] = "git@github.com:acme/app.git",
 		[ide_repo .. "/src"] = "https://github.com/acme/ide-repo.git",
 	})
@@ -455,29 +445,16 @@ t.case("an Antigravity transcript reads as text, and again from where it stopped
 	local more = lines({
 		{ type = "USER_INPUT", content = "Also run clippy.", created_at = "2026-12-01T10:01:00Z" },
 	})
-	local path = "/a/transcript.jsonl"
-	local function chat(text)
-		return { tool = read.ANTIGRAVITY, material = read.CHAT, path = path, size = #text }
-	end
-	local partial = first .. '{"type":"USER_IN'
-	local got = with({ [path] = partial }, function()
-		return read.item(host.files, chat(partial), 0)
-	end)
-	t.equal(
-		got.text,
+	assert_incremental_chat(
+		read.ANTIGRAVITY,
+		"/a/transcript.jsonl",
+		first,
+		more,
+		'{"type":"USER_IN',
 		"[user]\nAlways run cargo nextest in release mode.\n\n[assistant]\nRunning nextest now.\n\n"
-			.. '[call run_command] {"CommandLine":"cargo nextest run --release"}\n\n[result]\n12 passed; 0 failed\n\n'
+			.. '[call run_command] {"CommandLine":"cargo nextest run --release"}\n\n[result]\n12 passed; 0 failed\n\n',
+		"[user]\nAlso run clippy.\n\n"
 	)
-	t.equal(got.offset, #first)
-	local again = with({ [path] = first .. more }, function()
-		return read.item(host.files, chat(first .. more), got.offset)
-	end)
-	t.equal(again.text, "[user]\nAlso run clippy.\n\n")
-	t.equal(again.offset, #first + #more)
-	local bad = with({ [path] = "not json\n" }, function()
-		return read.item(host.files, chat("not json\n"), 0)
-	end)
-	t.equal(bad, nil)
 end)
 
 t.case("scanning 240+ Antigravity brain dirs stays well within the hook step limit", function()
@@ -511,18 +488,14 @@ t.case("scanning 240+ Antigravity brain dirs stays well within the hook step lim
 		})
 	end
 	files[ag .. "/history.jsonl"] = lines(hist)
-	local scan = with(files, function()
-		return read.scan(host.files, HOME)
-	end, remotes)
+	local scan = scan_with(files, remotes)
 	t.equal(#of(scan.items, read.ANTIGRAVITY, read.SAVED), 30)
 	t.equal(#of(scan.items, read.ANTIGRAVITY, read.CHAT), 30)
 	t.equal(#scan.failed, 0)
 end)
 
 t.case("a home with neither tool has nothing", function()
-	local scan = with({ [HOME .. "/notes.txt"] = "" }, function()
-		return read.scan(host.files, HOME)
-	end)
+	local scan = scan_with({ [HOME .. "/notes.txt"] = "" })
 	t.equal(#scan.items, 0)
 	t.equal(#scan.failed, 0)
 end)
@@ -535,15 +508,10 @@ t.case("scanning hundreds of chats batches reads within the hook step limit", fu
 	end
 	for i = 1, 160 do
 		local day = string.format("2026/04/%02d", ((i - 1) % 28) + 1)
-		local meta = json.encode({
-			type = "session_meta",
-			payload = { id = "sess-" .. i, cwd = "/work/app", timestamp = "2026-04-10T12:00:00Z" },
-		}) .. "\n"
+		local meta = codex_meta_line("sess-" .. i, "/work/app", "2026-04-10T12:00:00Z")
 		files[string.format("%s/.codex/sessions/%s/rollout-%03d.jsonl", HOME, day, i)] = meta
 	end
-	local scan = with(files, function()
-		return read.scan(host.files, HOME)
-	end)
+	local scan = scan_with(files)
 	t.equal(#scan.items, 320)
 	t.equal(#scan.failed, 0)
 end)
@@ -578,15 +546,10 @@ t.case("scanning many projects with large chats, decoded dirs, and deleted folde
 	for i = 1, 30 do
 		local folder = string.format("/work/codex/repo-%02d", i)
 		remotes[folder] = "https://github.com/acme/codex-" .. i .. ".git"
-		local meta = json.encode({
-			type = "session_meta",
-			payload = { id = "sess-" .. i, cwd = folder, timestamp = "2026-04-10T12:00:00Z" },
-		}) .. "\n"
+		local meta = codex_meta_line("sess-" .. i, folder, "2026-04-10T12:00:00Z")
 		files[string.format("%s/.codex/sessions/2026/04/10/rollout-%02d.jsonl", HOME, i)] = meta
 	end
-	local scan = with(files, function()
-		return read.scan(host.files, HOME)
-	end, remotes)
+	local scan = scan_with(files, remotes)
 	t.equal(#scan.items, 100)
 	t.equal(#scan.failed, 0)
 	local found_decoded, found_claude_remotes, found_codex_remotes = 0, 0, 0
@@ -613,9 +576,7 @@ t.case("batched head escalation finds cwd past 64 KiB across multiple chats", fu
 		local line2 = json.encode({ cwd = "/work/app", timestamp = "2026-04-11T08:00:00Z" }) .. "\n"
 		files[string.format("%s/.claude/projects/-work-app/chat-%02d.jsonl", HOME, i)] = filler .. line2
 	end
-	local scan = with(files, function()
-		return read.scan(host.files, HOME)
-	end)
+	local scan = scan_with(files)
 	t.equal(#scan.items, 10)
 	for _, item in ipairs(scan.items) do
 		t.equal(item.place.folder, "/work/app")

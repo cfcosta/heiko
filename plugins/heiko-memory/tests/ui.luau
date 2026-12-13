@@ -7,55 +7,33 @@
 -- - Settings pane (`after_each_run`, `wake_lines`, model family, reasoning).
 local heiko = require("heiko")
 local t = heiko.test
-local read = require("import_read")
+local support = require("test_support")
 
-local HOME = "/home/p"
+local HOME = support.HOME
 local SHOP = HOME .. "/work/shop"
-
-local ROOTS = {
-	["~/.claude"] = HOME .. "/.claude",
-	["~/.codex"] = HOME .. "/.codex",
-	["~/.gemini/antigravity"] = HOME .. "/.gemini/antigravity",
-	["~/.gemini/antigravity-cli"] = HOME .. "/.gemini/antigravity-cli",
-}
-
-local MODELS = {
-	{ id = "gpt-6.2-sol", family = "sol", efforts = { "low", "medium", "high" } },
-	{ id = "gpt-6-luna", family = "luna", efforts = { "low", "medium", "high" } },
-}
 
 local function run_with(spec)
 	spec = spec or {}
-	spec.roots = spec.roots or ROOTS
+	spec.roots = spec.roots or support.ROOTS
 	spec.project = spec.project or "the-shop"
 	spec.run_repos = spec.run_repos or { { id = "id-shop", name = "shop", path = SHOP } }
 	spec.repos = spec.repos or { { id = "id-shop", project = spec.project, name = "shop", folder = SHOP } }
 	spec.projects = spec.projects or { { id = spec.project, name = "Shop" } }
-	spec.models = spec.models or MODELS
+	spec.models = spec.models or support.MODELS
 	spec.files = spec.files or {}
 	spec.files[SHOP .. "/.keep"] = ""
 	return t.run(spec)
 end
 
 local function claude_note(files, folder, name, kind, body)
-	local projects = HOME .. "/.claude/projects/" .. read.encode(folder)
-	files[projects .. "/memory/" .. name .. ".md"] = "---\nname: "
-		.. name
-		.. "\ndescription: "
-		.. name
-		.. " summary\nmetadata:\n  type: "
-		.. kind
-		.. "\n---\n\n"
-		.. body
-		.. "\n"
+	files[support.claude_memory_path(folder, name, HOME)] = support.claude_note(name, kind, body)
 end
 
 t.case("Memory page renders Wake view and All memories tabs, block inspection, and Rebuild summary action", function()
 	local run = run_with({
 		settings = { wake_lines = 8 },
 		infer = function(req)
-			local range = string.match(req.task, "Compress memories (#[%d%-]+)") or "?"
-			return "Merged summary for " .. range
+			return "Merged summary for " .. support.compress_range(req)
 		end,
 	})
 
