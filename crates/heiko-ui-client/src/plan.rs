@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ContractError;
 
+mod style;
+pub use style::{Alignment, Spacing, Style, TextHierarchy};
+
 /// A key belongs to one sibling scope.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -30,6 +33,10 @@ pub struct MountToken(pub u64);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "piece", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
+    Styled {
+        style: Style,
+        content: Box<Node>,
+    },
     Text {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<NodeKey>,
@@ -75,8 +82,21 @@ pub enum Node {
 }
 
 impl Node {
+    pub fn decode(data: serde_json::Value) -> Result<Self, ContractError> {
+        serde_path_to_error::deserialize(data).map_err(|failure| {
+            let path = failure.path().to_string();
+            let path = if path == "." {
+                "plan".to_owned()
+            } else {
+                format!("plan.{path}")
+            };
+            error(&path, &failure.inner().to_string())
+        })
+    }
+
     pub fn key(&self) -> Option<&NodeKey> {
         match self {
+            Self::Styled { content, .. } => content.key(),
             Self::Text { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
@@ -195,12 +215,37 @@ impl Plan {
             bytes: 0,
             mounts: BTreeSet::new(),
         };
-        budget.check(&root, 1, "plan")?;
+        budget.check(&root, 1, "plan", None)?;
         Ok(Self(root))
     }
 
     pub fn root(&self) -> &Node {
         &self.0
+    }
+
+    /// Bindings suppressed by a disabled style are absent from the native frame.
+    pub fn disabled_bindings(&self) -> BTreeSet<BindingRef> {
+        fn collect(node: &Node, disabled: &mut BTreeSet<BindingRef>) {
+            match node {
+                Node::Styled { style, content } => {
+                    if style.disabled == Some(true)
+                        && let Node::Button { binding, .. } = content.as_ref()
+                    {
+                        disabled.insert(*binding);
+                    }
+                    collect(content, disabled);
+                }
+                Node::Row { children, .. } | Node::Stack { children, .. } => {
+                    for child in children {
+                        collect(child, disabled);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut disabled = BTreeSet::new();
+        collect(self.root(), &mut disabled);
+        disabled
     }
 }
 
@@ -217,6 +262,7 @@ impl Budget {
         node: &Node,
         depth: usize,
         path: &str,
+        accessible_name: Option<&str>,
     ) -> Result<(), ContractError> {
         if depth > self.limits.depth {
             return Err(error(path, "plan exceeds its depth limit"));
@@ -225,7 +271,9 @@ impl Budget {
             return Err(error(path, "plan exceeds its node limit"));
         }
         self.nodes += 1;
-        if let Some(key) = node.key() {
+        if !matches!(node, Node::Styled { .. })
+            && let Some(key) = node.key()
+        {
             let key_path = format!("{path}.key");
             if key.0.trim().is_empty() || key.0.contains('\0') {
                 return Err(error(&key_path, "invalid local key"));
@@ -233,11 +281,28 @@ impl Budget {
             self.charge(&key.0, &key_path)?;
         }
         match node {
+            Node::Styled { style, content } => {
+                let style_path = format!("{path}.style");
+                self.style(content, style, &style_path)?;
+                self.check(
+                    content,
+                    depth + 1,
+                    &format!("{path}.content"),
+                    style.accessible_name.as_deref(),
+                )?;
+            }
             Node::Text { text, .. } | Node::Badge { text, .. } => {
                 self.charge(text, &format!("{path}.text"))?;
             }
             Node::Button { label, .. } => {
-                self.charge(label, &format!("{path}.label"))?
+                let path = format!("{path}.label");
+                if accessible_name.is_none() && label.trim().is_empty() {
+                    return Err(error(
+                        &path,
+                        "a button needs an accessible name",
+                    ));
+                }
+                self.charge(label, &path)?;
             }
             Node::Input { label, field, .. } => {
                 if field.is_empty()
@@ -276,7 +341,7 @@ impl Budget {
                             "duplicate sibling key",
                         ));
                     }
-                    self.check(child, depth + 1, &child_path)?;
+                    self.check(child, depth + 1, &child_path, None)?;
                 }
             }
             Node::Graph {
@@ -295,6 +360,52 @@ impl Budget {
                     ));
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn style(
+        &mut self,
+        node: &Node,
+        style: &Style,
+        path: &str,
+    ) -> Result<(), ContractError> {
+        let text = matches!(node, Node::Text { .. });
+        let tintable =
+            text || matches!(node, Node::Badge { .. } | Node::Button { .. });
+        let layout = matches!(node, Node::Row { .. } | Node::Stack { .. });
+        let button = matches!(node, Node::Button { .. });
+        if !(tintable || layout) {
+            return Err(error(
+                path,
+                "style requires text, a badge, a layout or a button",
+            ));
+        }
+        for (field, valid) in [
+            ("text", style.text.is_none() || text),
+            ("tone", style.tone.is_none() || tintable),
+            ("spacing", style.spacing.is_none() || layout),
+            ("align", style.align.is_none() || layout),
+            ("accessible_name", style.accessible_name.is_none() || button),
+            ("disabled", style.disabled.is_none() || button),
+            ("selected", style.selected.is_none() || button),
+        ] {
+            if !valid {
+                return Err(error(
+                    &format!("{path}.{field}"),
+                    "style does not apply to this piece",
+                ));
+            }
+        }
+        if let Some(name) = style.accessible_name.as_deref() {
+            let path = format!("{path}.accessible_name");
+            if name.trim().is_empty() || name.chars().any(char::is_control) {
+                return Err(error(
+                    &path,
+                    "a button needs a valid accessible name",
+                ));
+            }
+            self.charge(name, &path)?;
         }
         Ok(())
     }

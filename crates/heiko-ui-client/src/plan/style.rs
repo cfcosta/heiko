@@ -1,0 +1,49 @@
+//! Semantic client styles backed by the renderer's theme.
+
+use serde::{Deserialize, Serialize};
+
+use super::GraphTone;
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Style {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextHierarchy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<GraphTone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<Spacing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<Alignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessible_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextHierarchy {
+    Caption,
+    Body,
+    Heading,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spacing {
+    None,
+    Small,
+    Normal,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alignment {
+    Start,
+    Center,
+    End,
+}

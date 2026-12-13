@@ -11,12 +11,16 @@ use heiko_ui_client::{
     RecordId,
     binding::{ControlKey, Handle, LocalControl, MountId, Registry},
     plan::{
+        Alignment,
         BindingRef,
         GraphTone,
         MountToken,
         Node,
         NodeKey,
         Plan,
+        Spacing,
+        Style,
+        TextHierarchy,
         graph_control_key,
     },
 };
@@ -25,8 +29,8 @@ use heiko_ui_plugin::tree::{GraphNode, Tone};
 use rune::{Cursor, El, col, el, row, text};
 
 use crate::{
-    render::draw_badge,
-    style::{sp, to_rune_color, to_text_style},
+    render::draw_badge_with_ink,
+    style::{sp, to_rune_color, to_text_style, tone_color},
     widgets::draw_graph_layout,
 };
 
@@ -94,23 +98,57 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
+        let defaults = Style::default();
+        let (node, style, styled) = match node {
+            Node::Styled { style, content } => (content.as_ref(), style, true),
+            node => (node, &defaults, false),
+        };
         let palette = self.palette;
+        let tint = |quiet| {
+            style
+                .tone
+                .map(|tone| tone_color(graph_tone(tone), quiet, palette))
+        };
         Ok(match node {
-            Node::Text { text: label, .. } => text(label.clone())
-                .font(to_text_style(Type::BODY))
-                .color(to_rune_color(palette.text))
-                .wrap_anywhere()
-                .shrink(),
-            Node::Badge { text, hot, .. } => draw_badge(text, *hot, palette),
-            Node::Row { children, .. } => {
-                row().gap(sp(2.0)).items_center().min_w(0.0).children(
-                    self.children(children, controls, input, shortcuts)?,
-                )
+            Node::Styled { .. } => {
+                return Err("nested client styles are invalid".to_owned());
             }
-            Node::Stack { children, .. } => col()
-                .gap(sp(2.0))
-                .min_w(0.0)
-                .children(self.children(children, controls, input, shortcuts)?),
+            Node::Text { text: label, .. } => {
+                let hierarchy = style.text.unwrap_or(TextHierarchy::Body);
+                let kind = match hierarchy {
+                    TextHierarchy::Caption => Type::CAPTION,
+                    TextHierarchy::Body => Type::BODY,
+                    TextHierarchy::Heading => Type::HEADING,
+                };
+                let quiet = to_rune_color(palette.text);
+                let view = text(label.clone())
+                    .font(to_text_style(kind))
+                    .color(tint(quiet).unwrap_or(quiet))
+                    .wrap_anywhere()
+                    .shrink();
+                if hierarchy == TextHierarchy::Heading {
+                    view.role("heading").level(2)
+                } else {
+                    view
+                }
+            }
+            Node::Badge { text, hot, .. } => draw_badge_with_ink(
+                text,
+                *hot,
+                palette,
+                tint(to_rune_color(palette.text_soft)),
+            ),
+            Node::Row { children, .. } => self.layout(
+                row().items_center(),
+                style,
+                children,
+                controls,
+                input,
+                shortcuts,
+            )?,
+            Node::Stack { children, .. } => {
+                self.layout(col(), style, children, controls, input, shortcuts)?
+            }
             Node::Input { key, label, .. } => {
                 input(key, label).ok_or_else(|| {
                     "client text field has no native binding".to_owned()
@@ -148,13 +186,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         label: Some(node.label.clone()),
                         x: node.x.into(),
                         y: node.y.into(),
-                        tone: match node.tone {
-                            GraphTone::Neutral => Tone::Neutral,
-                            GraphTone::Good => Tone::Good,
-                            GraphTone::Warn => Tone::Warn,
-                            GraphTone::Bad => Tone::Bad,
-                            GraphTone::Info => Tone::Info,
-                        },
+                        tone: graph_tone(node.tone),
                         focus: node.focus,
                         to: None,
                     });
@@ -202,40 +234,79 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 label,
                 binding,
             } => {
-                let (id, handle) =
-                    self.control(*binding, key, None, controls)?;
-                let press = Rc::clone(&self.on_press);
-                let hint = shortcuts(handle);
-                with_shortcut(
-                    el().key(id)
-                        .role("button")
-                        .label(label.clone())
-                        .focusable(true)
-                        .press_on_return()
-                        .cursor(Cursor::Pointer)
-                        .min_h(if self.compact {
-                            size::BUTTON_TOUCH
-                        } else {
-                            size::BUTTON
-                        })
-                        .px(sp(3.0))
-                        .center()
-                        .radius(radius::CONTROL)
-                        .fill(to_rune_color(palette.card))
-                        .border(
-                            size::LINE,
-                            to_rune_color(palette.border_strong),
-                        )
-                        .hover_fill(to_rune_color(palette.raised))
-                        .child(
-                            text(label.clone())
-                                .font(to_text_style(Type::LABEL))
-                                .color(to_rune_color(palette.text))
-                                .truncate(),
-                        )
-                        .on_press::<S>(move |state| press(state, handle)),
-                    hint,
-                )
+                let disabled = style.disabled == Some(true);
+                let (id, handle) = if disabled {
+                    (
+                        format!(
+                            "client-disabled-{:?}-{}",
+                            self.mount, binding.0
+                        ),
+                        None,
+                    )
+                } else {
+                    let (id, handle) =
+                        self.control(*binding, key, None, controls)?;
+                    (id, Some(handle))
+                };
+                let quiet = to_rune_color(if disabled {
+                    palette.muted
+                } else {
+                    palette.text
+                });
+                let ink = if disabled {
+                    quiet
+                } else {
+                    tint(quiet).unwrap_or(quiet)
+                };
+                let label_text = text(label.clone())
+                    .font(to_text_style(Type::LABEL))
+                    .color(ink);
+                let label_text = if styled {
+                    label_text.wrap_anywhere().shrink()
+                } else {
+                    label_text.truncate()
+                };
+                let mut button = el()
+                    .key(id)
+                    .role("button")
+                    .label(
+                        style.accessible_name.as_ref().unwrap_or(label).clone(),
+                    )
+                    .min_h(if self.compact {
+                        size::BUTTON_TOUCH
+                    } else {
+                        size::BUTTON
+                    })
+                    .min_w(0.0)
+                    .px(sp(3.0))
+                    .center()
+                    .radius(radius::CONTROL)
+                    .fill(to_rune_color(if style.selected == Some(true) {
+                        palette.selected
+                    } else {
+                        palette.card
+                    }))
+                    .border(size::LINE, to_rune_color(palette.border_strong))
+                    .child(label_text);
+
+                if let Some(selected) = style.selected {
+                    button = button.checked(selected).focus_selected(selected);
+                }
+                if let Some(handle) = handle {
+                    let press = Rc::clone(&self.on_press);
+                    button = with_shortcut(
+                        button
+                            .focusable(true)
+                            .press_on_return()
+                            .cursor(Cursor::Pointer)
+                            .hover_fill(to_rune_color(palette.raised))
+                            .on_press::<S>(move |state| press(state, handle)),
+                        shortcuts(handle),
+                    );
+                } else {
+                    button = button.disabled(true);
+                }
+                button
             }
         })
     }
@@ -274,17 +345,42 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         Ok((id, handle))
     }
 
-    fn children(
+    fn layout(
         &self,
+        layout: El,
+        style: &Style,
         children: &[Node],
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
-    ) -> Result<Vec<El>, String> {
-        children
+    ) -> Result<El, String> {
+        let layout = match style.align {
+            None => layout,
+            Some(Alignment::Start) => layout.items_start(),
+            Some(Alignment::Center) => layout.items_center(),
+            Some(Alignment::End) => layout.items_end(),
+        };
+        let gap = match style.spacing.unwrap_or(Spacing::Normal) {
+            Spacing::None => 0.0,
+            Spacing::Small => 1.0,
+            Spacing::Normal => 2.0,
+            Spacing::Large => 4.0,
+        };
+        let children = children
             .iter()
             .map(|node| self.node(node, controls, input, shortcuts))
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(layout.gap(sp(gap)).min_w(0.0).children(children))
+    }
+}
+
+fn graph_tone(tone: GraphTone) -> Tone {
+    match tone {
+        GraphTone::Neutral => Tone::Neutral,
+        GraphTone::Good => Tone::Good,
+        GraphTone::Warn => Tone::Warn,
+        GraphTone::Bad => Tone::Bad,
+        GraphTone::Info => Tone::Info,
     }
 }
 

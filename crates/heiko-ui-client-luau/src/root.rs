@@ -182,10 +182,15 @@ impl Root {
                 })
                 .map(Some)
             })?;
-            let root_node = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
+            let root_node =
+                Node::decode(output(lua, value)?).map_err(Error::external)?;
             let plan = Plan::new(root_node, Limits::default())
                 .map_err(Error::external)?;
+            crate::composer::discard_disabled(
+                &plan,
+                &mut bindings,
+                &mut targets,
+            );
             Ok(Frame {
                 plan,
                 body: lower.used_token(),

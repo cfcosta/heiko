@@ -270,7 +270,7 @@ impl ListPage {
                                     &mut targets, &mut sources,
                                 )
                             })?;
-                            let child = serde_json::from_value(output(lua, value)?)
+                            let child = Node::decode(output(lua, value)?)
                                 .map_err(Error::external)?;
                             children.push(Node::Row {
                                 key: Some(NodeKey(format!("row:{}", record.reference.id.as_str()))),
@@ -299,6 +299,7 @@ impl ListPage {
                 Layout::Row => Node::Row { key: None, children },
             };
             let plan = Plan::new(node, Limits::default()).map_err(Error::external)?;
+            crate::composer::discard_disabled(&plan, &mut bindings, &mut targets);
             let info = list.render.info();
             let file = info.source.and_then(|source| {
                 let relative = source.trim_start_matches(['=', '@']);

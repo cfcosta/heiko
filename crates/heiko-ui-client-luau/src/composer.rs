@@ -8,7 +8,7 @@ use std::{
 use heiko_ui_client::{
     ClientContribution,
     binding::{LocalControl, Owner},
-    plan::{Limits, MountToken, Node, NodeKey, Plan},
+    plan::{BindingRef, Limits, MountToken, Node, NodeKey, Plan},
     points::Point,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
@@ -111,9 +111,8 @@ impl Wrapper {
                         let value =
                             render.call((snapshot(lua, &props)?, sealed))?;
                         let decoded = lower.value(lua, value, 1)?;
-                        let root: Node =
-                            serde_json::from_value(output(lua, decoded)?)
-                                .map_err(Error::external)?;
+                        let root: Node = Node::decode(output(lua, decoded)?)
+                            .map_err(Error::external)?;
                         Ok((root, lower.used_token()))
                     })()
                     .map_err(|error| {
@@ -144,6 +143,18 @@ impl Wrapper {
     }
 }
 
+pub(crate) fn discard_disabled<T>(
+    plan: &Plan,
+    bindings: &mut BTreeMap<BindingRef, LocalControl>,
+    targets: &mut BTreeMap<LocalControl, T>,
+) {
+    for binding in plan.disabled_bindings() {
+        if let Some(local) = bindings.remove(&binding) {
+            targets.remove(&local);
+        }
+    }
+}
+
 fn replace_mount(
     node: Node,
     token: MountToken,
@@ -153,6 +164,10 @@ fn replace_mount(
         Node::Mount { token: actual, .. } if actual == token => {
             child.take().expect("one sealed child")
         }
+        Node::Styled { style, content } => Node::Styled {
+            style,
+            content: Box::new(replace_mount(*content, token, child)),
+        },
         Node::Stack { key, children } => Node::Stack {
             key,
             children: replace_children(children, token, child),

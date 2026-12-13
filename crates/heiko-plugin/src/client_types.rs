@@ -140,6 +140,15 @@ export type ClientComponent<Props, Inputs, Model> = {
     read schema_version: number?,
     read migrate: ((unknown, number?) -> Model)?,
 }
+export type Style = {
+    text: ("caption" | "body" | "heading")?,
+    tone: ("neutral" | "good" | "warn" | "bad" | "info")?,
+    spacing: ("none" | "small" | "normal" | "large")?,
+    align: ("start" | "center" | "end")?,
+    accessible_name: string?,
+    disabled: boolean?,
+    selected: boolean?,
+}
 type UI = {
     read local_event: (string, unknown?) -> Action,
     read submit: (Action) -> SubmittedIntent,
@@ -153,6 +162,7 @@ type UI = {
     read stack: ({ read [number]: Child }) -> Piece,
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
+    read style: (Piece, Style) -> Piece,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,
@@ -667,6 +677,28 @@ return h.plugin {
             "{source}\n{}\n{}",
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
+        );
+    }
+
+    #[test]
+    fn client_theme_tokens_are_checked_by_the_role_sdk() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local ui = require("./client").ui
+return ui.style(ui.stack({ ui.style(ui.text("Changes"), { text = "heading", tone = "good" }) }), {
+    spacing = "small", align = "end",
+})
+"#;
+        check(dir.path(), source, true);
+        check(dir.path(), &source.replace("heading", "enormous"), false);
+        check(
+            dir.path(),
+            &source.replace("spacing = \"small\"", "spacing = 1000000"),
+            false,
         );
     }
 

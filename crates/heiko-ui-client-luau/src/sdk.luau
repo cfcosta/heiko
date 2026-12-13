@@ -63,6 +63,10 @@ function heiko.ui.root(spec)
 	return declaration("root", spec, rootFields)
 end
 
+function heiko.ui.style(content, style)
+	return { piece = "styled", content = content, style = style }
+end
+
 function heiko.ui.input(key, label, field)
 	return { piece = "input", key = key, label = label, field = field }
 end

@@ -2530,6 +2530,15 @@ pub fn draw_node<S: 'static>(draw: &Draw<'_, S>, node: &Node) -> El {
 }
 
 pub(crate) fn draw_badge(content: &str, hot: bool, palette: &Palette) -> El {
+    draw_badge_with_ink(content, hot, palette, None)
+}
+
+pub(crate) fn draw_badge_with_ink(
+    content: &str,
+    hot: bool,
+    palette: &Palette,
+    ink: Option<rune::Color>,
+) -> El {
     let (bg, fg) = if hot {
         (to_rune_color(palette.red), to_rune_color(palette.panel))
     } else {
@@ -2547,7 +2556,7 @@ pub(crate) fn draw_badge(content: &str, hot: bool, palette: &Palette) -> El {
         .child(
             text(content.to_owned())
                 .font(to_text_style(Type::COUNT))
-                .color(fg)
+                .color(ink.unwrap_or(fg))
                 .truncate()
                 .shrink(),
         )

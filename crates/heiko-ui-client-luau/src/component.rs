@@ -488,16 +488,21 @@ fn candidate(
             let data = view.call(args);
             lua.remove_app_data::<actions::Drawing>();
             let data = data?;
-            let (data, bindings, targets) = if scoped {
+            let (data, mut bindings, mut targets) = if scoped {
                 let (data, controls) = actions::lower(lua, data)?;
                 (data, controls.bindings, controls.targets)
             } else {
                 (data, BTreeMap::new(), BTreeMap::new())
             };
-            let root: Node = serde_json::from_value(output(lua, data)?)
-                .map_err(Error::external)?;
+            let root: Node =
+                Node::decode(output(lua, data)?).map_err(Error::external)?;
             let plan = Plan::new(root, PlanLimits::default())
                 .map_err(Error::external)?;
+            crate::composer::discard_disabled(
+                &plan,
+                &mut bindings,
+                &mut targets,
+            );
             Ok((plan, bindings, targets))
         })?;
     Ok(Frame {

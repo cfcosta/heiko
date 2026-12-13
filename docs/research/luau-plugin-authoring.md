@@ -438,6 +438,21 @@ the case count for properties.
    Delivery still rechecks the current grant and record. Route the
    eventual result by operation ID.
 
+## Style a piece
+
+Use `ui.style(piece, options)` to customize a piece with the current Rune
+theme. Text accepts `text = "caption"`, `"body"` or `"heading"`. Text,
+badges and buttons accept semantic `tone` values `neutral`, `good`, `warn`,
+`bad` and `info`. Rows and stacks accept `spacing` values `none`, `small`,
+`normal` and `large`, and cross-axis `align` values `start`, `center` and
+`end`.
+
+Buttons accept `accessible_name`, `selected` and `disabled`. Use an
+accessible name when the visible label needs more context. Rune announces
+the selected state and omits disabled buttons from keyboard traversal and
+action dispatch. The native renderer supplies hit targets, text wrapping and
+theme values. Mounted native surfaces own their presentation.
+
 ## Bind a keyboard shortcut
 
 A root can declare `shortcuts = { { chord = "mod+shift+j", control =
