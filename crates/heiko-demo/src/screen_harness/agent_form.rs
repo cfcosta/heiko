@@ -105,7 +105,7 @@ impl RuneSession {
                     !element.exiting && element.role == "textbox" && element.label.as_deref() == Some(label)
                 }).and_then(|element| element.key)
                     .ok_or_else(|| format!("no live New Agent text field with the label {label:?}"))?;
-                response = json!(field);
+                return Ok(json!(field));
             }
             "disconnect" => self.runner.state_mut().connect_agent_form(None),
             "reconnect" => self
@@ -303,7 +303,6 @@ impl RuneSession {
                 ));
             }
         }
-        self.runner.state_mut().open_created_agent_chat();
         self.settle();
         Ok(response)
     }

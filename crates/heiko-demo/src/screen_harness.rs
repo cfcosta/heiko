@@ -565,6 +565,7 @@ impl RuneSession {
                 tree.frame(1.0 / 60.0);
             }
         } else {
+            self.runner.state_mut().open_created_agent_chat();
             self.runner.invalidate();
             self.runner.settle();
         }

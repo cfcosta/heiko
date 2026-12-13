@@ -223,7 +223,6 @@ t.screen("client_agent_form uses exact pending payloads and resolves either arri
 	chat(app, a.name, "wrong-agent", "wrong-run")
 	assert(app:route():find("new-agent", 1, true), "a different repository caused navigation")
 	chat(app, a.name, "first-agent", "first-run")
-	app:agent_form("reconnect")
 	assert(app:route():find("first-run", 1, true))
 	assert(not app:agent_form("reply", { id = first_id, repository = "first-agent" }))
 	open(app)
@@ -266,3 +265,65 @@ t.screen("client_agent_form preserves drafts across rejection, departure and rec
 	app:assert_text("An agent has this name already.")
 	assert(not button(app, "Start it"))
 end)
+
+local arrival_orders = {
+	{"receipt", "catalog", "run"},
+	{"catalog", "receipt", "run"},
+	{"receipt", "run", "catalog"},
+	{"run", "receipt", "catalog"},
+	{"catalog", "run", "receipt"},
+	{"run", "catalog", "receipt"},
+}
+for _, width in {390, 1440} do
+	for _, arrival in arrival_orders do
+		t.screen("client_agent_form opens the matching conversation with " .. table.concat(arrival, ", ")
+			.. " at " .. width, function(app)
+			window(app, "original")
+			app:resize(width, if width == 390 then 844 else 900)
+			seed_models(app)
+			open(app)
+			type_into(app, "What it should do", "Review new tickets")
+			press(app, "Start it")
+			local pending = review(app)
+			local id = decide(app, pending, true)
+			local repository, project, run = "target-repo", "target-project", "target-chat"
+			local name = pending.request.arguments.name
+			local function seed_run(run_id, run_repo, run_project)
+				app:seed_run({ id = run_id, agent = name, title = "Agent conversation",
+					project = run_project, repo = run_repo })
+			end
+			app:agent_form("catalog", { agents = {
+				{ name = name, repository = "wrong-repo", project = project, chat = "wrong-repo-chat" },
+				{ name = name, repository = "wrong-project-repo", project = "wrong-project", chat = "wrong-project-chat" },
+			} })
+			seed_run("wrong-repo-chat", "wrong-repo", project)
+			seed_run("wrong-project-chat", repository, "wrong-project")
+			seed_run("unrelated-chat", repository, project)
+			seed_run(run, repository, "wrong-project")
+			assert(app:route():find("new-agent", 1, true))
+			type_into(app, "What it should do", " later")
+			for index, event in arrival do
+				if event == "receipt" then
+					assert(app:agent_form("reply", { id = id, repository = repository }))
+				elseif event == "catalog" then
+					app:agent_form("catalog", { agents = {
+						{ name = name, repository = repository, project = project, chat = run },
+					} })
+				else
+					seed_run(run, repository, project)
+				end
+				local route = app:route()
+				if index < 3 then
+					assert(route:find("new-agent", 1, true), route)
+				else
+					assert(route:find(run, 1, true), route)
+				end
+			end
+			assert(not app:agent_form("reply", { id = id, repository = repository }))
+			assert(app:route():find(run, 1, true), "duplicate receipt changed the route")
+			assert(#app:agent_form("review") == 0, "arrival scheduled another creation")
+			open(app)
+			app:assert_text("later")
+		end)
+	end
+end
