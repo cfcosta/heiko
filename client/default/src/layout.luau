@@ -4,6 +4,7 @@ local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
 local sidebar = require("sidebar")
+local project_picker = require("project-picker")
 
 local layout = {}
 
@@ -47,10 +48,21 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end
 
-function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece
+function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	local content = main(window, navigation, body)
+	local name_field = children["native/project-create-name"]
+	local picker: heiko.Piece? = nil
+	local overlay: heiko.Overlay? = nil
+	if name_field and window.project_picker then
+		picker, overlay = project_picker.render(window, navigation, name_field)
+	end
 	if window.sidebar then
-		return heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children), content)
+		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker), content)
+	elseif picker then
+		content = heiko.ui.with_header(picker, content)
+	end
+	if overlay then
+		return heiko.ui.window(content, {overlay})
 	end
 	return content
 end

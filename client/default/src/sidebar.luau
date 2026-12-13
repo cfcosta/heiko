@@ -30,7 +30,7 @@ local function row_piece(entry: heiko.SidebarRow, navigation: heiko.Navigation):
 	return ui.style(ui.row(pieces), {spacing = "small"})
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?): heiko.Piece
 	local source: heiko.VirtualSource = {
 		key = "desktop-sidebar",
 		count = sidebar.count,
@@ -49,11 +49,13 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 		end,
 	}
 	local pieces: {heiko.Piece} = {}
-	for _, name in {"native/sidebar-brand", "native/project-picker"} do
-		local child = children[name]
-		if child then
-			table.insert(pieces, child)
-		end
+	local brand = children["native/sidebar-brand"]
+	if brand then
+		table.insert(pieces, brand)
+	end
+	local project_picker = picker or children["native/project-picker"]
+	if project_picker then
+		table.insert(pieces, project_picker)
 	end
 	table.insert(pieces, ui.virtual_list(source, viewport))
 	return ui.style(ui.stack(pieces), {spacing = "none"})

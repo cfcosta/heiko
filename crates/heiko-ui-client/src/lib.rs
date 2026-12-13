@@ -15,6 +15,7 @@ pub mod mcp_summary;
 pub mod operation;
 pub mod plan;
 pub mod points;
+pub mod project_picker;
 pub mod read;
 pub mod release;
 pub mod remote;

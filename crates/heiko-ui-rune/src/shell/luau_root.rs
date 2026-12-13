@@ -14,6 +14,7 @@ use heiko_ui_client::{
     binding::{Handle, MountId, Owner, Registry},
     plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
+    project_picker::{Action as PickerAction, Phase as PickerPhase},
 };
 use heiko_ui_client_luau::{
     root::{Frame, Root},
@@ -37,6 +38,7 @@ use super::{
     client_fields::{self, Context, Control, Mounted},
     client_page::{PageEntry, ReleasePages},
     navigation::KnownPages,
+    project_picker,
     root::{ActiveRoot, Prepared, Render},
     shortcuts::{Binding as ShortcutBinding, Specification},
 };
@@ -156,33 +158,36 @@ pub(super) fn prepare_release(
         .native_diff
         .as_ref()
         .and_then(|view| native_diff::Mounted::select(view, None));
-    let sidebar_mounts = SidebarMounts::new();
+    let native_mounts = NativeMounts::new();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.mounts(native.as_ref(), &sidebar_mounts),
+        &input.mounts(native.as_ref(), &native_mounts),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.native_diff = native;
-    live.sidebar_mounts = sidebar_mounts;
+    live.native_mounts = native_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     Ok((identity, live.into_prepared()))
 }
 
-struct SidebarMounts {
+struct NativeMounts {
     brand: MountId,
     picker: MountId,
+    project_name: MountId,
 }
 
-impl SidebarMounts {
+impl NativeMounts {
     fn new() -> Self {
         Self {
             brand: MountId::allocate().expect("sidebar brand mount"),
             picker: MountId::allocate().expect("sidebar project picker mount"),
+            project_name: MountId::allocate()
+                .expect("create-project field mount"),
         }
     }
 }
@@ -196,6 +201,7 @@ struct Input {
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
+    project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
@@ -361,6 +367,7 @@ impl Input {
                 workspace_terminal,
                 mcp_summary,
                 sidebar,
+                project_picker: state.project_picker_view(mounting.map_or(0, |(_, installation)| installation)),
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
                 secret_entry: mounting.and_then(|(id, installation)| {
@@ -381,7 +388,7 @@ impl Input {
     fn mounts(
         &self,
         native: Option<&native_diff::Mounted>,
-        sidebar: &SidebarMounts,
+        sidebar: &NativeMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -396,6 +403,7 @@ impl Input {
             mounts.insert(sidebar::BRAND.into(), sidebar.brand);
             mounts.insert(sidebar::PICKER.into(), sidebar.picker);
         }
+        mounts.insert(project_picker::SLOT.into(), sidebar.project_name);
         mounts
     }
 
@@ -404,6 +412,7 @@ impl Input {
         let mut props = serde_json::json!({
             "navigation": self.navigation,
             "project_pages": self.project_pages,
+            "project_picker": self.project_picker,
             "slots": self.public_slots,
             "viewport": { "width": width, "height": height },
         });
@@ -457,7 +466,7 @@ pub(crate) struct Live {
     installation: u64,
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
-    sidebar_mounts: SidebarMounts,
+    native_mounts: NativeMounts,
     sidebar_scroll: Arc<Mutex<f32>>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
@@ -495,7 +504,7 @@ impl Live {
             installation,
             input: None,
             native_diff: None,
-            sidebar_mounts: SidebarMounts::new(),
+            native_mounts: NativeMounts::new(),
             sidebar_scroll: Arc::new(Mutex::new(0.0)),
             rendered: None,
             status_cache: StatusCache::default(),
@@ -563,6 +572,15 @@ impl Live {
                 self.sidebar_scroll = Arc::new(Mutex::new(0.0));
             }
         }
+        if self
+            .overlays
+            .top()
+            .is_some_and(|id| id.0 == project_picker::OVERLAY)
+            && !input.project_picker.open
+        {
+            self.overlays.pop();
+            self.overlay_changed = true;
+        }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
                 || previous.fields != input.fields
@@ -619,7 +637,7 @@ impl Live {
             .root
             .render_window(
                 &input.props(),
-                &input.mounts(self.native_diff.as_ref(), &self.sidebar_mounts),
+                &input.mounts(self.native_diff.as_ref(), &self.native_mounts),
                 &self.viewports,
                 input.secret_entry.as_ref(),
             )
@@ -873,13 +891,33 @@ impl Live {
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
-                    if *mount == self.sidebar_mounts.brand {
+                    if *mount == self.native_mounts.project_name {
+                        let live = Arc::downgrade(&controller);
+                        return Some(
+                            state
+                                .draw_project_picker_name(
+                                    self.installation,
+                                    frame.theme,
+                                )
+                                .on_submit(
+                                    move |state: &mut RuneShellState, tx| {
+                                        if let Some(live) = live.upgrade() {
+                                            live.lock()
+                                                .expect("project picker")
+                                                .submit_project_picker(state);
+                                            tx.instant();
+                                        }
+                                    },
+                                ),
+                        );
+                    }
+                    if *mount == self.native_mounts.brand {
                         return Some(super::sidebar_brand(
                             frame.titlebar_inset,
                             frame.theme,
                         ));
                     }
-                    if *mount == self.sidebar_mounts.picker {
+                    if *mount == self.native_mounts.picker {
                         return Some(super::project_selector(
                             state,
                             "",
@@ -1128,6 +1166,23 @@ impl Live {
         self.activate(state, handle, Source::Pointer);
     }
 
+    fn submit_project_picker(&mut self, state: &mut RuneShellState) {
+        let Some(current) = &self.rendered else {
+            return;
+        };
+        let exposed = current.overlays.exposed(&current.frame);
+        let mut controls = exposed.iter().filter(|control| matches!(
+            current.frame.targets.get(*control),
+            Some(Effect::ProjectPicker(binding)) if binding.action == PickerAction::Submit
+        ));
+        if let Some(control) = controls.next()
+            && controls.next().is_none()
+            && let Some(handle) = self.registry.handle(current.mount, control)
+        {
+            self.activate(state, handle, Source::Keyboard);
+        }
+    }
+
     fn submit_agent_editor(&mut self, state: &mut RuneShellState) {
         let Some(current) = self.rendered.as_ref() else {
             return;
@@ -1173,6 +1228,35 @@ impl Live {
         else {
             return;
         };
+        if let Effect::ProjectPicker(binding) = effect {
+            let valid = self
+                .overlays
+                .top()
+                .is_some_and(|id| id.0 == project_picker::OVERLAY)
+                && state.project_picker_view(self.installation).admits(binding);
+            if valid
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!("project picker uses a direct binding")
+                        },
+                    )
+                    .is_ok()
+            {
+                match binding.action {
+                    PickerAction::Cancel => self.close_top(state),
+                    PickerAction::Submit => {
+                        state.apply_project_picker(self.installation, binding)
+                    }
+                }
+            }
+            return;
+        }
         if let Effect::Sidebar(binding) = effect {
             if state.phone_preview
                 || !crate::ShellLayout::from_width(state.window_size.0)
@@ -1272,9 +1356,10 @@ impl Live {
                         &current.frame.overlays[id].anchor,
                     ) == Some(handle),
             ),
-            Effect::DismissOverlay(id) => {
-                Some(current.overlays.top() == Some(id))
-            }
+            Effect::DismissOverlay(id) => Some(
+                current.overlays.top() == Some(id)
+                    && self.project_picker_can_close(state, id),
+            ),
             _ => None,
         };
         if let Some(valid) = overlay_effect {
@@ -1291,6 +1376,9 @@ impl Live {
             if let Ok(accepted) = accepted {
                 match accepted.effect {
                     Effect::OpenOverlay(id) => {
+                        if id.0 == project_picker::OVERLAY {
+                            state.begin_project_picker(self.installation);
+                        }
                         let restore_field =
                             state.client_editors.suspend_preedit();
                         let overlay = &current.frame.overlays[&id];
@@ -1356,6 +1444,7 @@ impl Live {
                 .as_ref()
                 .is_none_or(|current| current.mount != mount)
             || self.overlays.top() != Some(id)
+            || !self.project_picker_can_close(state, id)
         {
             return false;
         }
@@ -1363,7 +1452,24 @@ impl Live {
         true
     }
 
+    fn project_picker_can_close(
+        &self,
+        state: &RuneShellState,
+        id: &NodeKey,
+    ) -> bool {
+        id.0 != project_picker::OVERLAY
+            || state.project_picker_view(self.installation).phase
+                != PickerPhase::Saving
+    }
+
     fn close_top(&mut self, state: &mut RuneShellState) {
+        if self
+            .overlays
+            .top()
+            .is_some_and(|id| id.0 == project_picker::OVERLAY)
+        {
+            state.close_project_picker();
+        }
         if let Some(field) = self.overlays.pop() {
             state.client_editors.focus_suspended_editor(field);
         }
@@ -2389,6 +2495,7 @@ end}
     mod mcp_summary;
     mod native_surfaces;
     mod overlay_focus;
+    mod project_picker;
     mod shared_fields;
     mod sidebar;
     mod theme_tokens;

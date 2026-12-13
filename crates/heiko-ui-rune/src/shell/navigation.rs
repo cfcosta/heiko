@@ -244,6 +244,7 @@ fn destination(
         | Effect::IssueForm(_)
         | Effect::SecretEntry(_)
         | Effect::Sidebar(_)
+        | Effect::ProjectPicker(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

@@ -123,6 +123,9 @@ pub enum WorkspaceEvent {
     /// Create a new project with 0 repositories (ADR 0076).
     CreateProject {
         name: String,
+        /// Window-local operation that receives a correlated outcome.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Give the project another name. Its id stays.
     RenameProject {

@@ -170,6 +170,10 @@ export type Window = {
     read secret_entry: SecretEntry?,
     read mcp_summary: McpSummary?,
     read sidebar: Sidebar?,
+    read project_picker: {
+        read revision: string, read open: boolean, read valid_name: boolean,
+        read phase: "editing" | "saving" | "rejected" | "offline",
+    }?,
     read navigation: {
         read route: Route,
         read project: string?,
@@ -209,12 +213,13 @@ export type Navigation = {
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,
+    read project_picker: ("submit" | "cancel") -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
     id: string, anchor: string, label: string, kind: "popover" | "sheet", content: Piece,
 }
-type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay } }
+export type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay } }
 type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece | WindowLayout
 export type Shortcut = { read chord: string, read control: string }
 type ShortcutList = { read [number]: Shortcut }
@@ -273,6 +278,7 @@ type UI = {
     read row: ({ read [number]: Child }) -> Piece,
     read stack: ({ read [number]: Child }) -> Piece,
     read split: (Child, Child, number?) -> Piece,
+    read with_header: (Child, Child) -> Piece,
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
     read style: (Piece, Style) -> Piece,

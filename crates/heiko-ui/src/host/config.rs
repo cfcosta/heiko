@@ -672,11 +672,21 @@ impl ProjectList {
     /// Creates a new listed project with 0 repositories under `name`
     /// (made unique if taken). Returns `None` when `name` is blank.
     pub(super) fn create_project(&mut self, name: &str) -> Option<ProjectId> {
+        self.create_project_at(new_project_id(), name)
+    }
+
+    pub(super) fn create_project_at(
+        &mut self,
+        id: ProjectId,
+        name: &str,
+    ) -> Option<ProjectId> {
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
-        let id = new_project_id();
+        if self.project(&id).is_some() {
+            return Some(id);
+        }
         let name = self.free_project_name(name);
         self.projects.push(ListedProject {
             id: id.clone(),

@@ -62,6 +62,7 @@ mod mcp_summary;
 pub mod navigation;
 pub mod packaged_root;
 mod phone_client;
+pub(crate) mod project_picker;
 pub(crate) mod release_controls;
 pub use release_controls::{PublishId, PublishRelease};
 #[cfg(test)]

@@ -1102,6 +1102,7 @@ fn onboarding_gates_provider_forge_project_name_and_ready_in_order() {
         create_events,
         vec![WorkspaceEvent::CreateProject {
             name: "EmptyProj".into(),
+            request: None,
         }]
     );
     assert_eq!(ws.route(), &Route::NewRun);

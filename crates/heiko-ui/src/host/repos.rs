@@ -1477,10 +1477,44 @@ impl Host {
         &self,
         name: &str,
     ) -> anyhow::Result<ProjectId> {
-        let id = self.catalog_state().list.create_project(name);
-        let id = id.ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
-        self.save_list().await?;
-        Ok(id)
+        self.create_project_for_request(name, None).await
+    }
+
+    pub(super) async fn create_project_for_request(
+        &self,
+        name: &str,
+        request: Option<uuid::Uuid>,
+    ) -> anyhow::Result<ProjectId> {
+        let name = name.to_owned();
+        let catalog = Arc::clone(&self.catalog_state);
+        let saving = self.list_saving.clone();
+        let path = self.config.project_list.clone();
+        tokio::task::spawn_blocking(move || {
+            // Hold the list's save turn and the catalog lock until the new
+            // project is durable. A failed write must leave the catalog and
+            // name allocation exactly as they were before the request.
+            let _turn = saving.0.blocking_lock();
+            let mut catalog = catalog.lock().expect("not poisoned");
+            let mut next = catalog.list.clone();
+            // Use the operation's random UUID as the persisted project ID.
+            // A replay after the save can return its original ID even after
+            // the host has restarted or the project has been renamed.
+            let id = if let Some(request) = request {
+                let id = ProjectId(request.to_string());
+                if next.project(&id).is_some() {
+                    return Ok(id);
+                }
+                next.create_project_at(id, &name)
+            } else {
+                next.create_project(&name)
+            }
+            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
+            let data = serde_json::to_vec_pretty(&next)?;
+            heiko_ai::files::write_private(&path, &data)?;
+            catalog.list = next;
+            Ok(id)
+        })
+        .await?
     }
 
     /// Ensures one listed project exists for [`AddTo::New`] ahead of

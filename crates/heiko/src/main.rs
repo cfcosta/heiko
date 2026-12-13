@@ -2399,7 +2399,7 @@ mod tests {
             ((), ws.clone_selected(&[]))
         });
         assert!(state.take_workspace_events().iter().any(|event| {
-            matches!(event, WorkspaceEvent::CreateProject { name } if name == "Fresh project")
+            matches!(event, WorkspaceEvent::CreateProject { name, request: None } if name == "Fresh project")
         }));
     }
 

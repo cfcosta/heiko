@@ -157,6 +157,10 @@ fn replace_mount(
             style,
             content: Box::new(replace_mount(*content, token, child)),
         },
+        Node::Header { header, content } => Node::Header {
+            header: Box::new(replace_mount(*header, token, child)),
+            content: Box::new(replace_mount(*content, token, child)),
+        },
         Node::Split {
             width,
             rail,
@@ -189,6 +193,7 @@ fn replace_children(
         .collect()
 }
 
+#[derive(Clone)]
 struct SealedMount {
     seal: AnyUserData,
     token: MountToken,
@@ -248,6 +253,20 @@ impl Lower {
         let seal = child.seal.clone();
         self.named.insert(name.to_owned(), child);
         Ok(seal)
+    }
+
+    pub(crate) fn lend_editor(&self, overlay: &mut Self, name: &str) {
+        if let Some(editor) = self.named.get(name) {
+            overlay.named.insert(name.to_owned(), editor.clone());
+        }
+    }
+
+    pub(crate) fn record_editor(&mut self, overlay: &Self, name: &str) {
+        if let Some(editor) =
+            overlay.named.get(name).filter(|editor| editor.used)
+        {
+            self.named.insert(name.to_owned(), editor.clone());
+        }
     }
 
     pub(crate) fn used_children(

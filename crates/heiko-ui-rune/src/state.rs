@@ -739,6 +739,7 @@ impl Clone for LayoutCopyProbe {
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
+    pub(crate) project_picker: crate::shell::project_picker::Picker,
     #[cfg(test)]
     pub(crate) layout_copy_probe: LayoutCopyProbe,
     pub(crate) window_root: crate::shell::root::ActiveRoot,
@@ -960,6 +961,7 @@ impl RuneShellState {
             settled_steers: HashMap::new(),
             run_alert: None,
             client_operations: BTreeMap::new(),
+            project_picker: Default::default(),
             client_scope: None,
             desktop_releases: Default::default(),
             client_consent: Default::default(),
@@ -1293,6 +1295,10 @@ impl RuneShellState {
         }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
+        if let HostUpdate::ProjectCreationFinished { request, project } = update
+        {
+            self.finish_project_picker(request, project.as_ref());
+        }
         crate::plugins::update_active_plugin_page(self, update);
         derived
     }

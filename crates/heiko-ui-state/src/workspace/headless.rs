@@ -2629,7 +2629,10 @@ impl HeadlessWorkspace {
             let AddTo::New(name) = into else {
                 unreachable!("only a new project is made with no repository")
             };
-            WorkspaceEvent::CreateProject { name }
+            WorkspaceEvent::CreateProject {
+                name,
+                request: None,
+            }
         } else {
             WorkspaceEvent::CloneRepos { repos, into }
         }];

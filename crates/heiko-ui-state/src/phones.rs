@@ -136,7 +136,7 @@ impl WorkspaceEvent {
             Self::Ui { event, .. } => {
                 (format!("Screen of {}", event.plugin), None)
             }
-            Self::CreateProject { name } => {
+            Self::CreateProject { name, .. } => {
                 (format!("New project {}", quoted(name)), None)
             }
             Self::RenameProject { name, .. } => {
@@ -351,6 +351,7 @@ mod tests {
             (
                 E::CreateProject {
                     name: "notes".into(),
+                    request: None,
                 },
                 true,
             ),

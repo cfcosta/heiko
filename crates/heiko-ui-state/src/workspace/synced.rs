@@ -920,6 +920,7 @@ impl Replica<'_> {
             | HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
+            | HostUpdate::ProjectCreationFinished { .. }
             | HostUpdate::SayFinished { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }

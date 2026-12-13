@@ -2078,20 +2078,54 @@ fn handle_workspace_event(
                 alert_handler("Could not save the project list"),
             );
         }
-        WorkspaceEvent::CreateProject { name } => {
+        WorkspaceEvent::CreateProject { name, request } => {
+            let operation = match request {
+                Some(request) => {
+                    let Ok(id) = uuid::Uuid::parse_str(request) else {
+                        return;
+                    };
+                    if id.get_version_num() != 4 {
+                        return;
+                    }
+                    Some(id)
+                }
+                None => None,
+            };
             let name = name.clone();
+            let request = request.clone();
+            let tracked = request.is_some();
             let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    let created = host.create_project(&name).await;
-                    host.catalog_changed();
-                    created
+                    match host
+                        .create_project_for_request(&name, operation)
+                        .await
+                    {
+                        Ok(project) => {
+                            host.catalog_changed();
+                            Ok(Some(project))
+                        }
+                        // Tracked forms can correct a rejected submission.
+                        // Finish the phone delivery so its outbox cannot
+                        // later try the old name alongside the correction.
+                        Err(_) if tracked => Ok(None),
+                        Err(error) => Err(error),
+                    }
                 },
-                move |_id, _| {
+                move |project, out| {
                     if let Some(commit) = commit {
                         commit.confirm();
+                    }
+                    if let Some(request) = request {
+                        send_update(
+                            out,
+                            HostUpdate::ProjectCreationFinished {
+                                request,
+                                project,
+                            },
+                        );
                     }
                 },
                 alert_handler("Could not create the project"),
@@ -3137,6 +3171,89 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn client_project_picker_atomic_create_rolls_back_on_real_save_failure() {
+        let (dir, host) = test_host();
+        let path = dir.path().join("projects.json");
+        std::fs::create_dir(&path).unwrap();
+
+        let original = host.catalog_state().list.clone();
+        let request = uuid::Uuid::new_v4();
+        let rejection = host.runtime.block_on(
+            host.create_project_for_request("  Work notes  ", Some(request)),
+        );
+        assert!(rejection.is_err());
+        assert_eq!(host.catalog_state().list, original);
+        std::fs::remove_dir(&path).unwrap();
+
+        let id =
+            host.runtime
+                .block_on(host.create_project_for_request(
+                    "  Work notes  ",
+                    Some(request),
+                ))
+                .unwrap();
+        let persisted: crate::host::config::ProjectList =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(persisted, host.catalog_state().list);
+        assert_eq!(persisted.project(&id).unwrap().name, "Work notes");
+        assert_eq!(persisted.projects.len(), original.projects.len() + 1);
+
+        // A retransmission after persistence uses only the on-disk identity.
+        host.catalog_state().list = persisted.clone();
+        let repeated = host
+            .runtime
+            .block_on(
+                host.create_project_for_request("Updated title", Some(request)),
+            )
+            .unwrap();
+        assert_eq!(repeated, id);
+        assert_eq!(host.catalog_state().list, persisted);
+    }
+
+    #[test]
+    fn client_project_picker_rejected_phone_delivery_is_terminal() {
+        let (dir, host) = test_host();
+        std::fs::create_dir(dir.path().join("projects.json")).unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let (record, recorded) = tokio::sync::oneshot::channel();
+        let request = uuid::Uuid::new_v4().to_string();
+        let original = host.catalog_state().list.clone();
+
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::CreateProject {
+                name: "Original rejected draft".into(),
+                request: Some(request.clone()),
+            },
+            &out,
+            Some(Commit::new(move |durable| {
+                let _ = record.send(durable);
+            })),
+        );
+        let (durable, result) = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                (recorded.await.unwrap(), rx.recv().await.unwrap().0)
+            })
+            .await
+            .unwrap()
+        });
+        assert!(
+            durable,
+            "a corrected draft cannot leave the old delivery queued"
+        );
+        assert!(
+            matches!(result, HostOut::Update(HostUpdate::ProjectCreationFinished {
+            request: reported, project: None,
+        }) if reported == request)
+        );
+        assert_eq!(host.catalog_state().list, original);
     }
 
     #[test]

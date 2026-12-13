@@ -271,6 +271,11 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let project_picker = view
+                .get("project_picker")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -297,6 +302,7 @@ impl Root {
                     issue_form,
                     secret.cloned(),
                     sidebar,
+                    project_picker,
                 )?,
                 sealed,
                 slots,
@@ -381,12 +387,28 @@ impl Root {
             };
             let (value, definitions) = window(value)?;
             let plan = decode(&mut lower, value)?;
+            let editor = heiko_ui_client::project_picker::NAME_EDITOR_SLOT;
+            if lower.used_children().any(|(name, _)| name == editor) {
+                return Err(Error::runtime(
+                    "the project name editor requires the create dialog",
+                ));
+            }
             let mut overlays = BTreeMap::new();
             for definition in definitions {
                 let spec = parse_overlay(lua, &definition)?;
                 let content = definition.raw_get("content")?;
                 let (_, mut overlay_lower) = Lower::seal(lua)?;
+                let create =
+                    spec.id.0 == heiko_ui_client::project_picker::OVERLAY;
+                // The create dialog can place its sealed name editor. The
+                // base body and other named native children remain unavailable.
+                if create {
+                    lower.lend_editor(&mut overlay_lower, editor);
+                }
                 let overlay_plan = decode(&mut overlay_lower, content)?;
+                if create {
+                    lower.record_editor(&overlay_lower, editor);
+                }
                 if !overlay_plan.virtual_lists().is_empty() {
                     return Err(Error::runtime(
                         "virtual lists require a window body viewport",
@@ -520,7 +542,11 @@ fn collect_controls(
     ) {
         match node {
             Node::Styled { content, .. } => collect(content, revision, found),
-            Node::Split { rail, content, .. } => {
+            Node::Split { rail, content, .. }
+            | Node::Header {
+                header: rail,
+                content,
+            } => {
                 collect(rail, revision, found);
                 collect(content, revision, found);
             }
@@ -613,6 +639,7 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
@@ -622,6 +649,7 @@ fn navigation(
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
+    project_picker: Option<heiko_ui_client::project_picker::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -845,6 +873,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("sidebar:{:?}", binding.action),
                 effect: Effect::Sidebar(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "project_picker",
+        lua.create_function(move |lua, action: Value| {
+            let action = serde_json::from_value(output(lua, action)?)
+                .map_err(Error::external)?;
+            let binding = project_picker
+                .as_ref()
+                .map(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("project creation is not available")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("project-picker:{action:?}"),
+                effect: Effect::ProjectPicker(binding),
             })
         })?,
     )?;

@@ -37,6 +37,12 @@ pub enum HostUpdate {
     /// A run the host just started, forked or resumed.
     Run(Box<RunView>),
     Catalog(Box<Catalog>),
+    /// The host finished the exact create-project request. An absent project
+    /// indicates rejection and carries no raw host error details.
+    ProjectCreationFinished {
+        request: String,
+        project: Option<heiko_ui_plugin::ProjectId>,
+    },
     /// Something went wrong that the person should hear about.
     Alert {
         title: String,
@@ -369,6 +375,7 @@ impl HostUpdate {
             Self::Picture { .. } => "picture",
             Self::ResumeFailed(..) => "resume failed",
             Self::LaunchFailed { .. } => "launch failed",
+            Self::ProjectCreationFinished { .. } => "project creation finished",
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFold { .. } => "plugin fold",
             Self::PluginFolded { .. } => "plugin folded",

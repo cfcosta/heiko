@@ -59,6 +59,10 @@ pub enum Node {
         key: Option<NodeKey>,
         children: Vec<Node>,
     },
+    Header {
+        header: Box<Node>,
+        content: Box<Node>,
+    },
     Split {
         width: u16,
         rail: Box<Node>,
@@ -106,7 +110,7 @@ impl Node {
     pub fn key(&self) -> Option<&NodeKey> {
         match self {
             Self::Styled { content, .. } => content.key(),
-            Self::Split { .. } => None,
+            Self::Split { .. } | Self::Header { .. } => None,
             Self::Text { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
@@ -271,7 +275,11 @@ impl Plan {
         fn collect<'a>(node: &'a Node, lists: &mut BTreeSet<&'a NodeKey>) {
             match node {
                 Node::Styled { content, .. } => collect(content, lists),
-                Node::Split { rail, content, .. } => {
+                Node::Split { rail, content, .. }
+                | Node::Header {
+                    header: rail,
+                    content,
+                } => {
                     collect(rail, lists);
                     collect(content, lists);
                 }
@@ -313,7 +321,11 @@ impl Plan {
                         collect(&row.content, disabled);
                     }
                 }
-                Node::Split { rail, content, .. } => {
+                Node::Split { rail, content, .. }
+                | Node::Header {
+                    header: rail,
+                    content,
+                } => {
                     collect(rail, disabled);
                     collect(content, disabled);
                 }
@@ -430,6 +442,15 @@ impl Budget {
                 ..
             } => {
                 self.graph(*height, nodes, edges, path)?;
+            }
+            Node::Header { header, content } => {
+                self.check(header, depth + 1, &format!("{path}.header"), None)?;
+                self.check(
+                    content,
+                    depth + 1,
+                    &format!("{path}.content"),
+                    None,
+                )?;
             }
             Node::Split {
                 width,

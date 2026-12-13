@@ -640,7 +640,11 @@ fn names<'a>(
             }
         }
         Node::Styled { content, .. } => names(content, fields)?,
-        Node::Split { rail, content, .. } => {
+        Node::Split { rail, content, .. }
+        | Node::Header {
+            header: rail,
+            content,
+        } => {
             names(rail, fields)?;
             names(content, fields)?;
         }

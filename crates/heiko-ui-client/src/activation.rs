@@ -78,6 +78,7 @@ pub enum Effect {
     IssueForm(crate::issue_form::Binding),
     SecretEntry(crate::secret_entry::Binding),
     Sidebar(crate::sidebar::Binding),
+    ProjectPicker(crate::project_picker::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

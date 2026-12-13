@@ -269,10 +269,19 @@ current sidebar before applying either action. Place the native brand and
 project picker with `children["native/sidebar-brand"]` and
 `children["native/project-picker"]`.
 
+The bundled project picker selects the exact ID from
+`window.navigation.projects` with `nav.project(id)`. The create-project
+overlay uses the ID `"project-create"` and places
+`children["native/project-create-name"]` inside its content. This editor
+belongs to the window. `window.project_picker` reports validation and
+connection status, and `nav.project_picker("submit")` submits the native
+draft. The draft remains available after rejection or cancellation.
+
 Use `ui.split(rail, content, width)` to place two panes side by side.
 The default rail width is 244 logical pixels. Explicit widths can range
 from 128 to 480 pixels and the renderer caps the rail at 45% of the
-viewport width.
+viewport width. Use `ui.with_header(header, content)` for a compact header
+above a body that fills the remaining height.
 
 For large collections in a window body, use
 `ui.virtual_list(source, window.virtual_lists[source.key])`. Give the list a
