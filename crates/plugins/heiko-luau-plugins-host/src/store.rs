@@ -34,6 +34,7 @@ use sqlx::{
 };
 use tokio::sync::watch;
 
+pub(crate) mod client_effects;
 pub(crate) mod client_pages;
 pub mod client_receipts;
 
@@ -168,6 +169,14 @@ impl std::fmt::Debug for Kv {
 impl Kv {
     /// The store at `path`, made when missing.
     pub async fn open(path: &Path, fuse: Arc<Fuse>) -> Result<Self, String> {
+        Self::open_with_sync(path, fuse, SqliteSynchronous::Normal).await
+    }
+
+    async fn open_with_sync(
+        path: &Path,
+        fuse: Arc<Fuse>,
+        synchronous: SqliteSynchronous,
+    ) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
             tokio::fs::create_dir_all(dir)
                 .await
@@ -177,7 +186,7 @@ impl Kv {
             .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal)
+            .synchronous(synchronous)
             .busy_timeout(Duration::from_secs(5));
         Self::connect(options, 0, fuse).await
     }
@@ -978,6 +987,7 @@ pub struct Stores {
     dir: Option<PathBuf>,
     open: RwLock<HashMap<(String, String), StoreCell>>,
     client_operations: tokio::sync::OnceCell<Arc<Kv>>,
+    client_effects: tokio::sync::OnceCell<Arc<client_effects::Ledger>>,
     /// By plugin, the projects its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
     /// reads the folder once.
@@ -1043,6 +1053,44 @@ impl Stores {
                     None => Kv::memory(fuse).await?,
                 };
                 Ok(Arc::new(kv))
+            })
+            .await
+            .cloned()
+    }
+
+    pub(crate) async fn client_effects(
+        &self,
+    ) -> Result<Arc<client_effects::Ledger>, client_receipts::Error> {
+        self.client_effects
+            .get_or_try_init(|| async {
+                use heiko_ai::files::AccountLock;
+
+                let storage = client_receipts::Error::Storage;
+                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
+                let (kv, lock) = match &self.dir {
+                    Some(dir) => {
+                        let effects = dir.join(".client-effects");
+                        let lock = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            AccountLock::acquire(&effects.join("owner.lock")),
+                        )
+                        .await
+                        .map_err(|_| client_receipts::Error::Busy)?
+                        .map_err(|error| storage(error.to_string()))?;
+                        let kv = Kv::open_with_sync(
+                            &effects.join("receipts.db"),
+                            fuse,
+                            SqliteSynchronous::Full,
+                        )
+                        .await
+                        .map_err(storage)?;
+                        (kv, Some(lock))
+                    }
+                    None => (Kv::memory(fuse).await.map_err(storage)?, None),
+                };
+                Ok(Arc::new(
+                    client_effects::Ledger::open(Arc::new(kv), lock).await?,
+                ))
             })
             .await
             .cloned()

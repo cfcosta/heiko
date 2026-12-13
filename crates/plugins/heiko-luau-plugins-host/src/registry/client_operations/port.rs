@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use heiko_ui_client::{
-    operation::{Frozen, OperationId, Outcome, Status},
+    operation::{Frozen, OperationId, Outcome, Status, create},
     read::{Failure, Page},
     release::{
         Notice,
@@ -11,6 +11,7 @@ use heiko_ui_client::{
 use heiko_ui_plugin::{
     client_services::{
         ClientServices,
+        EffectAuthority,
         Error,
         InstalledPresentation,
         Origin,
@@ -41,6 +42,36 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn effect_authority(
+        &self,
+        origin: &Origin,
+        request: &create::Frozen,
+    ) -> Result<EffectAuthority, Error> {
+        let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+        registry
+            .0
+            .external_effects
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .authority(origin, request)
+    }
+
+    fn create_approved(
+        &self,
+        approved: create::confirmation::Approved,
+    ) -> HostFuture<'_, Result<create::Outcome, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .0
+                .external_effects
+                .as_ref()
+                .ok_or(Error::Unavailable)?
+                .execute(&registry, approved)
+                .await
+        })
+    }
+
     fn installed_presentations(&self) -> Vec<InstalledPresentation> {
         self.0
             .upgrade()
@@ -132,7 +163,8 @@ impl ClientServices for Provider {
             registry
                 .recover_records_for(Access::Installed, &host)
                 .await
-                .map_err(ledger_error)
+                .map_err(ledger_error)?;
+            registry.recover_external_effects(&host).await
         })
     }
 

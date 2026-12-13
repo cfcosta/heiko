@@ -49,6 +49,7 @@ pub mod client_operations;
 mod client_patch;
 mod client_publication;
 pub mod client_records;
+pub mod external_effects;
 mod title_policy;
 
 pub use client_publication::ClientPublication;
@@ -100,6 +101,7 @@ struct Shared {
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
     client_service_policy: RwLock<client_authority::Policy>,
+    external_effects: Option<external_effects::Effects>,
     shared_client_graphs: RwLock<BTreeMap<String, client_graph::SharedEntry>>,
     client_archive: std::sync::Mutex<Option<heiko_ui_client::bundle::Verified>>,
     title_policy: RwLock<Option<String>>,
@@ -409,6 +411,7 @@ impl Registry {
             idle: Default::default(),
             state: RwLock::default(),
             client_service_policy: RwLock::default(),
+            external_effects: None,
             shared_client_graphs: RwLock::default(),
             client_archive: std::sync::Mutex::default(),
             title_policy: RwLock::default(),
@@ -674,6 +677,28 @@ impl Registry {
         let shared = Arc::into_inner(self.0)
             .expect("the stores are given before the registry is shared");
         Self(Arc::new(Shared { stores, ..shared }))
+    }
+
+    pub fn with_external_effects(
+        self,
+        handler: Arc<dyn external_effects::Handler>,
+    ) -> Self {
+        let shared = Arc::into_inner(self.0)
+            .expect("the external effect handler is given before the registry is shared");
+        Self(Arc::new(Shared {
+            external_effects: Some(external_effects::Effects::new(handler)),
+            ..shared
+        }))
+    }
+
+    pub async fn recover_external_effects(
+        &self,
+        host: &str,
+    ) -> Result<(), heiko_ui_plugin::client_services::Error> {
+        if let Some(effects) = &self.0.external_effects {
+            effects.recover_host(self, host).await?;
+        }
+        Ok(())
     }
 
     /// Each plugin's store in each project.
