@@ -377,3 +377,149 @@ end)
     }
     assert_eq!(fs::read_to_string(token_file).unwrap(), canaries[2]);
 }
+
+#[test]
+fn client_preview_executes_validated_scripted_command_arguments() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let layout = starter(root);
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let path = layout.to_str().unwrap();
+    let provider = root.join("fixture-tasks");
+    fs::create_dir_all(provider.join("src")).unwrap();
+    let sample = |name: &str| {
+        let output = command(root, &["examples", name]);
+        assert!(output.status.success(), "{}", report(&output));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    fs::write(provider.join("heiko.toml"), sample("provider-manifest"))
+        .unwrap();
+    fs::write(
+        provider.join("src/contract.luau"),
+        sample("row-editor-contract").replace(
+            "arguments = { note = \"string\" }",
+            "arguments = { note = \"string\", checked = \"boolean\" }",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        provider.join("src/plugin.luau"),
+        sample("row-editor-provider"),
+    )
+    .unwrap();
+    fs::rename(
+        layout.join("heiko.client.lock.json"),
+        root.join("original-untyped-starter.lock"),
+    )
+    .unwrap();
+    let pin = command(
+        root,
+        &["pin-client", path, "--provider", provider.to_str().unwrap()],
+    );
+    assert!(pin.status.success(), "{}", report(&pin));
+
+    let entry = layout.join("src/client.luau");
+    let source = fs::read_to_string(&entry).unwrap();
+    let typed = source.replace(
+        "tasks.finish(task)",
+        "tasks.finish(task, { note = task.note, checked = not task.done })",
+    );
+    assert_ne!(source, typed);
+    fs::write(entry, typed).unwrap();
+    fs::write(
+        layout.join("tests/checklist.luau"),
+        r#"--!strict
+local t = require("heiko").test
+local tasks = t.service("tasks")
+
+t.screen("typed direct fixture delivery", function(app)
+    for _, reversed in ipairs({false, true}) do
+        local first = if reversed then "invoice" else "mail"
+        local second = if reversed then "mail" else "invoice"
+        local page = t.mount(app, {
+            project = "sample",
+            records = { [tasks] = {
+                { id = first, title = "Shared title", done = false, note = first .. "-private", revision = first .. "-r1" },
+                { id = second, title = "Shared title", done = false, note = second .. "-private", revision = second .. "-r1" },
+            } },
+            commands = { [tasks] = { finish = { done = true } } },
+        })
+        local request = page:press(tasks.finish, "mail")
+        t.equal(request.record, "mail")
+        t.equal(page:deliver(request).status, "ok")
+        local mail = assert(page:record(tasks, "mail"))
+        t.equal(mail.done, true)
+        t.equal(mail.note, "mail-private")
+        local invoice = assert(page:record(tasks, "invoice"))
+        t.equal(invoice.done, false)
+        t.equal(invoice.note, "invoice-private")
+        t.equal(invoice.revision, "invoice-r1")
+        t.equal(page:deliver(request).status, "ok")
+        t.equal(page:stats().writes, 1)
+        t.equal(assert(page:record(tasks, "mail")).revision, mail.revision)
+    end
+end)
+"#,
+    )
+    .unwrap();
+    for args in [
+        vec!["check", path],
+        vec![
+            "test",
+            path,
+            "--jobs",
+            "1",
+            "--seed",
+            "20261212",
+            "--verbose",
+        ],
+    ] {
+        let output = run(root, &sdk, &args);
+        assert!(output.status.success(), "{}", report(&output));
+        if args[0] == "test" {
+            assert!(report(&output).contains("typed direct fixture delivery"));
+        }
+    }
+
+    let fixture_path = layout.join("preview/default.json");
+    let mut fixture: Value =
+        serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    for row in fixture["records"]["tasks"].as_array_mut().unwrap() {
+        row["note"] = json!("preview-private-argument");
+    }
+    for reversed in [false, true] {
+        fixture["reverse"] = json!(reversed);
+        if reversed {
+            fixture["records"]["tasks"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+        }
+        fs::write(&fixture_path, serde_json::to_vec(&fixture).unwrap())
+            .unwrap();
+        for viewport in ["390x844", "1440x900"] {
+            let opened = preview(root, &layout, &["--viewport", viewport]);
+            let mail = visible(&opened, "Finish Mail").unwrap();
+            let invoice = visible(&opened, "Finish Invoice").unwrap();
+            assert_eq!(
+                mail["rect"][1].as_f64().unwrap()
+                    < invoice["rect"][1].as_f64().unwrap(),
+                reversed
+            );
+            let point = center(mail);
+            let after = preview(
+                root,
+                &layout,
+                &["--viewport", viewport, "--click", &point],
+            );
+            assert!(visible(&after, "Completed Mail").is_some());
+            assert!(visible(&after, "Finish Invoice").is_some());
+            assert!(visible(&after, "Completed Invoice").is_none());
+            assert_eq!(
+                after["fixture"],
+                json!({"reads": 2, "commands": 1, "writes": 1})
+            );
+            assert!(!after.to_string().contains("preview-private-argument"));
+        }
+    }
+}
