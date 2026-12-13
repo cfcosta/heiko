@@ -49,6 +49,7 @@ pub fn control_id(control: &ControlKey) -> String {
 }
 
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle)>;
+pub type VirtualScroll<'a> = dyn Fn(&NodeKey, &VirtualList, El) -> El + 'a;
 pub type OnVirtualRange =
     Rc<dyn Fn(&NodeKey, Range<usize>, Option<&NodeKey>, &str) -> bool>;
 type InputView<'a> = dyn Fn(&NodeKey, &str) -> Option<El> + 'a;
@@ -63,6 +64,7 @@ pub struct Draw<'a, S, T> {
     pub preserve_focus: Option<&'a dyn Fn(Handle) -> bool>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
     pub on_virtual_range: Option<OnVirtualRange>,
+    pub virtual_scroll: Option<&'a VirtualScroll<'a>>,
     pub compact: bool,
     pub width: f32,
 }
@@ -154,6 +156,42 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             )?,
             Node::Stack { children, .. } => {
                 self.layout(col(), style, children, controls, input, shortcuts)?
+            }
+            Node::Split {
+                width,
+                rail,
+                content,
+            } => {
+                let rail = self.node(rail, controls, input, shortcuts)?;
+                let content = self.node(content, controls, input, shortcuts)?;
+                let width = f32::from(*width).min(self.width * 0.45);
+                row()
+                    .w_full()
+                    .h_full()
+                    .min_w(0.)
+                    .min_h(0.)
+                    .child(
+                        col()
+                            .key("client-split-rail")
+                            .w(width)
+                            .h_full()
+                            .min_w(0.)
+                            .min_h(0.)
+                            .shrink_by(0.)
+                            .child(rail.w_full().h_full().min_w(0.).min_h(0.)),
+                    )
+                    .child(
+                        col()
+                            .key("client-split-content")
+                            .w(0.)
+                            .h_full()
+                            .min_w(0.)
+                            .min_h(0.)
+                            .grow(1.)
+                            .child(
+                                content.w_full().h_full().min_w(0.).min_h(0.),
+                            ),
+                    )
             }
             Node::VirtualList { key, list } => {
                 self.virtual_list(key, list, controls, input, shortcuts)?
@@ -409,7 +447,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .map(|(id, _, _)| id);
                 on_range(&list_key, range, anchor, &revision)
             });
-        Ok(col()
+        let scroller = col()
             .key(format!("client-list-{}", key.0))
             .role("list")
             .w_full()
@@ -417,7 +455,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             .max_h(height * 100.0)
             .grow(1.0)
             .scroll(Default::default())
-            .child(content))
+            .child(content);
+        Ok(match self.virtual_scroll {
+            Some(decorate) => decorate(key, list, scroller),
+            None => scroller,
+        })
     }
 
     fn control(
@@ -596,6 +638,7 @@ mod tests {
             Draw {
                 preserve_focus: None,
                 on_virtual_range: None,
+                virtual_scroll: None,
                 palette: &Palette::HEIKO,
                 registry: &state.registry,
                 mount,
@@ -690,6 +733,7 @@ mod tests {
         let result = Draw {
             preserve_focus: None,
             on_virtual_range: None,
+            virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,
@@ -759,6 +803,7 @@ mod tests {
         Draw {
             preserve_focus: None,
             on_virtual_range: None,
+            virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &state.registry,
             mount: state.mount,
@@ -916,6 +961,7 @@ mod tests {
         let result = Draw::<(), _> {
             preserve_focus: None,
             on_virtual_range: None,
+            virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,

@@ -158,6 +158,19 @@ pub(super) fn placement(frame: &Frame, id: MountId) -> Option<Vec<usize>> {
         match node {
             Node::Mount { token: mounted, .. } => *mounted == token,
             Node::Styled { content, .. } => find(content, token, indexes),
+            Node::Split { rail, content, .. } => {
+                indexes.push(0);
+                if find(rail, token, indexes) {
+                    return true;
+                }
+                indexes.pop();
+                indexes.push(1);
+                if find(content, token, indexes) {
+                    return true;
+                }
+                indexes.pop();
+                false
+            }
             Node::Row { children, .. } | Node::Stack { children, .. } => {
                 for (index, child) in children.iter().enumerate() {
                     indexes.push(index);

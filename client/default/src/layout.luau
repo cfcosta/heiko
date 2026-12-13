@@ -3,10 +3,11 @@ local issues_graph = require("issues_graph")
 local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
+local sidebar = require("sidebar")
 
 local layout = {}
 
-function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece): heiko.Piece
+local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece): heiko.Piece
 	local mcp = window.mcp_summary
 	if mcp then
 		local route = window.navigation.route
@@ -44,6 +45,14 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 		})
 	end
 	return { piece = "stack", key = "heiko-window", children = { body } }
+end
+
+function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece
+	local content = main(window, navigation, body)
+	if window.sidebar then
+		return heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children), content)
+	end
+	return content
 end
 
 return table.freeze(layout)

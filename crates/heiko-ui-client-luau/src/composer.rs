@@ -157,6 +157,15 @@ fn replace_mount(
             style,
             content: Box::new(replace_mount(*content, token, child)),
         },
+        Node::Split {
+            width,
+            rail,
+            content,
+        } => Node::Split {
+            width,
+            rail: Box::new(replace_mount(*rail, token, child)),
+            content: Box::new(replace_mount(*content, token, child)),
+        },
         Node::Stack { key, children } => Node::Stack {
             key,
             children: replace_children(children, token, child),

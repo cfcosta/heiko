@@ -154,11 +154,22 @@ export type VirtualSource = {
     locate: (string) -> number?,
     read_rows: (number, number) -> { revision: string, rows: { VirtualRow } },
 }
+export type SidebarRow = {
+    read id: string, read label: string, read detail: string?, read selected: boolean,
+    read kind: { read kind: "heading" } | { read kind: "link" }
+        | { read kind: "run", read status: string, read child: boolean, read collapsed: boolean? },
+}
+export type Sidebar = {
+    read revision: string, read count: number, read start: number,
+    read anchor_index: number?, read rows: { read [number]: SidebarRow },
+}
+export type SidebarAction = { kind: "open", row: string } | { kind: "toggle_group", row: string }
 export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
     read secret_entry: SecretEntry?,
     read mcp_summary: McpSummary?,
+    read sidebar: Sidebar?,
     read navigation: {
         read route: Route,
         read project: string?,
@@ -197,6 +208,7 @@ export type Navigation = {
     read agent_form: (AgentFormAction) -> Action,
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
+    read sidebar: (SidebarAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -260,6 +272,7 @@ type UI = {
     read badge: (string, boolean?) -> Piece,
     read row: ({ read [number]: Child }) -> Piece,
     read stack: ({ read [number]: Child }) -> Piece,
+    read split: (Child, Child, number?) -> Piece,
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
     read style: (Piece, Style) -> Piece,

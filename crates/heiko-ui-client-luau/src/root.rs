@@ -266,6 +266,11 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let sidebar = view
+                .get("sidebar")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -291,6 +296,7 @@ impl Root {
                     agent_form,
                     issue_form,
                     secret.cloned(),
+                    sidebar,
                 )?,
                 sealed,
                 slots,
@@ -514,6 +520,10 @@ fn collect_controls(
     ) {
         match node {
             Node::Styled { content, .. } => collect(content, revision, found),
+            Node::Split { rail, content, .. } => {
+                collect(rail, revision, found);
+                collect(content, revision, found);
+            }
             Node::Button { binding, .. } => found.push((*binding, revision)),
             Node::Graph { nodes, .. } => found.extend(
                 nodes
@@ -611,6 +621,7 @@ fn navigation(
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
+    sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -815,6 +826,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("secret-entry:{action:?}"),
                 effect: Effect::SecretEntry(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "sidebar",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = sidebar
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                Error::runtime("this sidebar action is unavailable")
+            })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("sidebar:{:?}", binding.action),
+                effect: Effect::Sidebar(binding),
             })
         })?,
     )?;

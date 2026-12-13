@@ -77,6 +77,7 @@ pub enum Effect {
     AgentForm(crate::agent_form::Binding),
     IssueForm(crate::issue_form::Binding),
     SecretEntry(crate::secret_entry::Binding),
+    Sidebar(crate::sidebar::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

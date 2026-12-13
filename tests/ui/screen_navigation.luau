@@ -282,3 +282,61 @@ t.screen("mobile More menu navigates to repos, plugins, history, and models with
 		app:assert_layout_clean()
 	end
 end)
+
+local function sidebar_buttons(app, label)
+	local result = {}
+	for _, el in app:elements() do
+		if el.kind == "button" and el.text == label and string.sub(el.id, 1, 7) == "client-" then
+			table.insert(result, el.id)
+		end
+	end
+	return result
+end
+
+t.screen("client_sidebar keeps exact run IDs and the contributed project route", function(app)
+	app:resize(1440, 1500)
+	app:open("client-sidebar-ready")
+	app:take_events()
+	local duplicates = sidebar_buttons(app, "Duplicate sidebar title")
+	t.equal(#duplicates, 2)
+	assert(duplicates[1] ~= duplicates[2])
+	local routes = {}
+	for _, id in duplicates do
+		app:click(id)
+		routes[app:route()] = true
+	end
+	t.equal(routes['Run(RunId("sidebar-topic-a"))'], true)
+	t.equal(routes['Run(RunId("sidebar-topic-b"))'], true)
+	local latest = app:route()
+	local contributed = sidebar_buttons(app, "MCP servers")
+	t.equal(#contributed, 1)
+	app:click(contributed[1])
+	t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "heiko-agent"} }')
+	t.equal(app:root().owner.package, "heiko-default-root")
+	t.equal(app:root().body_adapter, false)
+	app:open("client-sidebar-back")
+	t.equal(app:route(), latest)
+	t.equal(#app:take_events(), 0)
+end)
+
+t.screen("client_sidebar keeps collapsed groups and native picker across desktop breakpoint", function(app)
+	app:resize(720, 1500)
+	app:open("client-sidebar-ready")
+	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 2)
+	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 1)
+	app:assert_visible("project-docbert")
+	local collapse = sidebar_buttons(app, "Collapse runs under Duplicate sidebar title")
+	t.equal(#collapse, 1)
+	app:click(collapse[1])
+	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 0)
+	app:resize(719, 1500)
+	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 0)
+	app:resize(720, 1500)
+	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 2)
+	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 0)
+	local expand = sidebar_buttons(app, "Expand runs under Duplicate sidebar title")
+	t.equal(#expand, 1)
+	app:click(expand[1])
+	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 1)
+	t.equal(#app:take_events(), 0)
+end)

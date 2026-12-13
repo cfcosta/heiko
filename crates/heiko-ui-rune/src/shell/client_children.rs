@@ -791,6 +791,7 @@ impl RuneShellState {
         Draw {
             preserve_focus: None,
             on_virtual_range: None,
+            virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &bindings,
             mount,

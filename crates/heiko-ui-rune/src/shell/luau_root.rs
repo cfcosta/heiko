@@ -12,7 +12,7 @@ use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
-    plan::{NodeKey, VirtualViewport},
+    plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
 };
 use heiko_ui_client_luau::{
@@ -44,6 +44,7 @@ use crate::RuneShellState;
 
 mod native_diff;
 mod overlays;
+mod sidebar;
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
     if let ActiveRoot::Installed {
@@ -101,6 +102,7 @@ pub(super) fn prepare(
         state.window_size,
         Some((live.root.identity(), installation)),
         &live.root.identity().package,
+        None,
     );
     live.refresh(input)?;
     Ok(live.into_prepared())
@@ -148,24 +150,41 @@ pub(super) fn prepare_release(
         &verified.metadata().package,
         children,
         pages,
+        None,
     );
     let native = input
         .native_diff
         .as_ref()
         .and_then(|view| native_diff::Mounted::select(view, None));
+    let sidebar_mounts = SidebarMounts::new();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.mounts(native.as_ref()),
+        &input.mounts(native.as_ref(), &sidebar_mounts),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.native_diff = native;
+    live.sidebar_mounts = sidebar_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     Ok((identity, live.into_prepared()))
+}
+
+struct SidebarMounts {
+    brand: MountId,
+    picker: MountId,
+}
+
+impl SidebarMounts {
+    fn new() -> Self {
+        Self {
+            brand: MountId::allocate().expect("sidebar brand mount"),
+            picker: MountId::allocate().expect("sidebar project picker mount"),
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -176,6 +195,7 @@ struct Input {
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
+    sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
@@ -193,6 +213,7 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
+        sidebar_viewport: Option<(Option<&str>, &VirtualViewport)>,
     ) -> (Self, Option<StatusInput>) {
         Self::capture_with_children(
             state,
@@ -201,9 +222,11 @@ impl Input {
             selected,
             &state.public_children,
             None,
+            sidebar_viewport,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn capture_with_children(
         state: &RuneShellState,
         viewport: (f32, f32),
@@ -211,6 +234,7 @@ impl Input {
         selected: &PackageId,
         children: &Children,
         staged_pages: Option<&ReleasePages>,
+        sidebar_viewport: Option<(Option<&str>, &VirtualViewport)>,
     ) -> (Self, Option<StatusInput>) {
         let (
             navigation,
@@ -313,6 +337,21 @@ impl Input {
         } else {
             viewport
         };
+        let sidebar = crate::ShellLayout::from_width(viewport.0)
+            .has_sidebar()
+            .then(|| {
+                sidebar::Index::capture(
+                    state,
+                    navigation.project.as_deref(),
+                    &project_pages,
+                )
+                .view(sidebar_viewport.and_then(
+                    |(project, view)| {
+                        (project == navigation.project.as_deref())
+                            .then_some(view)
+                    },
+                ))
+            });
         (
             Self {
                 navigation,
@@ -321,6 +360,7 @@ impl Input {
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
+                sidebar,
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
                 secret_entry: mounting.and_then(|(id, installation)| {
@@ -341,6 +381,7 @@ impl Input {
     fn mounts(
         &self,
         native: Option<&native_diff::Mounted>,
+        sidebar: &SidebarMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -350,6 +391,10 @@ impl Input {
         );
         if let Some(native) = native {
             mounts.insert(native_diff::SLOT.into(), native.id);
+        }
+        if self.sidebar.is_some() {
+            mounts.insert(sidebar::BRAND.into(), sidebar.brand);
+            mounts.insert(sidebar::PICKER.into(), sidebar.picker);
         }
         mounts
     }
@@ -383,6 +428,10 @@ impl Input {
             props["mcp_summary"] =
                 serde_json::to_value(summary).expect("native MCP summary");
         }
+        if let Some(sidebar) = &self.sidebar {
+            props["sidebar"] =
+                serde_json::to_value(sidebar).expect("owned sidebar");
+        }
         if let Some(form) = &self.agent_form {
             props["agent_form"] =
                 serde_json::to_value(form).expect("native Agent form");
@@ -408,6 +457,8 @@ pub(crate) struct Live {
     installation: u64,
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
+    sidebar_mounts: SidebarMounts,
+    sidebar_scroll: Arc<Mutex<f32>>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -444,6 +495,8 @@ impl Live {
             installation,
             input: None,
             native_diff: None,
+            sidebar_mounts: SidebarMounts::new(),
+            sidebar_scroll: Arc::new(Mutex::new(0.0)),
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -477,6 +530,12 @@ impl Live {
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
                 &current.root.identity().package,
+                current.input.as_ref().and_then(|input| {
+                    current
+                        .viewports
+                        .get(&NodeKey(sidebar::KEY.into()))
+                        .map(|view| (input.navigation.project.as_deref(), view))
+                }),
             );
             let _ = current.refresh(input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -490,12 +549,19 @@ impl Live {
         {
             return Ok(());
         }
-        if self.input.as_ref().is_some_and(|previous| {
-            previous.navigation.project != input.navigation.project
+        if let Some(previous) = &self.input {
+            let changed_project =
+                previous.navigation.project != input.navigation.project;
+            if changed_project
                 || previous.navigation.route != input.navigation.route
-        }) {
-            self.suspend_overlays();
-            self.viewports.clear();
+            {
+                self.suspend_overlays();
+                self.viewports
+                    .retain(|key, _| !changed_project && key.0 == sidebar::KEY);
+            }
+            if changed_project {
+                self.sidebar_scroll = Arc::new(Mutex::new(0.0));
+            }
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
@@ -553,7 +619,7 @@ impl Live {
             .root
             .render_window(
                 &input.props(),
-                &input.mounts(self.native_diff.as_ref()),
+                &input.mounts(self.native_diff.as_ref(), &self.sidebar_mounts),
                 &self.viewports,
                 input.secret_entry.as_ref(),
             )
@@ -687,7 +753,10 @@ impl Live {
             .collect();
         self.status_cache.retain(&public_children);
         let lists = frame.plan.virtual_lists();
-        self.viewports.retain(|key, _| lists.contains(key));
+        // The sidebar's viewport also supplies its anchor after compact mode
+        // removes the list from the plan.
+        self.viewports
+            .retain(|key, _| key.0 == sidebar::KEY || lists.contains(key));
         self.rendered = Some(Rendered {
             owner,
             mount,
@@ -719,11 +788,41 @@ impl Live {
         let collect_modal = |modal| modals.borrow_mut().push(modal);
         let child_frame = frame.with_modal_mount(&collect_modal);
         let editing = state.client_editors.has_focused_editor();
+        let remember_sidebar_scroll =
+            |key: &NodeKey, list: &VirtualList, view: El| {
+                if key.0 != sidebar::KEY {
+                    return view;
+                }
+                let first = self
+                    .input
+                    .as_ref()
+                    .and_then(|input| input.sidebar.as_ref())
+                    .and_then(|sidebar| sidebar.anchor_index)
+                    .or_else(|| {
+                        self.viewports.get(key).map(|viewport| viewport.start)
+                    })
+                    .unwrap_or_default();
+                let height = f32::from(list.row_height);
+                let scroll = Arc::clone(&self.sidebar_scroll);
+                let offset = *scroll.lock().expect("sidebar scroll");
+                let restore = first as f32 * height + offset.rem_euclid(height);
+                let scroller = format!("client-list-{}", key.0);
+                view.on_mount(move |_: &mut RuneShellState, tx| {
+                    if restore > 0.0 {
+                        tx.scroll_to_instant(scroller.clone(), 0.0, restore);
+                    }
+                })
+                .on_scroll_offset(move |position| {
+                    *scroll.lock().expect("sidebar scroll") =
+                        position.offset[1];
+                })
+            };
         let draw = Draw {
             palette: &Palette::HEIKO,
             registry: &self.registry,
             mount: current.mount,
             bindings: &current.frame.bindings,
+            virtual_scroll: Some(&remember_sidebar_scroll),
             on_virtual_range: Some(Rc::new(
                 move |key, range, anchor, revision| {
                     let Some(live) = viewport_owner.upgrade() else {
@@ -774,6 +873,19 @@ impl Live {
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
+                    if *mount == self.sidebar_mounts.brand {
+                        return Some(super::sidebar_brand(
+                            frame.titlebar_inset,
+                            frame.theme,
+                        ));
+                    }
+                    if *mount == self.sidebar_mounts.picker {
+                        return Some(super::project_selector(
+                            state,
+                            "",
+                            frame.theme,
+                        ));
+                    }
                     if let Some(native) = self
                         .native_diff
                         .as_ref()
@@ -1061,6 +1173,36 @@ impl Live {
         else {
             return;
         };
+        if let Effect::Sidebar(binding) = effect {
+            if state.phone_preview
+                || !crate::ShellLayout::from_width(state.window_size.0)
+                    .has_sidebar()
+            {
+                return;
+            }
+            let project =
+                state.with_workspace(|workspace| workspace.active_project_id());
+            let index = sidebar::Index::capture(
+                state,
+                project.as_ref().map(|project| project.as_str()),
+                &state.client_page_entries(),
+            );
+            if let Some((target, toggle)) = index.resolve(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("sidebar uses a direct binding"),
+                    )
+                    .is_ok()
+            {
+                target.apply(state, toggle);
+            }
+            return;
+        }
         if let Effect::AgentForm(binding) = effect {
             let valid = state
                 .agent_form_view(&current.owner.package)
@@ -1824,7 +1966,7 @@ end }
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
         old.refresh(
-            Input::capture(&state, (390.0, 844.0), None, &id.package).0,
+            Input::capture(&state, (390.0, 844.0), None, &id.package, None).0,
         )
         .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
@@ -2248,6 +2390,7 @@ end}
     mod native_surfaces;
     mod overlay_focus;
     mod shared_fields;
+    mod sidebar;
     mod theme_tokens;
     mod virtual_rows;
     mod workspace_repositories;

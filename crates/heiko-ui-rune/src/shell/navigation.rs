@@ -243,6 +243,7 @@ fn destination(
         | Effect::AgentForm(_)
         | Effect::IssueForm(_)
         | Effect::SecretEntry(_)
+        | Effect::Sidebar(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

@@ -55,6 +55,7 @@ use serde_json::{Value, json};
 mod agent_form;
 mod issue_form;
 mod mcp_summary;
+mod sidebar;
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
@@ -809,6 +810,11 @@ impl RuneSession {
                         self.runner.state_mut(),
                         self.profile.platform == ScreenPlatform::Phone,
                     );
+                    true
+                } else if let Some(scenario) = sidebar::Scenario::parse(screen)
+                {
+                    self.ensure_packaged_fixture_root()?;
+                    scenario.open(self.runner.state_mut());
                     true
                 } else if let Some(host) = &self.host {
                     self.runner.state_mut().update_workspace(|ws| {

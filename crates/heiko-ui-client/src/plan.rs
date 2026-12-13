@@ -59,6 +59,11 @@ pub enum Node {
         key: Option<NodeKey>,
         children: Vec<Node>,
     },
+    Split {
+        width: u16,
+        rail: Box<Node>,
+        content: Box<Node>,
+    },
     Button {
         key: NodeKey,
         label: String,
@@ -101,6 +106,7 @@ impl Node {
     pub fn key(&self) -> Option<&NodeKey> {
         match self {
             Self::Styled { content, .. } => content.key(),
+            Self::Split { .. } => None,
             Self::Text { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
@@ -265,6 +271,10 @@ impl Plan {
         fn collect<'a>(node: &'a Node, lists: &mut BTreeSet<&'a NodeKey>) {
             match node {
                 Node::Styled { content, .. } => collect(content, lists),
+                Node::Split { rail, content, .. } => {
+                    collect(rail, lists);
+                    collect(content, lists);
+                }
                 Node::Row { children, .. } | Node::Stack { children, .. } => {
                     for child in children {
                         collect(child, lists);
@@ -302,6 +312,10 @@ impl Plan {
                     for row in &list.rows {
                         collect(&row.content, disabled);
                     }
+                }
+                Node::Split { rail, content, .. } => {
+                    collect(rail, disabled);
+                    collect(content, disabled);
                 }
                 _ => {}
             }
@@ -416,6 +430,25 @@ impl Budget {
                 ..
             } => {
                 self.graph(*height, nodes, edges, path)?;
+            }
+            Node::Split {
+                width,
+                rail,
+                content,
+            } => {
+                if !(128..=480).contains(width) {
+                    return Err(error(
+                        &format!("{path}.width"),
+                        "invalid split width",
+                    ));
+                }
+                self.check(rail, depth + 1, &format!("{path}.rail"), None)?;
+                self.check(
+                    content,
+                    depth + 1,
+                    &format!("{path}.content"),
+                    None,
+                )?;
             }
             Node::VirtualList { key, list } => {
                 if self.in_virtual_row

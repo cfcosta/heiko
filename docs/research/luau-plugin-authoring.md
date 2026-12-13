@@ -259,6 +259,21 @@ return ui.root {
 }
 ```
 
+On desktop, `window.sidebar` provides the current project's navigation
+rows, their selection and group state, and a bounded page for
+`window.virtual_lists["desktop-sidebar"]`. Its `start` and `anchor_index`
+are zero-based. To open a displayed row, bind
+`nav.sidebar({ kind = "open", row = row.id })`. Use `"toggle_group"` for
+a run with a group. Rune checks that the requested row still belongs to the
+current sidebar before applying either action. Place the native brand and
+project picker with `children["native/sidebar-brand"]` and
+`children["native/project-picker"]`.
+
+Use `ui.split(rail, content, width)` to place two panes side by side.
+The default rail width is 244 logical pixels. Explicit widths can range
+from 128 to 480 pixels and the renderer caps the rail at 45% of the
+viewport width.
+
 For large collections in a window body, use
 `ui.virtual_list(source, window.virtual_lists[source.key])`. Give the list a
 stable window-local `key`, its total `count`, a collection `revision`, and

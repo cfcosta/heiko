@@ -640,6 +640,10 @@ fn names<'a>(
             }
         }
         Node::Styled { content, .. } => names(content, fields)?,
+        Node::Split { rail, content, .. } => {
+            names(rail, fields)?;
+            names(content, fields)?;
+        }
         Node::Stack { children, .. } | Node::Row { children, .. } => {
             for child in children {
                 names(child, fields)?;

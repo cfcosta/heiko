@@ -536,6 +536,7 @@ impl Mounted {
         let drawn = Draw {
             preserve_focus: None,
             on_virtual_range: None,
+            virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &live.bindings,
             mount: self.mount,

@@ -72,6 +72,7 @@ fn snapshot(runner: &RuneScreenRunner) -> Input {
         runner.viewport(),
         None,
         &PackageId::new("mcp-summary"),
+        None,
     )
     .0
 }
