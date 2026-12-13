@@ -11,6 +11,8 @@ use heiko_luau_plugins_host::{
     runtime::{Files, PLUGIN},
 };
 
+mod publication;
+
 pub(super) fn pack(folder: &Path, output: &Path) -> Result<(), String> {
     let files = Files::read(folder, PLUGIN)?;
     let assets = match std::fs::read_to_string(folder.join("client-assets.txt"))
@@ -38,11 +40,7 @@ pub(super) fn pack(folder: &Path, output: &Path) -> Result<(), String> {
     {
         return Err(diagnostic.to_string());
     }
-    std::fs::write(output, &bundle.bytes)
-        .map_err(|error| format!("{}: {error}", output.display()))?;
-    let digest = output.with_extension("sha256");
-    std::fs::write(&digest, format!("{}\n", bundle.digest))
-        .map_err(|error| format!("{}: {error}", digest.display()))
+    publication::publish(output, &bundle)
 }
 
 fn standalone_error(folder: &Path, files: &Files, error: String) -> String {

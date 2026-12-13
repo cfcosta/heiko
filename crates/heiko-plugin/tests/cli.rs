@@ -3528,3 +3528,55 @@ fn client_pack_validation_preserves_cached_root_and_validates_exact_sources() {
     assert_example_ok(&boot());
     assert!(!folder.join("unused-data").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn client_pack_publication_keeps_a_launchable_pair_with_a_read_only_digest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/default"),
+        &folder,
+    );
+    let output = root.path().join("current.bundle");
+    let digest = output.with_extension("sha256");
+    let pack = || {
+        run_example_cli(
+            &folder,
+            &["pack-client", ".", "--out", output.to_str().unwrap()],
+        )
+    };
+    let boot = || {
+        example_command(&folder, &["check-root"])
+            .env("HEIKO_CLIENT_BUNDLE", &output)
+            .output()
+            .unwrap()
+    };
+    assert_example_ok(&pack());
+    assert_example_ok(&boot());
+    let first = fs::read(&output).unwrap();
+    let first_digest = fs::read(&digest).unwrap();
+    let entry = folder.join("src/client.luau");
+    let mut source = fs::read(&entry).unwrap();
+    source.extend_from_slice(b"\n-- A newer valid client layout\n");
+    fs::write(entry, source).unwrap();
+    assert_example_ok(&run_example_cli(&folder, &["check", "."]));
+
+    fs::set_permissions(&digest, fs::Permissions::from_mode(0o444)).unwrap();
+    let replacement = pack();
+    if replacement.status.success() {
+        assert_ne!(fs::read(&output).unwrap(), first);
+        assert_ne!(fs::read(&digest).unwrap(), first_digest);
+    } else {
+        assert_eq!(fs::read(&output).unwrap(), first, "{}", text(&replacement));
+        assert_eq!(fs::read(&digest).unwrap(), first_digest);
+    }
+    assert_example_ok(&boot());
+
+    fs::set_permissions(&digest, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_example_ok(&pack());
+    assert_ne!(fs::read(&output).unwrap(), first);
+    assert_example_ok(&boot());
+}

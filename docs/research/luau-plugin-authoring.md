@@ -722,3 +722,18 @@ The second used test-only numeric keys. Production must mint its own
 keys outside Luau. Editor integration, role isolation, installation, hot
 reload, persistent queues, a real phone and end-to-end authorization
 remain untested here.
+
+## Pack a standalone client layout
+
+Run `heiko-plugin pack-client . --out current.bundle` to produce the archive
+and its adjacent `current.sha256` file. The command validates the captured
+layout before staging either output.
+
+Pack commands in the same output directory share a lock. Both new files are
+staged before either destination is replaced. If replacing the digest fails,
+the command restores the previous archive or removes the new archive at a
+fresh destination. The reader verifies the digest each time it opens the
+pair. A reader can reject a mismatched pair during replacement or after a
+process stops between the two renames. Repacking produces a complete pair.
+If the filesystem also prevents rollback, the command reports where it
+saved the recovery files.
