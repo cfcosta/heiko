@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     hash::{BuildHasher, RandomState},
+    ops::Range,
     rc::Rc,
     sync::LazyLock,
 };
@@ -21,6 +22,7 @@ use heiko_ui_client::{
         Spacing,
         Style,
         TextHierarchy,
+        VirtualList,
         graph_control_key,
     },
 };
@@ -47,6 +49,8 @@ pub fn control_id(control: &ControlKey) -> String {
 }
 
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle)>;
+pub type OnVirtualRange =
+    Rc<dyn Fn(&NodeKey, Range<usize>, Option<&NodeKey>, &str) -> bool>;
 type InputView<'a> = dyn Fn(&NodeKey, &str) -> Option<El> + 'a;
 type ShortcutHint<'a> = dyn Fn(Handle) -> Option<String> + 'a;
 
@@ -58,6 +62,7 @@ pub struct Draw<'a, S, T> {
     pub on_press: OnPress<S>,
     pub preserve_focus: Option<&'a dyn Fn(Handle) -> bool>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
+    pub on_virtual_range: Option<OnVirtualRange>,
     pub compact: bool,
     pub width: f32,
 }
@@ -149,6 +154,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             )?,
             Node::Stack { children, .. } => {
                 self.layout(col(), style, children, controls, input, shortcuts)?
+            }
+            Node::VirtualList { key, list } => {
+                self.virtual_list(key, list, controls, input, shortcuts)?
             }
             Node::Input { key, label, .. } => {
                 input(key, label).ok_or_else(|| {
@@ -315,6 +323,101 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 button
             }
         })
+    }
+
+    fn virtual_list(
+        &self,
+        key: &NodeKey,
+        list: &VirtualList,
+        controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<El, String> {
+        let Some(on_range) = &self.on_virtual_range else {
+            return Err("virtual list has no viewport controller".to_owned());
+        };
+        let on_range = Rc::clone(on_range);
+        let height = f32::from(list.row_height);
+        let start = list.start;
+        let rows = list
+            .rows
+            .iter()
+            .map(|row| {
+                let view =
+                    self.node(&row.content, controls, input, shortcuts)?;
+                Ok((
+                    row.id.clone(),
+                    format!("item:{}", row.id.0),
+                    col()
+                        .role("listitem")
+                        .h(height)
+                        .min_h(height)
+                        .max_h(height)
+                        .shrink_by(0.0)
+                        .w_full()
+                        .clip_rounded(0.0)
+                        .child(view),
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let rows = Rc::new(rows);
+        let keys = Rc::clone(&rows);
+        let views = Rc::clone(&rows);
+        let list_key = key.clone();
+        let revision = list.revision.clone();
+        let version = (
+            list.revision.as_str(),
+            list.row_height,
+            start,
+            rows.iter().map(|(id, _, _)| id).collect::<Vec<_>>(),
+        );
+        let count = list.count;
+        let loaded_end = start + rows.len();
+        let content = col()
+            .key(format!("client-list-rows-{}", key.0))
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows::<S>(
+                list.count,
+                height,
+                move |_, index| match index
+                    .checked_sub(start)
+                    .and_then(|i| keys.get(i))
+                {
+                    Some((_, key, _)) => key.clone().into(),
+                    None => format!("pending:{index}").into(),
+                },
+                move |_, index| match index
+                    .checked_sub(start)
+                    .and_then(|i| views.get(i))
+                {
+                    Some((_, _, view)) => view.clone(),
+                    None => el().h(height),
+                },
+            )
+            .virtual_rows_version(version)
+            .virtual_overscan(0.25, 0.125)
+            .virtual_row_set_pos(move |i| {
+                (start..loaded_end)
+                    .contains(&i)
+                    .then_some((i + 1, Some(count)))
+            })
+            .on_visible_rows::<S>(move |_, range| {
+                let anchor = range
+                    .start
+                    .checked_sub(start)
+                    .and_then(|i| rows.get(i))
+                    .map(|(id, _, _)| id);
+                on_range(&list_key, range, anchor, &revision)
+            });
+        Ok(col()
+            .key(format!("client-list-{}", key.0))
+            .role("list")
+            .w_full()
+            .min_h(0.0)
+            .max_h(height * 100.0)
+            .grow(1.0)
+            .scroll(Default::default())
+            .child(content))
     }
 
     fn control(
@@ -492,6 +595,7 @@ mod tests {
         let render = |surface, mount| {
             Draw {
                 preserve_focus: None,
+                on_virtual_range: None,
                 palette: &Palette::HEIKO,
                 registry: &state.registry,
                 mount,
@@ -585,6 +689,7 @@ mod tests {
         update(&mut registry, mount, "r7");
         let result = Draw {
             preserve_focus: None,
+            on_virtual_range: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,
@@ -653,6 +758,7 @@ mod tests {
     fn graph_view(state: &GraphFixture, _: &mut Cx<GraphFixture>) -> El {
         Draw {
             preserve_focus: None,
+            on_virtual_range: None,
             palette: &Palette::HEIKO,
             registry: &state.registry,
             mount: state.mount,
@@ -809,6 +915,7 @@ mod tests {
         let valid = Plan::new(graph(&["a"], &[]), Limits::default()).unwrap();
         let result = Draw::<(), _> {
             preserve_focus: None,
+            on_virtual_range: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,

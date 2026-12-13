@@ -61,6 +61,7 @@ pub enum FailureKind {
     Memory,
     Cancelled,
     WrongRow,
+    LayoutChildLimit,
     UnplacedEditor,
     InvalidRowEditor(crate::list_page::RowEditorIssue),
     Runtime,
@@ -106,6 +107,9 @@ impl Failure {
             FailureKind::Memory => "memory limit exceeded",
             FailureKind::Cancelled => "evaluation cancelled",
             FailureKind::WrongRow => "row control uses a different row",
+            FailureKind::LayoutChildLimit => {
+                heiko_ui_client::plan::LAYOUT_CHILD_LIMIT
+            }
             FailureKind::UnplacedEditor => {
                 "return a ui.project_page with an editors entry created by ui.row_editor"
             }
@@ -280,6 +284,15 @@ fn error_kind(error: &Error) -> FailureKind {
         }
         Error::ExternalError(cause) if cause.is::<WrongRow>() => {
             FailureKind::WrongRow
+        }
+        Error::ExternalError(cause)
+            if cause
+                .downcast_ref::<heiko_ui_client::ContractError>()
+                .is_some_and(|error| {
+                    error.message == heiko_ui_client::plan::LAYOUT_CHILD_LIMIT
+                }) =>
+        {
+            FailureKind::LayoutChildLimit
         }
         Error::ExternalError(cause) => cause
             .downcast_ref::<crate::list_page::RowEditorIssue>()

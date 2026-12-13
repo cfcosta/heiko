@@ -7,9 +7,18 @@ use std::{
 
 use heiko_ui_client::{
     ClientContribution,
+    RecordId,
     activation::Effect,
     binding::{LocalControl, MountId},
-    plan::{BindingRef, Limits, MountToken, Node, NodeKey, Plan},
+    plan::{
+        BindingRef,
+        Limits,
+        MountToken,
+        Node,
+        NodeKey,
+        Plan,
+        VirtualViewport,
+    },
     points::Point,
     route::{Route, Tab},
 };
@@ -21,7 +30,7 @@ use crate::{
     Failure,
     Program,
     component::{output, snapshot},
-    composer::Lower,
+    composer::{Lower, replace_table_field},
     contributions::Collection,
 };
 
@@ -46,6 +55,7 @@ pub struct Frame {
     pub children: BTreeMap<MountToken, MountId>,
     pub bindings: BTreeMap<BindingRef, LocalControl>,
     pub targets: BTreeMap<LocalControl, Effect>,
+    pub row_revisions: BTreeMap<LocalControl, String>,
     pub base_controls: BTreeSet<LocalControl>,
     pub overlays: BTreeMap<NodeKey, Overlay>,
 }
@@ -203,6 +213,15 @@ impl Root {
         view: &Data,
         children: &BTreeMap<String, MountId>,
     ) -> Result<Frame, Failure> {
+        self.render_with_viewports(view, children, &BTreeMap::new())
+    }
+
+    pub fn render_with_viewports(
+        &self,
+        view: &Data,
+        children: &BTreeMap<String, MountId>,
+        viewports: &BTreeMap<NodeKey, VirtualViewport>,
+    ) -> Result<Frame, Failure> {
         let id = self.identity.contribution.as_str();
         self.collection.render(id, Cancellation::default(), |lua| {
             let (render, _) = self.collection.root(id);
@@ -245,8 +264,15 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let mut props = view.clone();
+            if let Some(props) = props.as_object_mut() {
+                props.insert(
+                    "virtual_lists".into(),
+                    serde_json::to_value(viewports).map_err(Error::external)?,
+                );
+            }
             let value = render.call((
-                snapshot(lua, view)?,
+                snapshot(lua, &props)?,
                 navigation(
                     lua,
                     &frame,
@@ -280,38 +306,58 @@ impl Root {
                 Ok(binding)
             };
             let mut decode = |lower: &mut Lower, value| {
-                let value = lower.with_buttons(lua, value, 1, &mut |node| {
-                    let Value::String(piece) =
-                        node.raw_get::<Value>("piece")?
-                    else {
-                        return Ok(None);
-                    };
-                    if piece == "graph" {
-                        return lower_graph(lua, node, &mut bind).map(Some);
-                    }
-                    if piece != "button" {
-                        return Ok(None);
-                    }
-                    let raw: AnyUserData = node.raw_get("binding")?;
-                    let label: String = node.raw_get("label")?;
-                    let key = node
-                        .raw_get::<Option<String>>("key")?
-                        .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
-                    let key = NodeKey(key);
-                    let binding = bind(
-                        raw,
-                        LocalControl {
-                            entity: None,
-                            key: key.clone(),
-                        },
-                    )?;
-                    lua.to_value(&Node::Button {
-                        key,
-                        label,
-                        binding,
-                    })
-                    .map(Some)
-                })?;
+                let value = lower.with_scoped_buttons(
+                    lua,
+                    value,
+                    1,
+                    None,
+                    &mut |node, scope| {
+                        let Value::String(piece) =
+                            node.raw_get::<Value>("piece")?
+                        else {
+                            return Ok(None);
+                        };
+                        if piece == "graph" {
+                            return lower_graph(lua, node, scope, &mut bind)
+                                .map(Some);
+                        }
+                        if piece == "input" && scope.is_some() {
+                            let key: String = node.raw_get("key")?;
+                            let key = scoped_key(scope, key);
+                            return replace_table_field(
+                                lua,
+                                node,
+                                "key",
+                                lua.to_value(&key)?,
+                            )
+                            .map(|value| Some(Value::Table(value)));
+                        }
+                        if piece != "button" {
+                            return Ok(None);
+                        }
+                        let raw: AnyUserData = node.raw_get("binding")?;
+                        let label: String = node.raw_get("label")?;
+                        let key = node
+                            .raw_get::<Option<String>>("key")?
+                            .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
+                        let key = scoped_key(scope, key);
+                        let binding = bind(
+                            raw,
+                            LocalControl {
+                                entity: scope.map(|(_, id)| {
+                                    RecordId::new(id.to_owned())
+                                }),
+                                key: key.clone(),
+                            },
+                        )?;
+                        lua.to_value(&Node::Button {
+                            key,
+                            label,
+                            binding,
+                        })
+                        .map(Some)
+                    },
+                )?;
                 let root_node = Node::decode(output(lua, value)?)
                     .map_err(Error::external)?;
                 Plan::new(root_node, Limits::default()).map_err(Error::external)
@@ -324,6 +370,11 @@ impl Root {
                 let content = definition.raw_get("content")?;
                 let (_, mut overlay_lower) = Lower::seal(lua)?;
                 let overlay_plan = decode(&mut overlay_lower, content)?;
+                if !overlay_plan.virtual_lists().is_empty() {
+                    return Err(Error::runtime(
+                        "virtual lists require a window body viewport",
+                    ));
+                }
                 let old = overlays.insert(
                     spec.id,
                     Overlay {
@@ -341,13 +392,19 @@ impl Root {
                     return Err(Error::runtime("window repeats an overlay ID"));
                 }
             }
-            let base_controls =
-                collect_controls(&plan, &mut bindings, &mut targets);
+            let mut row_revisions = BTreeMap::new();
+            let base_controls = collect_controls(
+                &plan,
+                &mut bindings,
+                &mut targets,
+                &mut row_revisions,
+            );
             for overlay in overlays.values_mut() {
                 overlay.controls = collect_controls(
                     &overlay.plan,
                     &mut bindings,
                     &mut targets,
+                    &mut row_revisions,
                 );
             }
             Ok(Frame {
@@ -359,10 +416,20 @@ impl Root {
                     .collect(),
                 bindings,
                 targets,
+                row_revisions,
                 base_controls,
                 overlays,
             })
         })
+    }
+}
+
+fn scoped_key(scope: Option<(&str, &str)>, key: String) -> NodeKey {
+    match scope {
+        Some((list, id)) => {
+            NodeKey(format!("list:{}:{list}{}:{id}{key}", list.len(), id.len()))
+        }
+        None => NodeKey(key),
     }
 }
 
@@ -427,17 +494,29 @@ fn collect_controls(
     plan: &Plan,
     bindings: &mut BTreeMap<BindingRef, LocalControl>,
     targets: &mut BTreeMap<LocalControl, Effect>,
+    revisions: &mut BTreeMap<LocalControl, String>,
 ) -> BTreeSet<LocalControl> {
-    fn collect(node: &Node, found: &mut Vec<BindingRef>) {
+    fn collect<'a>(
+        node: &'a Node,
+        revision: Option<&'a str>,
+        found: &mut Vec<(BindingRef, Option<&'a str>)>,
+    ) {
         match node {
-            Node::Styled { content, .. } => collect(content, found),
-            Node::Button { binding, .. } => found.push(*binding),
-            Node::Graph { nodes, .. } => {
-                found.extend(nodes.iter().filter_map(|item| item.binding))
-            }
+            Node::Styled { content, .. } => collect(content, revision, found),
+            Node::Button { binding, .. } => found.push((*binding, revision)),
+            Node::Graph { nodes, .. } => found.extend(
+                nodes
+                    .iter()
+                    .filter_map(|item| Some((item.binding?, revision))),
+            ),
             Node::Row { children, .. } | Node::Stack { children, .. } => {
                 for child in children {
-                    collect(child, found);
+                    collect(child, revision, found);
+                }
+            }
+            Node::VirtualList { list, .. } => {
+                for row in &list.rows {
+                    collect(&row.content, Some(&list.revision), found);
                 }
             }
             _ => {}
@@ -445,21 +524,28 @@ fn collect_controls(
     }
     crate::composer::discard_disabled(plan, bindings, targets);
     let mut found = Vec::new();
-    collect(plan.root(), &mut found);
+    collect(plan.root(), None, &mut found);
     found
         .into_iter()
-        .filter_map(|binding| bindings.get(&binding).cloned())
+        .filter_map(|(binding, revision)| {
+            let local = bindings.get(&binding)?.clone();
+            if let Some(revision) = revision {
+                revisions.insert(local.clone(), revision.to_owned());
+            }
+            Some(local)
+        })
         .collect()
 }
 
 fn lower_graph(
     lua: &Lua,
     graph: &Table,
+    scope: Option<(&str, &str)>,
     bind: &mut impl FnMut(AnyUserData, LocalControl) -> mlua::Result<BindingRef>,
 ) -> mlua::Result<Value> {
     use heiko_ui_client::{RecordId, plan::graph_control_key};
 
-    let key = NodeKey(graph.raw_get("key")?);
+    let key = scoped_key(scope, graph.raw_get("key")?);
     let actual: Table = graph.raw_get("nodes")?;
     let length = actual.raw_len();
     if length > Limits::default().children
@@ -497,6 +583,8 @@ fn lower_graph(
         let (field, value) = entry?;
         if field == "nodes" {
             copy.raw_set(field, nodes.clone())?;
+        } else if field == "key" {
+            copy.raw_set(field, key.0.as_str())?;
         } else {
             copy.raw_set(field, value)?;
         }

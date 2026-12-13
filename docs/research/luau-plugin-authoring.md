@@ -259,6 +259,22 @@ return ui.root {
 }
 ```
 
+For large collections in a window body, use
+`ui.virtual_list(source, window.virtual_lists[source.key])`. Give the list a
+stable window-local `key`, its total `count`, a collection `revision`, and
+an optional fixed `row_height` in logical pixels. The default height is 48.
+Implement `read_rows(start, length)` to fetch exactly that zero-based slice,
+which includes bounded overscan. Return `{ revision = revision, rows = rows }`,
+where each row has a stable `id` and a `content` piece. Reuse local button
+keys across rows. The client scopes each button to the list and row ID.
+
+Implement `locate(id)` to return the row’s zero-based index in the current
+snapshot, or `nil` for a deleted item. The client uses this lookup to keep the
+reader’s position when rows are inserted or reordered. Change `revision` when
+the collection changes. Results from another revision cannot supply live row
+controls. Read from the source inside `read_rows`, so opening or scrolling
+the list only reads the requested slice.
+
 ## Provide a service
 
 If the plugin owns the checklist, use `name = "fixture-tasks"`, keep

@@ -94,6 +94,52 @@ function heiko.ui.graph(spec)
 	}
 end
 
+-- A source reads exactly the requested zero-based range from one revision.
+-- locate resolves a semantic row ID after the source changes its ordering.
+function heiko.ui.virtual_list(spec, viewport)
+	local count = spec.count
+	local height = spec.row_height or 48
+	if count < 0 or count > 1000000 or count % 1 ~= 0 then
+		error("virtual list count must be a whole number between 0 and 1000000", 2)
+	end
+	local first = 0
+	local visible = 24
+	if viewport ~= nil then
+		first = viewport.start
+		visible = math.max(1, viewport.end_exclusive - viewport.start)
+		if viewport.revision ~= spec.revision and viewport.anchor ~= nil then
+			local rank = spec.locate(viewport.anchor)
+			if rank ~= nil then
+				if rank < 0 or rank >= count or rank % 1 ~= 0 then
+					error("virtual list source returned an invalid row position", 2)
+				end
+				first = rank
+			end
+		end
+	end
+	first = math.min(first, math.max(0, count - 1))
+	local overscan = math.min(24, math.ceil(visible / 2))
+	local start = math.max(0, first - overscan)
+	local length = math.min(count - start, visible + 2 * overscan, 128)
+	local rows = {}
+	if length > 0 then
+		local page = spec.read_rows(start, length)
+		if page.revision == spec.revision then
+			if #page.rows ~= length then
+				error("virtual list source returned an incomplete range", 2)
+			end
+			rows = page.rows
+		else
+			-- A result from the previous collection cannot supply live controls.
+			start = 0
+		end
+	end
+	return {
+		piece = "virtual_list", key = spec.key,
+		list = { count = count, revision = spec.revision, row_height = height, start = start, rows = array(rows) },
+	}
+end
+
 function heiko.ui.button(label, binding, key)
 	if type(binding) ~= "userdata" then
 		error("ui.button needs a native action binding", 2)

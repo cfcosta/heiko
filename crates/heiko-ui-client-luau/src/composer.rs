@@ -270,6 +270,22 @@ impl Lower {
         depth: usize,
         lower_button: &mut impl FnMut(&Table) -> mlua::Result<Option<Value>>,
     ) -> mlua::Result<Value> {
+        self.with_scoped_buttons(lua, value, depth, None, &mut |table, _| {
+            lower_button(table)
+        })
+    }
+
+    pub(crate) fn with_scoped_buttons(
+        &mut self,
+        lua: &Lua,
+        value: Value,
+        depth: usize,
+        scope: Option<(&str, &str)>,
+        lower_button: &mut impl FnMut(
+            &Table,
+            Option<(&str, &str)>,
+        ) -> mlua::Result<Option<Value>>,
+    ) -> mlua::Result<Value> {
         if depth > 40 || self.remaining == 0 {
             return Err(Error::runtime(
                 "composer plan exceeds its structural limit",
@@ -278,6 +294,11 @@ impl Lower {
         self.remaining -= 1;
         match value {
             Value::UserData(received) => {
+                if scope.is_some() {
+                    return Err(Error::runtime(
+                        "a virtual row cannot mount a native child",
+                    ));
+                }
                 let pointer = received.to_pointer();
                 let (key, seal) = if pointer == self.base.seal.to_pointer() {
                     ("base", &mut self.base)
@@ -310,8 +331,56 @@ impl Lower {
                         "composer mount must use the supplied base",
                     ));
                 }
-                if let Some(button) = lower_button(&table)? {
+                if let Some(button) = lower_button(&table, scope)? {
                     return Ok(button);
+                }
+                if matches!(table.raw_get::<Value>("piece")?, Value::String(piece) if piece == "virtual_list")
+                {
+                    if scope.is_some() {
+                        return Err(Error::runtime(
+                            "virtual lists cannot be nested in rows",
+                        ));
+                    }
+                    let list_key: String = table.raw_get("key")?;
+                    let list: Table = table.raw_get("list")?;
+                    let rows: Table = list.raw_get("rows")?;
+                    if rows.raw_len() > heiko_ui_client::plan::MAX_VIRTUAL_ROWS
+                        || rows.clone().pairs::<Value, Value>().count()
+                            != rows.raw_len()
+                    {
+                        return Err(Error::runtime(
+                            "virtual rows must be a bounded array",
+                        ));
+                    }
+                    let lowered = lua.create_table()?;
+                    lowered.set_metatable(Some(lua.array_metatable()))?;
+                    for (index, row) in
+                        rows.sequence_values::<Table>().enumerate()
+                    {
+                        let row = row?;
+                        let row_id: String = row.raw_get("id")?;
+                        let row = self.with_scoped_buttons(
+                            lua,
+                            Value::Table(row),
+                            depth + 3,
+                            Some((&list_key, &row_id)),
+                            lower_button,
+                        )?;
+                        lowered.raw_set(index + 1, row)?;
+                    }
+                    let list = replace_table_field(
+                        lua,
+                        &list,
+                        "rows",
+                        Value::Table(lowered),
+                    )?;
+                    let table = replace_table_field(
+                        lua,
+                        &table,
+                        "list",
+                        Value::Table(list),
+                    )?;
+                    return Ok(Value::Table(table));
                 }
                 let replacement = lua.create_table()?;
                 if table
@@ -324,7 +393,13 @@ impl Lower {
                     let (key, child) = pair?;
                     replacement.raw_set(
                         key,
-                        self.with_buttons(lua, child, depth + 1, lower_button)?,
+                        self.with_scoped_buttons(
+                            lua,
+                            child,
+                            depth + 1,
+                            scope,
+                            lower_button,
+                        )?,
                     )?;
                 }
                 Ok(Value::Table(replacement))
@@ -332,6 +407,25 @@ impl Lower {
             value => Ok(value),
         }
     }
+}
+
+pub(crate) fn replace_table_field(
+    lua: &Lua,
+    table: &Table,
+    field: &str,
+    replacement: Value,
+) -> mlua::Result<Table> {
+    let copy = lua.create_table()?;
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let value = if matches!(&key, Value::String(name) if name == field) {
+            replacement.clone()
+        } else {
+            value
+        };
+        copy.raw_set(key, value)?;
+    }
+    Ok(copy)
 }
 
 #[cfg(test)]

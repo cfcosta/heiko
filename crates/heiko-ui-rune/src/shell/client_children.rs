@@ -790,6 +790,7 @@ impl RuneShellState {
         let bindings = Bindings::<()>::default();
         Draw {
             preserve_focus: None,
+            on_virtual_range: None,
             palette: &Palette::HEIKO,
             registry: &bindings,
             mount,

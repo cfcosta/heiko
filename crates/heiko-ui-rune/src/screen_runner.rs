@@ -118,6 +118,13 @@ impl RuneScreenRunner {
         self.runtime.invalidate();
     }
 
+    #[cfg(test)]
+    pub(crate) fn scroll_to_y(&mut self, key: &str, y: f32) {
+        self.runtime
+            .update(|_, tx| tx.scroll_to_instant(key, 0.0, y));
+        self.settle();
+    }
+
     /// Clicks the live element with key `key` and renders a settled frame.
     pub fn click(&mut self, key: &str) -> Result<(), ClickError> {
         self.runtime.try_click(key)?;

@@ -645,6 +645,11 @@ fn names<'a>(
                 names(child, fields)?;
             }
         }
+        Node::VirtualList { list, .. } => {
+            for row in &list.rows {
+                names(&row.content, fields)?;
+            }
+        }
         _ => {}
     }
     Ok(())

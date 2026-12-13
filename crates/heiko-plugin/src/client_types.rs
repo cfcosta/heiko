@@ -131,8 +131,18 @@ export type IssueForm = {
     read can_save: boolean,
     read latest_title: string?, read latest_description: string?,
 }
+export type VirtualViewport = {
+    read start: number, read end_exclusive: number, read anchor: string?, read revision: string,
+}
+export type VirtualRow = { id: string, content: Piece }
+export type VirtualSource = {
+    key: string, count: number, row_height: number?, revision: string,
+    locate: (string) -> number?,
+    read_rows: (number, number) -> { revision: string, rows: { VirtualRow } },
+}
 export type Window = {
     read viewport: { read width: number, read height: number },
+    read virtual_lists: { read [string]: VirtualViewport? },
     read navigation: {
         read route: Route,
         read project: string?,
@@ -239,6 +249,7 @@ type UI = {
     read overlay: (Overlay) -> Overlay,
     read window: (Piece, { read [number]: Overlay }) -> WindowLayout,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
+    read virtual_list: (VirtualSource, VirtualViewport?) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read row_editor: <Inputs, Model, Projection>({
         id: string,

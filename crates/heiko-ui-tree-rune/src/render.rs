@@ -939,6 +939,9 @@ impl<'a, S: 'static> Draw<'a, S> {
                 .color(tone_color(*tone, to_rune_color(p.dim), p))
                 .wrap_anywhere()
                 .shrink(),
+            Node::Stack { children } if children.len() > MAX_CHILDREN => {
+                error_line("the stack exceeds its child limit", p)
+            }
             Node::Stack { children } => {
                 let has_ruled = children.windows(2).any(|pair| {
                     ruled_row(&pair[1])

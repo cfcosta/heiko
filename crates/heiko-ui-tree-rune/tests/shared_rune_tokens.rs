@@ -135,6 +135,7 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
         .unwrap();
     client::Draw {
         preserve_focus: None,
+        on_virtual_range: None,
         palette: &Palette::HEIKO,
         registry: &registry,
         mount,

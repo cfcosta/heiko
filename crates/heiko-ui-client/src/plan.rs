@@ -75,6 +75,10 @@ pub enum Node {
         nodes: Vec<GraphNode>,
         edges: Vec<[NodeKey; 2]>,
     },
+    VirtualList {
+        key: NodeKey,
+        list: VirtualList,
+    },
     Mount {
         key: NodeKey,
         token: MountToken,
@@ -104,9 +108,41 @@ impl Node {
             Self::Button { key, .. }
             | Self::Input { key, .. }
             | Self::Graph { key, .. }
+            | Self::VirtualList { key, .. }
             | Self::Mount { key, .. } => Some(key),
         }
     }
+}
+
+pub const MAX_VIRTUAL_ROWS: usize = 128;
+pub const LAYOUT_CHILD_LIMIT: &str = "layout exceeds its child limit";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VirtualViewport {
+    pub start: usize,
+    pub end_exclusive: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<NodeKey>,
+    pub revision: String,
+}
+
+/// A contiguous slice of one collection revision. Only these rows carry UI
+/// nodes and bindings. `count` includes the rows outside the slice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VirtualList {
+    pub count: usize,
+    pub row_height: u16,
+    pub revision: String,
+    pub start: usize,
+    pub rows: Vec<VirtualRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VirtualRow {
+    pub id: NodeKey,
+    pub content: Node,
 }
 
 /// A finite position in the graph's normalized coordinate space.
@@ -214,6 +250,8 @@ impl Plan {
             nodes: 0,
             bytes: 0,
             mounts: BTreeSet::new(),
+            lists: BTreeSet::new(),
+            in_virtual_row: false,
         };
         budget.check(&root, 1, "plan", None)?;
         Ok(Self(root))
@@ -221,6 +259,26 @@ impl Plan {
 
     pub fn root(&self) -> &Node {
         &self.0
+    }
+
+    pub fn virtual_lists(&self) -> BTreeSet<&NodeKey> {
+        fn collect<'a>(node: &'a Node, lists: &mut BTreeSet<&'a NodeKey>) {
+            match node {
+                Node::Styled { content, .. } => collect(content, lists),
+                Node::Row { children, .. } | Node::Stack { children, .. } => {
+                    for child in children {
+                        collect(child, lists);
+                    }
+                }
+                Node::VirtualList { key, .. } => {
+                    lists.insert(key);
+                }
+                _ => {}
+            }
+        }
+        let mut lists = BTreeSet::new();
+        collect(self.root(), &mut lists);
+        lists
     }
 
     /// Bindings suppressed by a disabled style are absent from the native frame.
@@ -240,6 +298,11 @@ impl Plan {
                         collect(child, disabled);
                     }
                 }
+                Node::VirtualList { list, .. } => {
+                    for row in &list.rows {
+                        collect(&row.content, disabled);
+                    }
+                }
                 _ => {}
             }
         }
@@ -254,6 +317,8 @@ struct Budget {
     nodes: usize,
     bytes: usize,
     mounts: BTreeSet<MountToken>,
+    lists: BTreeSet<NodeKey>,
+    in_virtual_row: bool,
 }
 
 impl Budget {
@@ -327,7 +392,7 @@ impl Budget {
                 if children.len() > self.limits.children {
                     return Err(error(
                         &format!("{path}.children[{}]", self.limits.children),
-                        "layout exceeds its child limit",
+                        LAYOUT_CHILD_LIMIT,
                     ));
                 }
                 let mut keys = BTreeSet::new();
@@ -352,7 +417,26 @@ impl Budget {
             } => {
                 self.graph(*height, nodes, edges, path)?;
             }
+            Node::VirtualList { key, list } => {
+                if self.in_virtual_row
+                    || self.lists.len() == 8
+                    || key.0.len() > 128
+                    || !self.lists.insert(key.clone())
+                {
+                    return Err(error(
+                        path,
+                        "invalid or duplicate virtual list",
+                    ));
+                }
+                self.virtual_list(list, depth, &format!("{path}.list"))?;
+            }
             Node::Mount { token, .. } => {
+                if self.in_virtual_row {
+                    return Err(error(
+                        path,
+                        "a virtual row cannot mount a native child",
+                    ));
+                }
                 if !self.mounts.insert(*token) {
                     return Err(error(
                         &format!("{path}.token"),
@@ -361,6 +445,49 @@ impl Budget {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn virtual_list(
+        &mut self,
+        list: &VirtualList,
+        depth: usize,
+        path: &str,
+    ) -> Result<(), ContractError> {
+        if list.count > 1_000_000 || !(32..=256).contains(&list.row_height) {
+            return Err(error(path, "invalid virtual list dimensions"));
+        }
+        if list.start > list.count
+            || list.rows.len() > (list.count - list.start).min(MAX_VIRTUAL_ROWS)
+            || (list.rows.is_empty() && list.start != 0)
+        {
+            return Err(error(path, "invalid virtual list range"));
+        }
+        if list.revision.is_empty()
+            || list.revision.len() > 256
+            || list.revision.chars().any(char::is_control)
+        {
+            return Err(error(path, "invalid virtual list revision"));
+        }
+        self.charge(&list.revision, path)?;
+        let mut ids = BTreeSet::new();
+        self.in_virtual_row = true;
+        for (index, row) in list.rows.iter().enumerate() {
+            let row_path = format!("{path}.rows[{index}]");
+            if row.id.0.len() > 256
+                || row.id.0.trim().is_empty()
+                || row.id.0.chars().any(char::is_control)
+                || !ids.insert(&row.id)
+            {
+                return Err(error(
+                    &row_path,
+                    "invalid or duplicate virtual row ID",
+                ));
+            }
+            self.charge(&row.id.0, &row_path)?;
+            self.check(&row.content, depth + 1, &row_path, None)?;
+        }
+        self.in_virtual_row = false;
         Ok(())
     }
 

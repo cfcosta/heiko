@@ -84,6 +84,7 @@ struct Mounted<T> {
 struct Bound<T> {
     generation: u64,
     target: T,
+    revision: Option<String>,
 }
 
 pub struct Registry<T> {
@@ -126,6 +127,23 @@ impl<T: Eq> Registry<T> {
         mount: MountId,
         controls: impl IntoIterator<Item = (LocalControl, T)>,
     ) -> Result<&Arc<BTreeMap<LocalControl, Handle>>, BindingError> {
+        self.paint_at_revision(
+            mount,
+            controls
+                .into_iter()
+                .map(|(key, target)| (key, target, None)),
+        )
+    }
+
+    /// A collection revision invalidates captured events while keeping the
+    /// stable control identity used by layout and keyboard focus.
+    pub fn paint_at_revision<'revision>(
+        &mut self,
+        mount: MountId,
+        controls: impl IntoIterator<
+            Item = (LocalControl, T, Option<&'revision str>),
+        >,
+    ) -> Result<&Arc<BTreeMap<LocalControl, Handle>>, BindingError> {
         let current = self
             .mounts
             .get_mut(&mount)
@@ -133,13 +151,15 @@ impl<T: Eq> Registry<T> {
         let mut next_slot = current.next_slot;
         let mut next_handles = BTreeMap::new();
         let mut next_slots = BTreeMap::new();
-        for (key, target) in controls {
+        for (key, target, revision) in controls {
             if next_handles.contains_key(&key) {
                 return Err(BindingError::DuplicateControl(key));
             }
             let handle = if let Some(previous) = current.controls.get(&key) {
                 let bound = &current.slots[&previous.slot];
-                let generation = if target == bound.target {
+                let generation = if target == bound.target
+                    && bound.revision.as_deref() == revision
+                {
                     previous.generation
                 } else {
                     previous
@@ -166,6 +186,7 @@ impl<T: Eq> Registry<T> {
                 Bound {
                     generation: handle.generation,
                     target,
+                    revision: revision.map(str::to_owned),
                 },
             );
             next_handles.insert(key, handle);

@@ -65,6 +65,7 @@ struct Themed {
 fn draw(state: &Themed, _: &mut Cx<Themed>) -> El {
     Draw {
         preserve_focus: None,
+        on_virtual_range: None,
         palette: &state.palette,
         registry: &state.registry,
         mount: state.mount,

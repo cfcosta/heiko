@@ -12,7 +12,7 @@ use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
-    plan::NodeKey,
+    plan::{NodeKey, VirtualViewport},
     points::Point,
 };
 use heiko_ui_client_luau::{
@@ -404,6 +404,8 @@ pub(crate) struct Live {
     shortcut_specs: Result<Vec<Specification>, String>,
     overlays: overlays::Stack,
     overlay_changed: bool,
+    viewports: BTreeMap<NodeKey, VirtualViewport>,
+    viewport_changed: bool,
 }
 
 struct Rendered {
@@ -414,6 +416,7 @@ struct Rendered {
     shortcuts: Vec<ShortcutBinding>,
     children: BTreeMap<MountId, Arc<()>>,
     public_children: BTreeMap<MountId, Slot>,
+    viewport_epoch: Arc<()>,
 }
 
 impl Live {
@@ -437,6 +440,8 @@ impl Live {
             shortcut_specs,
             overlays: overlays::Stack::default(),
             overlay_changed: false,
+            viewports: BTreeMap::new(),
+            viewport_changed: false,
         }
     }
 
@@ -466,7 +471,10 @@ impl Live {
     }
 
     fn refresh(&mut self, input: Input) -> Result<(), String> {
-        if !self.overlay_changed && self.input.as_ref() == Some(&input) {
+        if !self.overlay_changed
+            && !self.viewport_changed
+            && self.input.as_ref() == Some(&input)
+        {
             return Ok(());
         }
         if self.input.as_ref().is_some_and(|previous| {
@@ -474,6 +482,7 @@ impl Live {
                 || previous.navigation.route != input.navigation.route
         }) {
             self.suspend_overlays();
+            self.viewports.clear();
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
@@ -495,6 +504,7 @@ impl Live {
         }
         self.input = Some(input);
         self.overlay_changed = false;
+        self.viewport_changed = false;
         self.failure = result.as_ref().err().cloned();
         result
     }
@@ -509,6 +519,7 @@ impl Live {
     fn expire_frame(&mut self) {
         self.status_cache.clear();
         self.native_diff = None;
+        self.viewports.clear();
         if let Some(current) = self.rendered.take() {
             self.registry.unmount(current.mount);
         }
@@ -527,9 +538,10 @@ impl Live {
             .and_then(|view| native_diff::Mounted::select(view, previous));
         let frame = self
             .root
-            .render_with_children(
+            .render_with_viewports(
                 &input.props(),
                 &input.mounts(self.native_diff.as_ref()),
+                &self.viewports,
             )
             .map_err(|error| error.safe_summary())?;
         if let Some(native) = &self.native_diff
@@ -622,10 +634,14 @@ impl Live {
             .iter()
             .chain(visible.flat_map(|(_, overlay)| &overlay.controls));
         self.registry
-            .paint(
+            .paint_at_revision(
                 mount,
                 controls.map(|key| {
-                    (key.clone(), Target::Direct(frame.targets[key].clone()))
+                    (
+                        key.clone(),
+                        Target::Direct(frame.targets[key].clone()),
+                        frame.row_revisions.get(key).map(String::as_str),
+                    )
                 }),
             )
             .map_err(|_| self.root.validation_summary())?;
@@ -656,6 +672,8 @@ impl Live {
             })
             .collect();
         self.status_cache.retain(&public_children);
+        let lists = frame.plan.virtual_lists();
+        self.viewports.retain(|key, _| lists.contains(key));
         self.rendered = Some(Rendered {
             owner,
             mount,
@@ -664,6 +682,7 @@ impl Live {
             shortcuts,
             children,
             public_children,
+            viewport_epoch: Arc::new(()),
         });
         Ok(())
     }
@@ -679,6 +698,8 @@ impl Live {
             return self.draw_recovery(state, frame.theme, live);
         };
         let controller = Arc::clone(live);
+        let viewport_owner = Arc::downgrade(live);
+        let viewport_epoch = Arc::clone(&current.viewport_epoch);
         let live = Arc::downgrade(live);
         let modals = RefCell::new(Vec::new());
         let collect_modal = |modal| modals.borrow_mut().push(modal);
@@ -689,6 +710,38 @@ impl Live {
             registry: &self.registry,
             mount: current.mount,
             bindings: &current.frame.bindings,
+            on_virtual_range: Some(Rc::new(
+                move |key, range, anchor, revision| {
+                    let Some(live) = viewport_owner.upgrade() else {
+                        return false;
+                    };
+                    let mut live = live.lock().expect("client list viewport");
+                    if live.rendered.as_ref().is_none_or(|frame| {
+                        !Arc::ptr_eq(&frame.viewport_epoch, &viewport_epoch)
+                    }) {
+                        return false;
+                    }
+                    let mut viewport = VirtualViewport {
+                        start: range.start,
+                        end_exclusive: range.end,
+                        anchor: anchor.cloned(),
+                        revision: revision.to_owned(),
+                    };
+                    if viewport.anchor.is_none()
+                        && let Some(previous) = live.viewports.get(key)
+                        && previous.revision != revision
+                    {
+                        viewport.anchor.clone_from(&previous.anchor);
+                        viewport.revision.clone_from(&previous.revision);
+                    }
+                    if live.viewports.get(key) == Some(&viewport) {
+                        return false;
+                    }
+                    live.viewports.insert(key.clone(), viewport);
+                    live.viewport_changed = true;
+                    true
+                },
+            )),
             preserve_focus: Some(&|handle| {
                 editing
                     && matches!(
@@ -2159,6 +2212,7 @@ end}
     mod overlay_focus;
     mod shared_fields;
     mod theme_tokens;
+    mod virtual_rows;
     mod workspace_repositories;
     mod workspace_terminal;
 }

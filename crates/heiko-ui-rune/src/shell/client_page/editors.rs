@@ -357,6 +357,7 @@ impl Mounted {
                     let press_permits = permits.cloned();
                     let drawn = Draw {
                         preserve_focus: None,
+                        on_virtual_range: None,
                         palette: &Palette::HEIKO,
                         registry: &live.bindings,
                         mount,
