@@ -14,6 +14,7 @@ use heiko_ui_state::{
     WorkspaceEvent,
     class_a::{ClassAState, PersistedClassA, is_draft_key, wall_nanos_at},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::*;
@@ -24,6 +25,14 @@ pub(crate) fn crdt_wall_nanos_at(time: std::time::SystemTime) -> WallNanos {
 
 fn now_wall() -> WallNanos {
     crdt_wall_nanos_at(std::time::SystemTime::now())
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredHostClassA {
+    #[serde(flatten)]
+    class_a: PersistedClassA,
+    #[serde(default)]
+    effect_host: Option<ReplicaId>,
 }
 
 /// Joins an incoming causal delta into `persisted`, or mints a local CRDT
@@ -65,40 +74,49 @@ impl Host {
 
     /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable
     /// (backing up corrupt files to `crdt.cbor.corrupt`).
-    pub(super) async fn load_crdt(config: &HostConfig) -> PersistedClassA {
+    pub(super) async fn load_crdt(
+        config: &HostConfig,
+    ) -> (PersistedClassA, ReplicaId) {
         let path = Self::crdt_path(config);
+        let fresh = || {
+            let replica = ReplicaId::random();
+            (PersistedClassA::new(replica), replica)
+        };
         match tokio::fs::read(&path).await {
-            Ok(bytes) => match canonical::decode::<PersistedClassA>(&bytes) {
+            Ok(bytes) => match canonical::decode::<StoredHostClassA>(&bytes) {
                 Ok(persisted)
-                    if persisted.version
+                    if persisted.class_a.version
                         == heiko_ui_state::class_a::FORMAT_VERSION =>
                 {
-                    persisted.reopened()
+                    let host = persisted
+                        .effect_host
+                        .unwrap_or_else(|| persisted.class_a.hlc.replica());
+                    (persisted.class_a.reopened(), host)
                 }
                 Ok(persisted) => {
                     let error = format!(
                         "unsupported crdt.cbor format version {}",
-                        persisted.version
+                        persisted.class_a.version
                     );
                     heiko_ai::files::backup_corrupt_async(&path, &error).await;
-                    PersistedClassA::new(ReplicaId::random())
+                    fresh()
                 }
                 Err(error) => {
                     heiko_ai::files::backup_corrupt_async(&path, &error).await;
-                    PersistedClassA::new(ReplicaId::random())
+                    fresh()
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                PersistedClassA::new(ReplicaId::random())
+                fresh()
             }
             Err(error) => {
                 eprintln!("heiko-ui: cannot read {}: {error}", path.display());
-                PersistedClassA::new(ReplicaId::random())
+                fresh()
             }
         }
     }
 
-    /// This host's stable Class A replica id.
+    /// The Class A replica which mints dots for this host process.
     pub fn replica_id(&self) -> ReplicaId {
         self.replica_id
     }
@@ -111,11 +129,15 @@ impl Host {
     /// Persists `crdt.cbor` atomically in save order (ADR 0028).
     pub async fn save_crdt(&self) -> anyhow::Result<()> {
         let path = Self::crdt_path(&self.config);
+        let effect_host = self.effect_host;
         self.crdt_saving
             .save(
                 || self.crdt.lock().expect("not poisoned").clone(),
                 async move |persisted| {
-                    let bytes = canonical::encode_wire(&persisted)?;
+                    let bytes = canonical::encode_wire(&StoredHostClassA {
+                        class_a: persisted,
+                        effect_host: Some(effect_host),
+                    })?;
                     super::write_atomic(&path, &bytes).await
                 },
             )

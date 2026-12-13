@@ -15,7 +15,13 @@ use heiko_ui_client::{
         confirmation::{Context, Gate, GrantRevision, Refusal, Review, Ticket},
     },
 };
-use heiko_ui_plugin::client_services::{EffectAuthority, Error, Origin, Port};
+use heiko_ui_plugin::client_services::{
+    EffectAuthority,
+    Error,
+    INSTALLED_PRINCIPAL,
+    Origin,
+    Port,
+};
 
 use super::{Host, HostEventsTx, client::port};
 
@@ -35,7 +41,7 @@ impl HostEventsTx {
         let host = self.host.upgrade()?;
         port(&host)
             .ok()?
-            .enable_bundled_agent_form(&host.replica_id().to_string())
+            .enable_bundled_agent_form(&host.effect_host.to_string())
     }
 
     pub fn effect_session(
@@ -103,6 +109,9 @@ impl LocalEffectSession {
                 Instant::now(),
             )
             .map_err(error)?;
+        // The durable effect is scoped to this replica. Persist its identity
+        // before the first handoff so a fresh profile can recover the result.
+        host.save_crdt().await.map_err(|_| Error::Unavailable)?;
         if !approved.is_current(Instant::now()) {
             return Err(Error::Denied);
         }
@@ -146,7 +155,15 @@ impl LocalEffectSession {
 
     fn current_port(&self) -> Result<(Arc<Host>, Port), Error> {
         let host = self.host.upgrade().ok_or(Error::Unavailable)?;
-        if self.origin.host != host.replica_id().to_string()
+        let expected_host = if self.origin.principal == INSTALLED_PRINCIPAL
+            && self.origin.package.as_str()
+                == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+        {
+            host.effect_host
+        } else {
+            host.replica_id()
+        };
+        if self.origin.host != expected_host.to_string()
             || self.origin.package != self.owner.package
         {
             return Err(Error::Denied);

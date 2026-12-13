@@ -266,6 +266,8 @@ pub struct Host {
     crdt: Mutex<heiko_ui_state::class_a::PersistedClassA>,
     /// Immutable replica identity for this host (mirrors `crdt.hlc.replica()`).
     replica_id: heiko_crdt::dot::ReplicaId,
+    // Durable namespace for effects from a locally installed workflow.
+    effect_host: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
     /// Each repository's own locks, forecast counter, and sub-agents, by id
     /// (ADR 0028).
@@ -646,7 +648,7 @@ impl Host {
                 Vec::new()
             }
         };
-        let (mut settings, mut list, mut ui_state, crdt) =
+        let (mut settings, mut list, mut ui_state, (crdt, effect_host)) =
             runtime.block_on(async {
                 (
                     load_settings(&config.settings, &config.default_model())
@@ -708,6 +710,7 @@ impl Host {
             ui_state: Mutex::new(ui_state),
             ui_saving: Saving::default(),
             crdt: Mutex::new(crdt),
+            effect_host,
             replica_id,
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
