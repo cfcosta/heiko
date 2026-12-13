@@ -61,6 +61,7 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if project_picker then
 		table.insert(pieces, project_picker)
 	end
+	table.insert(pieces, ui.button("Search", navigation.open_search(), "desktop-search"))
 	table.insert(pieces, rows(sidebar, viewport, navigation.sidebar, "desktop-sidebar"))
 	return ui.style(ui.stack(pieces), {spacing = "none"})
 end

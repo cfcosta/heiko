@@ -28,7 +28,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_data::theme::{Palette, Type, radius, size};
 use heiko_ui_plugin::tree::{GraphNode, Tone};
-use rune::{Cursor, El, col, el, row, text};
+use rune::{Cursor, El, Tx, col, el, row, text};
 
 use crate::{
     render::draw_badge_with_ink,
@@ -48,7 +48,7 @@ pub fn control_id(control: &ControlKey) -> String {
     )
 }
 
-pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle)>;
+pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle, &mut Tx)>;
 pub type VirtualScroll<'a> = dyn Fn(&NodeKey, &VirtualList, El) -> El + 'a;
 pub type OnVirtualRange =
     Rc<dyn Fn(&NodeKey, Range<usize>, Option<&NodeKey>, &str) -> bool>;
@@ -297,8 +297,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 .focusable(true)
                                 .press_on_return()
                                 .cursor(Cursor::Pointer)
-                                .on_press::<S>(move |state| {
-                                    press(state, handle)
+                                .on_press_tx::<S>(move |state, tx| {
+                                    press(state, handle, tx)
                                 }),
                             hint,
                         )
@@ -382,7 +382,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             .press_on_return()
                             .cursor(Cursor::Pointer)
                             .hover_fill(to_rune_color(palette.raised))
-                            .on_press::<S>(move |state| press(state, handle)),
+                            .on_press_tx::<S>(move |state, tx| {
+                                press(state, handle, tx)
+                            }),
                         shortcuts(handle),
                     );
                 } else {
@@ -673,7 +675,7 @@ mod tests {
                 registry: &state.registry,
                 mount,
                 bindings: &bindings,
-                on_press: Rc::new(move |state: &mut Test, handle| {
+                on_press: Rc::new(move |state: &mut Test, handle, _| {
                     if let Some(target) =
                         state.registry.resolve(&owner(surface), handle)
                     {
@@ -768,7 +770,7 @@ mod tests {
             registry: &registry,
             mount,
             bindings: &bindings,
-            on_press: Rc::new(|_: &mut (), _| {}),
+            on_press: Rc::new(|_: &mut (), _, _| {}),
             child: &|_| None,
             compact: false,
             width: 800.0,
@@ -838,7 +840,7 @@ mod tests {
             registry: &state.registry,
             mount: state.mount,
             bindings: &state.bindings,
-            on_press: Rc::new(graph_press),
+            on_press: Rc::new(|state, handle, _| graph_press(state, handle)),
             child: &|_| None,
             compact: state.width < 720.0,
             width: state.width,
@@ -996,7 +998,7 @@ mod tests {
             registry: &registry,
             mount,
             bindings: &BTreeMap::new(),
-            on_press: Rc::new(|_, _| panic!("an invalid frame cannot act")),
+            on_press: Rc::new(|_, _, _| panic!("an invalid frame cannot act")),
             child: &|_| None,
             compact: true,
             width: 390.0,

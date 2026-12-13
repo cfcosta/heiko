@@ -363,7 +363,7 @@ impl Mounted {
                         registry: &live.bindings,
                         mount,
                         bindings: &frame.bindings,
-                        on_press: Rc::new(move |state, handle| {
+                        on_press: Rc::new(move |state, handle, _| {
                             if press_permits
                                 .as_ref()
                                 .is_none_or(|allows| allows(state))

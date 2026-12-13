@@ -796,7 +796,7 @@ impl RuneShellState {
             registry: &bindings,
             mount,
             bindings: &Default::default(),
-            on_press: Rc::new(|_: &mut RuneShellState, _| {}),
+            on_press: Rc::new(|_: &mut RuneShellState, _, _| {}),
             child: &|token| {
                 wrapped.mounted.filter(|(known, _)| token == *known)?;
                 native()

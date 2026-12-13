@@ -71,7 +71,7 @@ fn draw(state: &Themed, _: &mut Cx<Themed>) -> El {
         registry: &state.registry,
         mount: state.mount,
         bindings: &state.frame.bindings,
-        on_press: Rc::new(|state: &mut Themed, handle| {
+        on_press: Rc::new(|state: &mut Themed, handle, _| {
             state.pressed.push(
                 state
                     .registry

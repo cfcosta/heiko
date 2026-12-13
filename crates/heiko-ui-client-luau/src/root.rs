@@ -21,6 +21,7 @@ use heiko_ui_client::{
     },
     points::Point,
     route::{Route, Tab},
+    search,
     secret_entry,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
@@ -59,6 +60,16 @@ pub struct Frame {
     pub row_revisions: BTreeMap<LocalControl, String>,
     pub base_controls: BTreeSet<LocalControl>,
     pub overlays: BTreeMap<NodeKey, Overlay>,
+    pub search: Option<Search>,
+}
+
+pub struct Search {
+    pub header: Plan,
+    pub results: Plan,
+    pub selected: Option<String>,
+    pub previous: Option<String>,
+    pub next: Option<String>,
+    pub controls: BTreeSet<LocalControl>,
 }
 
 pub const MAX_OPEN_OVERLAYS: usize = 2;
@@ -293,6 +304,9 @@ impl Root {
             let phone_list = view.get("phone_list")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let search_view: Option<search::View> = view.get("search")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -322,6 +336,7 @@ impl Root {
                     project_picker,
                     phone_navigation,
                     phone_list,
+                    search_view.clone(),
                 )?,
                 sealed,
                 slots,
@@ -404,7 +419,7 @@ impl Root {
                     .map_err(Error::external)?;
                 Plan::new(root_node, Limits::default()).map_err(Error::external)
             };
-            let (value, definitions) = window(value)?;
+            let (value, definitions, search_definition) = window(value)?;
             let plan = decode(&mut lower, value)?;
             let editor = heiko_ui_client::project_picker::NAME_EDITOR_SLOT;
             if lower.used_children().any(|(name, _)| name == editor) {
@@ -456,6 +471,38 @@ impl Root {
                     return Err(Error::runtime("window repeats an overlay ID"));
                 }
             }
+            let mut search = search_definition.map(|definition| {
+                let view = search_view.as_ref().ok_or_else(|| {
+                    Error::runtime("search must be open to render its palette")
+                })?;
+                for name in definition.clone().pairs::<String, Value>() {
+                    match name?.0.as_str() {
+                        "header" | "results" | "selected" | "previous" | "next" => {}
+                        _ => return Err(Error::runtime("unexpected search palette field")),
+                    }
+                }
+                let position = |key| -> mlua::Result<Option<String>> {
+                    let id: Option<String> = definition.raw_get(key)?;
+                    if id.as_ref().is_some_and(|id| !view.contains(id)) {
+                        return Err(Error::runtime("search selection is outside the current results"));
+                    }
+                    Ok(id)
+                };
+                let (_, mut search_lower) = Lower::seal(lua)?;
+                let header = decode(&mut search_lower, definition.raw_get("header")?)?;
+                let results = decode(&mut search_lower, definition.raw_get("results")?)?;
+                if !header.virtual_lists().is_empty() || !results.virtual_lists().is_empty() {
+                    return Err(Error::runtime("the search palette already bounds and scrolls its results"));
+                }
+                Ok(Search {
+                    header,
+                    results,
+                    selected: position("selected")?,
+                    previous: position("previous")?,
+                    next: position("next")?,
+                    controls: BTreeSet::new(),
+                })
+            }).transpose()?;
             let mut row_revisions = BTreeMap::new();
             let base_controls = collect_controls(
                 &plan,
@@ -471,6 +518,19 @@ impl Root {
                     &mut row_revisions,
                 );
             }
+            if let Some(search) = &mut search {
+                for plan in [&search.header, &search.results] {
+                    search.controls.extend(collect_controls(
+                        plan, &mut bindings, &mut targets, &mut row_revisions,
+                    ));
+                }
+            }
+            if targets.iter().any(|(local, effect)| {
+                matches!(effect, Effect::Search(_))
+                    != search.as_ref().is_some_and(|search| search.controls.contains(local))
+            }) {
+                return Err(Error::runtime("search actions require the active search palette"));
+            }
             Ok(Frame {
                 plan,
                 body: lower.used_token(),
@@ -483,6 +543,7 @@ impl Root {
                 row_revisions,
                 base_controls,
                 overlays,
+                search,
             })
         })
     }
@@ -497,15 +558,18 @@ fn scoped_key(scope: Option<(&str, &str)>, key: String) -> NodeKey {
     }
 }
 
-fn window(value: Value) -> mlua::Result<(Value, Vec<Table>)> {
+fn window(value: Value) -> mlua::Result<(Value, Vec<Table>, Option<Table>)> {
     let Value::Table(table) = &value else {
-        return Ok((value, Vec::new()));
+        return Ok((value, Vec::new(), None));
     };
     if !matches!(table.raw_get::<Value>("piece")?, Value::String(kind) if kind == "window")
     {
-        return Ok((value, Vec::new()));
+        return Ok((value, Vec::new(), None));
     }
-    if table.pairs::<Value, Value>().count() != 3 {
+    let search: Option<Table> = table.raw_get("search")?;
+    if table.pairs::<Value, Value>().count()
+        != 3 + usize::from(search.is_some())
+    {
         return Err(Error::runtime("unexpected root window fields"));
     }
     let overlays: Table = table.raw_get("overlays")?;
@@ -518,7 +582,7 @@ fn window(value: Value) -> mlua::Result<(Value, Vec<Table>)> {
     let definitions = (1..=len)
         .map(|index| overlays.raw_get(index))
         .collect::<mlua::Result<Vec<_>>>()?;
-    Ok((table.raw_get("body")?, definitions))
+    Ok((table.raw_get("body")?, definitions, search))
 }
 
 #[derive(serde::Deserialize)]
@@ -688,19 +752,24 @@ fn navigation(
     project_picker: Option<heiko_ui_client::project_picker::View>,
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
     phone_list: Option<heiko_ui_client::phone_navigation::List>,
+    search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
-    let current = frame.clone();
-    nav.raw_set(
-        "back",
-        lua.create_function(move |lua, ()| {
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: "back".to_owned(),
-                effect: Effect::Back,
-            })
-        })?,
-    )?;
+    for (name, effect) in
+        [("back", Effect::Back), ("open_search", Effect::OpenSearch)]
+    {
+        let current = frame.clone();
+        nav.raw_set(
+            name,
+            lua.create_function(move |lua, ()| {
+                lua.create_userdata(Navigation {
+                    frame: current.clone(),
+                    key: name.to_owned(),
+                    effect: effect.clone(),
+                })
+            })?,
+        )?;
+    }
     let current = frame.clone();
     nav.raw_set(
         "run",
@@ -970,6 +1039,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("phone-list:{:?}", binding.action),
                 effect: Effect::PhoneList(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "search",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = search
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this search action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("search:{:?}", binding.action),
+                effect: Effect::Search(binding),
             })
         })?,
     )?;

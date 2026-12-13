@@ -102,6 +102,7 @@ impl RuneShellState {
         match navigation {
             Navigation::Route(route) => self.navigate_workspace(route),
             Navigation::Back => self.workspace_back(),
+            Navigation::Search => self.apply(ShellAction::OpenSearch),
             Navigation::Project(project) => {
                 self.apply(ShellAction::SelectProject(project))
             }
@@ -137,6 +138,7 @@ impl RuneShellState {
 enum Navigation {
     Route(Route),
     Back,
+    Search,
     Project(String),
     Tab(Tab),
     WorkspaceFilter(heiko_ui_client::workspace_filter::SelectRepository),
@@ -210,6 +212,7 @@ fn destination(
             Navigation::Route(destination)
         }
         Effect::Back => Navigation::Back,
+        Effect::OpenSearch => Navigation::Search,
         Effect::SelectProject(project) => {
             if !workspace
                 .synced
@@ -247,6 +250,7 @@ fn destination(
         | Effect::ProjectPicker(_)
         | Effect::PhoneNavigation(_)
         | Effect::PhoneList(_)
+        | Effect::Search(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

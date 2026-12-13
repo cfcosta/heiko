@@ -17,6 +17,7 @@ use heiko_ui_client::{
     plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
     project_picker::{Action as PickerAction, Phase as PickerPhase},
+    search as search_contract,
 };
 use heiko_ui_client_luau::{
     root::{Frame, Root},
@@ -31,8 +32,8 @@ use heiko_ui_state::{
     client_graph_replica::Page,
     client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
 };
-use heiko_ui_tree_rune::client::Draw;
-use rune::{El, col, edit_access, row, text, text_input};
+use heiko_ui_tree_rune::client::{Draw, control_id};
+use rune::{El, Key, Tx, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
@@ -42,6 +43,7 @@ use super::{
     navigation::KnownPages,
     project_picker,
     root::{ActiveRoot, Prepared, Render},
+    search,
     shortcuts::{Binding as ShortcutBinding, Specification},
 };
 use crate::RuneShellState;
@@ -255,6 +257,7 @@ struct Input {
     phone_drawer: Option<heiko_ui_client::sidebar::Sidebar>,
     phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
     phone_list: Option<PhoneList>,
+    search: Option<search::Snapshot>,
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
@@ -450,6 +453,11 @@ impl Input {
                 sidebar,
                 phone_drawer,
                 phone_list,
+                search: search::Snapshot::capture(state, if compact {
+                    crate::ShellLayout::Phone
+                } else {
+                    crate::ShellLayout::from_width(viewport.0)
+                }),
                 phone_navigation: compact.then(|| phone_navigation::capture(state)),
                 project_picker: state.project_picker_view(mounting.map_or(0, |(_, installation)| installation)),
                 agent_form: state.agent_form_view(selected),
@@ -525,6 +533,10 @@ impl Input {
             props["phone_list"] =
                 serde_json::to_value(list).expect("owned phone list");
         }
+        if let Some(search) = &self.search {
+            props["search"] = serde_json::to_value(&search.view)
+                .expect("bounded search results");
+        }
         if let Some(drawer) = &self.phone_drawer {
             props["phone_drawer"] =
                 serde_json::to_value(drawer).expect("owned phone drawer");
@@ -575,6 +587,7 @@ pub(crate) struct Live {
     overlay_changed: bool,
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
+    search_selected: Option<String>,
 }
 
 struct Rendered {
@@ -616,6 +629,7 @@ impl Live {
             overlay_changed: false,
             viewports: BTreeMap::new(),
             viewport_changed: false,
+            search_selected: None,
         }
     }
 
@@ -734,6 +748,17 @@ impl Live {
             .as_ref()
             .and_then(|view| native_diff::Mounted::select(view, previous));
         let mut props = input.props();
+        let previous_search =
+            self.input.as_ref().and_then(|input| input.search.as_ref());
+        if input.search.as_ref().zip(previous_search).is_none_or(
+            |(next, previous)| next.view.revision != previous.view.revision,
+        ) {
+            self.search_selected = None;
+        }
+        if let Some(selected) = &self.search_selected {
+            props["search"]["selected"] =
+                serde_json::Value::String(selected.clone());
+        }
         if input.phone_navigation.is_some() {
             props["phone_navigation"]["drawer_open"] =
                 serde_json::Value::Bool(self.overlays.contains(DRAWER));
@@ -823,6 +848,8 @@ impl Live {
         let mount = match &self.rendered {
             Some(current)
                 if current.overlays == self.overlays
+                    && current.frame.search.is_some()
+                        == frame.search.is_some()
                     && !self.overlay_changed =>
             {
                 current.mount
@@ -835,7 +862,8 @@ impl Live {
         let controls = frame
             .base_controls
             .iter()
-            .chain(visible.flat_map(|(_, overlay, _)| &overlay.controls));
+            .chain(visible.flat_map(|(_, overlay, _)| &overlay.controls))
+            .chain(frame.search.iter().flat_map(|search| &search.controls));
         self.registry
             .paint_at_revision(
                 mount,
@@ -884,6 +912,18 @@ impl Live {
         self.viewports.retain(|key, _| {
             NAVIGATION_LISTS.contains(&key.0.as_str()) || lists.contains(key)
         });
+        if let Some(selected) = frame
+            .search
+            .as_ref()
+            .and_then(|search| search.selected.as_ref())
+        {
+            self.search_selected = Some(selected.clone());
+        }
+        if let Some(previous) = &self.rendered
+            && previous.mount != mount
+        {
+            self.registry.unmount(previous.mount);
+        }
         self.rendered = Some(Rendered {
             owner,
             mount,
@@ -994,9 +1034,19 @@ impl Live {
                         Some(Target::Direct(Effect::OpenOverlay(_)))
                     )
             }),
-            on_press: Rc::new(move |state, handle| {
+            on_press: Rc::new(move |state: &mut RuneShellState, handle, tx| {
                 if let Some(live) = live.upgrade() {
-                    live.lock().expect("client root").press(state, handle);
+                    let mut live = live.lock().expect("client root");
+                    if state.overlay.is_search() {
+                        live.activate_search(
+                            state,
+                            handle,
+                            Source::Pointer,
+                            tx,
+                        );
+                    } else {
+                        live.press(state, handle);
+                    }
                 }
             }),
             child: &|token| {
@@ -1126,12 +1176,60 @@ impl Live {
             if agent_form {
                 view = view.px(sp(4.)).py(sp(3.)).scroll(Default::default());
             }
-            Ok::<_, String>((view, rendered_overlays))
+            let search = current
+                .frame
+                .search
+                .as_ref()
+                .map(|palette| {
+                    let active = palette
+                        .selected
+                        .as_ref()
+                        .and_then(|id| self.search_control(id))
+                        .and_then(|control| {
+                            self.registry.control_key(current.mount, control)
+                        })
+                        .map(|key| control_id(&key));
+                    let input = |key: &NodeKey, label: &str| {
+                        (key.0 == search_contract::QUERY_FIELD).then(|| {
+                            search::input(
+                                state,
+                                &controller,
+                                current.mount,
+                                label,
+                                active.clone(),
+                            )
+                        })
+                    };
+                    let header = draw.render_with_shortcuts(
+                        &palette.header,
+                        &input,
+                        &|_| None,
+                    )?;
+                    let results = draw.render_with_shortcuts(
+                        &palette.results,
+                        &input,
+                        &|_| None,
+                    )?;
+                    Ok::<_, String>(search::dialog(
+                        header.view,
+                        results.view,
+                        active,
+                        &controller,
+                        current.mount,
+                        frame.client_overlay_viewport,
+                        frame.theme,
+                    ))
+                })
+                .transpose()?;
+            Ok::<_, String>((view, rendered_overlays, search))
         })();
         match drawn {
-            Ok((view, overlays)) => {
+            Ok((view, overlays, search)) => {
                 for overlay in overlays {
                     (frame.mount_client_overlay)(overlay);
+                }
+                if let Some(search) = search {
+                    (frame.mount_search)(search);
                 }
                 for modal in modals.into_inner() {
                     (frame.mount_modal)(modal);
@@ -1280,6 +1378,153 @@ impl Live {
 
     fn press(&mut self, state: &mut RuneShellState, handle: Handle) {
         self.activate(state, handle, Source::Pointer);
+    }
+
+    fn search_control(&self, id: &str) -> Option<&LocalControl> {
+        let current = self.rendered.as_ref()?;
+        let mut controls = current
+            .frame
+            .search
+            .as_ref()?
+            .controls
+            .iter()
+            .filter(|control| {
+                matches!(
+                    current.frame.targets.get(*control),
+                    Some(Effect::Search(search_contract::Binding {
+                        action: search_contract::Action::Open { row },
+                        ..
+                    })) if row == id
+                )
+            });
+        let control = controls.next()?;
+        controls.next().is_none().then_some(control)
+    }
+
+    fn search_live(&self, state: &RuneShellState, mount: MountId) -> bool {
+        self.activation_context(state)
+            && state.overlay.is_search()
+            && !state.effect_confirmations.is_active()
+            && self.rendered.as_ref().is_some_and(|current| {
+                current.mount == mount && current.frame.search.is_some()
+            })
+            && self
+                .input
+                .as_ref()
+                .and_then(|input| input.search.as_ref())
+                .is_some_and(|search| {
+                    search.view.revision == state.search_revision.to_string()
+                })
+    }
+
+    pub(super) fn step_search(
+        &mut self,
+        state: &RuneShellState,
+        mount: MountId,
+        key: &Key,
+        tx: &mut Tx,
+    ) {
+        if !self.search_live(state, mount) {
+            return;
+        }
+        let Some(palette) = self
+            .rendered
+            .as_ref()
+            .and_then(|current| current.frame.search.as_ref())
+        else {
+            return;
+        };
+        let next = match key {
+            Key::Up => palette.previous.as_ref(),
+            Key::Down => palette.next.as_ref(),
+            _ => None,
+        };
+        if let Some(next) = next
+            && self.search_selected.as_ref() != Some(next)
+        {
+            self.search_selected = Some(next.clone());
+            self.viewport_changed = true;
+            if let Some(control) = self.search_control(next)
+                && let Some(key) = self.registry.control_key(mount, control)
+            {
+                tx.scroll_into_view_in("search-results", control_id(&key));
+            }
+            tx.instant();
+        }
+    }
+
+    pub(super) fn submit_search(
+        &mut self,
+        state: &mut RuneShellState,
+        mount: MountId,
+        tx: &mut Tx,
+    ) {
+        if let Some(id) = self
+            .rendered
+            .as_ref()
+            .and_then(|current| current.frame.search.as_ref())
+            .and_then(|search| search.selected.as_deref())
+            && self.search_live(state, mount)
+            && let Some(control) = self.search_control(id)
+            && let Some(handle) = self.registry.handle(mount, control)
+        {
+            self.activate_search(state, handle, Source::Keyboard, tx);
+        }
+    }
+
+    fn activate_search(
+        &mut self,
+        state: &mut RuneShellState,
+        handle: Handle,
+        source: Source,
+        tx: &mut Tx,
+    ) {
+        let Some(current) = &self.rendered else {
+            return;
+        };
+        if !self.search_live(state, current.mount)
+            || !current.frame.search.as_ref().is_some_and(|search| {
+                search.controls.iter().any(|control| {
+                    self.registry.handle(current.mount, control) == Some(handle)
+                })
+            })
+        {
+            return;
+        }
+        let Some(Target::Direct(Effect::Search(binding))) =
+            self.registry.resolve(&current.owner, handle)
+        else {
+            return;
+        };
+        let Some(snapshot) =
+            self.input.as_ref().and_then(|input| input.search.as_ref())
+        else {
+            return;
+        };
+        let layout = if phone_layout(state) {
+            crate::ShellLayout::Phone
+        } else {
+            state.layout
+        };
+        let Some(latest) = search::Snapshot::capture(state, layout) else {
+            return;
+        };
+        let Some(target) = snapshot.resolve(binding, &latest) else {
+            return;
+        };
+        if self.dispatcher.activate(
+            &self.registry,
+            &current.owner,
+            &Event::capture(handle, source),
+            |effect| matches!(effect, Effect::Search(candidate) if candidate == binding),
+            |_| unreachable!("search uses direct bindings"),
+        ).is_ok() {
+            if let Some(target) = target {
+                target.activate(state, tx);
+            } else {
+                state.apply(crate::ShellAction::CloseSearch);
+            }
+        }
     }
 
     fn submit_project_picker(&mut self, state: &mut RuneShellState) {
@@ -1581,6 +1826,10 @@ impl Live {
     }
 
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
+        self.activation_context(state) && !super::shortcuts::has_overlay(state)
+    }
+
+    fn activation_context(&self, state: &RuneShellState) -> bool {
         !self.overlay_changed
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
             && state
@@ -1590,7 +1839,6 @@ impl Live {
             && state.client_consent.offer.is_none()
             && !state.secret_entry_active()
             && !super::uses_native_route(state)
-            && !super::shortcuts::has_overlay(state)
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
@@ -1988,6 +2236,153 @@ end }}
 
     fn route(state: &RuneShellState) -> Route {
         state.with_workspace(|workspace| workspace.route().clone())
+    }
+
+    #[test]
+    fn client_search_keeps_focus_and_rejects_a_removed_selection_or_composition()
+     {
+        let mut roots = Roots::default();
+        roots
+            .register_luau(
+                identity("search-layout"),
+                1,
+                BTreeMap::from([
+                    (
+                        "client".into(),
+                        r#"
+local ui = require("heiko").ui
+local palette = require("search-palette")
+return ui.root { id = "window", render = function(view, nav)
+    local opener = ui.stack({ui.button("Open palette", nav.phone("search"), "opener")})
+    if view.search then
+        return ui.window(opener, {}, palette.render(view.search, nav))
+    end
+    return opener
+end }
+"#
+                        .into(),
+                    ),
+                    (
+                        "search-palette".into(),
+                        include_str!(
+                            "../../../../client/default/src/search-palette.luau"
+                        )
+                        .into(),
+                    ),
+                ]),
+                "client".into(),
+            )
+            .unwrap();
+        let mut state = workspace(390.0);
+        state.apply_host_update(
+            &HostUpdate::Run(Box::new(
+                RunView::new(
+                    RunId("run-alternate".into()),
+                    "Open alternate",
+                    "coder",
+                    "model",
+                )
+                .in_project("work", "work"),
+            )),
+            0,
+        );
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (390.0, 844.0),
+            &roots,
+            &choice("search-layout"),
+        )
+        .unwrap();
+        let press = |runner: &mut RuneScreenRunner, key| {
+            runner.send_key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+        };
+        let focused = |runner: &RuneScreenRunner| {
+            runner
+                .elements()
+                .into_iter()
+                .find(|node| node.focused && !node.exiting)
+                .and_then(|node| node.key)
+        };
+        let opener = button(&runner, "Open palette").key.unwrap();
+        click(&mut runner, "Open palette");
+        assert_eq!(focused(&runner).as_deref(), Some("search-input"));
+        press(&mut runner, Key::Escape);
+        assert_eq!(focused(&runner).as_ref(), Some(&opener));
+
+        click(&mut runner, "Open palette");
+        press(&mut runner, Key::Text("Open".into()));
+        press(&mut runner, Key::Down);
+        let ActiveRoot::Installed {
+            client: Some(live), ..
+        } = &runner.state().window_root
+        else {
+            panic!("expected the search layout")
+        };
+        let live = Arc::clone(live);
+        {
+            let root = live.lock().unwrap();
+            let rendered = root.rendered.as_ref().unwrap();
+            assert_eq!(rendered.owner.package, PackageId::new("search-layout"));
+            assert_eq!(
+                rendered.owner.contribution,
+                ContributionId::new("window")
+            );
+            let id = rendered
+                .frame
+                .search
+                .as_ref()
+                .unwrap()
+                .selected
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                root.input
+                    .as_ref()
+                    .unwrap()
+                    .search
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .rows
+                    .iter()
+                    .find(|row| row.id == *id)
+                    .unwrap()
+                    .label,
+                "Open beta"
+            );
+            assert!(root.search_control(id).is_some());
+        }
+
+        runner.state_mut().runs.retain(|run| run.id != "run-b");
+        runner.state_mut().take_events();
+        runner.state_mut().take_workspace_events();
+        press(&mut runner, Key::Enter);
+        press(&mut runner, Key::Enter);
+        assert_eq!(route(runner.state()), Route::inbox());
+        assert!(runner.state().overlay.is_search());
+        assert!(runner.state_mut().take_events().is_empty());
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+
+        press(&mut runner, Key::Escape);
+        click(&mut runner, "Open palette");
+        press(&mut runner, Key::Text("Open alternate".into()));
+        runner.ime(Ime::Preedit("続".into(), Some((3, 3)), Vec::new()));
+        press(&mut runner, Key::Enter);
+        assert_eq!(route(runner.state()), Route::inbox());
+        assert!(runner.state().overlay.is_search());
+        runner.ime(Ime::Commit(" ".into()));
+        press(&mut runner, Key::Enter);
+        assert_eq!(
+            route(runner.state()),
+            Route::Run(RunId("run-alternate".into()))
+        );
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert_eq!(runner.state_mut().take_events().iter().filter(|event| matches!(
+            event, crate::ShellEvent::Navigated { to: crate::ShellRoute::Run(id), .. } if id == "run-alternate"
+        )).count(), 1);
     }
 
     fn events(

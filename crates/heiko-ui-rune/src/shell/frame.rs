@@ -8,7 +8,7 @@ use rune::{ClipboardContent, Cx, El, Tx, col, el, row};
 use super::{
     inspector_drawer_overlay,
     phone_drawer_overlay,
-    search_palette_overlay,
+    search::search_palette_overlay,
 };
 use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
@@ -19,6 +19,7 @@ pub struct ContentFrame<'a> {
     pub theme: &'a Theme,
     pub mount_modal: &'a dyn Fn(El),
     pub(super) mount_client_overlay: &'a dyn Fn(El),
+    pub(super) mount_search: &'a dyn Fn(El),
     pub(super) client_overlay_viewport: (f32, f32),
     body_mounted: &'a Cell<bool>,
 }
@@ -40,6 +41,7 @@ impl ContentFrame<'_> {
             theme: self.theme,
             mount_modal,
             mount_client_overlay: self.mount_client_overlay,
+            mount_search: self.mount_search,
             client_overlay_viewport: self.client_overlay_viewport,
             body_mounted: self.body_mounted,
         }
@@ -103,6 +105,8 @@ pub(super) fn render(
     let client_overlays = std::cell::RefCell::new(Vec::new());
     let mount_client_overlay =
         |overlay| client_overlays.borrow_mut().push(overlay);
+    let client_search = std::cell::RefCell::new(None);
+    let mount_search = |view| *client_search.borrow_mut() = Some(view);
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
     let safe_top = safe_top.max(cx.full_screen_top_inset());
     let safe_bottom = safe_bottom.max(cx.keyboard_inset());
@@ -124,6 +128,7 @@ pub(super) fn render(
             theme: &t,
             mount_modal: &mount_modal,
             mount_client_overlay: &mount_client_overlay,
+            mount_search: &mount_search,
             client_overlay_viewport,
             body_mounted: &body_mounted,
         },
@@ -211,8 +216,10 @@ pub(super) fn render(
                 .child(inspector_drawer_overlay(s, 390.0, 844.0, layout, &t));
         }
         if s.overlay.is_search() {
-            phone_frame = phone_frame
-                .child(search_palette_overlay(s, 390.0, 844.0, layout, &t));
+            phone_frame =
+                phone_frame.child(client_search.into_inner().unwrap_or_else(
+                    || search_palette_overlay(s, 390.0, 844.0, layout, &t),
+                ));
         }
         let root = col()
             .key("shell-root")
@@ -248,7 +255,9 @@ pub(super) fn render(
     }
 
     if s.overlay.is_search() {
-        root = root.child(search_palette_overlay(s, width, height, layout, &t));
+        root = root.child(client_search.into_inner().unwrap_or_else(|| {
+            search_palette_overlay(s, width, height, layout, &t)
+        }));
     }
 
     escape(s, root)

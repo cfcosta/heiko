@@ -68,8 +68,8 @@ function heiko.ui.root(spec)
 	return declaration("root", spec, rootFields)
 end
 
-function heiko.ui.window(body, overlays)
-	return { piece = "window", body = body, overlays = array(overlays) }
+function heiko.ui.window(body, overlays, search)
+	return { piece = "window", body = body, overlays = array(overlays), search = search }
 end
 
 function heiko.ui.with_header(header, content)

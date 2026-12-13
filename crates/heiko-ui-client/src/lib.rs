@@ -23,6 +23,7 @@ pub mod remote;
 pub mod resolve;
 pub mod route;
 pub mod run_header;
+pub mod search;
 pub mod secret_entry;
 pub mod sidebar;
 pub mod type_names;

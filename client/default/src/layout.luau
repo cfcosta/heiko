@@ -7,6 +7,7 @@ local sidebar = require("sidebar")
 local project_picker = require("project-picker")
 local phone_navigation = require("phone-navigation")
 local phone_lists = require("phone-lists")
+local search_palette = require("search-palette")
 
 local layout = {}
 
@@ -72,8 +73,9 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 	elseif picker then
 		content = heiko.ui.with_header(picker, content)
 	end
-	if #overlays > 0 then
-		return heiko.ui.window(content, overlays)
+	local search = if window.search then search_palette.render(window.search, navigation) else nil
+	if #overlays > 0 or search then
+		return heiko.ui.window(content, overlays, search)
 	end
 	return content
 end

@@ -541,7 +541,7 @@ impl Mounted {
             registry: &live.bindings,
             mount: self.mount,
             bindings: &frame.bindings,
-            on_press: Rc::new(move |state, handle| {
+            on_press: Rc::new(move |state, handle, _| {
                 if permits.as_ref().is_none_or(|allows| allows(state))
                     && let Some(page) = page.upgrade()
                 {

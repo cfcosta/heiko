@@ -840,6 +840,12 @@ impl RuneSession {
                     self.ensure_packaged_fixture_root()?;
                     scenario.open(self.runner.state_mut());
                     true
+                } else if screen == "client-search" {
+                    self.ensure_packaged_fixture_root()?;
+                    self.runner
+                        .state_mut()
+                        .apply(ShellAction::Navigate(ShellRoute::Inbox));
+                    true
                 } else if let Some(host) = &self.host {
                     self.runner.state_mut().update_workspace(|ws| {
                         (crate::open(screen, ws, host), Vec::new())

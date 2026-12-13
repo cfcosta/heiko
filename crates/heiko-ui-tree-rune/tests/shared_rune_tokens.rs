@@ -141,7 +141,7 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
         registry: &registry,
         mount,
         bindings: &BTreeMap::new(),
-        on_press: Rc::new(|_: &mut (), _| panic!("static plan")),
+        on_press: Rc::new(|_: &mut (), _, _| panic!("static plan")),
         child: &|token| {
             assert_eq!(token, MountToken(1));
             Some(Draw::<()>::new(&Palette::HEIKO, "mounted-code").draw(&code()))

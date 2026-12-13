@@ -164,6 +164,11 @@ export type Sidebar = {
     read anchor_index: number?, read rows: { read [number]: SidebarRow },
 }
 export type SidebarAction = { kind: "open", row: string } | { kind: "toggle_group", row: string }
+export type Search = {
+    read revision: string, read query: string, read selected: string?,
+    read rows: { read [number]: { read id: string, read label: string, read detail: string } },
+}
+export type SearchAction = { kind: "open", row: string } | { kind: "close" }
 export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
@@ -172,6 +177,7 @@ export type Window = {
     read sidebar: Sidebar?,
     read phone_drawer: Sidebar?,
     read phone_list: { read kind: "runs" | "more", read page: Sidebar }?,
+    read search: Search?,
     read phone_navigation: {
         read revision: string, read tab: Tab, read title: string, read project: string?, read back: boolean,
         read drawer_open: boolean, read attention: number, read unsent: number,
@@ -212,6 +218,7 @@ export type Navigation = {
     read project: (string) -> Action,
     read tab: (Tab) -> Action,
     read go: (Route) -> Action,
+    read open_search: () -> Action,
     read open_overlay: (string) -> Action,
     read dismiss_overlay: (string) -> Action,
     read workspace_repository: (string?) -> Action,
@@ -223,12 +230,16 @@ export type Navigation = {
     read phone: ("search" | "details" | "cancel_run" | "outbox") -> Action,
     read phone_list: (SidebarAction) -> Action,
     read project_picker: ("submit" | "cancel") -> Action,
+    read search: (SearchAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
     id: string, anchor: string, alternate_anchor: string?, label: string, kind: "popover" | "sheet" | "drawer", content: Piece,
 }
-export type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay } }
+export type SearchPalette = {
+    header: Piece, results: Piece, selected: string?, previous: string?, next: string?,
+}
+export type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay }, read search: SearchPalette? }
 type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece | WindowLayout
 export type Shortcut = { read chord: string, read control: string }
 type ShortcutList = { read [number]: Shortcut }
@@ -293,7 +304,7 @@ type UI = {
     read input: (string, string, string) -> Piece,
     read style: (Piece, Style) -> Piece,
     read overlay: (Overlay) -> Overlay,
-    read window: (Piece, { read [number]: Overlay }) -> WindowLayout,
+    read window: (Piece, { read [number]: Overlay }, SearchPalette?) -> WindowLayout,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read virtual_list: (VirtualSource, VirtualViewport?) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
