@@ -29,7 +29,7 @@ use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
     shell::{
-        client_page::{InspectedEditorControl, Mounted},
+        client_page::{CommandReport, InspectedEditorControl, Mounted},
         root::Choice,
     },
 };
@@ -552,33 +552,69 @@ impl Preview {
             );
         }
         let mut accepted = Vec::with_capacity(submissions.len());
+        let mut failure = None;
         for submission in submissions {
-            let id = submission.operation.request().id;
-            mounted.finish(id);
-            if submission.initiator != mounted.mount()
-                || submission.origin != fixture.origin()
-                || self.connection != Connection::Online
+            let key = submission.key();
+            if key.initiator != mounted.mount()
+                || key.origin != fixture.origin()
             {
-                return Err(
-                    "the operation is outside the online preview fixture"
-                        .to_owned(),
+                failure.get_or_insert(
+                    "the operation is outside the online preview fixture",
                 );
+                continue;
             }
+            if self.connection != Connection::Online {
+                state.report_client_command(
+                    &key,
+                    CommandReport::Outcome(Outcome::Denied),
+                );
+                failure.get_or_insert(
+                    "the operation is outside the online preview fixture",
+                );
+                continue;
+            }
+
+            state.report_client_command(&key, CommandReport::Admitted);
             self.commands += 1;
-            let result =
-                runtime.block_on(fixture.commit(&submission.operation, 0))?;
+            let committed =
+                runtime.block_on(fixture.commit(&submission.operation, 0));
+            let Ok(result) = committed else {
+                state.report_client_command(&key, CommandReport::Unknown);
+                failure.get_or_insert(
+                    "the preview fixture could not confirm the operation",
+                );
+                continue;
+            };
             self.writes += usize::from(result.changed);
-            if !matches!(result.outcome, Outcome::Applied { .. }) {
-                return Err(
-                    "the preview fixture refused the operation".to_owned()
+            let applied = matches!(result.outcome, Outcome::Applied { .. });
+            state.report_client_command(
+                &key,
+                CommandReport::Outcome(result.outcome),
+            );
+            if !applied {
+                failure
+                    .get_or_insert("the preview fixture refused the operation");
+                continue;
+            }
+
+            accepted.push(submission.operation);
+            if let Ok(read) = runtime.block_on(fixture.read(mounted.query())) {
+                self.reads += 1;
+                if mounted.publish(&read).is_err() {
+                    failure.get_or_insert(
+                        "the preview fixture could not refresh the page",
+                    );
+                }
+            } else {
+                failure.get_or_insert(
+                    "the preview fixture could not refresh the page",
                 );
             }
-            let read = runtime.block_on(fixture.read(mounted.query()))?;
-            self.reads += 1;
-            mounted.publish(&read)?;
-            accepted.push(submission.operation);
         }
-        Ok(accepted)
+        match failure {
+            Some(reason) => Err(reason.to_owned()),
+            None => Ok(accepted),
+        }
     }
 
     pub fn headless(
@@ -806,4 +842,229 @@ fn poll(state: &mut RuneShellState, now: f64, tx: &mut Tx) -> bool {
         }
         session.poll(state, now)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_luau_plugins_host::packages;
+    use heiko_ui_client::{RecordId, Revision};
+
+    use super::*;
+
+    const MANIFEST: &str = r#"
+name = "preview-task-editor"
+version = "0.1.0"
+description = "Disposable preview regression"
+contract = "src/contract.luau"
+
+[client]
+api = 1
+
+[client.imports.tasks]
+service = "preview-task-editor.tasks"
+version = 1
+queries = ["list"]
+commands = ["finish"]
+"#;
+    const SDK_ENTRY: &str = include_str!(
+        "../../../heiko-plugin/examples/client-sdk/project-row-editor.luau"
+    );
+    const SDK_HELPER: &str = include_str!(
+        "../../../heiko-plugin/examples/client-sdk/stateful-edit.luau"
+    );
+    const SDK_CONTRACT: &str = include_str!(
+        "../../../heiko-plugin/examples/client-sdk/row-editor-contract.luau"
+    );
+    const SDK_FIXTURE: &str = include_str!(
+        "../../../heiko-plugin/examples/client-sdk/row-editor-preview.json"
+    );
+
+    fn package(directory: &std::path::Path) -> Package {
+        std::fs::create_dir(directory.join("src")).unwrap();
+        for (path, source) in [
+            ("heiko.toml", MANIFEST),
+            ("src/client.luau", SDK_ENTRY),
+            ("src/stateful-edit.luau", SDK_HELPER),
+            ("src/contract.luau", SDK_CONTRACT),
+            (
+                "src/plugin.luau",
+                "error('preview must not evaluate the provider')",
+            ),
+        ] {
+            std::fs::write(directory.join(path), source).unwrap();
+        }
+        let files = packages::read(directory).unwrap();
+        Package::preview(&files, directory).unwrap()
+    }
+
+    fn click(runner: &mut RuneScreenRunner, label: &str, index: usize) {
+        let mut buttons = runner
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && !element.inert
+                    && element.role == "button"
+                    && element.label.as_deref() == Some(label)
+            })
+            .collect::<Vec<_>>();
+        buttons.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        let [x, y, w, h] = buttons
+            .get(index)
+            .unwrap_or_else(|| panic!("missing {label} at index {index}"))
+            .rect;
+        runner.click_xy(x + w / 2., y + h / 2.);
+    }
+
+    fn sees(runner: &RuneScreenRunner, label: &str) -> bool {
+        runner
+            .elements()
+            .iter()
+            .any(|el| !el.exiting && el.text.as_deref() == Some(label))
+    }
+
+    fn paint(runner: &mut RuneScreenRunner) {
+        runner.invalidate();
+        runner.settle();
+    }
+
+    #[test]
+    fn client_preview_delivers_each_result_to_the_initiating_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = package(directory.path());
+        let mail = RecordId::new("mail");
+        let invoice = RecordId::new("invoice");
+        for viewport in [(390., 844.), (1440., 900.)] {
+            for reverse in [false, true] {
+                for (conflicts, reopen) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let mut spec: Spec =
+                        serde_json::from_str(SDK_FIXTURE).unwrap();
+                    spec.reverse = reverse;
+                    let (mut preview, state) = Preview::open(
+                        &package,
+                        spec.clone(),
+                        Connection::Online,
+                        viewport,
+                    )
+                    .unwrap();
+                    let mut runner = RuneScreenRunner::new(state, viewport);
+                    click(&mut runner, "Edit", usize::from(!reverse));
+                    assert!(sees(&runner, "Review Mail"));
+                    assert!(!preview.poll(runner.state_mut(), 0.));
+                    click(&mut runner, "Review Mail", 0);
+                    assert!(sees(&runner, "Finish Mail"));
+                    assert!(!preview.poll(runner.state_mut(), 1.));
+                    assert_eq!(
+                        (preview.reads, preview.commands, preview.writes),
+                        (1, 0, 0)
+                    );
+                    let row = spec
+                        .records
+                        .get_mut("tasks")
+                        .unwrap()
+                        .iter_mut()
+                        .find(|row| row.id == mail)
+                        .unwrap();
+                    if conflicts {
+                        row.revision = Revision::new("changed");
+                        let Content::Page {
+                            fixture, runtime, ..
+                        } = &preview.content
+                        else {
+                            unreachable!();
+                        };
+                        runtime
+                            .block_on(
+                                fixture.replace_record("tasks", row.clone()),
+                            )
+                            .unwrap();
+                    }
+                    click(&mut runner, "Finish Mail", 0);
+                    assert!(sees(&runner, "waiting"));
+                    let [submission] =
+                        runner.state().pending_client_submissions()
+                    else {
+                        panic!("one exact submission");
+                    };
+                    let key = submission.key();
+                    assert_eq!(submission.operation.request().target.id, mail);
+                    assert_eq!(
+                        submission.operation.request().target.revision.as_str(),
+                        "r1"
+                    );
+                    assert_eq!(
+                        submission.operation.request().arguments["note"],
+                        "Bring a stamp"
+                    );
+                    let mut foreign = key.clone();
+                    foreign.origin.principal =
+                        "different-preview-principal".into();
+                    assert!(!runner.state().report_client_command(
+                        &foreign,
+                        CommandReport::Outcome(Outcome::Denied),
+                    ));
+                    assert!(
+                        runner.state().report_client_command(
+                            &key,
+                            CommandReport::Unknown
+                        )
+                    );
+                    paint(&mut runner);
+                    assert!(sees(&runner, "waiting"));
+                    if reopen {
+                        click(&mut runner, "Close editor", 0);
+                        click(&mut runner, "Edit", usize::from(!reverse));
+                        assert!(sees(&runner, "Review Mail"));
+                    }
+                    assert!(preview.poll(runner.state_mut(), 2.));
+                    paint(&mut runner);
+
+                    let Content::Page {
+                        fixture, runtime, ..
+                    } = &preview.content
+                    else {
+                        unreachable!();
+                    };
+                    let lookup = |id| {
+                        runtime
+                            .block_on(fixture.record("tasks", id))
+                            .unwrap()
+                            .unwrap()
+                    };
+                    assert_eq!(lookup(&mail)["done"], !conflicts);
+                    assert_eq!(lookup(&invoice)["done"], false);
+                    assert_eq!(lookup(&invoice)["revision"], "r2");
+                    let result = if conflicts { "conflict" } else { "applied" };
+                    let text = if reopen { "Review Mail" } else { result };
+                    assert!(sees(&runner, text), "editor should show {text}");
+                    if reopen {
+                        assert!(!sees(&runner, result));
+                    }
+                    assert!(!sees(&runner, "waiting"));
+                    assert_eq!(preview.diagnostic().is_some(), conflicts);
+                    for tick in 3..35 {
+                        assert!(
+                            !preview.poll(runner.state_mut(), f64::from(tick))
+                        );
+                        paint(&mut runner);
+                        assert!(sees(&runner, text));
+                    }
+                    assert_eq!(preview.commands, 1);
+                    assert_eq!(preview.reads, if conflicts { 1 } else { 2 });
+                    assert_eq!(preview.writes, usize::from(!conflicts));
+                    assert!(
+                        runner.state().pending_client_submissions().is_empty()
+                    );
+                    assert!(!runner.state().report_client_command(
+                        &key,
+                        CommandReport::Outcome(Outcome::Denied)
+                    ));
+                    paint(&mut runner);
+                    assert!(sees(&runner, text));
+                }
+            }
+        }
+    }
 }
