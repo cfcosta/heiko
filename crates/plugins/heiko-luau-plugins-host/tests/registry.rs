@@ -3179,6 +3179,14 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         assert!(archive.file("src/plugin.luau").is_none());
         assert!(archive.file("tests/panel.luau").is_none());
         let digest = archive.digest().to_owned();
+        let saved_bytes = archive.as_bytes().to_vec();
+        let saved_pins = layouts[0].pins.clone();
+        assert_eq!(layouts[0].byte_len as usize, saved_bytes.len());
+        let cloned = registry.installed_presentations();
+        assert!(std::ptr::eq(
+            archive.as_bytes(),
+            cloned[0].archive.as_bytes()
+        ));
 
         let reopened = registry_at();
         reopened.load_built_in().await;
@@ -3187,6 +3195,14 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
         let layouts = reopened.installed_presentations();
         assert_eq!(layouts.len(), 1);
         assert_eq!(layouts[0].archive.digest(), digest);
+        assert_eq!(layouts[0].archive.as_bytes(), saved_bytes);
+        assert_eq!(layouts[0].byte_len as usize, saved_bytes.len());
+        assert_eq!(layouts[0].pins, saved_pins);
+        let cloned = reopened.installed_presentations();
+        assert!(std::ptr::eq(
+            layouts[0].archive.as_bytes(),
+            cloned[0].archive.as_bytes()
+        ));
         reopened.lists_projects(&[ProjectCtx {
             id: "work".into(),
             name: "Work".into(),
@@ -3552,6 +3568,42 @@ tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
             .await
             .unwrap();
         assert_ne!(cold.installed_presentations()[0].archive.digest(), digest);
+        let pins = cold.installed_presentations()[0].pins.clone();
+        write(
+            &panel,
+            "src/client.luau",
+            &LAYOUT.replace("Desktop Tasks", "Updated desktop tasks"),
+        );
+        let updated = packages::install(&panel, &data, &*vcs).await.unwrap();
+        cold.reload(&*repo, &updated.commit).await;
+        let saved = cold.installed_presentations()[0].clone();
+        assert_ne!(saved.archive.as_bytes(), saved_bytes);
+        assert_eq!(saved.byte_len as usize, saved.archive.as_bytes().len());
+        assert_eq!(saved.pins, pins);
+        let cache_file = data
+            .join("approved-client-archives")
+            .join(format!("{}.bundle", saved.archive.digest()));
+        assert_eq!(fs::read(cache_file).unwrap(), saved.archive.as_bytes());
+
+        let mut broken_paths = packages::read(&panel).unwrap().to_paths();
+        broken_paths.retain(|(name, _)| name != "src/client.luau");
+        broken_paths.push(("src/client.luau".to_owned(), b"return 3".to_vec()));
+        let broken = repo
+            .commit_folder_on_trunk(
+                "desk-panel",
+                &broken_paths,
+                "Broken layout candidate",
+            )
+            .await
+            .unwrap();
+        let fallback = registry_at();
+        fallback.load_built_in().await;
+        fallback.reload(&*repo, &broken).await;
+        let actual = fallback.installed_presentations()[0].clone();
+        assert_eq!(actual.archive.as_bytes(), saved.archive.as_bytes());
+        assert_eq!(actual.archive.digest(), saved.archive.digest());
+        assert_eq!(actual.byte_len, saved.byte_len);
+        assert_eq!(actual.pins, saved.pins);
         cold.set_enabled("desk-panel", false).await.unwrap();
         assert!(cold.installed_presentations().is_empty());
 

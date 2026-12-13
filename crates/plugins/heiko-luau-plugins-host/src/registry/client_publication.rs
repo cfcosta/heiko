@@ -525,6 +525,14 @@ return h.ui.root {{ id = "window", render = function() return h.ui.text("{label}
         std::fs::remove_file(&archives).unwrap();
         let first = registry.publish_client(caller.clone()).await.unwrap();
         assert_eq!(first.generation.get(), 1);
+        let mut stale_length = first.clone();
+        stale_length.bytes -= 1;
+        assert!(
+            verify_archive(&dir, &stale_length)
+                .unwrap_err()
+                .to_string()
+                .contains("byte count changed")
+        );
 
         prepare(&registry, "second").await;
         let held = registry.publication_selection(&caller).unwrap();

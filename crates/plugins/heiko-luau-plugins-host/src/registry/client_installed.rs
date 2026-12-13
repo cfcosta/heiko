@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use heiko_ui_client::{
@@ -27,9 +26,7 @@ use crate::{
 #[derive(Clone)]
 pub(super) struct Presentation {
     pub digest: String,
-    bytes: Arc<Vec<u8>>,
     pub archive: Verified,
-    pub byte_len: u64,
     pub pins: BTreeMap<String, PublicPin>,
 }
 
@@ -156,8 +153,6 @@ pub(super) fn prepare(
     Ok(Presentation {
         digest: files.digest(),
         archive,
-        byte_len: bundle.bytes.len() as u64,
-        bytes: Arc::new(bundle.bytes),
         pins: public,
     })
 }
@@ -174,10 +169,14 @@ fn archive_path(data: &Path, digest: &str) -> Option<PathBuf> {
 }
 
 impl Presentation {
+    fn as_bytes(&self) -> &[u8] {
+        self.archive.as_bytes()
+    }
+
     pub async fn keep(&self, data: &Path) -> std::io::Result<()> {
         let path =
             archive_path(data, self.archive.digest()).expect("verified digest");
-        heiko_ai::files::write_private_async(&path, &self.bytes).await
+        heiko_ai::files::write_private_async(&path, self.as_bytes()).await
     }
 
     pub async fn restore(
@@ -212,8 +211,6 @@ impl Presentation {
             .collect();
         let candidate = Self {
             digest: allowed.digest.clone(),
-            byte_len: bytes.len() as u64,
-            bytes: Arc::new(bytes),
             archive,
             pins,
         };
@@ -315,7 +312,7 @@ impl Registry {
             .map(|(_, presentation)| {
                 heiko_ui_plugin::client_services::InstalledPresentation {
                     archive: presentation.archive.clone(),
-                    byte_len: presentation.byte_len,
+                    byte_len: presentation.as_bytes().len() as u64,
                     pins: presentation.pins.clone(),
                 }
             })
@@ -525,5 +522,130 @@ mod tests {
                 );
             }
         });
+    }
+    fn presentation_with_payload(size: usize) -> Presentation {
+        let paths = [
+            (
+                "heiko.toml".to_owned(),
+                b"name = \"layout-buffer\"\nversion = \"1.0.0\"\ndescription = \"fixture\"\n[client]\napi = 1".to_vec(),
+            ),
+            (
+                "src/client.luau".to_owned(),
+                format!(
+                    "local ui = require('heiko').ui; return ui.root {{ id = 'window', render = function() return ui.text({:?}) end }}",
+                    "ab".repeat(size),
+                ).into_bytes(),
+            ),
+        ];
+        let files = Files::from_paths(&paths, PLUGIN).unwrap();
+        prepare(files, &paths, &[], &BTreeMap::new()).unwrap()
+    }
+
+    fn has_one_buffer(presentation: &Presentation) {
+        let copy = presentation.archive.clone();
+        let expected = presentation.archive.as_bytes();
+        assert!(!expected.is_empty());
+        assert!(
+            std::ptr::eq(presentation.as_bytes(), expected),
+            "persistence uses a second archive allocation"
+        );
+        assert!(
+            std::ptr::eq(presentation.as_bytes(), copy.as_bytes()),
+            "the live clone must share the same archive allocation"
+        );
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn client_desktop_install_owns_one_buffer_and_restores_only_verified_bytes(
+        tc: TestCase,
+    ) {
+        let size = tc.draw(gs::integers::<usize>().max_value(2048));
+        let position = tc.draw(gs::integers::<usize>().max_value(65535));
+        let truncate = tc.draw(gs::booleans());
+        block_on_io(async move {
+            let root = tempfile::tempdir().unwrap();
+            let fresh = presentation_with_payload(size);
+            has_one_buffer(&fresh);
+            let approved = Allowed {
+                digest: fresh.digest.clone(),
+                declaration: heiko_luau_plugins::Declaration::default(),
+                presentation: Some(fresh.pins.clone()),
+                client_archive: Some(fresh.archive.digest().to_owned()),
+            };
+            assert_ne!(&fresh.digest, fresh.archive.digest());
+            let path =
+                archive_path(root.path(), fresh.archive.digest()).unwrap();
+            fresh.keep(root.path()).await.unwrap();
+            let bytes = fresh.as_bytes();
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), bytes);
+            let restored =
+                Presentation::restore(root.path(), "layout-buffer", &approved)
+                    .await
+                    .unwrap();
+            has_one_buffer(&restored);
+            assert_eq!(restored.digest, fresh.digest);
+            assert_eq!(restored.archive.digest(), fresh.archive.digest());
+            assert_eq!(restored.as_bytes(), bytes);
+            assert_eq!(restored.pins, fresh.pins);
+
+            let mut mutated = bytes.to_vec();
+            let index = position % bytes.len();
+            if truncate {
+                mutated.truncate(index);
+            } else {
+                mutated[index] ^= 0b1000_0000;
+            }
+            tokio::fs::write(&path, &mutated).await.unwrap();
+            let verifier = Verified::verify(&mutated, fresh.archive.digest());
+            let actual =
+                Presentation::restore(root.path(), "layout-buffer", &approved)
+                    .await;
+            assert_eq!(actual.is_some(), verifier.is_ok());
+            assert!(actual.is_none());
+
+            let held = restored.archive.clone();
+            assert!(std::ptr::eq(held.as_bytes(), restored.as_bytes()));
+            assert_eq!(held.as_bytes(), bytes);
+        });
+    }
+
+    #[tokio::test]
+    async fn client_desktop_install_checks_approved_digest_and_archive_size_on_restore()
+     {
+        let data = tempfile::tempdir().unwrap();
+        let fresh = presentation_with_payload(16);
+        let wrong = "0".repeat(64);
+        let approved = Allowed {
+            digest: fresh.digest,
+            declaration: heiko_luau_plugins::Declaration::default(),
+            presentation: Some(BTreeMap::new()),
+            client_archive: Some(wrong.clone()),
+        };
+        let path = archive_path(data.path(), &wrong).unwrap();
+        tokio::fs::create_dir_all(path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&path, fresh.archive.as_bytes())
+            .await
+            .unwrap();
+        assert!(
+            Presentation::restore(data.path(), "layout-buffer", &approved)
+                .await
+                .is_none()
+        );
+        let oversized = heiko_ui_client::bundle::MAX_BUNDLE_BYTES as u64 + 1;
+        tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .await
+            .unwrap()
+            .set_len(oversized)
+            .await
+            .unwrap();
+        assert!(
+            Presentation::restore(data.path(), "layout-buffer", &approved)
+                .await
+                .is_none()
+        );
     }
 }
