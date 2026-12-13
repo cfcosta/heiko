@@ -17,71 +17,14 @@ use heiko_ui_client::{
     resolve::{PublishedService, Resolutions, resolve},
 };
 
-const SCHEMA: &str = r#"
-return {
-    tasks = {
-        version = 1,
-        scope = "project",
-        row = { title = "string", done = "boolean" },
-        queries = { list = { returns = "rows", limit = 20 } },
-        commands = { finish = { target = "row", returns = "row" } },
-    },
-}
-"#;
+const SCHEMA: &str = include_str!("../examples/client-sdk/contract.luau");
 
-const CLIENT: &str = r#"--!strict
-local heiko = require("heiko")
-local ui = heiko.ui
-local tasks = heiko.services.tasks
+const CLIENT: &str =
+    include_str!("../examples/client-sdk/external-layout.luau");
 
-return ui.project_page {
-    id = "tasks",
-    title = "Checklist",
-    body = tasks.list():each(function(task: index<heiko.ServiceRows, "tasks">)
-        if task.done then
-            return ui.text("Completed " .. task.title)
-        end
-        return ui.button("Finish " .. task.title, tasks.finish(task))
-    end),
-}
-"#;
+const PREVIEW: &str = include_str!("../examples/client-sdk/preview.json");
 
-const PREVIEW: &str = r#"{
-  "project": "sample",
-  "records": {
-    "tasks": [
-      { "id": "mail", "title": "Mail", "done": false, "revision": "r1" },
-      { "id": "invoice", "title": "Invoice", "done": false, "revision": "r2" }
-    ]
-  },
-  "commands": { "tasks": { "finish": { "done": true } } }
-}
-"#;
-
-const TEST: &str = r#"--!strict
-local t = require("heiko").test
-local tasks = t.service("tasks")
-
-t.screen("finish one checklist record", function(app)
-    local page = t.mount(app, {
-        project = "sample",
-        records = { [tasks] = {
-            { id = "mail", title = "Mail", done = false, revision = "r1" },
-            { id = "invoice", title = "Invoice", done = false, revision = "r2" },
-        } },
-        commands = { [tasks] = { finish = { done = true } } },
-    })
-    local request = page:press(tasks.finish, "invoice")
-    t.equal(request.record, "invoice")
-    t.equal(request.expected, "r2")
-    t.equal(page:deliver(request).status, "ok")
-    t.equal(page:stats().operations, 1)
-    t.equal(page:stats().writes, 1)
-    t.equal(assert(page:record(tasks, "mail")).done, false)
-    t.equal(assert(page:record(tasks, "invoice")).done, true)
-    app:assert_text("Completed Invoice")
-end)
-"#;
+const TEST: &str = include_str!("../examples/client-sdk/checklist-test.luau");
 
 pub fn write(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let manifest = format!(

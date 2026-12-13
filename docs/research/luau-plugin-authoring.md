@@ -1,9 +1,7 @@
 # Writing a Luau interface plugin
 
-Research proposal, 2026-12-12. The examples target a proposed API.
-[Experiments](#what-the-experiments-proved) used `490b181069f2` and
-disposable adapters. Today's `heiko-plugin` cannot load these files
-directly. See also the [UI architecture](luau-ui.md) and the
+The starter, CLI help and examples below share the sources exercised by
+the packaged SDK tests. See also the [UI architecture](luau-ui.md) and the
 [sync protocol](luau-ui-sync.md).
 
 A layout author should be able to change the page below, press a
@@ -27,9 +25,9 @@ local ui = heiko.ui
 local tasks = heiko.services.tasks
 
 return ui.project_page {
-    id = "checklist",
+    id = "tasks",
     title = "Checklist",
-    body = tasks.list():each(function(task)
+    body = tasks.list():each(function(task: index<heiko.ServiceRows, "tasks">)
         if task.done then
             return ui.text("Completed " .. task.title)
         end
@@ -38,18 +36,17 @@ return ui.project_page {
 }
 ```
 
-The SDK infers the type of `task` from the service. Completion offers
+The row annotation uses the imported service's generated record type.
+Completion offers
 `title`, `done`, `id` and `revision`. `tasks.list()` declares a read.
 `:each` gives each row a stable key. `tasks.finish(task)` describes an
 action on that revision of that record. None of these calls sends a
 message during rendering.
 
 The page contributes its own navigation entry. A different root can put
-it in a sidebar, a tab or search results. The default list handles loading,
-empty, stale, denied, unavailable and error states. A plugin can customize
-each state independently. In particular, a failed read must never look
-like an empty list. Give queued writes a visible pending state, suppress
-repeat activation while pending and offer recovery on rejection.
+it in a sidebar, a tab or search results. The default list renders separate loading, empty, stale, denied,
+unavailable and error states. The native dispatcher suppresses repeat
+activation while a command is pending.
 
 ### Use an existing service
 
@@ -65,7 +62,7 @@ description = "A checklist for this project."
 api = 1
 
 [client.imports]
-tasks = { service = "checklist.tasks", version = 1, queries = ["list"], commands = ["finish"] }
+tasks = { service = "fixture-tasks.tasks", version = 1, queries = ["list"], commands = ["finish"] }
 ```
 
 `tasks` is a local alias. Resolve it against the published contract and
@@ -76,6 +73,53 @@ and current grant still constrain every read and write. A missing required
 service blocks that contribution with an explanation. An optional import
 must handle absence explicitly. Changing providers rebinds future reads
 and leaves accepted operations attached to their original provider.
+
+## Run the published examples
+
+`heiko-plugin examples` lists the exact sources shipped with the CLI and used
+by the [example tests](../../crates/heiko-plugin/examples/client-sdk/).
+Use `heiko-plugin examples external-layout` to print the starter page or
+`heiko-plugin examples commands` to print the offline workflow.
+
+```sh
+heiko-plugin new example-checklist --ui
+cd example-checklist
+heiko-plugin check .
+heiko-plugin types .
+heiko-plugin preview . --headless
+heiko-plugin test . --filter "finish one checklist record" --jobs 1
+```
+
+Configure your editor to start `heiko-plugin editor .` over stdio in the
+package folder. Definition links open the original package source or service
+contract. The [editor setup](#edit-a-heiko-package-in-neovim) lists the
+Neovim configuration.
+
+A failing screen property can emit a `preview-reproduce` token and a Hegel
+`reproduce` token. Keep the package and fixture at the revisions used to
+generate them.
+
+```sh
+heiko-plugin preview . --reproduce "$PREVIEW_REPLAY"
+heiko-plugin test . --reproduce "$HEGEL_REPLAY"
+```
+
+For a schema refresh, write the published provider into a neighboring folder
+and resolve the lock against its contract.
+
+```sh
+mkdir -p ../fixture-tasks/src
+heiko-plugin examples provider-manifest > ../fixture-tasks/heiko.toml
+heiko-plugin examples contract > ../fixture-tasks/src/contract.luau
+heiko-plugin examples provider > ../fixture-tasks/src/plugin.luau
+heiko-plugin pin-client . --provider ../fixture-tasks --update
+```
+
+The [stateful edit](../../crates/heiko-plugin/examples/client-sdk/stateful-edit.luau)
+example uses the native edit base and accepts a terminal outcome for the same
+request. Its `tasks.finish` import declares an additional string argument
+named `note`. The [component guide](luau-ui-sync.md#confirm-a-row-command-in-a-client-component)
+shows the complete source and event lifecycle.
 
 ## Add a status line
 
@@ -176,13 +220,47 @@ a local diagnostic and recovery control. A broken root uses the
 [package recovery rules](luau-ui.md#package-rules). Expose the same
 public components, tokens and native controls to every root.
 
+## Replace a window root
+
+This root positions the active project page or the composer and ordered run
+status rows. The native window retains their controls.
+
+```luau
+--!strict
+local heiko = require("heiko")
+local ui = heiko.ui
+
+return ui.root {
+    id = "window",
+    render = function(window, nav, body, children)
+        local items: {heiko.Piece} = { ui.button("Back", nav.back(), "back") }
+        if children.page then
+            table.insert(items, children.page)
+        elseif children.composer then
+            for _, slot in window.slots do
+                local child = children[slot.name]
+                if slot.point == "run_status" and child then
+                    table.insert(items, child)
+                end
+            end
+            table.insert(items, children.composer)
+        else
+            table.insert(items, body)
+        end
+        return ui.stack(items)
+    end,
+}
+```
+
 ## Provide a service
 
-If the plugin owns the checklist, use `name = "checklist"`, keep
+If the plugin owns the checklist, use `name = "fixture-tasks"`, keep
 `[client]` for its page, omit the self-import and add
 `contract = "src/contract.luau"` at the **top level** of `heiko.toml`.
 A provider with no UI can omit `[client]`. Export names are local aliases
-within the same package. The same `client.luau` works in either package.
+within the same package. Export names that cannot serve as Luau identifiers
+need an explicit self-import with a valid alias. The same `client.luau`
+works in either package.
 
 ### Declare the shape once
 
@@ -196,13 +274,13 @@ return {
         version = 1,
         scope = "project",
         row = { title = "string", done = "boolean" },
-        queries = { list = { returns = "rows", limit = 50 } },
-        commands = { finish = { target = "row", returns = "row", offline = "queue" } },
+        queries = { list = { returns = "rows", limit = 20 } },
+        commands = { finish = { target = "row", returns = "row" } },
     },
 }
 ```
 
-The service name is `checklist.tasks`. Its contract version, package
+The service name is `fixture-tasks.tasks`. Its contract version, package
 release and client API are independent. A record includes an opaque
 string ID and revision supplied by the provider. A row command compares
 the submitted revision by default. Queries are read-only. The default
@@ -293,32 +371,32 @@ device is closed belongs in the host actor.
 
 ## Test the interaction
 
-Put this in `tests/flow.luau` for the records provider. Keep the existing
-`t.screen` runner and add a mount that controls delivery. The same test
-should run against a desktop or phone layout and in the preview.
+The starter writes this fixture to `tests/checklist.luau`. The test mounts
+the checklist and clicks the real Rune control for an exact record.
 
 ```luau
-local heiko = require("heiko")
-local t = heiko.test
-local tasks = heiko.services.tasks
+--!strict
+local t = require("heiko").test
+local tasks = t.service("tasks")
 
-t.screen("finish the selected task", function(app)
-    app:phone()
+t.screen("finish one checklist record", function(app)
     local page = t.mount(app, {
-        project = "garden",
-        records = {
-            [tasks] = {
-                { id = "a", revision = "r4", title = "Mail", done = false },
-                { id = "b", revision = "r7", title = "Invoice", done = false },
-            },
-        },
+        project = "sample",
+        records = { [tasks] = {
+            { id = "mail", title = "Mail", done = false, revision = "r1" },
+            { id = "invoice", title = "Invoice", done = false, revision = "r2" },
+        } },
+        commands = { [tasks] = { finish = { done = true } } },
     })
-    local request = page:press(tasks.finish, "b")
-    t.equal(request.expected, "r7")
+    local request = page:press(tasks.finish, "invoice")
+    t.equal(request.record, "invoice")
+    t.equal(request.expected, "r2")
     t.equal(page:deliver(request).status, "ok")
-    t.equal(page:record(tasks, "a").done, false)
-    t.equal(page:record(tasks, "b").done, true)
-    app:assert_visible("Completed")
+    t.equal(page:stats().operations, 1)
+    t.equal(page:stats().writes, 1)
+    t.equal(assert(page:record(tasks, "mail")).done, false)
+    t.equal(assert(page:record(tasks, "invoice")).done, true)
+    app:assert_text("Completed Invoice")
 end)
 ```
 
@@ -393,20 +471,6 @@ change without invalidating this read.
 
 ## The edit loop
 
-Extend the [existing CLI](../../crates/heiko-plugin/src/main.rs). Use the
-same module graph, runtime validation and Rune renderer for preview,
-tests, the in-app plugin tools and devices. Run the strict analyzer in
-the development tools. The phone only needs the approved client bundle
-and a compatible runtime.
-
-| Task      | Available today                                                                       | Proposed addition                                                                                     |
-| --------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Start     | `heiko-plugin new garden`                                                             | `new garden --ui` creates a working client, manifest, fixture and click test                          |
-| Edit      | `heiko-plugin types --out heiko.d.luau` exports the shared declarations               | `types garden --out .heiko` emits role-specific modules and editor mappings                           |
-| Validate  | `heiko-plugin check garden --json` loads the package and reports its declaration      | Resolve both roles, run strict analysis and verify imports, contracts, handlers, keys and permissions |
-| Preview   | Screen tests can render a tree headlessly                                             | `heiko-plugin preview garden --watch` mounts a chosen fixture, width and connection state             |
-| Reproduce | `heiko-plugin test garden --watch`, `--filter`, `--seed`, `--cases` and `--reproduce` | Open a failing case at the same step in preview with the same fixture and trace                       |
-
 Map `require("heiko")` to a generated module per role. A client sees UI,
 allowed services and presentation helpers. A provider sees its hooks,
 granted libraries and typed handler signatures. Tests also see the harness.
@@ -480,7 +544,12 @@ when its schema changes. A component without a migration starts from
 `init` on a schema change. The client validates the new model and first
 frame before replacing the active instance.
 
-## Loader changes and migration
+## Historical implementation proposal
+
+This proposal and the experiments below describe the December 12, 2026
+research checkout at `490b181069f2`. Use the commands above for the current SDK.
+
+### Loader changes and migration
 
 1. Extend [`WrittenManifest`](../../crates/heiko-ui-plugin/src/luau.rs)
    with the optional contract path and client section. Default the
@@ -516,7 +585,7 @@ frame before replacing the active instance.
    [sync rollout](luau-ui-sync.md#order-of-work) for real writes and
    recovery. Keep the existing UI as the default until these gates pass.
 
-## What the experiments proved
+### What the experiments proved
 
 **Current CLI.** I generated `dx-notes` with `heiko-plugin new` and
 changed only the starter button's action from `reset` to `resett`.

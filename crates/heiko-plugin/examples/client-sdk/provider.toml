@@ -1,0 +1,4 @@
+name = "fixture-tasks"
+version = "0.1.0"
+description = "A project task provider for the client SDK examples"
+contract = "src/contract.luau"

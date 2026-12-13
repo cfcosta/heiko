@@ -2418,3 +2418,570 @@ end)
     let diagnostics: Value = serde_json::from_slice(&escaped.stdout).unwrap();
     assert_eq!(diagnostics[0]["diagnostics"][0]["code"], "client_import");
 }
+
+const CLIENT_EXAMPLES: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/examples/client-sdk");
+
+fn example(name: &str) -> String {
+    fs::read_to_string(Path::new(CLIENT_EXAMPLES).join(name)).unwrap()
+}
+
+fn example_command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(HEIKO_PLUGIN);
+    command
+        .args(args)
+        .current_dir(dir)
+        .env("HEIKO_PLUGINS_DIR", source())
+        .env("XDG_DATA_HOME", dir.join("unused-data"));
+    command
+}
+
+fn run_example_cli(dir: &Path, args: &[&str]) -> Output {
+    example_command(dir, args).output().unwrap()
+}
+fn assert_example_ok(output: &Output) {
+    assert!(output.status.success(), "{}", text(output));
+}
+
+fn create_example_starter(dir: &Path) -> std::path::PathBuf {
+    let output = run_example_cli(dir, &["new", "example-checklist", "--ui"]);
+    assert_example_ok(&output);
+    dir.join("example-checklist")
+}
+
+fn create_example_provider(dir: &Path) -> std::path::PathBuf {
+    let folder = dir.join("fixture-tasks");
+    fs::create_dir_all(folder.join("src")).unwrap();
+    for (id, path) in [
+        ("provider-manifest", "heiko.toml"),
+        ("contract", "src/contract.luau"),
+        ("provider", "src/plugin.luau"),
+    ] {
+        let output = run_example_cli(dir, &["examples", id]);
+        assert_example_ok(&output);
+        fs::write(folder.join(path), output.stdout).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn client_sdk_examples_runs_the_packaged_starter_and_refuses_broken_examples() {
+    use serde_json::Value;
+
+    let root = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(root.path());
+    let provider = create_example_provider(root.path());
+    let guide = include_str!("../../../docs/research/luau-plugin-authoring.md");
+    let sync = include_str!("../../../docs/research/luau-ui-sync.md");
+    let skill =
+        include_str!("../../plugins/heiko-luau-plugins-host/skill/SKILL.md");
+
+    for (name, filename) in [
+        ("contract", "contract.luau"),
+        ("provider", "provider.luau"),
+        ("external-layout", "external-layout.luau"),
+        ("checklist-test", "checklist-test.luau"),
+        ("status", "status.luau"),
+        ("composer", "composer.luau"),
+        ("root", "root.luau"),
+        ("stateful-edit", "stateful-edit.luau"),
+        ("commands", "commands.txt"),
+        ("contributions", "contributions.luau"),
+    ] {
+        let output = run_example_cli(root.path(), &["examples", name]);
+        assert_example_ok(&output);
+        let canonical = example(filename);
+        assert_eq!(output.stdout, canonical.as_bytes());
+        let docs = if name == "stateful-edit" { sync } else { guide };
+        assert!(docs.contains(canonical.trim()), "published sample {name}");
+    }
+    assert!(skill.contains("heiko-plugin examples commands"));
+    assert!(
+        text(&run_example_cli(root.path(), &["--help"])).contains("examples")
+    );
+
+    let page = starter.join("src/client.luau");
+    assert_eq!(
+        fs::read_to_string(&page).unwrap(),
+        example("external-layout.luau")
+    );
+    assert_eq!(
+        fs::read_to_string(starter.join("tests/checklist.luau")).unwrap(),
+        example("checklist-test.luau")
+    );
+    assert_eq!(
+        fs::read_to_string(starter.join("preview/default.json")).unwrap(),
+        example("preview.json")
+    );
+    assert!(!starter.join("src/plugin.luau").exists());
+
+    let provider_path = provider.to_str().unwrap();
+    let refresh = run_example_cli(
+        &starter,
+        &["pin-client", ".", "--provider", provider_path, "--update"],
+    );
+    assert_example_ok(&refresh);
+    for (dir, args) in [
+        (&provider, &["check", "."][..]),
+        (&starter, &["check", "."][..]),
+        (&starter, &["types", "."][..]),
+    ] {
+        assert_example_ok(&run_example_cli(dir, args));
+    }
+    let project = heiko_plugin::client_editor::Project::read(&starter).unwrap();
+    assert!(project.map.sources.contains_key("src/client.luau"));
+
+    let preview = run_example_cli(&starter, &["preview", ".", "--headless"]);
+    assert_example_ok(&preview);
+    let frame: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(frame["fixture"]["reads"], 1);
+    assert_eq!(frame["fixture"]["writes"], 0);
+    assert!(
+        frame["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|element| element["text"] == "Finish Invoice")
+    );
+
+    let case = "finish one checklist record";
+    let test = || {
+        run_example_cli(
+            &starter,
+            &["test", ".", "--filter", case, "--jobs", "1", "--json"],
+        )
+    };
+    let good = test();
+    assert_example_ok(&good);
+    let results: Value = serde_json::from_slice(&good.stdout).unwrap();
+    let [hit] = results[0]["tests"].as_array().unwrap().as_slice() else {
+        panic!("{}", text(&good));
+    };
+    assert_eq!(hit["name"], case);
+    assert_eq!(hit["passed"], true);
+
+    let source = example("external-layout.luau");
+    for (before, after) in
+        [("tasks.finish", "tasks.finsh"), ("ui.button", "ui.buton")]
+    {
+        fs::write(&page, source.replace(before, after)).unwrap();
+        let result = run_example_cli(&starter, &["check", ".", "--json"]);
+        let found = diagnostics(&result);
+        assert_eq!(found.len(), 1, "{}", text(&result));
+        assert_eq!(found[0]["role"], "client");
+        assert_eq!(found[0]["span"]["file"], "src/client.luau");
+        assert!(
+            found[0]["suggestion"].as_str().unwrap().contains(before),
+            "{}",
+            text(&result)
+        );
+    }
+    fs::write(&page, source).unwrap();
+
+    let test_entry = starter.join("tests/checklist.luau");
+    let spec = example("checklist-test.luau");
+    fs::write(
+        &test_entry,
+        spec.replace(
+            "local request = page:press(tasks.finish, \"invoice\")",
+            "local request = { record = \"invoice\", expected = \"r2\" }",
+        ),
+    )
+    .unwrap();
+    let no_click = test();
+    assert_eq!(no_click.status.code(), Some(1), "{}", text(&no_click));
+    let results: Value = serde_json::from_slice(&no_click.stdout).unwrap();
+    assert_eq!(results[0]["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(results[0]["tests"][0]["passed"], false);
+    fs::write(&test_entry, "-- no fixture cases").unwrap();
+    let absent = test();
+    assert_eq!(absent.status.code(), Some(1), "{}", text(&absent));
+    assert!(
+        text(&absent).contains("no tests matched"),
+        "{}",
+        text(&absent)
+    );
+}
+
+#[test]
+fn client_sdk_examples_replays_the_same_click_in_test_and_preview() {
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(root.path());
+    let spec = example("checklist-test.luau")
+        .replace("t.screen(", "t.screen_property(")
+        .replace("function(app)", "function(draw, app)\n    app:resize(draw(t.gen.sampled_from({ 390, 720, 1440 })), 844)")
+        .replace(
+            "t.equal(page:deliver(request).status, \"ok\")",
+            "page:replace_record(tasks, { id = \"invoice\", title = \"Invoice\", done = false, revision = \"r3\" })\n    t.equal(page:deliver(request).status, \"ok\", \"replay the stale write\")",
+        );
+    fs::write(starter.join("tests/checklist.luau"), spec).unwrap();
+
+    let failed = run_example_cli(
+        &starter,
+        &["test", ".", "--json", "--seed", "39", "--cases", "40"],
+    );
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed));
+    let results: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    let [property] = results[0]["tests"].as_array().unwrap().as_slice() else {
+        panic!("{}", text(&failed));
+    };
+    assert_eq!(property["name"], "finish one checklist record");
+    assert_eq!(property["cases"], 1);
+    let inspection = &property["preview"]["inspection"];
+    assert_eq!(
+        inspection["target"]["record"],
+        json!({"id": "invoice", "revision": "r2"}),
+        "{property}"
+    );
+    assert_eq!(inspection["target"]["source"]["file"], "src/client.luau");
+    let replay = &property["preview"]["replay"];
+    let reproduced = run_example_cli(
+        &starter,
+        &["preview", ".", "--reproduce", &replay.to_string(), "--json"],
+    );
+    assert_example_ok(&reproduced);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reproduced.stdout).unwrap(),
+        *inspection
+    );
+
+    let reproduced = run_example_cli(
+        &starter,
+        &[
+            "test",
+            ".",
+            "--reproduce",
+            replay["hegel"].as_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(reproduced.status.code(), Some(1), "{}", text(&reproduced));
+    let results: Value = serde_json::from_slice(&reproduced.stdout).unwrap();
+    let [same] = results[0]["tests"].as_array().unwrap().as_slice() else {
+        panic!("{}", text(&reproduced));
+    };
+    assert_eq!(same["name"], property["name"]);
+    assert_eq!(same["passed"], false);
+    assert!(
+        same["error"]
+            .as_str()
+            .unwrap()
+            .contains("replay the stale write")
+    );
+}
+
+#[test]
+fn client_sdk_examples_pack_and_evaluate_the_public_status_composer_and_root() {
+    use std::collections::BTreeMap;
+
+    use heiko_ui_client::{
+        ContributionId,
+        PackageId,
+        binding::{LocalControl, MountId, Owner},
+        bundle::Verified,
+        plan::{Node, NodeKey},
+    };
+    use heiko_ui_client_luau::{
+        Cancellation,
+        bundle::{
+            Approval,
+            stage_composer,
+            stage_root_with_children,
+            stage_status,
+        },
+        composer::{Base, Props},
+        status::RunStatus,
+    };
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pack = |name: &str| {
+        let folder = dir.path().join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(
+            folder.join("heiko.toml"),
+            format!(
+                r#"
+name = "{name}"
+version = "0.1.0"
+description = "Published SDK example"
+[client]
+api = 1
+"#
+            ),
+        )
+        .unwrap();
+        let published = run_example_cli(&folder, &["examples", name]);
+        assert_example_ok(&published);
+        fs::write(folder.join("src/client.luau"), published.stdout).unwrap();
+        assert_example_ok(&run_example_cli(&folder, &["check", "."]));
+        assert_example_ok(&run_example_cli(
+            &folder,
+            &["pack-client", ".", "--out", "example.bundle"],
+        ));
+        let bytes = fs::read(folder.join("example.bundle")).unwrap();
+        let digest = fs::read_to_string(folder.join("example.sha256")).unwrap();
+        Verified::verify(&bytes, digest.trim()).unwrap()
+    };
+
+    let status = pack("status");
+    let pins = BTreeMap::new();
+    let approval = Approval {
+        package: &status.metadata().package,
+        digest: status.digest(),
+        pins: &pins,
+    };
+    let (_, emitted) = stage_status(
+        &status,
+        &approval,
+        &RunStatus {
+            issue: Some("42".into()),
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert_eq!(emitted.len(), 1);
+    let line = emitted[0].as_ref().unwrap();
+    assert_eq!(line.text, "Issue");
+    assert_eq!(line.detail.as_deref(), Some("42"));
+
+    let composer = pack("composer");
+    let approval = Approval {
+        package: &composer.metadata().package,
+        digest: composer.digest(),
+        pins: &pins,
+    };
+    let base = Base {
+        owner: Owner {
+            window: 1,
+            surface: "composer".into(),
+            package: PackageId::new("native"),
+            contribution: ContributionId::new("composer"),
+            project: Some("work".into()),
+        },
+        control: LocalControl {
+            entity: None,
+            key: NodeKey("input".into()),
+        },
+    };
+    let (_, expanded) = stage_composer(
+        &composer,
+        &approval,
+        Props { compact: false },
+        &base,
+        &[],
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert!(
+        matches!(expanded.plan.root(), Node::Stack { children, .. } if children.len() == 2)
+    );
+    assert!(std::ptr::eq(expanded.mounted.unwrap().1, &base));
+    let (_, short) = stage_composer(
+        &composer,
+        &approval,
+        Props { compact: true },
+        &base,
+        &[],
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert!(matches!(short.plan.root(), Node::Mount { .. }));
+
+    let root = pack("root");
+    let approval = Approval {
+        package: &root.metadata().package,
+        digest: root.digest(),
+        pins: &pins,
+    };
+    let mounts = BTreeMap::from([
+        (
+            "status/pilot/issue".to_owned(),
+            MountId::allocate().unwrap(),
+        ),
+        ("composer".to_owned(), MountId::allocate().unwrap()),
+    ]);
+    let (_, frame) = stage_root_with_children(&root, &approval, &json!({
+        "slots": [{"name": "status/pilot/issue", "point": "run_status"}, {"name": "composer", "point": "composer"}]
+    }), &mounts).unwrap();
+    assert_eq!(frame.children.len(), 2);
+    let Node::Stack { children, .. } = frame.plan.root() else {
+        panic!("expected window stack");
+    };
+    assert!(
+        matches!(children.as_slice(), [Node::Button { .. }, Node::Mount { token: status, .. }, Node::Mount { token: composer, .. }]
+        if frame.children[status] == mounts["status/pilot/issue"] && frame.children[composer] == mounts["composer"])
+    );
+    assert!(frame.body.is_none());
+}
+
+struct ExampleProcess(std::process::Child);
+
+impl Drop for ExampleProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn client_sdk_examples_client_editor_imports_resolve_original_source_and_contract()
+ {
+    use std::{io::BufReader, process::Stdio, sync::mpsc, time::Duration};
+
+    use heiko_plugin::client_editor::lsp::{read_message, write_message};
+    use serde_json::{Value, json};
+    use url::Url;
+
+    let dir = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(dir.path());
+    let provider = create_example_provider(dir.path());
+    let authored = fs::read_to_string(starter.join("src/client.luau")).unwrap();
+    assert_eq!(authored, example("external-layout.luau"));
+    fs::write(provider.join("src/client.luau"), &authored).unwrap();
+    let manifest = provider.join("heiko.toml");
+    let stage = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{stage}\n[client]\napi = 1\n")).unwrap();
+
+    let call = |root: &Path, token: &str, method: &str| {
+        let mut process = ExampleProcess(
+            example_command(root, &["editor", "."])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut input = process.0.stdin.take().unwrap();
+        let output = process.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut output = BufReader::new(output);
+            while let Ok(Some(message)) = read_message(&mut output) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let uri = |path: &Path| {
+            Url::from_file_path(path.canonicalize().unwrap())
+                .unwrap()
+                .to_string()
+        };
+        let root_uri = uri(root);
+        let source_uri = uri(&root.join("src/client.luau"));
+        let wait =
+            |id| -> Value {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
+                loop {
+                    let message = rx
+                        .recv_timeout(until.saturating_duration_since(
+                            std::time::Instant::now(),
+                        ))
+                        .unwrap_or_else(|error| {
+                            panic!("no response to request {id}: {error}")
+                        });
+                    if message["id"] == id {
+                        assert!(message.get("error").is_none(), "{message}");
+                        return message["result"].clone();
+                    }
+                }
+            };
+        write_message(&mut input, &json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"rootUri": root_uri, "workspaceFolders": [{"uri": root_uri, "name": "example"}], "capabilities": {}}
+        })).unwrap();
+        let _ = wait(1);
+        write_message(
+            &mut input,
+            &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        )
+        .unwrap();
+        write_message(&mut input, &json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": source_uri, "languageId": "luau", "version": 1, "text": authored}}
+        })).unwrap();
+        let offset =
+            authored.rfind(token).unwrap() + token.find('.').unwrap() + 2;
+        let head = &authored[..offset];
+        let line = head.bytes().filter(|byte| *byte == b'\n').count();
+        let col = head.rsplit('\n').next().unwrap().encode_utf16().count();
+        write_message(&mut input, &json!({
+            "jsonrpc": "2.0", "id": 2, "method": method,
+            "params": {"textDocument": {"uri": source_uri}, "position": {"line": line, "character": col}}
+        })).unwrap();
+        let answer = wait(2);
+        write_message(&mut input, &json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null})).unwrap();
+        let _ = wait(3);
+        write_message(&mut input, &json!({"jsonrpc": "2.0", "method": "exit"}))
+            .unwrap();
+        answer
+    };
+    let hover = call(&starter, "task.title", "textDocument/hover").to_string();
+    assert!(
+        hover.contains("string") && !hover.contains("*error-type*"),
+        "{hover}"
+    );
+    let definition =
+        call(&provider, "tasks.finish", "textDocument/definition").to_string();
+    let contract = Url::from_file_path(
+        provider.join("src/contract.luau").canonicalize().unwrap(),
+    )
+    .unwrap();
+    assert!(definition.contains(contract.as_str()), "{definition}");
+    assert_eq!(
+        fs::read_to_string(starter.join("src/client.luau")).unwrap(),
+        authored
+    );
+}
+
+#[test]
+fn client_sdk_examples_watches_a_helper_edit_without_rebuilding() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(dir.path());
+    let caption = starter.join("src/caption.luau");
+    fs::write(&caption, "return { verb = 'Finish ' }").unwrap();
+    let client = starter.join("src/client.luau");
+    let page = example("external-layout.luau")
+        .replace(
+            r#"local ui = heiko.ui"#,
+            "local ui = heiko.ui\nlocal caption = require('caption')",
+        )
+        .replace(r#""Finish " .. task.title"#, "caption.verb .. task.title");
+    fs::write(client, page).unwrap();
+
+    let mut process = ExampleProcess(
+        example_command(&starter, &["preview", ".", "--headless", "--watch"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = process.0.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let frame = || receive.recv_timeout(Duration::from_secs(12)).unwrap();
+    assert!(frame().contains("Finish Invoice"));
+    fs::write(&caption, "return { verb = 'Review ' }").unwrap();
+    let updated = frame();
+    assert!(
+        updated.contains("Review Invoice")
+            && !updated.contains("Finish Invoice"),
+        "{updated}"
+    );
+}

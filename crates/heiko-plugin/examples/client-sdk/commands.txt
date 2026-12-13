@@ -1,0 +1,6 @@
+heiko-plugin new example-checklist --ui
+cd example-checklist
+heiko-plugin check .
+heiko-plugin types .
+heiko-plugin preview . --headless
+heiko-plugin test . --filter "finish one checklist record" --jobs 1

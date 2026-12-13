@@ -22,6 +22,17 @@ pub struct Modules {
     pub test: String,
 }
 
+pub(crate) fn ui_members() -> impl Iterator<Item = &'static str> {
+    CLIENT
+        .split_once("\ntype UI = {\n")
+        .expect("client UI declaration")
+        .1
+        .lines()
+        .take_while(|line| *line != "}")
+        .filter_map(|line| line.trim().strip_prefix("read ")?.split_once(':'))
+        .map(|(name, _)| name)
+}
+
 pub fn emit(contract: &ServiceContract, resolutions: &Resolutions) -> Modules {
     emit_public(
         contract,
@@ -734,7 +745,8 @@ end }
     }
 
     #[test]
-    fn client_update_submit_checks_the_same_documented_component() {
+    fn client_update_submit_checks_the_published_client_sdk_examples_component()
+    {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         let contract = ServiceContract::parse_json(&CONTRACT.replace(
@@ -746,17 +758,8 @@ end }
             path,
             emit(&contract, &inputs(&contract, "layout", true)),
         );
-        let source = include_str!("../../../docs/research/luau-ui-sync.md")
-            .split_once("## Confirm a row command")
-            .unwrap()
-            .1
-            .split_once("```luau\n")
-            .unwrap()
-            .1
-            .split_once("```")
-            .unwrap()
-            .0
-            .replace("require(\"heiko\")", "require(\"./client\")");
+        let source = include_str!("../examples/client-sdk/stateful-edit.luau")
+            .replace(r#"require("heiko")"#, r#"require("./client")"#);
         check(path, &source, true);
         check(
             path,
@@ -776,18 +779,8 @@ end }
             path,
             emit(&contract, &inputs(&contract, "layout", true)),
         );
-        let source =
-            include_str!("../../../docs/research/luau-plugin-authoring.md")
-                .split_once("Use `ui.contributions`")
-                .unwrap()
-                .1
-                .split_once("```luau\n")
-                .unwrap()
-                .1
-                .split_once("```")
-                .unwrap()
-                .0
-                .replace("require(\"heiko\")", "require(\"./client\")");
+        let source = include_str!("../examples/client-sdk/contributions.luau")
+            .replace(r#"require("heiko")"#, r#"require("./client")"#);
         check(path, &source, true);
         check(
             path,

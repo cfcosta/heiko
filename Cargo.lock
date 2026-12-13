@@ -3723,6 +3723,7 @@ dependencies = [
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
  "heiko-ui-client",
+ "heiko-ui-client-luau",
  "heiko-ui-rune",
  "heiko-vcs",
  "rune",

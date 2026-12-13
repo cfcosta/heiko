@@ -16,7 +16,11 @@ use heiko_luau_plugins_host::{
     packages,
     runtime::Files,
 };
-use heiko_ui_client::{contract::ServiceContract, type_names::string_literal};
+use heiko_ui_client::{
+    contract::ServiceContract,
+    resolve::PublicPin,
+    type_names::string_literal,
+};
 use serde::Serialize;
 
 use crate::client_types::{self, Modules};
@@ -133,6 +137,7 @@ pub struct Map {
 pub struct Project {
     pub map: Map,
     modules: Modules,
+    pub(crate) pins: BTreeMap<String, PublicPin>,
     provider_entry: Option<String>,
 }
 
@@ -308,6 +313,7 @@ impl Project {
         Ok(Self {
             map,
             modules,
+            pins,
             provider_entry: files
                 .client
                 .as_ref()

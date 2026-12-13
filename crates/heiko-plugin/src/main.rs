@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 mod packaged_root;
 mod pin_client;
 mod preview;
+mod sdk_examples;
 mod ui_starter;
 
 use heiko_demo::screen_harness::{
@@ -70,6 +71,7 @@ commands:
   pin-client   resolve a package's public schema lock
   pack-client  pack a self-contained client layout with --out <file.bundle>
   check-root   render the configured packaged Luau root headlessly
+  examples     list or print the SDK sources used by the guide
 
 options:
   -h, --help          show this help message and exit
@@ -400,8 +402,22 @@ fn main() -> ExitCode {
             | "pin-client"
             | "pack-client"
             | "check-root"
+            | "examples"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if asked.command == "examples" {
+        let name = match asked.folders.as_slice() {
+            [] => None,
+            [name] => name.to_str(),
+            _ => {
+                return asked_wrongly("examples takes at most one example name");
+            }
+        };
+        return match sdk_examples::show(name) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => asked_wrongly(&error),
+        };
     }
     if asked.command == "editor" {
         let [folder] = asked.folders.as_slice() else {

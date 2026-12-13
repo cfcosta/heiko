@@ -244,7 +244,7 @@ t.case("layout test discovered", function() t.equal(true, true) end)
         ["check-status", "garden-records", "quiet"]
     );
     assert_eq!(packages["check-status"], checked);
-    assert_eq!(packages["garden-records"]["role"], "host");
+    assert_eq!(packages["garden-records"]["role"], "mixed");
     assert_eq!(packages["quiet"]["role"], "host");
     assert_eq!(packages["quiet"]["reaches"], serde_json::json!([]));
 

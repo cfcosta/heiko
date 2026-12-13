@@ -1538,3 +1538,13 @@ end)
 ### A lifecycle: `heiko.machine`
 
 {{ship-gate}}
+
+## Build a client layout
+
+Use the [client authoring guide](../../../../docs/research/luau-plugin-authoring.md)
+and the shipped SDK examples. `heiko-plugin examples` lists the tested
+sources for a service, external layout, status, composer, root and stateful
+edit. `heiko-plugin examples commands` prints the offline starter workflow.
+Use `heiko-plugin editor .` as the editor's stdio language server. Resolve
+client service declarations against the provider's public contract with
+`heiko-plugin pin-client . --provider <provider-folder> --update`.

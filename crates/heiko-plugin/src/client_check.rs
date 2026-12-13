@@ -6,9 +6,13 @@ use heiko_luau_plugins_host::{
     client_import_graph::import_sites,
     runtime::Files,
 };
+use heiko_ui_client::type_names::type_symbol;
 use serde::Serialize;
 
-use crate::client_editor::{Definition, Error, Project, Role};
+use crate::{
+    client_editor::{Definition, Error, Project, Role},
+    client_types,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Location {
@@ -254,19 +258,25 @@ fn analyzer_error(
 }
 
 fn specialize(project: &Project, details: &str, error: &mut Diagnostic) {
-    if let Some(name) = details
+    if let Some((misspelling, table)) = details
         .strip_prefix("Key '")
-        .and_then(|part| part.split_once('\'').map(|(name, _)| name))
-        && name.len() <= 128
-        && name.is_ascii()
-        && let Some((name, definition)) = nearest_member(project, name)
+        .and_then(|part| part.split_once("' not found in table '"))
+        .and_then(|(name, table)| Some((name, table.strip_suffix('\'')?)))
+        && misspelling.len() <= 128
+        && misspelling.is_ascii()
+        && let Some((name, definition)) =
+            nearest_member(project, table, misspelling)
     {
         error.code = "client_unknown_member";
         error.message = "This member is absent from the imported SDK";
-        error.expected_type =
-            "a declared service field or operation".to_owned();
+        error.expected_type = if table == "UI" {
+            "a declared SDK member"
+        } else {
+            "a declared service field or operation"
+        }
+        .to_owned();
         error.suggestion = format!("Use {name}");
-        error.related = Some(definition.clone());
+        error.related = definition.cloned();
         return;
     }
     if error.role == Role::Provider
@@ -304,35 +314,55 @@ fn specialize(project: &Project, details: &str, error: &mut Diagnostic) {
 
 fn nearest_member<'a>(
     project: &'a Project,
+    table: &str,
     misspelling: &str,
-) -> Option<(String, &'a Definition)> {
-    let mut candidates = project
-        .map
-        .definitions
-        .iter()
-        .filter_map(|(path, location)| {
-            let tail = path.strip_prefix("services.")?;
-            let (alias, suffix) = tail.split_once('.')?;
-            let (kind, name) = suffix.split_once('.')?;
-            if name.contains('.')
-                || !matches!(kind, "commands" | "queries" | "row")
-            {
-                return None;
+) -> Option<(String, Option<&'a Definition>)> {
+    if table == "UI" {
+        let name = nearest_name(client_types::ui_members(), misspelling)?;
+        return Some((format!("ui.{name}"), None));
+    }
+    let (alias, pin, groups) =
+        project.pins.iter().find_map(|(alias, pin)| {
+            if table == type_symbol("client-service", alias) {
+                Some((alias, pin, &["queries", "commands"][..]))
+            } else if table == type_symbol("client-row", alias) {
+                Some((alias, pin, &["row"][..]))
+            } else {
+                None
             }
-            let distance = distance(name, misspelling);
-            (distance <= 2)
-                .then(|| (distance, format!("{alias}.{name}"), location))
+        })?;
+    let members = groups.iter().flat_map(|group| match *group {
+        "queries" => pin.queries.keys().collect::<Vec<_>>(),
+        "commands" => pin.commands.keys().collect(),
+        _ => pin.row.keys().collect(),
+    });
+    let member = nearest_name(members.map(String::as_str), misspelling)?;
+    let related = groups.iter().find_map(|group| {
+        project
+            .map
+            .definitions
+            .get(&format!("services.{alias}.{group}.{member}"))
+    });
+    Some((format!("{alias}.{member}"), related))
+}
+
+fn nearest_name<'a>(
+    names: impl Iterator<Item = &'a str>,
+    misspelling: &str,
+) -> Option<&'a str> {
+    let mut candidates = names
+        .filter_map(|name| {
+            let edits = distance(name, misspelling);
+            (edits <= 2).then_some((edits, name))
         })
         .collect::<Vec<_>>();
-    candidates.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    let (distance, name, location) = candidates.first()?;
-    if candidates
-        .get(1)
-        .is_some_and(|candidate| candidate.0 == *distance)
-    {
+    candidates.sort_unstable();
+    candidates.dedup();
+    let (best, name) = *candidates.first()?;
+    if candidates.get(1).is_some_and(|(edits, _)| *edits == best) {
         return None;
     }
-    Some((name.clone(), location))
+    Some(name)
 }
 
 fn distance(left: &str, right: &str) -> usize {

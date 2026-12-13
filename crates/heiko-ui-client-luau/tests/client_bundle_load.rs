@@ -653,16 +653,7 @@ fn service_bundle() -> (
 }
 
 fn update_submit_source() -> &'static str {
-    include_str!("../../../docs/research/luau-ui-sync.md")
-        .split_once("## Confirm a row command")
-        .unwrap()
-        .1
-        .split_once("```luau\n")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0
+    include_str!("../../heiko-plugin/examples/client-sdk/stateful-edit.luau")
 }
 
 #[test]
