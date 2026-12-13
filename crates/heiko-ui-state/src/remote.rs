@@ -1706,6 +1706,71 @@ mod tests {
             })
         }
 
+        fn exact_release_peer(
+            step: &MachineStep,
+            connection: u64,
+            scope: &ClientScope,
+        ) -> bool {
+            matches!(step.outs.as_slice(), [RemoteOut::ClientReleaseConnection(Some((actual, active)))]
+                if *actual == connection && active == scope)
+        }
+
+        fn recovered_receipt(
+            step: &MachineStep,
+            connection: u64,
+            scope: &ClientScope,
+            pending: Option<(OperationId, &heiko_ui_client::operation::Status)>,
+        ) -> Result<Option<(u64, u64)>, &'static str> {
+            if !exact_release_peer(step, connection, scope) {
+                return Err(
+                    "expected only the exact release peer notification",
+                );
+            }
+            let Some((expected_operation, expected_status)) = pending else {
+                return if step.commands.is_empty() {
+                    Ok(None)
+                } else {
+                    Err("confirmed receipt must not send commands")
+                };
+            };
+            let [
+                DriverCommand::SendEphemeral {
+                    conn_id,
+                    up: Up::Client { id: None, body },
+                },
+                DriverCommand::WaitClientLookup {
+                    conn_id: timer_connection,
+                    token,
+                    ..
+                },
+            ] = step.commands.as_slice()
+            else {
+                return Err(
+                    "expected exactly one ephemeral consumption and retry timer",
+                );
+            };
+            let Ok(ClientRequest::Consume {
+                correlation,
+                package,
+                operation,
+                status,
+                project,
+            }) = body.decode()
+            else {
+                return Err("expected a consumption request");
+            };
+            if *conn_id != connection
+                || *timer_connection != connection
+                || package.as_str() != "layout"
+                || operation != expected_operation
+                || &status != expected_status
+                || project != "garden"
+            {
+                return Err("unexpected consumption identity or session");
+            }
+            Ok(Some((correlation, *token)))
+        }
+
         #[test]
         fn client_result_consumed_requires_the_terminal_snapshot_and_retries_after_restart()
          {
@@ -1722,13 +1787,17 @@ mod tests {
             let accepted = persisted_accepted(&mut live, &[command]);
             accepted.store(root.path()).unwrap();
             let boot = || {
-                RemoteMachine::boot(
+                let (machine, step) = RemoteMachine::boot(
                     "phone".into(),
                     Some(credentials.clone()),
                     Outbox::load_existing(root.path()).unwrap(),
                     None,
-                )
-                .0
+                );
+                assert!(step.outs.iter().all(|out| !matches!(
+                    out,
+                    RemoteOut::ClientFormSaved { .. }
+                )));
+                machine
             };
             let mut machine = boot();
             let [(older_save, _)] = saves(&session(&mut machine, 8))[..] else {
@@ -1786,7 +1855,7 @@ mod tests {
                 Some(State::AppliedAwaitingRefresh(_))
             ));
             assert!(consumptions(&session(&mut machine, 10)).is_empty());
-            let connected =
+            let mut connected =
                 capability(&mut machine, 10, Some(ClientServices::V1));
             let [(10, missed, operation, ref received)] =
                 consumptions(&connected)[..]
@@ -1794,11 +1863,32 @@ mod tests {
                 panic!("boot confirms the durable receipt");
             };
             assert_eq!((operation, received), (id, &outcome));
+            let receipt = Some((id, &outcome));
+            let (exact_correlation, token) = recovered_receipt(&connected, 10, &scope, receipt)
+                .expect("recovery only notifies the current peer and consumes the durable receipt")
+                .unwrap();
+            assert_eq!(exact_correlation, missed);
+            assert!(recovered_receipt(&connected, 9, &scope, receipt).is_err());
+            let different_pairing = ClientScope {
+                pairing: "another-phone".into(),
+                ..scope.clone()
+            };
             assert!(
-                connected.outs.is_empty(),
-                "recovered consumption does not navigate or invoke a widget"
+                recovered_receipt(&connected, 10, &different_pairing, receipt)
+                    .is_err()
             );
-            let (conn_id, token, _) = lookup_timer(&connected).unwrap();
+            connected
+                .outs
+                .push(RemoteOut::ClientReleaseConnection(None));
+            assert!(
+                recovered_receipt(&connected, 10, &scope, receipt).is_err()
+            );
+            connected.outs.pop().unwrap();
+            assert!(
+                capability(&mut machine, 10, Some(ClientServices::V1))
+                    .is_empty()
+            );
+            let conn_id = 10;
             let retry = machine
                 .handle(MachineEvent::ClientLookupReady { conn_id, token });
             let [(10, sent, operation, ref received)] =
@@ -1808,6 +1898,7 @@ mod tests {
             };
             assert_eq!((operation, received), (id, &outcome));
             assert_ne!(sent, missed);
+            assert!(retry.outs.is_empty());
             assert!(consumed(&mut machine, 10, missed, id).is_empty());
             assert!(consumed(&mut machine, 9, sent, id).is_empty());
             let confirmed = consumed(&mut machine, 10, sent, id);
@@ -1838,6 +1929,12 @@ mod tests {
                 1,
                 "a lost confirmation save is retried"
             );
+            assert!(
+                recovered_receipt(&after_loss, 11, &scope, receipt)
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(recovered_receipt(&after_loss, 11, &scope, None).is_err());
             durable_confirmation.store(root.path()).unwrap();
             let stored = Outbox::load_existing(root.path()).unwrap();
             let [pending] =
@@ -1845,17 +1942,105 @@ mod tests {
             else {
                 panic!("one protected operation");
             };
-            assert_eq!(pending.outcome, Some(outcome));
+            assert_eq!(pending.outcome.as_ref(), Some(&outcome));
             assert!(pending.consumption_confirmed());
             let mut machine = boot();
             session(&mut machine, 12);
             let after_confirmation =
                 capability(&mut machine, 12, Some(ClientServices::V1));
+            assert_eq!(
+                recovered_receipt(&after_confirmation, 12, &scope, None),
+                Ok(None)
+            );
             assert!(
                 consumptions(&after_confirmation).is_empty()
                     && read_requests(&after_confirmation).is_empty()
             );
             assert!(wire(&after_confirmation).is_empty());
+            assert!(
+                capability(&mut machine, 12, Some(ClientServices::V1))
+                    .is_empty()
+            );
+
+            let from = From::Session(machine.session_gen());
+            let lost =
+                machine.handle(MachineEvent::SessionDisconnected { from });
+            let peers: Vec<_> = lost
+                .outs
+                .iter()
+                .filter_map(|out| match out {
+                    RemoteOut::ClientReleaseConnection(peer) => Some(peer),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(peers, [&None]);
+            assert!(
+                lost.outs.iter().all(|out| !matches!(
+                    out,
+                    RemoteOut::ClientOperation { .. }
+                ))
+            );
+            assert!(consumptions(&lost).is_empty() && wire(&lost).is_empty());
+
+            let replaced = Credentials {
+                device: different_pairing.pairing.clone(),
+                ..credentials
+            };
+            let (mut repaired, rebind) = RemoteMachine::boot(
+                "phone".into(),
+                Some(replaced),
+                durable_terminal.clone(),
+                None,
+            );
+            let [(save, ref rebound)] = saves(&rebind)[..] else {
+                panic!("the re-pair must retire the stored old scope");
+            };
+            assert!(rebound.client_operations(&scope).next().is_none());
+            rebound.store(root.path()).unwrap();
+            repaired.handle(MachineEvent::OutboxSaved {
+                save,
+                result: Ok(()),
+            });
+            let connected = session(&mut repaired, 13);
+            for (save, snapshot) in saves(&connected) {
+                snapshot.store(root.path()).unwrap();
+                repaired.handle(MachineEvent::OutboxSaved {
+                    save,
+                    result: Ok(()),
+                });
+            }
+            let after_pair =
+                capability(&mut repaired, 13, Some(ClientServices::V1));
+            assert!(exact_release_peer(&after_pair, 13, &different_pairing));
+            let [DriverCommand::SaveOutbox { save, snapshot }] =
+                after_pair.commands.as_slice()
+            else {
+                panic!(
+                    "the fresh pairing only persists negotiation: {after_pair:?}"
+                );
+            };
+            assert_eq!(
+                snapshot.client_scope().as_ref(),
+                Some(&different_pairing)
+            );
+            assert!(snapshot.is_empty());
+            assert!(
+                snapshot
+                    .client_operations(&different_pairing)
+                    .next()
+                    .is_none()
+            );
+            snapshot.store(root.path()).unwrap();
+            let stored = repaired.handle(MachineEvent::OutboxSaved {
+                save: *save,
+                result: Ok(()),
+            });
+            assert!(stored.is_empty());
+            assert!(
+                capability(&mut repaired, 13, Some(ClientServices::V1))
+                    .is_empty()
+            );
+            assert!(repaired.client_operation_state(id).is_none());
         }
 
         #[test]
