@@ -1,6 +1,7 @@
 //! Durable local pointer for a client release whose archive and first frame passed staging.
 
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -54,6 +55,16 @@ struct Pointer {
     format: u32,
     notice: Notice,
     previous: Option<Notice>,
+}
+
+fn pointer_keys(pointer: Option<&Pointer>) -> BTreeSet<Key> {
+    pointer
+        .into_iter()
+        .flat_map(|pointer| {
+            std::iter::once(&pointer.notice).chain(&pointer.previous)
+        })
+        .filter_map(Key::for_notice)
+        .collect()
 }
 
 pub struct Candidate {
@@ -116,17 +127,39 @@ impl Store {
     /// Used at startup before staging another first frame. The caller checks
     /// the current approval and latest trusted policy before publishing it.
     pub async fn reopen(&self, host: &str) -> io::Result<Option<Candidate>> {
-        let dir = self.dir.clone();
-        let stored = tokio::task::spawn_blocking(move || read_pointer(&dir))
-            .await
-            .map_err(io::Error::other)??;
+        let _lock =
+            AccountLock::acquire(&self.dir.join("client-active.lock")).await?;
+        let stored = self.read_active().await?;
+        if let Some(pointer) = &stored {
+            if pointer.format != FORMAT {
+                return Err(invalid("unsupported active client pointer"));
+            }
+            pointer.notice.validate(host).map_err(invalid)?;
+        }
+        self.reconcile_protection(stored.as_ref()).await;
         let Some(stored) = stored else {
             return Ok(None);
         };
-        if stored.format != FORMAT {
-            return Err(invalid("unsupported active client pointer"));
-        }
         self.candidate(host, stored.notice).await.map(Some)
+    }
+
+    async fn read_active(&self) -> io::Result<Option<Pointer>> {
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || read_pointer(&dir))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    async fn reconcile_protection(&self, pointer: Option<&Pointer>) {
+        // The pointer is durable already. A failed cleanup leaves the conservative
+        // pre-commit protection in place until the next reopen or publication.
+        if let Err(error) =
+            self.cache.protect_activation(pointer_keys(pointer)).await
+        {
+            eprintln!(
+                "heiko: could not reconcile client archive protection: {error}"
+            );
+        }
     }
 
     /// Commits a candidate after its first frame was staged. Callers check
@@ -154,32 +187,25 @@ impl Store {
         ticket: Ticket,
         write: impl FnOnce(&Path, &[u8]) -> io::Result<()> + Send + 'static,
     ) -> io::Result<bool> {
-        let lock =
-            AccountLock::acquire(&self.dir.join("client-active.lock")).await?;
+        let lock = Arc::new(
+            AccountLock::acquire(&self.dir.join("client-active.lock")).await?,
+        );
         if !ticket.is_current() {
+            if let Ok(pointer) = self.read_active().await {
+                self.reconcile_protection(pointer.as_ref()).await;
+            }
             return Ok(false);
         }
-        let dir = self.dir.clone();
-        let previous =
-            tokio::task::spawn_blocking(move || match read_pointer(&dir) {
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                    Ok(None)
-                }
-                other => other,
-            })
-            .await
-            .map_err(io::Error::other)??;
+        let previous = match self.read_active().await {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
+            other => other?,
+        };
         if let Some(next) = &mut next {
             let key = Key::for_notice(&next.notice)
                 .ok_or_else(|| invalid("release has been withdrawn"))?;
-            let keep = previous
-                .iter()
-                .flat_map(|prior| {
-                    std::iter::once(&prior.notice).chain(&prior.previous)
-                })
-                .filter_map(Key::for_notice)
-                .collect();
-            self.cache.protect_ready(key, keep).await?;
+            self.cache
+                .protect_ready(key, pointer_keys(previous.as_ref()))
+                .await?;
             next.previous = previous.as_ref().and_then(|prior| {
                 if Key::for_notice(&prior.notice)
                     == Key::for_notice(&next.notice)
@@ -191,8 +217,10 @@ impl Store {
             });
         }
         let path = pointer_path(&self.dir);
-        tokio::task::spawn_blocking(move || {
-            let _lock = lock;
+        let writer_lock = Arc::clone(&lock);
+        let result = tokio::task::spawn_blocking(move || {
+            // The blocking rename owns the lock even if the awaiting task is cancelled.
+            let _lock = writer_lock;
             if !ticket.is_current() {
                 return Ok(false);
             }
@@ -208,7 +236,14 @@ impl Store {
             Ok(false)
         })
         .await
-        .map_err(io::Error::other)?
+        .map_err(io::Error::other)
+        .and_then(|result| result);
+
+        if let Ok(pointer) = self.read_active().await {
+            self.reconcile_protection(pointer.as_ref()).await;
+        }
+        drop(lock);
+        result
     }
 }
 
@@ -305,5 +340,233 @@ mod tests {
         assert_eq!(read_pointer(dir.path()).unwrap(), Some(first));
         assert!(store.recover(epoch.advance()).await.unwrap());
         assert!(read_pointer(dir.path()).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn client_release_activate_retains_the_lock_during_a_cancelled_writer()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        let epoch = Epoch::default();
+        let (begun, started) = tokio::sync::oneshot::channel();
+        let (resume, finish) = std::sync::mpsc::channel();
+        let writer = tokio::spawn(async move {
+            store
+                .commit_value(None, epoch.advance(), move |path, data| {
+                    begun.send(()).unwrap();
+                    finish.recv().unwrap();
+                    write_private(path, data)
+                })
+                .await
+        });
+        started.await.unwrap();
+        writer.abort();
+        assert!(writer.await.unwrap_err().is_cancelled());
+
+        let probe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.path().join("client-active.lock"))
+            .unwrap();
+        let held = probe.try_lock();
+        drop(probe);
+        resume.send(()).unwrap();
+        assert!(matches!(held, Err(std::fs::TryLockError::WouldBlock)));
+        let _lock =
+            AccountLock::acquire(&dir.path().join("client-active.lock"))
+                .await
+                .unwrap();
+        assert_eq!(std::fs::read(pointer_path(dir.path())).unwrap(), b"null");
+    }
+
+    fn near_limit_archive(generation: u8) -> (Notice, Vec<u8>) {
+        use heiko_ui_client::bundle::{HEADER, Metadata, bundle_digest};
+        let package = PackageId::new("layout");
+        let metadata = Metadata {
+            package: package.clone(),
+            api: ApiVersion::V1,
+            version: "1.0.0".into(),
+            entry: "src/client.luau".into(),
+            imports: Default::default(),
+        };
+        let source = b"local ui = require('heiko').ui; return ui.root { id = 'window', render = function() return ui.text('test') end }";
+        let asset = vec![generation; 4 * 1024 * 1024 - 4096];
+        let decode_digest = |bytes: &[u8]| {
+            let hex = bundle_digest(bytes);
+            (0..hex.len())
+                .step_by(2)
+                .map(|index| {
+                    u8::from_str_radix(&hex[index..index + 2], 16).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut archive = HEADER.to_vec();
+        for field in [
+            serde_json::to_vec(&metadata).unwrap().as_slice(),
+            b"{}",
+            &2u64.to_be_bytes(),
+            b"assets/cover.bin",
+            &decode_digest(&asset),
+            &asset,
+            metadata.entry.as_bytes(),
+            &decode_digest(source),
+            source,
+        ] {
+            archive.extend((field.len() as u64).to_be_bytes());
+            archive.extend(field);
+        }
+        let notice = Notice {
+            format: release::FORMAT,
+            host: "desk".into(),
+            publisher: "publisher".into(),
+            package,
+            generation: u64::from(generation).try_into().unwrap(),
+            release: release::Release::Published {
+                api: ApiVersion::V1,
+                bytes: archive.len() as u64,
+                digest: bundle_digest(&archive),
+                grants: Vec::new(),
+                services: Default::default(),
+            },
+        };
+        (notice, archive)
+    }
+
+    async fn complete_transfer(cache: &Cache, key: &Key, bytes: &[u8]) {
+        use heiko_ui_client::release::chunks::{
+            Chunk,
+            ChunkAnswer,
+            ChunkReply,
+        };
+
+        for request in cache.pending(key.clone()).await.unwrap() {
+            let range = request.checked_range(bytes.len() as u64).unwrap();
+            cache
+                .accept(
+                    key.clone(),
+                    "desk".into(),
+                    ChunkReply {
+                        answer: ChunkAnswer::Ready {
+                            chunk: Chunk {
+                                total: bytes.len() as u64,
+                                offset: request.offset,
+                                bytes: bytes[range].to_vec(),
+                            },
+                        },
+                        request,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            cache.ready(key.clone()).await.unwrap().unwrap().as_bytes(),
+            bytes
+        );
+    }
+
+    #[tokio::test]
+    async fn client_release_activate_reclaims_old_protection_at_the_real_limit()
+    {
+        let generations: Vec<_> = (1..=4).map(near_limit_archive).collect();
+        let reservation = |bytes: &[u8]| 2 * bytes.len() + MAX_NOTICE_BYTES;
+        let reserved: Vec<_> = generations
+            .iter()
+            .map(|(_, bytes)| reservation(bytes))
+            .collect();
+        assert!(reserved[0..3].iter().sum::<usize>() < 32 * 1024 * 1024);
+        assert!(reserved.iter().sum::<usize>() > 32 * 1024 * 1024);
+        for recover in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let epoch = Epoch::default();
+            let store = Store::at(dir.path());
+            let cache = &store.cache;
+            let mut keys = Vec::new();
+            for (notice, bytes) in &generations[..3] {
+                let key =
+                    cache.begin("desk".into(), notice.clone()).await.unwrap();
+                complete_transfer(cache, &key, bytes).await;
+                let next =
+                    store.candidate("desk", notice.clone()).await.unwrap();
+                assert!(store.commit(&next, epoch.advance()).await.unwrap());
+                keys.push(key);
+            }
+            let expect = BTreeSet::from([keys[1].clone(), keys[2].clone()]);
+            let protection_path =
+                dir.path().join("client-releases/activation-protected.json");
+            let read_protection = || {
+                serde_json::from_slice::<BTreeSet<Key>>(
+                    &std::fs::read(&protection_path).unwrap(),
+                )
+                .unwrap()
+            };
+            assert_eq!(read_protection(), expect);
+            let latest = read_pointer(dir.path()).unwrap().unwrap();
+            assert_eq!(latest.notice, generations[2].0);
+            assert_eq!(latest.previous, Some(generations[1].0.clone()));
+
+            // Simulate a crash between the pointer rename and cleanup.
+            write_private(
+                &protection_path,
+                &serde_json::to_vec(&keys).unwrap(),
+            )
+            .unwrap();
+            let recovered = Store::at(dir.path());
+            assert_eq!(
+                recovered
+                    .reopen("desk")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .archive()
+                    .as_bytes(),
+                &generations[2].1
+            );
+            assert_eq!(read_protection(), expect);
+            let (notice, bytes) = &generations[3];
+            if recover {
+                cache
+                    .protect(BTreeSet::from([keys[2].clone()]))
+                    .await
+                    .unwrap();
+                assert!(recovered.recover(epoch.advance()).await.unwrap());
+                assert!(recovered.reopen("desk").await.unwrap().is_none());
+                assert!(read_protection().is_empty());
+            } else {
+                cache
+                    .protect(BTreeSet::from([keys[0].clone()]))
+                    .await
+                    .unwrap();
+                let full = cache
+                    .begin("desk".into(), notice.clone())
+                    .await
+                    .unwrap_err();
+                assert!(full.to_string().contains("cache is full"));
+                cache.protect(BTreeSet::new()).await.unwrap();
+            }
+            let new = cache.begin("desk".into(), notice.clone()).await.unwrap();
+            complete_transfer(cache, &new, bytes).await;
+            assert_eq!(
+                cache
+                    .ready(keys[2].clone())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_bytes(),
+                &generations[2].1
+            );
+            if !recover {
+                assert!(cache.ready(keys[0].clone()).await.unwrap().is_none());
+                assert_eq!(
+                    cache
+                        .ready(keys[1].clone())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    &generations[1].1
+                );
+            }
+        }
     }
 }

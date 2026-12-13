@@ -220,6 +220,23 @@ impl Cache {
         .await
     }
 
+    pub(crate) async fn protect_activation(
+        &self,
+        keys: BTreeSet<Key>,
+    ) -> io::Result<()> {
+        self.locked(move |cache| {
+            let filename = "activation-protected.json";
+            if cache
+                .protected(filename)
+                .is_ok_and(|current| current == keys)
+            {
+                return Ok(());
+            }
+            cache.write_protected(filename, &keys)
+        })
+        .await
+    }
+
     fn protected(&self, filename: &str) -> io::Result<BTreeSet<Key>> {
         match bounded_read(&self.dir.join(filename), MAX_PROTECTED_BYTES) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(invalid),
