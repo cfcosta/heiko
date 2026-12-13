@@ -21,6 +21,7 @@
 //! for the socket.
 
 mod client_releases;
+mod issue_journey;
 mod legacy_pages;
 
 use std::{
@@ -37,6 +38,7 @@ use heiko_crdt::{
 };
 use heiko_remote::{
     Address,
+    ClientReplyTarget,
     Clock,
     CommitUpDecision,
     ConnId,
@@ -143,6 +145,13 @@ struct PendingHostUp {
     event: WorkspaceEvent,
 }
 
+struct PendingClientUp {
+    dot: Option<Dot>,
+    device: String,
+    target: ClientReplyTarget,
+    body: Payload,
+}
+
 /// Fault-injecting in-memory bus wiring production `RemoteMachine` +
 /// `HeadlessWorkspace` to production `ServerCore` + `MirrorReactor` with an
 /// independent oracle.
@@ -190,6 +199,8 @@ struct SyncSeamHarness {
     up_wire: VecDeque<(ConnId, Up)>,
     down_wire: VecDeque<(ConnId, Down)>,
     pending_host_ups: VecDeque<PendingHostUp>,
+    pending_client_ups: VecDeque<PendingClientUp>,
+    client_timers: VecDeque<MachineEvent>,
 
     // Independent oracle
     oracle_acked_ids: BTreeSet<u64>,
@@ -298,6 +309,8 @@ impl SyncSeamHarness {
             up_wire: VecDeque::new(),
             down_wire: VecDeque::new(),
             pending_host_ups: VecDeque::new(),
+            pending_client_ups: VecDeque::new(),
+            client_timers: VecDeque::new(),
             oracle_acked_ids: BTreeSet::new(),
             oracle_durable_edits: BTreeMap::new(),
             oracle_last_ack_per_conn: BTreeMap::new(),
@@ -562,11 +575,16 @@ impl SyncSeamHarness {
         step: heiko_ui_state::remote::machine::MachineStep,
     ) {
         let mut follow_up_ups = Vec::new();
+        let mut edit_events = Vec::new();
         for out in step.outs {
             // The phone frontends' own reducer (#86).
             let now = self.tick_hlc();
             let applied = self.phone_ws.apply_remote(out, now);
             follow_up_ups.extend(applied.ups);
+            edit_events.extend(applied.events.into_iter().filter(|event| {
+                matches!(event, WorkspaceEvent::Ui { event, .. }
+                    if event.plugin == heiko_ui_state::client_edit_sessions::NAMESPACE)
+            }));
             if applied.persist_replica {
                 self.phone_disk_replica = Some(
                     canonical::encode(&self.phone_ws.persisted_replica())
@@ -588,10 +606,16 @@ impl SyncSeamHarness {
                 DriverCommand::WaitSaveRetry { .. } => {
                     self.phone_save_retry = true;
                 }
-                DriverCommand::WaitClientLookup { .. }
-                | DriverCommand::WaitClientRead { .. } => {
-                    panic!(
-                        "the legacy sync model never requests client status"
+                DriverCommand::WaitClientLookup { conn_id, token, .. } => {
+                    assert!(self.client_protocol);
+                    self.client_timers.push_back(
+                        MachineEvent::ClientLookupReady { conn_id, token },
+                    );
+                }
+                DriverCommand::WaitClientRead { conn_id, token, .. } => {
+                    assert!(self.client_protocol);
+                    self.client_timers.push_back(
+                        MachineEvent::ClientReadExpired { conn_id, token },
                     );
                 }
                 DriverCommand::SendEphemeral { conn_id, up } => {
@@ -628,6 +652,11 @@ impl SyncSeamHarness {
 
         while self.auto_save && self.complete_phone_save(true, false) {}
 
+        for event in edit_events {
+            let next =
+                self.phone_machine.handle(MachineEvent::Workspace(event));
+            self.process_machine_step(next);
+        }
         for up in follow_up_ups {
             let next = self.phone_machine.handle(MachineEvent::SendUp(up));
             self.process_machine_step(next);
@@ -682,8 +711,22 @@ impl SyncSeamHarness {
                 self.dispatch_server_actions(actions);
             }
             ServerEvent::Up {
-                dot, device, body, ..
+                dot,
+                device,
+                body,
+                client,
+                ..
             } => {
+                if let Some(target) = client {
+                    assert!(self.client_protocol);
+                    self.pending_client_ups.push_back(PendingClientUp {
+                        dot,
+                        device: device.id,
+                        target,
+                        body,
+                    });
+                    return;
+                }
                 let Some(phone_up) = from_phone(body.into_vec()) else {
                     if let Some(dot) = dot {
                         self.commit_dot_now(dot, true, true);
@@ -742,20 +785,32 @@ impl SyncSeamHarness {
 
     fn apply_host_workspace_event(&mut self, event: &WorkspaceEvent) {
         let now = self.tick_hlc();
-        match event {
-            WorkspaceEvent::SyncClassA(state) => {
-                let update = HostUpdate::ClassADelta(state.clone());
-                let (feeds, _) = self.mirror.apply_update(
-                    &mut self.host_synced,
-                    &mut self.host_flows,
-                    &mut self.host_hlc,
-                    now,
-                    &update,
-                );
-                for feed in feeds {
-                    self.dispatch_mirror_feed(feed);
-                }
+        let shared = match event {
+            WorkspaceEvent::SyncClassA(state) => Some(state.clone()),
+            WorkspaceEvent::Ui {
+                event,
+                class_a: Some(stamp),
+            } if event.plugin
+                == heiko_ui_state::client_edit_sessions::NAMESPACE =>
+            {
+                stamp.delta.clone()
             }
+            _ => None,
+        };
+        if let Some(delta) = shared {
+            let (feeds, _) = self.mirror.apply_update(
+                &mut self.host_synced,
+                &mut self.host_flows,
+                &mut self.host_hlc,
+                now,
+                &HostUpdate::ClassADelta(delta),
+            );
+            for feed in feeds {
+                self.dispatch_mirror_feed(feed);
+            }
+            return;
+        }
+        match event {
             WorkspaceEvent::HideProject { project, class_a } => {
                 let delta = class_a
                     .as_ref()
@@ -924,6 +979,7 @@ impl SyncSeamHarness {
             for item in self.phone_machine.outbox().pending() {
                 if let Some(id) = item.id()
                     && id <= *up
+                    && self.oracle_durable_edits.contains_key(&id)
                 {
                     self.oracle_acked_ids.insert(id);
                 }
@@ -933,11 +989,17 @@ impl SyncSeamHarness {
             self.phone_feed_id.map(|feed| FeedCursor { feed, seq })
         });
         let from = From::Session(self.phone_machine.session_gen());
-        let step = self.phone_machine.handle(MachineEvent::SessionDown {
-            from,
-            cursor,
-            down,
-        });
+        let event = match down {
+            Down::ClientReply { correlation, body } => {
+                MachineEvent::ClientReply {
+                    conn_id: conn.0,
+                    correlation,
+                    body,
+                }
+            }
+            down => MachineEvent::SessionDown { from, cursor, down },
+        };
+        let step = self.phone_machine.handle(event);
         self.process_machine_step(step);
         // A phone that gave up on the session (a sequence gap or an
         // unreadable update) closes its socket, as the driver's
@@ -1153,6 +1215,8 @@ impl SyncSeamHarness {
     /// `host_synced` are reloaded strictly from simulated durable disk.
     fn host_restart(&mut self) {
         self.pending_host_ups.clear();
+        self.pending_client_ups.clear();
+        self.client_timers.clear();
         self.up_wire.clear();
         self.down_wire.clear();
         self.disconnect_phone();
