@@ -10,6 +10,7 @@ pub mod composer;
 pub mod contract;
 pub mod diagnostic;
 pub mod graph;
+pub mod history;
 pub mod imports;
 pub mod inbox_list;
 pub mod inbox_preview;

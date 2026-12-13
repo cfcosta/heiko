@@ -270,7 +270,10 @@ fn expected_screen_decision(name: &str) -> SurfaceDecision {
         | "ship-outdated"
         | "ship-stale"
         | "ship-ready"
-        | "active" => SurfaceDecision::LuauPackageOwned,
+        | "active"
+        | "history"
+        | "runs"
+        | "more" => SurfaceDecision::LuauPackageOwned,
 
         // Rendered through `legacy-root-body` compatibility adapter under `heiko-default-root`.
         _ => compat(

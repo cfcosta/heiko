@@ -1755,3 +1755,144 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         }
     );
 }
+
+#[test]
+fn client_nav_ownership_rejects_substituted_history_body_and_dropped_fork_param()
+ {
+    // Negative Fault 1: substituting legacy-root-body on Route::History with
+    // identical visible labels must diverge on `active_owner`.
+    let history_step = SemanticStepTrace {
+        step_index: 0,
+        step_name: "open_history".to_owned(),
+        action: SemanticAction::Navigate {
+            target: TypedRoute::from_workspace(&Route::History),
+        },
+        active_owner: ActiveOwner {
+            root_kind: "luau".to_owned(),
+            package: "heiko-default-root".to_owned(),
+            contribution: "window".to_owned(),
+            surface: "history".to_owned(),
+        },
+        route: TypedRoute::from_workspace(&Route::History),
+        route_history: vec![TypedRoute::from_workspace(&Route::Active)],
+        active_project: Some("proj-b".to_owned()),
+        selected_entity: None,
+        committed_draft_version: DraftState::Active { version: 0 },
+        emitted_operations: Vec::new(),
+        replies: Vec::new(),
+        effect_counts: EffectCounts {
+            operations: 0,
+            writes: 0,
+            replies: 0,
+        },
+        visible_outcome: Some(VisibleOutcome {
+            status: "rendered".to_owned(),
+            completed_records: Vec::new(),
+            pending_records: Vec::new(),
+        }),
+    };
+    let expected_history = SemanticTrace {
+        clock_ms: FIXED_CLOCK_MS,
+        seed: FIXED_SEED,
+        steps: vec![history_step.clone()],
+    };
+    let mut substituted_history = expected_history.clone();
+    substituted_history.steps[0].active_owner = ActiveOwner {
+        root_kind: "native_adapter".to_owned(),
+        package: "heiko-default-root".to_owned(),
+        contribution: "window".to_owned(),
+        surface: "legacy-root-body".to_owned(),
+    };
+    let report = serde_json::to_value(compare_traces(
+        &expected_history,
+        &substituted_history,
+    ))
+    .unwrap();
+    assert_eq!(report["status"], "diverged", "{report}");
+    assert_eq!(report["first_divergent_step"], 0, "{report}");
+    assert!(
+        report["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["field"] == "active_owner"),
+        "expected divergence on active_owner, got: {report}"
+    );
+
+    // Negative Fault 2: Search destination carrying a `fork` route parameter
+    // where a fault drops `fork` while keeping identical visible labels must
+    // diverge on `route`.
+    let full_search_route = Route::Plugin {
+        plugin: "heiko-compare".to_owned(),
+        page: "diff".to_owned(),
+        params: BTreeMap::from([
+            ("project".to_owned(), "proj-b".to_owned()),
+            ("main".to_owned(), "run-main".to_owned()),
+            ("fork".to_owned(), "run-fork".to_owned()),
+        ]),
+    };
+    let dropped_fork_route = Route::Plugin {
+        plugin: "heiko-compare".to_owned(),
+        page: "diff".to_owned(),
+        params: BTreeMap::from([
+            ("project".to_owned(), "proj-b".to_owned()),
+            ("main".to_owned(), "run-main".to_owned()),
+        ]),
+    };
+    let search_step = SemanticStepTrace {
+        step_index: 0,
+        step_name: "search_open_fork_comparison".to_owned(),
+        action: SemanticAction::Navigate {
+            target: TypedRoute::from_workspace(&full_search_route),
+        },
+        active_owner: ActiveOwner {
+            root_kind: "luau".to_owned(),
+            package: "heiko-default-root".to_owned(),
+            contribution: "window".to_owned(),
+            surface: "search-palette".to_owned(),
+        },
+        route: TypedRoute::from_workspace(&full_search_route),
+        route_history: vec![TypedRoute::from_workspace(&Route::Active)],
+        active_project: Some("proj-b".to_owned()),
+        selected_entity: Some(SelectedEntity {
+            kind: "run".to_owned(),
+            id: "run-fork".to_owned(),
+        }),
+        committed_draft_version: DraftState::Active { version: 0 },
+        emitted_operations: Vec::new(),
+        replies: Vec::new(),
+        effect_counts: EffectCounts {
+            operations: 0,
+            writes: 0,
+            replies: 0,
+        },
+        visible_outcome: Some(VisibleOutcome {
+            status: "navigated".to_owned(),
+            completed_records: Vec::new(),
+            pending_records: Vec::new(),
+        }),
+    };
+    let expected_search = SemanticTrace {
+        clock_ms: FIXED_CLOCK_MS,
+        seed: FIXED_SEED,
+        steps: vec![search_step],
+    };
+    let mut dropped_fork_trace = expected_search.clone();
+    dropped_fork_trace.steps[0].route =
+        TypedRoute::from_workspace(&dropped_fork_route);
+    let report = serde_json::to_value(compare_traces(
+        &expected_search,
+        &dropped_fork_trace,
+    ))
+    .unwrap();
+    assert_eq!(report["status"], "diverged", "{report}");
+    assert_eq!(report["first_divergent_step"], 0, "{report}");
+    assert!(
+        report["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["field"] == "route"),
+        "expected divergence on route, got: {report}"
+    );
+}

@@ -330,14 +330,14 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::runs",
-        compat("desktop runs screen rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
         SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(
         &mut routes,
         "route::more",
-        compat("desktop more screen rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
         SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
@@ -351,8 +351,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::history",
-        compat("history screen rendered through legacy-root-body adapter"),
-        compat("history screen rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(
@@ -1332,4 +1332,155 @@ end }
         err.contains("blanket exemption"),
         "expected wildcard blanket exemption error, got: {err}"
     );
+}
+
+#[test]
+fn client_nav_ownership_inventory_enforces_direct_luau_owners() {
+    use heiko_ui_rune::state::ShellAction;
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed.clone());
+
+    let keys = |runner: &RuneScreenRunner| -> BTreeSet<String> {
+        runner
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .collect()
+    };
+
+    // 1. Desktop sidebar & search palette.
+    let state = build_state(Platform::Desktop, Route::Active);
+    let mut runner =
+        RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice)
+            .expect("mount desktop Active");
+    runner.settle();
+    let desktop_keys = keys(&runner);
+    assert!(
+        desktop_keys.contains("client-list-desktop-sidebar"),
+        "desktop sidebar must be client-owned"
+    );
+    assert!(
+        !desktop_keys.contains("desktop-sidebar"),
+        "native desktop-sidebar must not mount"
+    );
+    assert!(
+        !desktop_keys.contains("legacy-root-body"),
+        "Active must not use legacy-root-body"
+    );
+
+    runner.state_mut().apply(ShellAction::OpenSearch);
+    runner.invalidate();
+    runner.settle();
+    let search_keys = keys(&runner);
+    assert!(search_keys.contains("search-palette-dialog"));
+    assert!(search_keys.contains("search-input"));
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Close")),
+        "desktop search palette must render client Close button"
+    );
+    assert!(
+        !search_keys.iter().any(|k| k.starts_with("search-route-")),
+        "desktop search palette must not fall back to native search-route-* keys"
+    );
+
+    // 2. Phone tabs, phone drawer, and phone search palette.
+    let state = build_state(Platform::Phone, Route::Active);
+    let mut runner = RuneScreenRunner::with_root(state, PHONE, &roots, &choice)
+        .expect("mount phone Active");
+    runner.settle();
+    let phone_elements = runner.elements();
+    let phone_keys = keys(&runner);
+    for tab in ["Inbox", "Issues", "Runs", "More"] {
+        assert!(
+            phone_elements.iter().any(|el| {
+                !el.exiting
+                    && (el.label.as_deref() == Some(tab)
+                        || el.text.as_deref() == Some(tab))
+            }),
+            "phone tab {tab} must be rendered by client root"
+        );
+    }
+    assert!(
+        !phone_keys.contains("tab-more"),
+        "native tab-more must not mount"
+    );
+    let more_key = phone_elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && (el.label.as_deref() == Some("More")
+                    || el.text.as_deref() == Some("More"))
+        })
+        .and_then(|el| el.key.clone())
+        .expect("phone More tab button key");
+    runner
+        .click(&more_key)
+        .expect("phone More tab must open drawer");
+    runner.settle();
+    let drawer_keys = keys(&runner);
+    assert!(drawer_keys.contains("client-overlay-phone-drawer"));
+    assert!(drawer_keys.contains("client-list-phone-sidebar"));
+    assert!(
+        !drawer_keys.contains("phone-drawer-panel"),
+        "native phone-drawer-panel must not mount"
+    );
+
+    runner.state_mut().apply(ShellAction::OpenSearch);
+    runner.invalidate();
+    runner.settle();
+    let phone_search_keys = keys(&runner);
+    assert!(phone_search_keys.contains("search-palette-dialog"));
+    assert!(phone_search_keys.contains("search-input"));
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Close")),
+        "phone search palette must render client Close button"
+    );
+    assert!(
+        !phone_search_keys
+            .iter()
+            .any(|k| k.starts_with("search-route-")),
+        "phone search palette must not fall back to native search-route-* keys"
+    );
+
+    // 3. Negative fault: faulted Luau root returning `body` on nav/discovery routes is rejected.
+    let fallback_root = common::register_luau_root(
+        &mut roots,
+        "nav-fallback-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in [Route::Active, Route::History, Route::Runs, Route::More] {
+            let state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(fallback_root.clone()),
+            ) else {
+                panic!(
+                    "faulted root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "navigation and discovery routes cannot fall back to the legacy body"
+                ),
+                "unexpected error on {route:?} ({platform:?}): {summary}"
+            );
+        }
+    }
 }

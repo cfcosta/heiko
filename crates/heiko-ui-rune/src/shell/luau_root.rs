@@ -109,6 +109,7 @@ fn display_capped(text: &str, limit: usize) -> String {
     text
 }
 mod active_work;
+pub(crate) mod history;
 mod models_page;
 mod native_diff;
 mod overlays;
@@ -127,12 +128,13 @@ mod setup_repos;
 mod sidebar;
 mod transcript_page;
 
-const NAVIGATION_LISTS: [&str; 5] = [
+const NAVIGATION_LISTS: [&str; 6] = [
     sidebar::KEY,
     sidebar::DRAWER_KEY,
     ListKind::Runs.key(),
     ListKind::More.key(),
     repository_rows::LIST,
+    history::LIST,
 ];
 
 fn unique_agent_start<'a>(
@@ -435,6 +437,7 @@ struct Input {
     workspace_rail: Option<workspace_rail::WorkspaceRail>,
     review_status: Option<review_status::ReviewStatus>,
     active_work: Option<active_work::ActiveWork>,
+    history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -493,6 +496,7 @@ impl Input {
             false,
             None,
             None,
+            None,
         )
     }
 
@@ -522,6 +526,7 @@ impl Input {
             false,
             None,
             None,
+            None,
         )
     }
 
@@ -542,6 +547,7 @@ impl Input {
         inspector_drawer_open: bool,
         inspector_selected: Option<(&heiko_agent::tool::RunId, &str)>,
         review_selected_repo: Option<(&heiko_agent::tool::RunId, &str)>,
+        history_selected: Option<(Option<&str>, &str)>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -724,10 +730,8 @@ impl Input {
         let rows =
             sidebar::Index::capture(state, project, &project_pages, compact)
                 .view(viewport_for(key));
-        let phone_list = compact
-            .then(|| ListKind::for_route(&navigation.route))
-            .flatten()
-            .map(|kind| PhoneList {
+        let phone_list =
+            ListKind::for_route(&navigation.route).map(|kind| PhoneList {
                 kind,
                 page: sidebar::Index::phone_body(
                     state,
@@ -773,6 +777,17 @@ impl Input {
                 viewport_for(repository_rows::PROJECTS),
             )
         });
+        let selected_history_run = history_selected
+            .filter(|(proj, _)| *proj == project)
+            .map(|(_, run)| run);
+        let history = state.with_workspace(|workspace| {
+            history::capture(
+                state,
+                workspace,
+                viewport_for(history::LIST),
+                selected_history_run,
+            )
+        });
         let model_accounts =
             models_page::Accounts::capture(state, &route, project);
         let models_page = state.with_workspace(|workspace| {
@@ -816,6 +831,7 @@ impl Input {
                 workspace_rail,
                 review_status,
                 active_work,
+                history,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -1025,6 +1041,10 @@ impl Input {
             props["active_work"] =
                 serde_json::to_value(&active.view).expect("native active work");
         }
+        if let Some(history) = &self.history {
+            props["history"] =
+                serde_json::to_value(history).expect("native history view");
+        }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
                 serde_json::to_value(repositories)
@@ -1133,6 +1153,7 @@ pub(crate) struct Live {
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
     inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
     review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
+    history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -1186,6 +1207,7 @@ impl Live {
             transcript_selected: None,
             inspector_selected: None,
             review_selected_repo: None,
+            history_selected: None,
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -1283,6 +1305,10 @@ impl Live {
                 .review_selected_repo
                 .as_ref()
                 .map(|(run, repo)| (run, repo.as_str()));
+            let selected_history = current
+                .history_selected
+                .as_ref()
+                .map(|(proj, run)| (proj.as_deref(), run.as_str()));
             let (input, status_input) = Input::capture_with_transcript(
                 state,
                 frame.viewport,
@@ -1298,6 +1324,7 @@ impl Live {
                 inspector_drawer_open,
                 selected_inspector,
                 selected_review_repo,
+                selected_history,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1328,6 +1355,7 @@ impl Live {
                 });
             }
             if changed_project {
+                self.history_selected = None;
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
@@ -1588,6 +1616,18 @@ impl Live {
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
         if frame.body.is_some() {
+            if matches!(
+                input.navigation.route,
+                heiko_ui_client::route::Route::Active
+                    | heiko_ui_client::route::Route::History
+                    | heiko_ui_client::route::Route::Runs
+                    | heiko_ui_client::route::Route::More
+            ) {
+                return Err(format!(
+                    "{} · navigation and discovery routes cannot fall back to the legacy body",
+                    self.root.validation_summary(),
+                ));
+            }
             let owned_by_legacy: &[(&[MountId], &str)] = &[
                 (
                     &[
@@ -1885,6 +1925,10 @@ impl Live {
                             .repository_rows
                             .as_ref()
                             .and_then(|list| list.anchor_index),
+                        history::LIST => input
+                            .history
+                            .as_ref()
+                            .and_then(|list| list.anchor_index),
                         _ => input
                             .phone_list
                             .as_ref()
@@ -1896,9 +1940,10 @@ impl Live {
                 let height = f32::from(list.row_height);
                 let offset = *scroll.lock().expect("list scroll");
                 let repository_list = key.0 == repository_rows::LIST;
+                let history_list = key.0 == history::LIST;
                 let restore = first.map_or_else(
                     || {
-                        if repository_list {
+                        if repository_list || history_list {
                             offset
                         } else {
                             offset.rem_euclid(height)
@@ -2003,6 +2048,17 @@ impl Live {
             }),
             child: &|token| {
                 if current.frame.body == Some(token) {
+                    if self.input.as_ref().is_some_and(|input| {
+                        matches!(
+                            input.navigation.route,
+                            heiko_ui_client::route::Route::Active
+                                | heiko_ui_client::route::Route::History
+                                | heiko_ui_client::route::Route::Runs
+                                | heiko_ui_client::route::Route::More
+                        )
+                    }) {
+                        return None;
+                    }
                     let owns_run_header = self
                         .input
                         .as_ref()
@@ -2941,6 +2997,15 @@ impl Live {
                 }
                 return;
             }
+            Effect::History(binding) => {
+                if let Some((proj, run_id)) = history::resolve(state, binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    self.history_selected = Some((proj, run_id.clone()));
+                    history::apply(state, run_id);
+                }
+                return;
+            }
             Effect::Inspector(binding) => {
                 let viewport = self
                     .input
@@ -3034,9 +3099,9 @@ impl Live {
                 let project = project.as_ref().map(|project| project.as_str());
                 let pages = state.client_page_entries();
                 let index = if matches!(effect, Effect::PhoneList(_)) {
-                    let Some(kind) = ListKind::for_route(&route).filter(|_| {
-                        compact && current.overlays.top().is_none()
-                    }) else {
+                    let Some(kind) = ListKind::for_route(&route)
+                        .filter(|_| current.overlays.top().is_none())
+                    else {
                         return;
                     };
                     sidebar::Index::phone_body(state, kind, project, &pages)
@@ -4612,10 +4677,12 @@ end}
     }
 
     mod active_work;
+    mod history;
     mod inspector;
     mod issues_board;
     mod mcp_summary;
     mod native_surfaces;
+    mod nav_ownership;
     mod overlay_focus;
     mod phone_navigation;
     mod plugin_directory;

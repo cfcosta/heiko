@@ -99,6 +99,7 @@ pub enum Effect {
     WorkspaceRail(crate::workspace_rail::Binding),
     ReviewStatus(crate::review_status::Binding),
     ActiveWork(crate::active_work::Binding),
+    History(crate::history::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

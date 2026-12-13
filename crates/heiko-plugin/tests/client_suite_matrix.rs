@@ -911,3 +911,59 @@ end)
     assert_eq!(report.roots[0].results[0].trace.layout_checks.len(), 1);
     assert_eq!(report.roots[1].results[0].trace.layout_checks.len(), 1);
 }
+
+#[test]
+fn client_nav_ownership_matrix_matches_both_roots() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = pack_default_bundle(dir.path());
+
+    let matrix_out = run_heiko_plugin(
+        &[
+            "test",
+            "tests/ui",
+            "--screen-root-matrix",
+            "native,packaged",
+            "--filter",
+            "client_nav_ownership",
+            "--seed",
+            "20260404",
+            "--json",
+        ],
+        Some(&bundle),
+    );
+    assert!(matrix_out.status.success(), "{}", output_text(&matrix_out));
+    let report: MatrixReport =
+        serde_json::from_slice(&matrix_out.stdout).expect("parse MatrixReport");
+
+    assert!(report.passed, "failures: {:?}", report.failures);
+    assert_eq!(report.accounting.selected_tests, 1);
+    assert_eq!(report.roots.len(), 2);
+
+    let native = &report.roots[0];
+    let packaged = &report.roots[1];
+    assert_eq!(native.root, "native");
+    assert_eq!(packaged.root, "packaged");
+    assert_eq!(native.passed_tests, 1);
+    assert_eq!(packaged.passed_tests, 1);
+    assert_eq!(
+        native.results[0].trace.portable_projection(),
+        packaged.results[0].trace.portable_projection()
+    );
+    assert!(
+        !packaged.results[0].trace.observed_owners.is_empty(),
+        "packaged root must record observed owners"
+    );
+    for owner in &packaged.results[0].trace.observed_owners {
+        assert_eq!(owner.kind, "luau", "expected luau owner, got {owner:?}");
+        assert_eq!(
+            owner.package.as_deref(),
+            Some("heiko-default-root"),
+            "expected heiko-default-root package, got {owner:?}"
+        );
+        assert_eq!(
+            owner.body_adapter,
+            Some(false),
+            "navigation/discovery journey must never use legacy-root-body, got {owner:?}"
+        );
+    }
+}

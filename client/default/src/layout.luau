@@ -22,6 +22,7 @@ local inspector = require("inspector")
 local workspace_rail = require("workspace-rail")
 local review_status = require("review-status")
 local active_work = require("active-work")
+local history = require("history")
 
 local layout = {}
 
@@ -78,6 +79,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	if window.active_work then
 		return active_work.render(window.active_work, window, navigation)
+	end
+	if window.history then
+		return history.render(window.history, window, navigation)
 	end
 	if type(window.issues_graph) == "table" then
 		return issues_graph.render(window.issues_graph, window.viewport.width, navigation)

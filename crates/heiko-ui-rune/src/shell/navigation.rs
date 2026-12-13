@@ -265,6 +265,7 @@ fn destination(
         | Effect::WorkspaceRail(_)
         | Effect::ReviewStatus(_)
         | Effect::ActiveWork(_)
+        | Effect::History(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

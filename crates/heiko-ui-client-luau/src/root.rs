@@ -360,6 +360,9 @@ impl Root {
             let active_work = view.get("active_work")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let history = view.get("history")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -407,6 +410,7 @@ impl Root {
                     workspace_rail,
                     review_status,
                     active_work,
+                    history,
                 )?,
                 sealed,
                 slots,
@@ -850,6 +854,7 @@ fn navigation(
     workspace_rail: Option<heiko_ui_client::workspace_rail::View>,
     review_status: Option<heiko_ui_client::review_status::View>,
     active_work: Option<heiko_ui_client::active_work::View>,
+    history: Option<heiko_ui_client::history::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1197,6 +1202,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("active-work:{:?}", binding.action),
                 effect: Effect::ActiveWork(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "history",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = history
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                Error::runtime("this History action is unavailable")
+            })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("history:{:?}", binding.action),
+                effect: Effect::History(binding),
             })
         })?,
     )?;
