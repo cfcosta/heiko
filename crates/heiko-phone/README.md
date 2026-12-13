@@ -69,14 +69,15 @@ the Gradle project in `android/` offline, from the dependencies recorded in
 bash scripts/update-android-deps.sh
 ```
 
-To assemble a JNI-only debug APK by hand, use the flake's Android shell
-(`nix develop .#android`). Use the Nix package above to test the bundled root.
+To assemble the debug APK with Gradle in the Android development shell, run:
 
 ```sh
-cargo ndk -t arm64-v8a -P 31 -o crates/heiko-phone/android/app/src/main/jniLibs \
-    build -p heiko-phone --release
-gradle -p crates/heiko-phone/android assembleDebug
+nix develop .#android -c bash scripts/build-android-debug.sh
 ```
+
+This command supplies the same immutable client archive, digest, licenses and
+ARM64 libraries as the Nix package, then verifies the signed APK. A layout
+edit rebuilds the client archive while reusing the native libraries.
 
 That APK is
 `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.

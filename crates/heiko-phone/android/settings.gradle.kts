@@ -1,6 +1,5 @@
-// Packages heiko-phone's library, built beforehand into
-// app/src/main/jniLibs, as an APK: `nix build .#heiko-phone-apk` does both,
-// offline, from deps.json. The steps are in ../src/lib.rs.
+// The Nix package and Gradle debug script supply the native libraries
+// and client assets. The Nix package resolves Gradle inputs from deps.json.
 
 pluginManagement {
     repositories {

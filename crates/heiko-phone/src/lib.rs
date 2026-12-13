@@ -29,14 +29,15 @@
 //! build is signed with `android/debug.keystore`, a public key committed
 //! so that builds install over each other; it is never for a release.
 //!
-//! To assemble a JNI-only debug APK, use the flake's Android shell
-//! (`nix develop .#android`). Use the Nix package above for the bundled root.
+//! To assemble the same signed debug APK with Gradle:
 //!
 //! ```text
-//! cargo ndk -t arm64-v8a -P 31 -o crates/heiko-phone/android/app/src/main/jniLibs \
-//!     build -p heiko-phone --release
-//! gradle -p crates/heiko-phone/android assembleDebug
+//! nix develop .#android -c bash scripts/build-android-debug.sh
 //! ```
+//!
+//! Both builds use the same immutable client archive, digest, licenses and
+//! ARM64 libraries. The Gradle output is
+//! `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.
 //!
 //! `heiko-ui-rune` runs approved client Luau on the phone through
 //! `heiko-ui-client-luau`. The native root starts by default. The

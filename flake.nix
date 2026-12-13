@@ -537,6 +537,7 @@
           if system == "x86_64-linux" then
             {
               heiko-phone-lib = phone.lib;
+              heiko-phone-assets = phone.assets;
               heiko-phone-apk = phone.apk;
               # `scripts/update-android-deps.sh` builds and runs it.
               heiko-phone-update-deps = phone.updateDeps;
@@ -601,6 +602,7 @@
                 gradle_9
                 jdk21
                 ghosttyVendor.zig
+                python3
               ];
 
               nativeBuildInputs = [ pkgs.pkg-config ];

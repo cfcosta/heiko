@@ -43,12 +43,16 @@ test "$(nix eval --raw "$flake#heiko-phone-apk.drvPath")" != "$apk_before"
 printf 'Client helper edit reused %s and invalidated the APK\n' "$lib_before"
 
 mv "$work/layout.luau" "$helper"
-apk="$(nix build "$flake#heiko-phone-apk" --no-link --print-out-paths)/heiko-phone-debug.apk"
-desktop=$(nix build "$flake#heiko-client-bundle" --no-link --print-out-paths)
+apk="$(nix build "$flake#heiko-phone-apk" --out-link "$work/apk" --print-out-paths)/heiko-phone-debug.apk"
+desktop=$(nix build "$flake#heiko-client-bundle" --out-link "$work/desktop" --print-out-paths)
+assets=$(nix build "$flake#heiko-phone-assets" --out-link "$work/assets" --print-out-paths)
+native=$(nix build "$flake#heiko-phone-lib" --out-link "$work/native" --print-out-paths)
+python3 "$work/source/scripts/check-android-apk-assets.py" "$apk" \
+  "$work/source/crates/heiko-phone/android/phone-assets.json" "$assets" "$native/lib"
+python3 "$work/source/scripts/test-android-apk-assets.py"
 python3 - "$apk" "$desktop" "$work/source/client/default" <<'PY'
 import hashlib
 import json
-import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -61,13 +65,6 @@ with zipfile.ZipFile(apk) as package:
     payload = package.read("assets/client/default.bundle")
     digest = package.read("assets/client/default.sha256").decode().strip()
     assert hashlib.sha256(payload).hexdigest() == digest
-    for name in ("libheiko_phone.so", "libc++_shared.so"):
-        library = package.read(f"lib/arm64-v8a/{name}")
-        assert library[:4] == b"\x7fELF" and library[4:6] == b"\x02\x01"
-        assert struct.unpack_from("<H", library, 18)[0] == 183
-        print(f"{name} {len(library)} bytes")
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "OFL-InstrumentSans.txt", "OFL-JetBrainsMono.txt"):
-        assert package.getinfo(f"assets/licenses/{name}").file_size > 0
 
 header = b"heiko-client-bundle\x00v1"
 assert payload.startswith(header)

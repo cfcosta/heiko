@@ -1,0 +1,8 @@
+{
+  "client/default.bundle": "bundle:default.bundle",
+  "client/default.sha256": "bundle:default.sha256",
+  "licenses/LICENSE": "LICENSE",
+  "licenses/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+  "licenses/OFL-InstrumentSans.txt": "crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt",
+  "licenses/OFL-JetBrainsMono.txt": "crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt"
+}

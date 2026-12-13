@@ -16,7 +16,7 @@
   stdenvNoCC,
   writeShellApplication,
   gradle_9,
-  unzip,
+  python3,
   clientBundle,
   jdk21,
   androidRust,
@@ -116,6 +116,26 @@ let
     };
   };
 
+  assetManifest = ../crates/heiko-phone/android/phone-assets.json;
+  assetSources = builtins.fromJSON (builtins.readFile assetManifest);
+  clientAssets = stdenvNoCC.mkDerivation {
+    name = "heiko-phone-assets";
+    dontUnpack = true;
+    installPhase = lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (
+        destination: input:
+        let
+          source =
+            if lib.hasPrefix "bundle:" input then
+              "${clientBundle}/${lib.removePrefix "bundle:" input}"
+            else
+              "${../. + "/${input}"}";
+        in
+        "install -Dm444 ${lib.escapeShellArg source} \"$out/${destination}\""
+      ) assetSources
+    );
+  };
+
   # The APK, with `jniLibs` as its native libraries, or with none, which
   # is enough for recording Gradle's dependencies without building Rust.
   mkApk =
@@ -130,6 +150,7 @@ let
           ../crates/heiko-phone/android/build.gradle.kts
           ../crates/heiko-phone/android/settings.gradle.kts
           ../crates/heiko-phone/android/gradle.properties
+          assetManifest
           ../crates/heiko-phone/android/debug.keystore
           ../crates/heiko-phone/android/app/build.gradle.kts
           ../crates/heiko-phone/android/app/src/main/AndroidManifest.xml
@@ -141,7 +162,7 @@ let
       nativeBuildInputs = [
         gradle_9
         jdk21
-        unzip
+        python3
       ];
 
       mitmCache = gradle_9.fetchDeps {
@@ -158,7 +179,16 @@ let
         # Gradle's own aapt2 comes from Maven, linked against a
         # filesystem Nix does not have; the SDK's is patched for it.
         "-Pandroid.aapt2FromMavenOverride=${sdk}/build-tools/36.0.0/aapt2"
-      ];
+      ]
+      ++ (
+        if jniLibs == null then
+          [ "-PheikoRecordDependencies=true" ]
+        else
+          [
+            "-PheikoPhoneAssets=${clientAssets}"
+            "-PheikoPhoneJniLibs=${jniLibs}/lib"
+          ]
+      );
       gradleBuildTask = "assembleDebug";
       # Recording runs the build itself: the default, resolving every
       # configuration, trips over the Android plugin's ambiguous ones,
@@ -167,18 +197,6 @@ let
 
       preBuild = ''
         export ANDROID_USER_HOME="$TMPDIR/android-user-home"
-        mkdir -p app/src/main/assets/licenses
-        install -Dm444 ${../LICENSE} app/src/main/assets/licenses/LICENSE
-        install -Dm444 ${../THIRD_PARTY_NOTICES.md} app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
-        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt} app/src/main/assets/licenses/OFL-InstrumentSans.txt
-        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt} app/src/main/assets/licenses/OFL-JetBrainsMono.txt
-      ''
-      + lib.optionalString (jniLibs != null) ''
-        mkdir -p app/src/main/jniLibs
-        cp -r ${jniLibs}/lib/. app/src/main/jniLibs/
-        chmod -R u+w app/src/main/jniLibs
-        install -Dm444 ${clientBundle}/default.bundle app/src/main/assets/client/default.bundle
-        install -Dm444 ${clientBundle}/default.sha256 app/src/main/assets/client/default.sha256
       '';
 
       installPhase = ''
@@ -187,23 +205,14 @@ let
         test -s "$apk"
       ''
       + lib.optionalString (jniLibs != null) ''
-        for file in default.bundle default.sha256; do
-          unzip -p "$apk" "assets/client/$file" > "$TMPDIR/$file"
-          cmp "$TMPDIR/$file" "${clientBundle}/$file"
-        done
-        for file in libheiko_phone.so libc++_shared.so; do
-          unzip -p "$apk" "lib/${abi}/$file" > "$TMPDIR/$file"
-          test -s "$TMPDIR/$file"
-          cmp "$TMPDIR/$file" "${jniLibs}/lib/${abi}/$file"
-        done
-        wc -c "$apk" "$TMPDIR/libheiko_phone.so"
+        python3 ${../scripts/check-android-apk-assets.py} \
+          "$apk" ${assetManifest} ${clientAssets} ${jniLibs}/lib
+        ${sdk}/build-tools/36.0.0/apksigner verify --verbose "$apk"
+        mkdir -p "$out/share/licenses/heiko-phone"
+        cp -r "${clientAssets}/licenses/." "$out/share/licenses/heiko-phone/"
       ''
       + ''
-        install -Dm444 "$apk" $out/heiko-phone-debug.apk
-        install -Dm444 ${../LICENSE} $out/share/licenses/heiko-phone/LICENSE
-        install -Dm444 ${../THIRD_PARTY_NOTICES.md} $out/share/licenses/heiko-phone/THIRD_PARTY_NOTICES.md
-        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt} $out/share/licenses/heiko-phone/OFL-InstrumentSans.txt
-        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt} $out/share/licenses/heiko-phone/OFL-JetBrainsMono.txt
+        install -Dm444 "$apk" "$out/heiko-phone-debug.apk"
         runHook postInstall
       '';
 
@@ -226,6 +235,7 @@ let
 in
 {
   lib = lib';
+  assets = clientAssets;
   inherit apk;
 
   # `nix run .#heiko-phone-install`: installs the APK on the phone adb

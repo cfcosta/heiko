@@ -1,6 +1,14 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
 }
+
+val phoneAssets = providers.gradleProperty("heikoPhoneAssets").orNull?.let { file(it) }
+val phoneJniLibs = providers.gradleProperty("heikoPhoneJniLibs").orNull?.let { file(it) }
+val phoneAssetsManifest = rootProject.file("phone-assets.json")
+val recordingDependencies = providers.gradleProperty("heikoRecordDependencies").orNull == "true"
 
 android {
     namespace = "dev.cfcosta.heiko"
@@ -31,7 +39,12 @@ android {
         }
     }
 
-    // The Nix build supplies the already stripped arm64 library.
+    sourceSets.getByName("main") {
+        assets.setSrcDirs(listOfNotNull(phoneAssets))
+        jniLibs.setSrcDirs(listOfNotNull(phoneJniLibs))
+    }
+
+    // Both build paths supply the same already stripped arm64 library.
     packaging {
         jniLibs.keepDebugSymbols += setOf("**/libheiko_phone.so", "**/libc++_shared.so")
     }
@@ -39,6 +52,51 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+val validatePhoneInputs = tasks.register("validatePhoneInputs") {
+    doLast {
+        if (recordingDependencies) {
+            check(phoneAssets == null && phoneJniLibs == null) {
+                "Dependency recording expects no APK asset or native inputs"
+            }
+        } else {
+            val assets = requireNotNull(phoneAssets) {
+                "Supply the current phone assets with scripts/build-android-debug.sh"
+            }
+            val jni = requireNotNull(phoneJniLibs) {
+                "Supply the ARM64 libraries with scripts/build-android-debug.sh"
+            }
+            val manifest = JsonSlurper().parse(phoneAssetsManifest) as Map<*, *>
+            for (asset in manifest.keys) {
+                val file = assets.resolve(asset.toString())
+                check(file.isFile && file.length() > 0) { "Missing or empty phone asset $asset" }
+            }
+            val archive = assets.resolve("client/default.bundle")
+            val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            val sidecar = assets.resolve("client/default.sha256").readText()
+            check(sidecar == digest || sidecar == "$digest\n") {
+                "Client archive SHA-256 does not match its sidecar"
+            }
+            for (library in listOf("libheiko_phone.so", "libc++_shared.so")) {
+                val file = jni.resolve("arm64-v8a/$library")
+                check(file.isFile && file.length() > 0) { "Missing or empty ARM64 library $library" }
+            }
+        }
+    }
+}
+tasks.named("preBuild") {
+    dependsOn(validatePhoneInputs)
+}
+
+// Asset compression can reuse an old same-length digest after its source
+// directory changes. Treat the sidecar as a non-incremental task input.
+tasks.configureEach {
+    val sidecar = phoneAssets?.resolve("client/default.sha256")
+    if (name == "compressDebugAssets" && sidecar != null) {
+        inputs.file(sidecar).withPathSensitivity(PathSensitivity.NONE)
     }
 }
 
