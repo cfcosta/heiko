@@ -607,8 +607,49 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
         screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
         ..TestOptions::default()
     };
-    match packages::install_with(folder, &packages::data_dir(), &vcs, &options)
-        .await
+    let read = folder.to_owned();
+    let prepared = match tokio::task::spawn_blocking(move || {
+        let prepared = packages::prepare_install(&read)?;
+        let diagnostics = if prepared.files().manifest.client.is_some() {
+            heiko_plugin::client_check::check(
+                prepared.folder(),
+                prepared.files(),
+            )
+        } else {
+            Vec::new()
+        };
+        Ok::<_, String>((prepared, diagnostics))
+    })
+    .await
+    {
+        Ok(Ok((prepared, diagnostics))) if diagnostics.is_empty() => prepared,
+        Ok(Ok((prepared, diagnostics))) => {
+            if asked.json {
+                println!(
+                    "{}",
+                    json!({
+                        "name": prepared.files().manifest.name,
+                        "error": "strict client check failed",
+                        "diagnostics": diagnostics,
+                    })
+                );
+            } else {
+                for diagnostic in diagnostics {
+                    eprintln!("{diagnostic}");
+                }
+            }
+            return false;
+        }
+        Ok(Err(error)) => return fail(&error),
+        Err(error) => return fail(&error.to_string()),
+    };
+    match packages::install_prepared(
+        prepared,
+        &packages::data_dir(),
+        &vcs,
+        &options,
+    )
+    .await
     {
         Ok(installed) => {
             if asked.json {

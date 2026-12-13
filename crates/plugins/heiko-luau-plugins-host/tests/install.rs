@@ -71,3 +71,53 @@ fn an_installed_package_is_a_version_on_trunk() {
     assert!(error.contains("its tests fail"), "{error}");
     assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
 }
+
+#[test]
+fn client_install_check_commits_the_same_snapshot_after_an_author_edit() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("layout");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::create_dir_all(folder.join("tests")).unwrap();
+    std::fs::write(
+        folder.join("heiko.toml"),
+        "name = \"layout\"\nversion = \"0.1.0\"\ndescription = \"Captured layout\"\n[client]\napi = 1\n",
+    ).unwrap();
+    let entry = folder.join("src/client.luau");
+    let approved = "local ui = require('heiko').ui; return ui.root { id = 'window', render = function() return ui.text('Captured') end }";
+    std::fs::write(&entry, approved).unwrap();
+    std::fs::write(
+        folder.join("tests/smoke.luau"),
+        "local t = require('heiko').test; t.case('smoke', function() t.equal(1, 1) end)",
+    ).unwrap();
+
+    let prepared = packages::prepare_install(&folder).unwrap();
+    std::fs::write(&entry, "return { replaced_by_editor = true }").unwrap();
+    assert_eq!(
+        std::fs::read(prepared.folder().join("src/client.luau")).unwrap(),
+        approved.as_bytes()
+    );
+    let vcs = JjVcs {
+        identity: Identity::default(),
+    };
+    let outcome = block_on_io(packages::install_prepared(
+        prepared,
+        &home.path().join("data"),
+        &vcs,
+        &heiko_luau_plugins_host::runtime::TestOptions::default(),
+    ))
+    .unwrap();
+    let checkout =
+        block_on_io(Checkout::open(outcome.repository, Identity::default()))
+            .unwrap();
+    assert_eq!(
+        checkout
+            .blocking()
+            .files_under(&outcome.commit, "")
+            .unwrap()
+            .into_iter()
+            .find(|(path, _)| path == "layout/src/client.luau")
+            .unwrap()
+            .1,
+        approved.as_bytes()
+    );
+}

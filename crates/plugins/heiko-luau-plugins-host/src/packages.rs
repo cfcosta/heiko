@@ -567,36 +567,76 @@ pub async fn install_with(
     options: &crate::runtime::TestOptions,
 ) -> Result<Installed, String> {
     let read = folder.to_owned();
-    let (files, snapshot, fixture, built_in_names) =
-        tokio::task::spawn_blocking(move || {
-            let snapshot = package_files(&read)?;
-            let files = Files::from_paths(&snapshot, PLUGIN)
-                .map_err(|error| format!("{}: {error}", read.display()))?;
-            let fixture =
-                tempfile::tempdir().map_err(|error| error.to_string())?;
-            for (path, bytes) in &snapshot {
-                let target = fixture.path().join(path);
-                std::fs::create_dir_all(
-                    target.parent().expect("snapshot base"),
-                )
-                .and_then(|()| std::fs::write(target, bytes))
-                .map_err(|error| format!("{path}: {error}"))?;
-            }
-            if files.client.is_some() {
-                crate::client_fixture::Package::preview(
-                    &files,
-                    fixture.path(),
-                )?
-                .validate_descriptors()?;
-            }
-            let built_in_names = packages::find()
-                .ok()
-                .and_then(|dir| crate::built_in::listed(&dir).ok())
-                .unwrap_or_default();
-            Ok::<_, String>((files, snapshot, fixture, built_in_names))
-        })
+    let prepared = tokio::task::spawn_blocking(move || prepare_install(&read))
         .await
         .map_err(|error| error.to_string())??;
+    install_prepared(prepared, data, vcs, options).await
+}
+
+pub struct PreparedInstall {
+    files: Files,
+    snapshot: Vec<(String, Vec<u8>)>,
+    fixture: tempfile::TempDir,
+}
+
+impl PreparedInstall {
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
+    pub fn folder(&self) -> &Path {
+        self.fixture.path()
+    }
+}
+
+/// Captures the exact source, schema lock, tests and assets that installation uses.
+pub fn prepare_install(folder: &Path) -> Result<PreparedInstall, String> {
+    let snapshot = package_files(folder)?;
+    let files = Files::from_paths(&snapshot, PLUGIN)
+        .map_err(|error| format!("{}: {error}", folder.display()))?;
+    let fixture = tempfile::tempdir().map_err(|error| error.to_string())?;
+    for (path, bytes) in &snapshot {
+        let target = fixture.path().join(path);
+        std::fs::create_dir_all(target.parent().expect("snapshot base"))
+            .and_then(|()| std::fs::write(target, bytes))
+            .map_err(|error| format!("{path}: {error}"))?;
+    }
+    Ok(PreparedInstall {
+        files,
+        snapshot,
+        fixture,
+    })
+}
+
+pub async fn install_prepared(
+    prepared: PreparedInstall,
+    data: &Path,
+    vcs: &dyn heiko_ui_plugin::vcs::Vcs,
+    options: &crate::runtime::TestOptions,
+) -> Result<Installed, String> {
+    let (
+        PreparedInstall {
+            files,
+            snapshot,
+            fixture,
+        },
+        built_in_names,
+    ) = tokio::task::spawn_blocking(move || {
+        if prepared.files.client.is_some() {
+            crate::client_fixture::Package::preview(
+                prepared.files(),
+                prepared.folder(),
+            )?
+            .validate_descriptors()?;
+        }
+        let built_in_names = packages::find()
+            .ok()
+            .and_then(|dir| crate::built_in::listed(&dir).ok())
+            .unwrap_or_default();
+        Ok::<_, String>((prepared, built_in_names))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let name = files.manifest.name.clone();
     let version = files.manifest.version.clone();
     if built_in_names.contains(&name) {

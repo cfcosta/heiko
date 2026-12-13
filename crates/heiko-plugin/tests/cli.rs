@@ -2561,6 +2561,135 @@ fn client_layout_check_prepares_the_declared_entry_without_installing() {
 }
 
 #[test]
+fn client_install_check_rejects_bad_arguments_before_any_repository_mutation() {
+    use heiko_vcs::{Checkout, Identity};
+
+    let root = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(root.path());
+    let provider = create_example_provider(root.path());
+    let contract = provider.join("src/contract.luau");
+    fs::write(
+        &contract,
+        example("contract.luau").replace(
+            "returns = \"row\" }",
+            "returns = \"row\", arguments = { note = \"string\" } }",
+        ),
+    )
+    .unwrap();
+    let lock = starter.join("heiko.client.lock.json");
+    fs::remove_file(&lock).unwrap();
+    assert_example_ok(&run_example_cli(
+        &starter,
+        &["pin-client", ".", "--provider", provider.to_str().unwrap()],
+    ));
+    let approved = fs::read(&lock).unwrap();
+    fs::write(
+        starter.join("tests/checklist.luau"),
+        "local t = require('heiko').test; t.case('separate smoke', function() t.equal(4, 2+2) end)",
+    )
+    .unwrap();
+
+    let entry = starter.join("src/client.luau");
+    let original = example("external-layout.luau");
+    let home = starter.join("unused-data");
+    let install = || run_example_cli(&starter, &["install", ".", "--json"]);
+    let check = || run_example_cli(&starter, &["check", ".", "--json"]);
+    let report_contains_invalid_argument = |output: &Output, install: bool| {
+        let message = text(output);
+        assert!(!output.status.success(), "{message}");
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap();
+        let package = if install { &result } else { &result[0] };
+        let diagnostic = &package["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "client_type_error", "{message}");
+        assert_eq!(diagnostic["span"]["file"], "src/client.luau");
+        assert_eq!(diagnostic["span"]["line"], 13);
+    };
+
+    assert_example_ok(&run_example_cli(
+        &starter,
+        &["test", ".", "--jobs", "1"],
+    ));
+    for arguments in [
+        "",
+        ", {}",
+        ", {note = false}",
+        ", {unknown = 'wrong'}",
+        ", {note = 'kept', unknown = true}",
+    ] {
+        fs::write(
+            &entry,
+            original
+                .replace("finish(task)", &format!("finish(task{arguments})")),
+        )
+        .unwrap();
+        report_contains_invalid_argument(&check(), false);
+        report_contains_invalid_argument(&install(), true);
+        let preview =
+            run_example_cli(&starter, &["preview", ".", "--headless"]);
+        assert!(!preview.status.success());
+        assert!(text(&preview).contains("src/client.luau:13:"));
+        assert!(!home.exists());
+        assert_eq!(fs::read(&lock).unwrap(), approved);
+    }
+
+    let corrected =
+        original.replace("finish(task)", "finish(task, {note = 'done'})");
+    fs::write(&entry, &corrected).unwrap();
+    assert_example_ok(&check());
+    assert_example_ok(&run_example_cli(
+        &starter,
+        &["preview", ".", "--headless"],
+    ));
+    let result = install();
+    assert_example_ok(&result);
+    let package: serde_json::Value =
+        serde_json::from_slice(&result.stdout).unwrap();
+    let repo =
+        std::path::PathBuf::from(package["repository"].as_str().unwrap());
+    let checkout = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(Checkout::open(repo, Identity::default()))
+        .unwrap();
+    let commit = checkout.blocking().trunk().unwrap();
+    assert_eq!(package["commit"], commit);
+    let receipts = home.join("heiko/tested-client-packages");
+    let prior_receipts = fs::read_dir(&receipts).unwrap().count();
+
+    fs::write(&entry, &original).unwrap();
+    report_contains_invalid_argument(&install(), true);
+    assert_eq!(checkout.blocking().trunk().unwrap(), commit);
+    assert_eq!(fs::read_dir(receipts).unwrap().count(), prior_receipts);
+    assert_eq!(fs::read(lock).unwrap(), approved);
+    assert_eq!(
+        checkout
+            .blocking()
+            .files_under(&commit, "")
+            .unwrap()
+            .into_iter()
+            .find(|(path, _)| path == "example-checklist/src/client.luau")
+            .unwrap()
+            .1,
+        corrected.as_bytes()
+    );
+    let no_arguments = tempfile::tempdir().unwrap();
+    let starter = create_example_starter(no_arguments.path());
+    let entry = starter.join("src/client.luau");
+    let invalid =
+        original.replace("finish(task)", "finish(task, {unknown = 'extra'})");
+    fs::write(&entry, invalid).unwrap();
+    report_contains_invalid_argument(
+        &run_example_cli(&starter, &["install", ".", "--json"]),
+        true,
+    );
+    assert!(!starter.join("unused-data").exists());
+    fs::write(entry, original).unwrap();
+    assert_example_ok(&run_example_cli(&starter, &["install", "."]));
+}
+
+#[test]
 fn client_sdk_examples_explain_standalone_pack_boundaries() {
     let root = tempfile::tempdir().unwrap();
     let starter = create_example_starter(root.path());

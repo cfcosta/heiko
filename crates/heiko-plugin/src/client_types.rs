@@ -191,12 +191,49 @@ type UI = {
 
 "#;
 
+// Luau's structural table subtyping otherwise accepts declared fields alongside
+// extra fields. The generic argument preserves the caller's inferred shape.
+const EXACT_COMMAND_ARGUMENTS: &str = r#"
+type function ExactClientArguments(actual, contract)
+    local allowed = contract:properties()
+    local function check(shape)
+        if shape:is("union") or shape:is("intersection") then
+            for _, member in shape:components() do
+                check(member)
+            end
+        elseif shape:is("table") then
+            for key, _ in shape:properties() do
+                local known = false
+                for field, _ in allowed do
+                    if key:value() == field:value() then
+                        known = true
+                        break
+                    end
+                end
+                if not known then
+                    error("unknown client command argument " .. tostring(key:value()))
+                end
+            end
+        end
+    end
+    check(actual)
+    return actual
+end
+"#;
+
 fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     let mut source = CLIENT.to_owned();
     for definition in heiko_ui_client::route::LUAU_TYPES {
         source.push_str(definition);
     }
     source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
+    if pins.values().any(|pin| {
+        pin.commands
+            .values()
+            .any(|command| !command.arguments.is_empty())
+    }) {
+        source.push_str(EXACT_COMMAND_ARGUMENTS);
+    }
     let mut aliases = String::new();
     let mut rows = String::new();
     for (alias, service) in pins {
@@ -259,11 +296,20 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         }
         write!(source, "type {api} = {{\n{methods}").unwrap();
         for (name, command) in &service.commands {
+            let arguments = command_arguments(command);
+            let (generics, arguments) = match arguments.strip_prefix(", ") {
+                Some(shape) => (
+                    "<Arguments>",
+                    format!(
+                        ", Arguments & {shape} & ExactClientArguments<Arguments, {shape}>"
+                    ),
+                ),
+                None => ("", arguments),
+            };
             writeln!(
                 source,
-                "    read {}: ({row} | EditBase{}) -> Action, -- services.{alias}.commands.{name}",
+                "    read {}: {generics}({row} | EditBase{arguments}) -> Action, -- services.{alias}.commands.{name}",
                 table_key(name),
-                command_arguments(command),
             )
             .unwrap();
         }
@@ -925,6 +971,15 @@ return entry
         check(
             path,
             &client.replace("task.title, description", "true, description"),
+            false,
+        );
+
+        check(
+            path,
+            &client.replace(
+                "description = 'Updated description'",
+                "description = 'Updated description', unexpected = true",
+            ),
             false,
         );
 

@@ -322,6 +322,17 @@ fn specialize(project: &Project, details: &str, error: &mut Diagnostic) {
         error.related = Some(location.clone());
         return;
     }
+    if details.contains("ExactClientArguments")
+        && let Some((_, argument)) =
+            details.split_once("unknown client command argument ")
+    {
+        error.message = "The command call contains an unknown argument";
+        error.expected_type =
+            "only fields declared by the pinned service command".into();
+        error.suggestion =
+            format!("Remove the undeclared field {argument:?} from the call");
+        return;
+    }
     if let Some(primitive) = details
         .strip_prefix("Expected this to be '")
         .and_then(|suffix| suffix.split_once('\'').map(|(value, _)| value))
