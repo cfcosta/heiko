@@ -108,6 +108,7 @@ impl RuneShellState {
     ) -> Result<MountId, String> {
         if matches!(slot, "base" | "composer" | "page")
             || slot.starts_with("status/")
+            || slot.starts_with("native/")
             || !valid(slot, 128)
             || !valid(scope.project.as_str(), 1024)
             || !valid(revision.as_str(), 1024)

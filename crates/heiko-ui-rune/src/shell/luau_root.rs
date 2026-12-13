@@ -42,6 +42,7 @@ use super::{
 };
 use crate::RuneShellState;
 
+mod native_diff;
 mod overlays;
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
@@ -148,15 +149,20 @@ pub(super) fn prepare_release(
         children,
         pages,
     );
+    let native = input
+        .native_diff
+        .as_ref()
+        .and_then(|view| native_diff::Mounted::select(view, None));
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.mounts(),
+        &input.mounts(native.as_ref()),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
+    live.native_diff = native;
     live.install(&input, frame)?;
     live.input = Some(input);
     Ok((identity, live.into_prepared()))
@@ -170,6 +176,7 @@ struct Input {
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
+    native_diff: Option<native_diff::Projection>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
     public_slots: Vec<Slot>,
@@ -208,6 +215,7 @@ impl Input {
             run_header,
             workspace_repositories,
             workspace_terminal,
+            native_diff,
             project_pages,
             legacy_slots,
             public_slots,
@@ -287,6 +295,7 @@ impl Input {
                     .supports_client_workspace_terminal()
                     .then(|| workspace.client_workspace_terminal())
                     .flatten(),
+                native_diff::Projection::capture(state, workspace),
                 pages,
                 slots,
                 public_slots,
@@ -307,6 +316,7 @@ impl Input {
                 workspace_repositories,
                 workspace_terminal,
                 agent_form: state.agent_form_view(selected),
+                native_diff,
                 project_pages,
                 legacy_slots,
                 public_slots,
@@ -317,13 +327,19 @@ impl Input {
         )
     }
 
-    fn mounts(&self) -> BTreeMap<String, MountId> {
+    fn mounts(
+        &self,
+        native: Option<&native_diff::Mounted>,
+    ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
             self.public_slots
                 .iter()
                 .map(|slot| (slot.name.clone(), slot.mount)),
         );
+        if let Some(native) = native {
+            mounts.insert(native_diff::SLOT.into(), native.id);
+        }
         mounts
     }
 
@@ -356,6 +372,10 @@ impl Input {
             props["agent_form"] =
                 serde_json::to_value(form).expect("native Agent form");
         }
+        if self.native_diff.is_some() {
+            props["native_diff"] =
+                serde_json::json!({ "slot": native_diff::SLOT });
+        }
         if let Some(fields) = &self.fields {
             props["text_fields"] =
                 serde_json::json!(fields.names().collect::<Vec<_>>());
@@ -368,6 +388,7 @@ pub(crate) struct Live {
     root: Root,
     installation: u64,
     input: Option<Input>,
+    native_diff: Option<native_diff::Mounted>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -400,6 +421,7 @@ impl Live {
             root,
             installation,
             input: None,
+            native_diff: None,
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -480,6 +502,7 @@ impl Live {
 
     fn expire_frame(&mut self) {
         self.status_cache.clear();
+        self.native_diff = None;
         if let Some(current) = self.rendered.take() {
             self.registry.unmount(current.mount);
         }
@@ -487,14 +510,45 @@ impl Live {
     }
 
     fn replace(&mut self, input: &Input) -> Result<(), String> {
+        let previous = self.native_diff.as_ref().filter(|native| {
+            self.rendered
+                .as_ref()
+                .is_some_and(|frame| frame.children.contains_key(&native.id))
+        });
+        self.native_diff = input
+            .native_diff
+            .as_ref()
+            .and_then(|view| native_diff::Mounted::select(view, previous));
         let frame = self
             .root
-            .render_with_children(&input.props(), &input.mounts())
+            .render_with_children(
+                &input.props(),
+                &input.mounts(self.native_diff.as_ref()),
+            )
             .map_err(|error| error.safe_summary())?;
+        if let Some(native) = &self.native_diff
+            && let Some(current) = &self.rendered
+            && let Some(previous) =
+                native_diff::placement(&current.frame, native.id)
+            && let Some(next) = native_diff::placement(&frame, native.id)
+            && previous != next
+        {
+            native.remember_placement();
+        }
         self.install(input, frame)
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && self.native_diff.as_ref().is_some_and(|native| {
+                frame.children.values().any(|mount| *mount == native.id)
+            })
+        {
+            return Err(format!(
+                "{} · the legacy workspace body already owns its diff",
+                self.root.validation_summary()
+            ));
+        }
         let public_children = input
             .public_slots
             .iter()
@@ -647,6 +701,15 @@ impl Live {
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
+                    if let Some(native) = self
+                        .native_diff
+                        .as_ref()
+                        .filter(|native| native.id == *mount)
+                    {
+                        let projection =
+                            self.input.as_ref()?.native_diff.as_ref()?;
+                        return Some(native.render(projection, frame.theme));
+                    }
                     if let Some(slot) = current.public_children.get(mount) {
                         return Some(state.draw_public_child(
                             slot,
@@ -2053,6 +2116,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod native_surfaces;
     mod overlay_focus;
     mod shared_fields;
     mod theme_tokens;

@@ -93,6 +93,15 @@ operations on the Plugins page. The desktop then lists its project pages and
 offers the package in **Desktop layouts**. An update with new service operations
 leaves the last approved version available while the update awaits approval.
 
+### Workspace diff in a window root
+
+When `window.native_diff` is present, place
+`slots[window.native_diff.slot]` once in your root's layout. The slot uses
+the file already selected in Workspace. Rune draws the diff and handles
+scrolling, keyboard focus, text selection and copying. The layout receives
+the placement handle. Compose the surrounding workspace layout with public
+controls. The legacy workspace body already includes the diff.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

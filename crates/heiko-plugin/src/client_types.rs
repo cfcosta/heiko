@@ -132,6 +132,7 @@ export type Window = {
     },
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
+    read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
     read workspace_terminal: {
         read project: string, read revision: string,

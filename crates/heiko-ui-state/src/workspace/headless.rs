@@ -818,6 +818,11 @@ impl HeadlessWorkspace {
         self.client_peer = peer;
     }
 
+    /// The paired scope currently bound to the workspace replica.
+    pub fn client_peer(&self) -> Option<&crate::pairing::ClientScope> {
+        self.client_peer.as_ref()
+    }
+
     /// Sets the authority for the selected graph independently of its catalog values.
     pub fn bind_client_graph_access(
         &mut self,
