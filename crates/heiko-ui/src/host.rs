@@ -2249,6 +2249,7 @@ impl Host {
     pub(super) fn follow_catalog(
         self: &Arc<Self>,
     ) -> tokio::sync::watch::Receiver<Option<Catalog>> {
+        let receiver = self.catalog_feed.subscribe();
         let (wanted, host) =
             (self.catalog_wanted.clone(), Arc::downgrade(self));
         self.runtime.spawn(async move {
@@ -2266,7 +2267,7 @@ impl Host {
             }
         });
         self.catalog_changed();
-        self.catalog_feed.subscribe()
+        receiver
     }
 
     /// Retrieves installed client layouts for this process's desktop UI.
@@ -2277,6 +2278,23 @@ impl Host {
         heiko_ui_plugin::client_services::port(&services)
             .map(|port| port.installed_presentations())
             .unwrap_or_default()
+    }
+
+    pub fn watch_installed_client_read(
+        &self,
+        origin: &heiko_ui_plugin::client_services::Origin,
+        read: &heiko_ui_plugin::client_services::Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        use heiko_ui_plugin::client_services::{self, INSTALLED_PRINCIPAL};
+        if origin.host != self.replica_id().to_string()
+            || origin.principal != INSTALLED_PRINCIPAL
+        {
+            return None;
+        }
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        client_services::port(&services)
+            .ok()?
+            .watch_installed_read(origin, read)
     }
 
     pub async fn read_installed_client(

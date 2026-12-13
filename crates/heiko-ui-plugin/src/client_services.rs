@@ -67,6 +67,15 @@ pub trait ClientServices: Send + Sync {
         Vec::new()
     }
 
+    /// Observes committed changes to the authorized installed query's records.
+    fn watch_installed_read(
+        &self,
+        _origin: &Origin,
+        _read: &Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        None
+    }
+
     /// Reads for a selected installed desktop package through the trusted host.
     fn read_installed(
         &self,

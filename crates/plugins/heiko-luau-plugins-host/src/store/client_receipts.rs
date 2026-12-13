@@ -273,7 +273,8 @@ impl Kv {
             tx.commit().await?;
             return Ok(existing.outcome);
         }
-        let (outcome, changed) = match execute(&mut ReadRecord(&mut tx)).await?
+        let (outcome, changed_key) = match execute(&mut ReadRecord(&mut tx))
+            .await?
         {
             Completion::Applied {
                 resource,
@@ -293,9 +294,9 @@ impl Kv {
                         self.fuse.take().map_err(Error::Storage)?;
                         write(&mut tx, REVISION_KEY, Some(revision)).await?;
                     }
-                    (Outcome::Applied { resource }, true)
+                    (Outcome::Applied { resource }, Some(key))
                 } else {
-                    (Outcome::Invalid, false)
+                    (Outcome::Invalid, None)
                 }
             }
             Completion::Refused(
@@ -304,7 +305,7 @@ impl Kv {
                 | Outcome::Conflict { .. }
                 | Outcome::Unsupported
                 | Outcome::NeedsReview),
-            ) => (outcome, false),
+            ) => (outcome, None),
             Completion::Refused(_) => {
                 return Err(Error::Storage(
                     "expected a terminal refusal".to_owned(),
@@ -320,8 +321,8 @@ impl Kv {
         self.fuse.take().map_err(Error::Storage)?;
         tx.commit().await?;
         drop(turn);
-        if changed && let Some(notify) = &self.changed {
-            notify();
+        if let Some(key) = changed_key.as_deref() {
+            self.did_write(std::iter::once(key));
         }
         Ok(outcome)
     }

@@ -14,6 +14,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
+        Mutex,
         RwLock,
         atomic::{AtomicI64, Ordering},
     },
@@ -31,6 +32,7 @@ use sqlx::{
         SqliteSynchronous,
     },
 };
+use tokio::sync::watch;
 
 pub mod client_receipts;
 
@@ -105,6 +107,47 @@ impl Fuse {
 /// Hears that a store changed: what draws from it draws again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
+type StoreScope = (String, String);
+type PrefixWatches = BTreeMap<String, watch::Sender<()>>;
+
+#[derive(Default)]
+struct WriteWatches(Mutex<BTreeMap<StoreScope, PrefixWatches>>);
+
+impl WriteWatches {
+    fn subscribe(
+        &self,
+        scope: StoreScope,
+        prefix: String,
+    ) -> watch::Receiver<()> {
+        let mut watches = self.0.lock().expect("store write watches");
+        watches.retain(|_, prefixes| {
+            prefixes.retain(|_, sender| sender.receiver_count() > 0);
+            !prefixes.is_empty()
+        });
+        watches
+            .entry(scope)
+            .or_default()
+            .entry(prefix)
+            .or_insert_with(|| watch::channel(()).0)
+            .subscribe()
+    }
+
+    fn notify<'a>(
+        &self,
+        scope: &StoreScope,
+        keys: impl Clone + Iterator<Item = &'a str>,
+    ) {
+        let watches = self.0.lock().expect("store write watches");
+        if let Some(prefixes) = watches.get(scope) {
+            for (prefix, sender) in prefixes {
+                if keys.clone().any(|key| key.starts_with(prefix.as_str())) {
+                    sender.send_replace(());
+                }
+            }
+        }
+    }
+}
+
 /// One plugin's store in one project.
 pub struct Kv {
     pool: SqlitePool,
@@ -112,6 +155,7 @@ pub struct Kv {
     turn: Arc<tokio::sync::Mutex<()>>,
     fuse: Arc<Fuse>,
     changed: Option<Changed>,
+    watches: Option<(Arc<WriteWatches>, StoreScope)>,
 }
 
 impl std::fmt::Debug for Kv {
@@ -219,6 +263,7 @@ impl Kv {
             turn: Arc::default(),
             fuse,
             changed: None,
+            watches: None,
         })
     }
 
@@ -226,6 +271,15 @@ impl Kv {
     pub fn with_changed(mut self, changed: Option<Changed>) -> Self {
         self.changed = changed;
         self
+    }
+
+    fn did_write<'a>(&self, keys: impl Clone + Iterator<Item = &'a str>) {
+        if let Some((watches, scope)) = &self.watches {
+            watches.notify(scope, keys);
+        }
+        if let Some(changed) = &self.changed {
+            changed();
+        }
     }
 
     /// A hook's session: its turn, from now until it is dropped.
@@ -839,10 +893,8 @@ impl Session {
         }
         self.kv.fuse.take()?;
         tx.commit().await.map_err(fail)?;
-        self.written.clear();
-        if let Some(changed) = &self.kv.changed {
-            changed();
-        }
+        let written = std::mem::take(&mut self.written);
+        self.kv.did_write(written.keys().map(String::as_str));
         Ok(())
     }
 
@@ -931,6 +983,7 @@ pub struct Stores {
     on_disk: RwLock<HashMap<String, Vec<String>>>,
     fuse: Option<Arc<Fuse>>,
     changed: Option<Changed>,
+    watches: Arc<WriteWatches>,
 }
 
 impl std::fmt::Debug for Stores {
@@ -965,6 +1018,16 @@ impl Stores {
     pub fn with_fuse(mut self, fuse: Arc<Fuse>) -> Self {
         self.fuse = Some(fuse);
         self
+    }
+
+    pub(crate) fn watch_prefix(
+        &self,
+        provider: &str,
+        project: &str,
+        prefix: String,
+    ) -> watch::Receiver<()> {
+        self.watches
+            .subscribe((provider.to_owned(), project.to_owned()), prefix)
     }
 
     pub(crate) async fn client_operations(&self) -> Result<Arc<Kv>, String> {
@@ -1082,9 +1145,9 @@ impl Stores {
                     }
                     None => Kv::memory(fuse).await?,
                 };
-                Ok::<Arc<Kv>, String>(Arc::new(
-                    kv.with_changed(self.changed.clone()),
-                ))
+                let mut kv = kv.with_changed(self.changed.clone());
+                kv.watches = Some((self.watches.clone(), key.clone()));
+                Ok::<Arc<Kv>, String>(Arc::new(kv))
             })
             .await
             .cloned();

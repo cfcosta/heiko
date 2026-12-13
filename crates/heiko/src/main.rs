@@ -69,7 +69,8 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 use rune::{App, AppSpec, Env, Runtime, TextEdit, Tx, Waker};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::watch;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 const PHONE_SIZE: (f32, f32) = (390.0, 844.0);
@@ -296,6 +297,11 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
     Ok(CliOutcome::Run(parsed))
 }
 
+struct InstalledReadChanges {
+    receiver: watch::Receiver<()>,
+    _stop_listener: DropGuard,
+}
+
 /// Live host connection owned by the desktop Rune process.
 struct LiveBridge {
     host: Arc<Host>,
@@ -308,6 +314,7 @@ struct LiveBridge {
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
     installed_read: Option<InstalledRead>,
+    installed_read_changes: Option<InstalledReadChanges>,
     installed_read_generation: u64,
     installed_reads_tx: std_mpsc::Sender<InstalledReadReply>,
     installed_reads_rx: std_mpsc::Receiver<InstalledReadReply>,
@@ -369,6 +376,7 @@ impl LiveBridge {
             waker_slot,
             closed,
             installed_read: None,
+            installed_read_changes: None,
             installed_read_generation: 0,
             installed_reads_tx,
             installed_reads_rx,
@@ -407,7 +415,7 @@ impl LiveBridge {
                 self.host.installed_client_presentations(),
             );
         }
-        changed |= self.poll_installed_reads(state);
+        changed |= self.poll_installed_reads(state, catalog_changed);
         changed |= self.poll_client_submissions(state);
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
@@ -495,9 +503,28 @@ impl LiveBridge {
         changed
     }
 
-    fn poll_installed_reads(&mut self, state: &RuneShellState) -> bool {
+    fn poll_installed_reads(
+        &mut self,
+        state: &RuneShellState,
+        catalog_changed: bool,
+    ) -> bool {
+        if self.closed.is_cancelled() {
+            self.installed_read_changes = None;
+            return false;
+        }
         let selection = state.active_installed_client_read();
-        if self.installed_read != selection {
+        let selected = self.installed_read != selection;
+        let watch_changed = (selected || catalog_changed)
+            && self.update_installed_read_watch(selection.as_ref());
+        let stale =
+            self.installed_read_changes.as_mut().is_some_and(|changes| {
+                let changed = changes.receiver.has_changed().unwrap_or(false);
+                if changed {
+                    let _ = changes.receiver.borrow_and_update();
+                }
+                changed
+            });
+        if selected || watch_changed || stale {
             self.installed_read = selection.clone();
             self.installed_read_generation =
                 self.installed_read_generation.wrapping_add(1);
@@ -526,6 +553,47 @@ impl LiveBridge {
             }
         }
         changed
+    }
+
+    fn update_installed_read_watch(
+        &mut self,
+        selection: Option<&InstalledRead>,
+    ) -> bool {
+        let next = selection.and_then(|(_, origin, read)| {
+            self.host.watch_installed_client_read(origin, read)
+        });
+        match (&self.installed_read_changes, &next) {
+            (None, None) => return false,
+            (Some(current), Some(next))
+                if current.receiver.same_channel(next) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        self.installed_read_changes = next.map(|receiver| {
+            let mut events = receiver.clone();
+            let waker = Arc::clone(&self.waker_slot);
+            let stop = CancellationToken::new();
+            let guard = stop.clone().drop_guard();
+            let closed = self.closed.clone();
+            self.host.spawn(move |_| async move {
+                loop {
+                    tokio::select! {
+                        () = stop.cancelled() => break,
+                        () = closed.cancelled() => break,
+                        event = events.changed() => {
+                            if event.is_err() { break; }
+                            if let Ok(slot) = waker.lock() && let Some(wake) = slot.as_ref() {
+                                wake();
+                            }
+                        }
+                    }
+                }
+            });
+            InstalledReadChanges { receiver, _stop_listener: guard }
+        });
+        true
     }
 
     fn shutdown(&self) {

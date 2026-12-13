@@ -48,6 +48,20 @@ impl ClientServices for Provider {
             .unwrap_or_default()
     }
 
+    fn watch_installed_read(
+        &self,
+        origin: &Origin,
+        read: &Read,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        let registry = self.0.upgrade()?;
+        let service = registry.installed_read_service(origin, read).ok()?;
+        Some(registry.stores().watch_prefix(
+            read.pin.provider.as_str(),
+            &read.project,
+            service.prefix,
+        ))
+    }
+
     fn read_installed(
         &self,
         origin: Origin,

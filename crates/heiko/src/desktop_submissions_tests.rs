@@ -206,6 +206,7 @@ end }
     (bridge, runner, notifications)
 }
 
+#[track_caller]
 fn pump(
     bridge: &mut LiveBridge,
     runner: &mut RuneScreenRunner,
@@ -223,7 +224,19 @@ fn pump(
         }
         assert!(
             Instant::now() < deadline,
-            "desktop owner did not receive the expected state"
+            "desktop owner did not receive the expected state. Route: {}. Selection: {:?}. Visible labels: {:?}",
+            runner.state().route_debug(),
+            runner
+                .state()
+                .active_installed_client_read()
+                .map(|(_, _, call)| call.project),
+            runner
+                .elements()
+                .into_iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.text)
+                .take(36)
+                .collect::<Vec<_>>()
         );
         let _ = wakes.recv_timeout(Duration::from_millis(20));
     }
@@ -418,4 +431,387 @@ fn desktop_client_submission_matches_captured_handoff_across_owner_schedule(
     assert_eq!(fixture.io.block_on(fixture.effects()), effects);
     assert!(runner.state().pending_client_submissions().is_empty());
     assert!(seen.try_recv().is_err());
+}
+
+struct ReadProbe {
+    inner: Port,
+    started: std_mpsc::Sender<(String, heiko_ui_client::Revision)>,
+    delay: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
+}
+
+impl ClientServices for ReadProbe {
+    fn installed_presentations(&self) -> Vec<InstalledPresentation> {
+        self.inner.installed_presentations()
+    }
+
+    fn watch_installed_read(
+        &self,
+        origin: &Origin,
+        call: &Read,
+    ) -> Option<watch::Receiver<()>> {
+        self.inner.watch_installed_read(origin, call)
+    }
+
+    fn read_installed(
+        &self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'_, Result<Page, Error>> {
+        let delay = self.delay.lock().unwrap().take();
+        Box::pin(async move {
+            let project = call.project.clone();
+            let page = self.inner.read_installed(origin, call).await?;
+            let _ = self.started.send((project, page.snapshot().clone()));
+            if let Some(delay) = delay {
+                delay.await.map_err(|_| Error::Unavailable)?;
+            }
+            Ok(page)
+        })
+    }
+
+    fn submit_installed(
+        &self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'_, Result<Submission, Error>> {
+        self.inner.submit_installed(origin, operation)
+    }
+
+    fn status_installed(
+        &self,
+        origin: Origin,
+        project: String,
+        operation: heiko_ui_client::operation::OperationId,
+    ) -> HostFuture<'_, Result<ClientStatus, Error>> {
+        self.inner.status_installed(origin, project, operation)
+    }
+
+    fn read<'a>(
+        &'a self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'a, Result<Page, Error>> {
+        self.inner.read(origin, call)
+    }
+
+    fn submit<'a>(
+        &'a self,
+        origin: Origin,
+        operation: Frozen,
+    ) -> HostFuture<'a, Result<Submission, Error>> {
+        self.inner.submit(origin, operation)
+    }
+
+    fn status<'a>(
+        &'a self,
+        origin: Origin,
+        project: String,
+        operation: heiko_ui_client::operation::OperationId,
+    ) -> HostFuture<'a, Result<ClientStatus, Error>> {
+        self.inner.status(origin, project, operation)
+    }
+}
+
+fn store_record(
+    fixture: &InstalledChecklist,
+    project: &str,
+    key: &str,
+    row: serde_json::Value,
+) {
+    fixture.io.block_on(async {
+        let records = fixture
+            .registry
+            .stores()
+            .of(PROVIDER, project)
+            .await
+            .unwrap();
+        let mut writer = records.session().await;
+        writer.put(key, row);
+        writer.commit().await.unwrap();
+    });
+}
+
+fn row(id: &str, title: &str, done: bool, revision: &str) -> serde_json::Value {
+    serde_json::json!({ "id": id, "revision": revision, "title": title, "done": done })
+}
+
+fn delivers_reads() -> (
+    InstalledChecklist,
+    std_mpsc::Receiver<(String, heiko_ui_client::Revision)>,
+    Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
+) {
+    let (started, log) = std_mpsc::channel();
+    let delay = Arc::new(Mutex::new(None));
+    let fixture = InstalledChecklist::with_port(
+        heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+        |inner| {
+            Arc::new(ReadProbe {
+                inner,
+                started,
+                delay: Arc::clone(&delay),
+            })
+        },
+    );
+    (fixture, log, delay)
+}
+
+#[test]
+fn desktop_client_read_refreshes_only_the_matching_committed_scope() {
+    let (mut fixture, read, _) = delivers_reads();
+    let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
+    assert_eq!(read.try_recv().unwrap().0, PROJECT);
+    let (mount, origin, call) =
+        runner.state().active_installed_client_read().unwrap();
+    store_record(
+        &fixture,
+        PROJECT,
+        "another-service/spare",
+        row("spare", "Other service", false, "one"),
+    );
+    store_record(
+        &fixture,
+        "elsewhere",
+        "test-record/spare",
+        row("spare", "Other project", false, "one"),
+    );
+    for _ in 0..32 {
+        bridge.poll(runner.state_mut());
+    }
+    assert!(read.try_recv().is_err());
+    assert!(fixture.io.block_on(fixture.effects()).is_empty());
+
+    press(&mut runner, "Finish Invoice");
+    pump(&mut bridge, &mut runner, &wakes, |runner| {
+        sees(runner, "Done Invoice")
+    });
+    assert_eq!(read.try_recv().unwrap().0, PROJECT);
+    assert_eq!(
+        runner.state().active_installed_client_read(),
+        Some((mount, origin.clone(), call.clone()))
+    );
+    assert!(runner.elements().iter().any(|element| !element.exiting
+        && element.label.as_deref() == Some("Finish Mail")));
+    assert_eq!(
+        fixture.io.block_on(fixture.effects()),
+        [format!("test-record/{INVOICE}")]
+    );
+    for _ in 0..32 {
+        bridge.poll(runner.state_mut());
+    }
+    assert!(read.try_recv().is_err());
+
+    store_record(
+        &fixture,
+        PROJECT,
+        &format!("test-record/{INVOICE}"),
+        row(
+            INVOICE,
+            "Invoice from another writer",
+            false,
+            "writer-revision",
+        ),
+    );
+    pump(&mut bridge, &mut runner, &wakes, |runner| {
+        sees(runner, "Invoice from another writer")
+    });
+    assert_eq!(read.try_recv().unwrap().0, PROJECT);
+    assert_eq!(
+        runner.state().active_installed_client_read(),
+        Some((mount, origin, call))
+    );
+    assert!(!sees(&runner, "Done Invoice"));
+}
+
+#[test]
+fn desktop_client_read_fences_an_older_result_and_a_revoked_mount() {
+    let (mut fixture, reads, delay) = delivers_reads();
+    let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
+    let _ = reads.try_recv().unwrap();
+    let mount = runner.state().active_installed_client_read().unwrap().0;
+    let (release, held) = tokio::sync::oneshot::channel();
+    *delay.lock().unwrap() = Some(held);
+    store_record(
+        &fixture,
+        PROJECT,
+        "test-record/spare",
+        row("spare", "Spare", false, "one"),
+    );
+    bridge.poll(runner.state_mut());
+    let stale = reads.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(stale.0, PROJECT);
+    press(&mut runner, "Finish Invoice");
+    pump(&mut bridge, &mut runner, &wakes, |runner| {
+        sees(runner, "Done Invoice")
+    });
+    let current = reads.try_recv().unwrap();
+    assert_eq!(current.0, PROJECT);
+    assert_ne!(current.1, stale.1);
+    while wakes.try_recv().is_ok() {}
+    release.send(()).unwrap();
+    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    bridge.poll(runner.state_mut());
+    runner.invalidate();
+    runner.settle();
+    assert!(sees(&runner, "Done Invoice"));
+    assert_eq!(
+        runner.state().active_installed_client_read().unwrap().0,
+        mount
+    );
+    assert!(reads.try_recv().is_err());
+
+    let (release, held) = tokio::sync::oneshot::channel();
+    *delay.lock().unwrap() = Some(held);
+    store_record(
+        &fixture,
+        PROJECT,
+        "test-record/spare",
+        row("spare", "After save", false, "two"),
+    );
+    bridge.poll(runner.state_mut());
+    let _ = reads.recv_timeout(Duration::from_secs(2)).unwrap();
+    fixture
+        .io
+        .block_on(fixture.registry.set_enabled(PROVIDER, false))
+        .unwrap();
+    fixture.host.catalog_changed();
+    pump(&mut bridge, &mut runner, &wakes, |runner| {
+        runner.state().active_installed_client_read().is_none()
+    });
+    assert!(!sees(&runner, "Done Invoice"));
+    while wakes.try_recv().is_ok() {}
+    release.send(()).unwrap();
+    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    bridge.poll(runner.state_mut());
+    runner.invalidate();
+    runner.settle();
+    assert!(!sees(&runner, "Done Invoice"));
+    assert!(reads.try_recv().is_err());
+}
+
+#[test]
+fn desktop_client_read_discards_held_rows_on_project_switch_or_detach() {
+    for detach in [false, true] {
+        let (mut fixture, reads, delay) = delivers_reads();
+        let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
+        assert_eq!(reads.try_recv().unwrap().0, PROJECT);
+        let (release, held) = tokio::sync::oneshot::channel();
+        *delay.lock().unwrap() = Some(held);
+        store_record(
+            &fixture,
+            PROJECT,
+            "test-record/spare",
+            row("spare", "Held original row", false, "held-read"),
+        );
+        bridge.poll(runner.state_mut());
+        assert_eq!(
+            reads.recv_timeout(Duration::from_secs(2)).unwrap().0,
+            PROJECT
+        );
+        if detach {
+            bridge.shutdown();
+        } else {
+            runner
+                .state_mut()
+                .select_workspace_project(&"elsewhere".into());
+        }
+        bridge.poll(runner.state_mut());
+        while wakes.try_recv().is_ok() {}
+        release.send(()).unwrap();
+        wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+        bridge.poll(runner.state_mut());
+        runner.invalidate();
+        runner.settle();
+        assert!(!sees(&runner, "Held original row"));
+        assert!(reads.try_recv().is_err());
+    }
+}
+
+#[hegel::test(test_cases = 16)]
+fn desktop_client_read_matches_selected_generation_and_coalesced_writes(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+
+    let schedule =
+        tc.draw(gs::vecs(gs::integers::<u8>().max_value(6)).max_size(20));
+    let (mut fixture, reads, _) = delivers_reads();
+    let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
+    assert_eq!(reads.try_recv().unwrap().0, PROJECT);
+    let mut selected = true;
+    let mut attached = true;
+    let mut generation = bridge.installed_read_generation;
+    let mut marker: Option<String> = None;
+    for (position, event) in schedule.into_iter().enumerate() {
+        let mut issue = false;
+        match event {
+            0 => {}
+            1 | 5 => {
+                let title = format!("Written row {position}");
+                if event == 5 {
+                    store_record(
+                        &fixture,
+                        PROJECT,
+                        "test-record/model",
+                        row("model", "Intermediate", false, "preview"),
+                    );
+                }
+                store_record(
+                    &fixture,
+                    PROJECT,
+                    "test-record/model",
+                    row("model", &title, false, &format!("read-{position}")),
+                );
+                marker = Some(title);
+                issue = selected && attached;
+                if issue {
+                    generation = generation.wrapping_add(1);
+                }
+            }
+            2 => store_record(
+                &fixture,
+                "elsewhere",
+                "test-record/model",
+                row("model", "Private elsewhere", false, "elsewhere"),
+            ),
+            3 if selected && attached => {
+                runner.state_mut().navigate_workspace(Route::inbox());
+                runner.invalidate();
+                runner.settle();
+                selected = false;
+                generation = generation.wrapping_add(1);
+            }
+            4 if !selected && attached => {
+                runner.click("nav-client-page-garden-layout/tasks").unwrap();
+                selected = true;
+                issue = true;
+                generation = generation.wrapping_add(1);
+            }
+            6 => {
+                attached = false;
+                bridge.shutdown();
+            }
+            _ => {}
+        }
+        if bridge.poll(runner.state_mut()) {
+            runner.invalidate();
+            runner.settle();
+        }
+        assert_eq!(bridge.installed_read_generation, generation);
+        if issue {
+            assert_eq!(
+                reads.recv_timeout(Duration::from_secs(2)).unwrap().0,
+                PROJECT
+            );
+            if let Some(title) = &marker {
+                pump(&mut bridge, &mut runner, &wakes, |runner| {
+                    sees(runner, title)
+                });
+            }
+        }
+        for _ in 0..4 {
+            bridge.poll(runner.state_mut());
+        }
+        assert!(reads.try_recv().is_err());
+        assert!(!sees(&runner, "Private elsewhere"));
+    }
 }
