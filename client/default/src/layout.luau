@@ -26,6 +26,9 @@ local workspace_rail = require("workspace-rail")
 local review_status = require("review-status")
 local active_work = require("active-work")
 local history = require("history")
+local compare_forks = require("compare-forks")
+local phones_management = require("phones-management")
+local decide_settings = require("decide-settings")
 
 local layout = {}
 
@@ -104,6 +107,15 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	if window.plan_screen then
 		return plan_screen.render(window.plan_screen, window, navigation, children)
+	end
+	if window.compare_forks then
+		return compare_forks.render(window.compare_forks, window, navigation, children)
+	end
+	if window.phones_management then
+		return phones_management.render(window.phones_management, window, navigation, children)
+	end
+	if window.decide_settings and window.decide_settings.placement == "key_page" then
+		return decide_settings.render(window.decide_settings, navigation, children)
 	end
 	if window.settings then
 		local settings = window.settings

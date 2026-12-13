@@ -112,6 +112,12 @@ pub enum Effect {
     WorkspaceDiscard(crate::workspace_discard::Binding),
     IssueTriage(crate::issue_triage::Binding),
     BeadsPage(crate::beads_page::Binding),
+    CompareForks(crate::compare_forks::Binding),
+    PhonesManagement(crate::phones_management::Binding),
+    OpenRouterAccount(crate::openrouter_account::Binding),
+    GoogleAccount(crate::google_account::Binding),
+    ChatGptAccount(crate::chatgpt_account::Binding),
+    DecideSettings(crate::decide_settings::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

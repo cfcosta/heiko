@@ -78,6 +78,7 @@ pub(crate) use luau_root::{
     accepts_scoped_plugin_fetch,
     accepts_setup_reply,
     is_setup_input,
+    reconcile_account_slices,
 };
 pub use secret_entry::Submission as SecretEntrySubmission;
 

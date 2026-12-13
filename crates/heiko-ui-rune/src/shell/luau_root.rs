@@ -49,12 +49,18 @@ use super::{
 use crate::RuneShellState;
 
 mod beads_page;
+mod chatgpt_account;
+mod compare_forks;
+mod decide_settings;
+mod google_account;
 mod inbox_list;
 mod inbox_preview;
 mod inspector;
 mod issue_detail;
 pub(crate) mod issue_triage;
 mod issues_board;
+mod openrouter_account;
+mod phones_management;
 mod plan_screen;
 mod review_draft;
 mod review_merge;
@@ -255,6 +261,19 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
     }
 }
 
+pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    else {
+        return;
+    };
+    let live = Arc::clone(live);
+    if let Ok(live) = live.try_lock() {
+        live.sync_account_trackers(state);
+    }
+}
+
 #[cfg(test)]
 pub(super) fn capture_installed_root_press(
     state: &RuneShellState,
@@ -445,6 +464,12 @@ struct Input {
     review_draft: Option<review_draft::ReviewDraft>,
     review_merge: Option<review_merge::ReviewMerge>,
     review_open: Option<review_open::ReviewOpen>,
+    compare_forks: Option<compare_forks::CompareForks>,
+    phones_management: Option<phones_management::PhonesManagement>,
+    openrouter_account: Option<openrouter_account::Index>,
+    google_account: Option<google_account::Index>,
+    chatgpt_account: Option<chatgpt_account::Index>,
+    decide_settings: Option<heiko_ui_client::decide_settings::View>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -508,6 +533,11 @@ impl Input {
             None,
             &BTreeSet::new(),
             &workspace_extract::Tracker::default(),
+            &compare_forks::PendingDropConfirm::default(),
+            &Arc::new(Mutex::new(openrouter_account::Tracker::default())),
+            &Arc::new(Mutex::new(google_account::Tracker::default())),
+            &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
+            None,
         )
     }
 
@@ -540,6 +570,11 @@ impl Input {
             None,
             &BTreeSet::new(),
             &workspace_extract::Tracker::default(),
+            &compare_forks::PendingDropConfirm::default(),
+            &Arc::new(Mutex::new(openrouter_account::Tracker::default())),
+            &Arc::new(Mutex::new(google_account::Tracker::default())),
+            &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
+            None,
         )
     }
 
@@ -563,6 +598,11 @@ impl Input {
         history_selected: Option<(Option<&str>, &str)>,
         approved_plans: &BTreeSet<(heiko_agent::tool::RunId, String)>,
         workspace_extract_tracker: &workspace_extract::Tracker,
+        compare_drop_confirm: &compare_forks::PendingDropConfirm,
+        openrouter_signin: &Arc<Mutex<openrouter_account::Tracker>>,
+        google_signin: &Arc<Mutex<google_account::Tracker>>,
+        chatgpt_signin: &Arc<Mutex<chatgpt_account::Tracker>>,
+        decide_key_entry: Option<&Arc<Mutex<decide_settings::KeyEntryState>>>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -753,6 +793,36 @@ impl Input {
         );
         let workspace_discard =
             workspace_discard::WorkspaceDiscard::capture(state);
+        let compare_forks =
+            compare_forks::CompareForks::capture(state, compare_drop_confirm);
+        let phones_management = state.with_workspace(|workspace| {
+            phones_management::PhonesManagement::capture(state, workspace)
+        });
+        let openrouter_account = {
+            let mut tracker =
+                openrouter_signin.lock().expect("openrouter signin tracker");
+            let first = openrouter_account::Index::capture(state, &tracker);
+            tracker.sync_without_clearing(first.as_ref());
+            openrouter_account::Index::capture(state, &tracker)
+        };
+        let google_account = {
+            let mut tracker =
+                google_signin.lock().expect("google signin tracker");
+            let first = google_account::Index::capture(state, &tracker);
+            tracker.sync_without_clearing(first.as_ref());
+            google_account::Index::capture(state, &tracker)
+        };
+        let chatgpt_account = {
+            let mut tracker =
+                chatgpt_signin.lock().expect("chatgpt signin tracker");
+            let first = chatgpt_account::Index::capture(state, &tracker);
+            tracker.sync_without_clearing(first.as_ref());
+            chatgpt_account::Index::capture(state, &tracker)
+        };
+        let decide_settings = state.with_workspace(|workspace| {
+            decide_settings::Index::capture(state, workspace, decide_key_entry)
+                .map(|index| index.view())
+        });
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -882,6 +952,12 @@ impl Input {
                 review_draft,
                 review_merge,
                 review_open,
+                compare_forks,
+                phones_management,
+                openrouter_account,
+                google_account,
+                chatgpt_account,
+                decide_settings,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1071,6 +1147,48 @@ impl Input {
         {
             mount(review_status::CONTROLS_SLOT);
         }
+        if self
+            .compare_forks
+            .as_ref()
+            .is_some_and(|c| c.view.has_confirm_slot)
+        {
+            mount(compare_forks::CONFIRM_SLOT);
+        }
+        if self
+            .phones_management
+            .as_ref()
+            .is_some_and(|p| p.view.has_pairing_slot)
+        {
+            mount(phones_management::PAIRING_SLOT);
+        }
+        if self
+            .openrouter_account
+            .as_ref()
+            .is_some_and(|a| a.view.has_signin_slot)
+        {
+            mount(openrouter_account::SIGNIN_SLOT);
+        }
+        if self
+            .google_account
+            .as_ref()
+            .is_some_and(|a| a.view.has_signin_slot)
+        {
+            mount(google_account::SIGNIN_SLOT);
+        }
+        if self
+            .chatgpt_account
+            .as_ref()
+            .is_some_and(|a| a.view.has_signin_slot)
+        {
+            mount(chatgpt_account::SIGNIN_SLOT);
+        }
+        if self
+            .decide_settings
+            .as_ref()
+            .is_some_and(|d| d.has_key_slot)
+        {
+            mount(decide_settings::SLOT);
+        }
         if let Some(draft) = &self.review_draft {
             mounts.extend(draft.mounts(review_draft_mounts));
         }
@@ -1180,6 +1298,36 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "compare_forks",
+            self.compare_forks.as_ref().map(|c| &c.view),
+        );
+        insert_prop(
+            &mut props,
+            "phones_management",
+            self.phones_management.as_ref().map(|p| &p.view),
+        );
+        insert_prop(
+            &mut props,
+            "openrouter_account",
+            self.openrouter_account.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "google_account",
+            self.google_account.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "chatgpt_account",
+            self.chatgpt_account.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "decide_settings",
+            self.decide_settings.as_ref(),
+        );
+        insert_prop(
+            &mut props,
             "active_work",
             self.active_work.as_ref().map(|a| &a.view),
         );
@@ -1258,6 +1406,11 @@ pub(crate) struct Live {
     review_draft_mounts: review_draft::DraftMounts,
     approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     workspace_extract: workspace_extract::Tracker,
+    compare_drop_confirm: compare_forks::PendingDropConfirm,
+    openrouter_signin: Arc<Mutex<openrouter_account::Tracker>>,
+    google_signin: Arc<Mutex<google_account::Tracker>>,
+    chatgpt_signin: Arc<Mutex<chatgpt_account::Tracker>>,
+    decide_key_entry: Arc<Mutex<decide_settings::KeyEntryState>>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
@@ -1310,6 +1463,19 @@ impl Live {
             review_draft_mounts: review_draft::DraftMounts::default(),
             approved_plans: BTreeSet::new(),
             workspace_extract: workspace_extract::Tracker::default(),
+            compare_drop_confirm: compare_forks::PendingDropConfirm::default(),
+            openrouter_signin: Arc::new(Mutex::new(
+                openrouter_account::Tracker::default(),
+            )),
+            google_signin: Arc::new(Mutex::new(
+                google_account::Tracker::default(),
+            )),
+            chatgpt_signin: Arc::new(Mutex::new(
+                chatgpt_account::Tracker::default(),
+            )),
+            decide_key_entry: Arc::new(Mutex::new(
+                decide_settings::KeyEntryState::default(),
+            )),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
@@ -1440,6 +1606,11 @@ impl Live {
                 selected_history,
                 &current.approved_plans,
                 &current.workspace_extract,
+                &current.compare_drop_confirm,
+                &current.openrouter_signin,
+                &current.google_signin,
+                &current.chatgpt_signin,
+                Some(&current.decide_key_entry),
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -2284,6 +2455,57 @@ impl Live {
                                 .workspace_discard
                                 .as_ref()?
                                 .draw_confirm_slot(frame.layout, frame.theme),
+                            compare_forks::CONFIRM_SLOT => self
+                                .input
+                                .as_ref()?
+                                .compare_forks
+                                .as_ref()?
+                                .draw_confirm_slot(
+                                    frame.layout,
+                                    frame.theme,
+                                    &self.compare_drop_confirm,
+                                ),
+                            phones_management::PAIRING_SLOT => self
+                                .input
+                                .as_ref()?
+                                .phones_management
+                                .as_ref()?
+                                .draw(state, &child_frame),
+                            openrouter_account::SIGNIN_SLOT => self
+                                .input
+                                .as_ref()?
+                                .openrouter_account
+                                .as_ref()?
+                                .draw(
+                                    state,
+                                    &child_frame,
+                                    &self.openrouter_signin,
+                                ),
+                            google_account::SIGNIN_SLOT => self
+                                .input
+                                .as_ref()?
+                                .google_account
+                                .as_ref()?
+                                .draw(
+                                    state,
+                                    &child_frame,
+                                    &self.google_signin,
+                                ),
+                            chatgpt_account::SIGNIN_SLOT => self
+                                .input
+                                .as_ref()?
+                                .chatgpt_account
+                                .as_ref()?
+                                .draw(
+                                    state,
+                                    &child_frame,
+                                    &self.chatgpt_signin,
+                                ),
+                            decide_settings::SLOT => decide_settings::draw(
+                                state,
+                                &child_frame,
+                                &self.decide_key_entry,
+                            ),
                             review_status::CONTROLS_SLOT => self
                                 .input
                                 .as_ref()?
@@ -3345,6 +3567,135 @@ impl Live {
                 );
                 return;
             }
+            Effect::CompareForks(binding) => {
+                let compare = compare_forks::CompareForks::capture(
+                    state,
+                    &self.compare_drop_confirm,
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    compare,
+                    |c| c.admits(binding),
+                    |live, c| {
+                        c.apply(state, binding, &live.compare_drop_confirm)
+                    },
+                );
+                return;
+            }
+            Effect::PhonesManagement(binding) => {
+                let phones = state.with_workspace(|workspace| {
+                    phones_management::PhonesManagement::capture(
+                        state, workspace,
+                    )
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    phones,
+                    |p| p.admits(binding),
+                    |_, p| p.apply(state, binding),
+                );
+                return;
+            }
+            Effect::OpenRouterAccount(binding) => {
+                let index = {
+                    let tracker = self
+                        .openrouter_signin
+                        .lock()
+                        .expect("openrouter signin tracker");
+                    openrouter_account::Index::capture(state, &tracker)
+                };
+                let admitted =
+                    index.as_ref().is_some_and(|a| a.admits(state, binding));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    index,
+                    |_| admitted,
+                    |live, a| {
+                        let mut tracker = live
+                            .openrouter_signin
+                            .lock()
+                            .expect("openrouter signin tracker");
+                        a.apply(state, &mut tracker, binding);
+                    },
+                );
+                return;
+            }
+            Effect::GoogleAccount(binding) => {
+                let index = {
+                    let tracker = self
+                        .google_signin
+                        .lock()
+                        .expect("google signin tracker");
+                    google_account::Index::capture(state, &tracker)
+                };
+                let admitted =
+                    index.as_ref().is_some_and(|a| a.admits(state, binding));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    index,
+                    |_| admitted,
+                    |live, a| {
+                        let mut tracker = live
+                            .google_signin
+                            .lock()
+                            .expect("google signin tracker");
+                        a.apply(state, &mut tracker, binding);
+                    },
+                );
+                return;
+            }
+            Effect::ChatGptAccount(binding) => {
+                let index = {
+                    let tracker = self
+                        .chatgpt_signin
+                        .lock()
+                        .expect("chatgpt signin tracker");
+                    chatgpt_account::Index::capture(state, &tracker)
+                };
+                let admitted =
+                    index.as_ref().is_some_and(|a| a.admits(state, binding));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    index,
+                    |_| admitted,
+                    |live, a| {
+                        let mut tracker = live
+                            .chatgpt_signin
+                            .lock()
+                            .expect("chatgpt signin tracker");
+                        a.apply(state, &mut tracker, binding);
+                    },
+                );
+                return;
+            }
+            Effect::DecideSettings(binding) => {
+                let index = state.with_workspace(|workspace| {
+                    decide_settings::Index::capture(
+                        state,
+                        workspace,
+                        Some(&self.decide_key_entry),
+                    )
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    index,
+                    |d| d.admits(binding),
+                    |live, d| d.apply(state, binding, &live.decide_key_entry),
+                );
+                return;
+            }
             Effect::ActiveWork(binding) => {
                 let active = state.with_workspace(|workspace| {
                     active_work::ActiveWork::capture(state, workspace)
@@ -3603,6 +3954,7 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     setup.apply(state, binding);
+                    self.sync_account_trackers(state);
                 }
                 return;
             }
@@ -3701,6 +4053,34 @@ impl Live {
             &pages,
             |_| unreachable!("root navigation uses direct bindings"),
         );
+        self.sync_account_trackers(state);
+    }
+
+    fn sync_account_trackers(&self, state: &mut RuneShellState) {
+        {
+            let mut tracker = self
+                .openrouter_signin
+                .lock()
+                .expect("openrouter signin tracker");
+            let index = openrouter_account::Index::capture(state, &tracker);
+            tracker.sync(state, index.as_ref());
+        }
+        {
+            let mut tracker =
+                self.google_signin.lock().expect("google signin tracker");
+            let index = google_account::Index::capture(state, &tracker);
+            tracker.sync(state, index.as_ref());
+        }
+        {
+            let mut tracker =
+                self.chatgpt_signin.lock().expect("chatgpt signin tracker");
+            let index = chatgpt_account::Index::capture(state, &tracker);
+            tracker.sync(state, index.as_ref());
+        }
+        self.decide_key_entry
+            .lock()
+            .expect("decide key entry state")
+            .reconcile(state);
     }
 
     fn uses_legacy_flow(&self, current: &Rendered) -> bool {
@@ -5044,6 +5424,10 @@ end}
 
     mod active_work;
     mod beads_page;
+    mod chatgpt_account;
+    mod compare_forks;
+    mod decide_settings;
+    mod google_account;
     mod history;
     mod inspector;
     mod issue_detail;
@@ -5052,8 +5436,10 @@ end}
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
+    mod openrouter_account;
     mod overlay_focus;
     mod phone_navigation;
+    mod phones_management;
     mod plan_screen;
     mod plugin_directory;
     mod project_picker;

@@ -344,8 +344,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::compare",
-        compat("fork comparison rendered through legacy-root-body adapter"),
-        compat("fork comparison rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(

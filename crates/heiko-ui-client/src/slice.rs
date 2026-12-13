@@ -327,6 +327,78 @@ define_client_slice!(
     luau_types: crate::review_open::LUAU_TYPES,
 );
 
+define_client_slice!(
+    CompareForks,
+    mod: compare_forks,
+    effect: CompareForks,
+    prop: "compare_forks",
+    key_prefix: "compare-forks",
+    view_type: "CompareForks",
+    action_type: "CompareForksAction",
+    unavailable: "this Compare forks action is unavailable",
+    luau_types: crate::compare_forks::LUAU_TYPES,
+);
+
+define_client_slice!(
+    PhonesManagement,
+    mod: phones_management,
+    effect: PhonesManagement,
+    prop: "phones_management",
+    key_prefix: "phones-management",
+    view_type: "PhonesManagement",
+    action_type: "PhonesManagementAction",
+    unavailable: "this Phones management action is unavailable",
+    luau_types: crate::phones_management::LUAU_TYPES,
+);
+
+define_client_slice!(
+    OpenRouterAccount,
+    mod: openrouter_account,
+    effect: OpenRouterAccount,
+    prop: "openrouter_account",
+    key_prefix: "openrouter-account",
+    view_type: "OpenRouterAccountView",
+    action_type: "OpenRouterAccountAction",
+    unavailable: "this OpenRouter account action is unavailable",
+    luau_types: crate::openrouter_account::LUAU_TYPES,
+);
+
+define_client_slice!(
+    GoogleAccount,
+    mod: google_account,
+    effect: GoogleAccount,
+    prop: "google_account",
+    key_prefix: "google-account",
+    view_type: "GoogleAccount",
+    action_type: "GoogleAccountAction",
+    unavailable: "this Google account action is unavailable",
+    luau_types: crate::google_account::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ChatGptAccount,
+    mod: chatgpt_account,
+    effect: ChatGptAccount,
+    prop: "chatgpt_account",
+    key_prefix: "chatgpt-account",
+    view_type: "ChatGptAccount",
+    action_type: "ChatGptAccountAction",
+    unavailable: "this ChatGPT account action is unavailable",
+    luau_types: crate::chatgpt_account::LUAU_TYPES,
+);
+
+define_client_slice!(
+    DecideSettings,
+    mod: decide_settings,
+    effect: DecideSettings,
+    prop: "decide_settings",
+    key_prefix: "decide-settings",
+    view_type: "DecideSettings",
+    action_type: "DecideSettingsAction",
+    unavailable: "this Decide settings action is unavailable",
+    luau_types: crate::decide_settings::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -350,5 +422,11 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::ReviewDraft);
         $cb!($crate::slice::ReviewMerge);
         $cb!($crate::slice::ReviewOpen);
+        $cb!($crate::slice::CompareForks);
+        $cb!($crate::slice::PhonesManagement);
+        $cb!($crate::slice::OpenRouterAccount);
+        $cb!($crate::slice::GoogleAccount);
+        $cb!($crate::slice::ChatGptAccount);
+        $cb!($crate::slice::DecideSettings);
     };
 }

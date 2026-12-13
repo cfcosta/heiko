@@ -2,6 +2,9 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local repositories = require("setup-repos")
 local ready = require("setup-ready")
+local openrouter_account = require("openrouter-account")
+local google_account = require("google-account")
+local chatgpt_account = require("chatgpt-account")
 
 local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local compact = window.viewport.width < 720
@@ -54,7 +57,13 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		end
 	end
 	local body: heiko.Piece = ui.text("This setup step is unavailable.")
-	if view.slot then
+	if window.openrouter_account and window.openrouter_account.placement == "setup" then
+		body = openrouter_account.render(window.openrouter_account, nav, children)
+	elseif window.google_account and window.google_account.placement == "setup" then
+		body = google_account.render(window.google_account, window, nav, children)
+	elseif window.chatgpt_account and window.chatgpt_account.placement == "setup" then
+		body = chatgpt_account.render(window.chatgpt_account, window, nav, children)
+	elseif view.slot then
 		body = children[view.slot] or body
 	end
 	if #providers > 0 then

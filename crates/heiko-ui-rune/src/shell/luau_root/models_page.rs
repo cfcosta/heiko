@@ -168,7 +168,18 @@ impl Accounts {
             state,
             heiko_ui_plugin::points::MODELS,
             &heiko_ui_plugin::points::AtApp,
-        );
+        )
+        .into_iter()
+        .filter(|(provider, _)| {
+            !(*provider == super::openrouter_account::PLUGIN
+                && super::openrouter_account::computer_local(state))
+                && !(*provider == super::google_account::PLUGIN
+                    && super::google_account::computer_local(state))
+                && !(*provider == super::chatgpt_account::PLUGIN
+                    && super::chatgpt_account::computer_local(state))
+                && *provider != heiko_ui_client::decide_settings::PLUGIN_NAME
+        })
+        .collect::<Vec<_>>();
         (!panels.is_empty()).then(|| Self {
             scope: super::scoped_plugin::Scope::new(
                 state,

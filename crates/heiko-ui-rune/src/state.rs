@@ -1562,6 +1562,7 @@ impl RuneShellState {
         self.sync_issue_form();
         self.sync_agent_form();
         self.reconcile_secret_entry();
+        crate::shell::reconcile_account_slices(self);
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

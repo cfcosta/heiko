@@ -278,6 +278,12 @@ fn destination(
         | Effect::WorkspaceDiscard(_)
         | Effect::IssueTriage(_)
         | Effect::BeadsPage(_)
+        | Effect::CompareForks(_)
+        | Effect::PhonesManagement(_)
+        | Effect::OpenRouterAccount(_)
+        | Effect::GoogleAccount(_)
+        | Effect::ChatGptAccount(_)
+        | Effect::DecideSettings(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {
