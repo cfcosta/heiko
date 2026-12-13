@@ -172,7 +172,11 @@ fn destination(
             ClientTab::Runs => Tab::Runs,
             ClientTab::More => Tab::More,
         }),
-        Effect::Service(_) => return None,
+        Effect::Service(_)
+        | Effect::OpenOverlay(_)
+        | Effect::DismissOverlay(_) => {
+            return None;
+        }
     };
     Some(route)
 }

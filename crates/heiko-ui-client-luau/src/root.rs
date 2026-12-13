@@ -1,6 +1,9 @@
 //! Loads a Luau root into a plan with sealed navigation and body bindings.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use heiko_ui_client::{
     ClientContribution,
@@ -43,6 +46,41 @@ pub struct Frame {
     pub children: BTreeMap<MountToken, MountId>,
     pub bindings: BTreeMap<BindingRef, LocalControl>,
     pub targets: BTreeMap<LocalControl, Effect>,
+    pub base_controls: BTreeSet<LocalControl>,
+    pub overlays: BTreeMap<NodeKey, Overlay>,
+}
+
+pub const MAX_OPEN_OVERLAYS: usize = 2;
+const MAX_DECLARED_OVERLAYS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayKind {
+    Popover,
+    Sheet,
+}
+
+pub struct Overlay {
+    pub anchor: LocalControl,
+    pub label: String,
+    pub kind: OverlayKind,
+    pub plan: Plan,
+    pub controls: BTreeSet<LocalControl>,
+}
+
+impl Frame {
+    /// An overlay may open only from its live anchor in the current layer.
+    pub fn can_open(
+        &self,
+        id: &NodeKey,
+        current: &BTreeSet<LocalControl>,
+    ) -> bool {
+        self.overlays.get(id).is_some_and(|overlay| {
+            current.contains(&overlay.anchor)
+                && self.targets.get(&overlay.anchor)
+                    == Some(&Effect::OpenOverlay(id.clone()))
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -151,46 +189,77 @@ impl Root {
                 bindings.insert(binding, local);
                 Ok(binding)
             };
-            let value = lower.with_buttons(lua, value, 1, &mut |node| {
-                let Value::String(piece) = node.raw_get::<Value>("piece")?
-                else {
-                    return Ok(None);
-                };
-                if piece == "graph" {
-                    return lower_graph(lua, node, &mut bind).map(Some);
-                }
-                if piece != "button" {
-                    return Ok(None);
-                }
-                let raw: AnyUserData = node.raw_get("binding")?;
-                let label: String = node.raw_get("label")?;
-                let key = node
-                    .raw_get::<Option<String>>("key")?
-                    .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
-                let key = NodeKey(key);
-                let binding = bind(
-                    raw,
-                    LocalControl {
-                        entity: None,
-                        key: key.clone(),
+            let mut decode = |lower: &mut Lower, value| {
+                let value = lower.with_buttons(lua, value, 1, &mut |node| {
+                    let Value::String(piece) =
+                        node.raw_get::<Value>("piece")?
+                    else {
+                        return Ok(None);
+                    };
+                    if piece == "graph" {
+                        return lower_graph(lua, node, &mut bind).map(Some);
+                    }
+                    if piece != "button" {
+                        return Ok(None);
+                    }
+                    let raw: AnyUserData = node.raw_get("binding")?;
+                    let label: String = node.raw_get("label")?;
+                    let key = node
+                        .raw_get::<Option<String>>("key")?
+                        .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
+                    let key = NodeKey(key);
+                    let binding = bind(
+                        raw,
+                        LocalControl {
+                            entity: None,
+                            key: key.clone(),
+                        },
+                    )?;
+                    lua.to_value(&Node::Button {
+                        key,
+                        label,
+                        binding,
+                    })
+                    .map(Some)
+                })?;
+                let root_node = Node::decode(output(lua, value)?)
+                    .map_err(Error::external)?;
+                Plan::new(root_node, Limits::default()).map_err(Error::external)
+            };
+            let (value, definitions) = window(value)?;
+            let plan = decode(&mut lower, value)?;
+            let mut overlays = BTreeMap::new();
+            for definition in definitions {
+                let spec = parse_overlay(lua, &definition)?;
+                let content = definition.raw_get("content")?;
+                let (_, mut overlay_lower) = Lower::seal(lua)?;
+                let overlay_plan = decode(&mut overlay_lower, content)?;
+                let old = overlays.insert(
+                    spec.id,
+                    Overlay {
+                        anchor: LocalControl {
+                            key: spec.anchor,
+                            entity: None,
+                        },
+                        label: spec.label,
+                        kind: spec.kind,
+                        controls: BTreeSet::new(),
+                        plan: overlay_plan,
                     },
-                )?;
-                lua.to_value(&Node::Button {
-                    key,
-                    label,
-                    binding,
-                })
-                .map(Some)
-            })?;
-            let root_node =
-                Node::decode(output(lua, value)?).map_err(Error::external)?;
-            let plan = Plan::new(root_node, Limits::default())
-                .map_err(Error::external)?;
-            crate::composer::discard_disabled(
-                &plan,
-                &mut bindings,
-                &mut targets,
-            );
+                );
+                if old.is_some() {
+                    return Err(Error::runtime("window repeats an overlay ID"));
+                }
+            }
+            let base_controls =
+                collect_controls(&plan, &mut bindings, &mut targets);
+            for overlay in overlays.values_mut() {
+                overlay.controls = collect_controls(
+                    &overlay.plan,
+                    &mut bindings,
+                    &mut targets,
+                );
+            }
             Ok(Frame {
                 plan,
                 body: lower.used_token(),
@@ -200,9 +269,97 @@ impl Root {
                     .collect(),
                 bindings,
                 targets,
+                base_controls,
+                overlays,
             })
         })
     }
+}
+
+fn window(value: Value) -> mlua::Result<(Value, Vec<Table>)> {
+    let Value::Table(table) = &value else {
+        return Ok((value, Vec::new()));
+    };
+    if !matches!(table.raw_get::<Value>("piece")?, Value::String(kind) if kind == "window")
+    {
+        return Ok((value, Vec::new()));
+    }
+    if table.pairs::<Value, Value>().count() != 3 {
+        return Err(Error::runtime("unexpected root window fields"));
+    }
+    let overlays: Table = table.raw_get("overlays")?;
+    let len = overlays.raw_len();
+    if len > MAX_DECLARED_OVERLAYS
+        || overlays.clone().pairs::<Value, Value>().count() != len
+    {
+        return Err(Error::runtime("expected a bounded list of overlays"));
+    }
+    let definitions = (1..=len)
+        .map(|index| overlays.raw_get(index))
+        .collect::<mlua::Result<Vec<_>>>()?;
+    Ok((table.raw_get("body")?, definitions))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverlaySpec {
+    id: NodeKey,
+    anchor: NodeKey,
+    label: String,
+    kind: OverlayKind,
+}
+
+fn parse_overlay(lua: &Lua, table: &Table) -> mlua::Result<OverlaySpec> {
+    let fields = lua.create_table()?;
+    for item in table.pairs::<Value, Value>() {
+        let (key, value) = item?;
+        if !matches!(&key, Value::String(name) if name == "content") {
+            fields.raw_set(key, value)?;
+        }
+    }
+    let spec: OverlaySpec =
+        serde_json::from_value(output(lua, Value::Table(fields))?)
+            .map_err(Error::external)?;
+    for value in [&spec.id.0, &spec.anchor.0, &spec.label] {
+        if value.trim().is_empty()
+            || value.len() > 256
+            || value.chars().any(char::is_control)
+        {
+            return Err(Error::runtime(
+                "invalid overlay ID, anchor or accessible label",
+            ));
+        }
+    }
+    Ok(spec)
+}
+
+fn collect_controls(
+    plan: &Plan,
+    bindings: &mut BTreeMap<BindingRef, LocalControl>,
+    targets: &mut BTreeMap<LocalControl, Effect>,
+) -> BTreeSet<LocalControl> {
+    fn collect(node: &Node, found: &mut Vec<BindingRef>) {
+        match node {
+            Node::Styled { content, .. } => collect(content, found),
+            Node::Button { binding, .. } => found.push(*binding),
+            Node::Graph { nodes, .. } => {
+                found.extend(nodes.iter().filter_map(|item| item.binding))
+            }
+            Node::Row { children, .. } | Node::Stack { children, .. } => {
+                for child in children {
+                    collect(child, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    crate::composer::discard_disabled(plan, bindings, targets);
+    let mut found = Vec::new();
+    collect(plan.root(), &mut found);
+    found
+        .into_iter()
+        .filter_map(|binding| bindings.get(&binding).cloned())
+        .collect()
 }
 
 fn lower_graph(
@@ -320,6 +477,26 @@ fn navigation(lua: &Lua, frame: &Arc<()>) -> mlua::Result<Table> {
             })
         })?,
     )?;
+    for (name, effect) in [
+        ("open_overlay", Effect::OpenOverlay as fn(NodeKey) -> Effect),
+        (
+            "dismiss_overlay",
+            Effect::DismissOverlay as fn(NodeKey) -> Effect,
+        ),
+    ] {
+        let current = frame.clone();
+        nav.raw_set(
+            name,
+            lua.create_function(move |lua, id: String| {
+                let key = format!("{name}:{id}");
+                lua.create_userdata(Navigation {
+                    frame: current.clone(),
+                    key,
+                    effect: effect(NodeKey(id)),
+                })
+            })?,
+        )?;
+    }
     nav.set_readonly(true);
     Ok(nav)
 }

@@ -56,6 +56,7 @@ pub struct Draw<'a, S, T> {
     pub mount: MountId,
     pub bindings: &'a BTreeMap<BindingRef, LocalControl>,
     pub on_press: OnPress<S>,
+    pub preserve_focus: Option<&'a dyn Fn(Handle) -> bool>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
     pub compact: bool,
     pub width: f32,
@@ -293,6 +294,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     button = button.checked(selected).focus_selected(selected);
                 }
                 if let Some(handle) = handle {
+                    if self.preserve_focus.is_some_and(|test| test(handle)) {
+                        button = button
+                            .keyboard_focus_only()
+                            .preserve_focus_on_press(true);
+                    }
                     let press = Rc::clone(&self.on_press);
                     button = with_shortcut(
                         button
@@ -485,6 +491,7 @@ mod tests {
         let (plan, bindings) = plan(state.reversed);
         let render = |surface, mount| {
             Draw {
+                preserve_focus: None,
                 palette: &Palette::HEIKO,
                 registry: &state.registry,
                 mount,
@@ -577,6 +584,7 @@ mod tests {
         let mount = registry.mount(owner("page")).unwrap();
         update(&mut registry, mount, "r7");
         let result = Draw {
+            preserve_focus: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,
@@ -644,6 +652,7 @@ mod tests {
 
     fn graph_view(state: &GraphFixture, _: &mut Cx<GraphFixture>) -> El {
         Draw {
+            preserve_focus: None,
             palette: &Palette::HEIKO,
             registry: &state.registry,
             mount: state.mount,
@@ -799,6 +808,7 @@ mod tests {
         let mount = registry.mount(owner("graph")).unwrap();
         let valid = Plan::new(graph(&["a"], &[]), Limits::default()).unwrap();
         let result = Draw::<(), _> {
+            preserve_focus: None,
             palette: &Palette::HEIKO,
             registry: &registry,
             mount,

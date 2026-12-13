@@ -61,6 +61,8 @@ pub enum Effect {
     Back,
     SelectProject(String),
     SwitchTab(crate::route::Tab),
+    OpenOverlay(crate::plan::NodeKey),
+    DismissOverlay(crate::plan::NodeKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -124,9 +124,15 @@ export type Navigation = {
     read project: (string) -> Action,
     read tab: (Tab) -> Action,
     read go: (Route) -> Action,
+    read open_overlay: (string) -> Action,
+    read dismiss_overlay: (string) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
-type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece
+export type Overlay = {
+    id: string, anchor: string, label: string, kind: "popover" | "sheet", content: Piece,
+}
+type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay } }
+type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece | WindowLayout
 export type Shortcut = { read chord: string, read control: string }
 type ShortcutList = { read [number]: Shortcut }
 type RootContribution = { read point: "root", read id: string, read render: RootRender, read shortcuts: ShortcutList? }
@@ -163,6 +169,8 @@ type UI = {
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
     read style: (Piece, Style) -> Piece,
+    read overlay: (Overlay) -> Overlay,
+    read window: (Piece, { read [number]: Overlay }) -> WindowLayout,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read project_page: ({ id: string, title: string, body: List }) -> Page,
@@ -700,6 +708,29 @@ return ui.style(ui.stack({ ui.style(ui.text("Changes"), { text = "heading", tone
             &source.replace("spacing = \"small\"", "spacing = 1000000"),
             false,
         );
+    }
+
+    #[test]
+    fn client_overlay_focus_sdk_checks_the_anchor_and_overlay_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        write_modules(
+            dir.path(),
+            emit(&ServiceContract(BTreeMap::new()), &Resolutions::new()),
+        );
+        let source = r#"
+local ui = require("./client").ui
+return ui.root { id = "root", render = function(_, nav, body)
+    return ui.window(ui.stack({ui.button("Options", nav.open_overlay("options"), "opener"), body}), {
+        ui.overlay {
+            id = "options", anchor = "opener", kind = "popover", label = "Options",
+            content = ui.button("Close", nav.dismiss_overlay("options"), "close"),
+        },
+    })
+end }
+"#;
+        check(dir.path(), source, true);
+        check(dir.path(), &source.replace("popover", "floating"), false);
+        check(dir.path(), &source.replace("anchor = ", "layer = "), false);
     }
 
     #[test]

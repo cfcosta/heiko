@@ -10,8 +10,9 @@ use std::{
 
 use heiko_ui_client::{
     PackageId,
-    activation::{Dispatcher, Event, Source, Target},
+    activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
+    plan::NodeKey,
     points::Point,
 };
 use heiko_ui_client_luau::root::{Frame, Root};
@@ -37,6 +38,17 @@ use super::{
     shortcuts::{Binding as ShortcutBinding, Specification},
 };
 use crate::RuneShellState;
+
+mod overlays;
+
+pub(super) fn suspend_overlays(state: &RuneShellState) {
+    if let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    {
+        live.lock().expect("client root").suspend_overlays();
+    }
+}
 
 pub(super) fn prepare(
     state: &RuneShellState,
@@ -240,12 +252,15 @@ pub(crate) struct Live {
     dispatcher: Dispatcher,
     fields: Mounted,
     shortcut_specs: Result<Vec<Specification>, String>,
+    overlays: overlays::Stack,
+    overlay_changed: bool,
 }
 
 struct Rendered {
     owner: Owner,
     mount: MountId,
     frame: Frame,
+    overlays: overlays::Stack,
     shortcuts: Vec<ShortcutBinding>,
     children: BTreeMap<MountId, Arc<()>>,
     public_children: BTreeMap<MountId, Slot>,
@@ -264,6 +279,8 @@ impl Live {
             dispatcher: Dispatcher::default(),
             fields: Mounted::default(),
             shortcut_specs,
+            overlays: overlays::Stack::default(),
+            overlay_changed: false,
         }
     }
 
@@ -278,6 +295,9 @@ impl Live {
     fn renderer(live: Arc<Mutex<Self>>) -> Render {
         Arc::new(move |state, frame| {
             let mut current = live.lock().expect("client root");
+            if super::shortcuts::has_overlay(state) {
+                current.suspend_overlays();
+            }
             let input = Input::capture(
                 state,
                 frame.viewport,
@@ -290,8 +310,14 @@ impl Live {
     }
 
     fn refresh(&mut self, input: Input) -> Result<(), String> {
-        if self.input.as_ref() == Some(&input) {
+        if !self.overlay_changed && self.input.as_ref() == Some(&input) {
             return Ok(());
+        }
+        if self.input.as_ref().is_some_and(|previous| {
+            previous.navigation.project != input.navigation.project
+                || previous.navigation.route != input.navigation.route
+        }) {
+            self.suspend_overlays();
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
@@ -308,11 +334,20 @@ impl Live {
         }
         let result = self.replace(&input);
         if result.is_err() {
+            self.overlays.clear();
             self.expire_frame();
         }
         self.input = Some(input);
+        self.overlay_changed = false;
         self.failure = result.as_ref().err().cloned();
         result
+    }
+
+    fn suspend_overlays(&mut self) {
+        if self.overlays.top().is_some() {
+            self.overlays.clear();
+            self.overlay_changed = true;
+        }
     }
 
     fn expire_frame(&mut self) {
@@ -371,26 +406,44 @@ impl Live {
             self.installation,
             project.clone(),
         );
+        self.overlays.reconcile(&frame);
+        let visible = self.overlays.visible(&frame);
         self.fields
-            .paint(input.fields.clone(), frame.plan.root())
+            .paint(
+                input.fields.clone(),
+                std::iter::once(frame.plan.root()).chain(
+                    visible.clone().map(|(_, overlay)| overlay.plan.root()),
+                ),
+            )
             .map_err(|_| self.root.validation_summary())?;
         let mount = match &self.rendered {
-            Some(current) => current.mount,
-            None => self
+            Some(current)
+                if current.overlays == self.overlays
+                    && !self.overlay_changed =>
+            {
+                current.mount
+            }
+            _ => self
                 .registry
                 .mount(owner.clone())
                 .map_err(|_| self.root.validation_summary())?,
         };
+        let controls = frame
+            .base_controls
+            .iter()
+            .chain(visible.flat_map(|(_, overlay)| &overlay.controls));
         self.registry
             .paint(
                 mount,
-                frame.targets.iter().map(|(key, effect)| {
-                    (key.clone(), Target::Direct(effect.clone()))
+                controls.map(|key| {
+                    (key.clone(), Target::Direct(frame.targets[key].clone()))
                 }),
             )
             .map_err(|_| self.root.validation_summary())?;
+        let exposed = self.overlays.exposed(&frame);
         let shortcuts = selected
             .into_iter()
+            .filter(|(_, control)| exposed.contains(control))
             .filter_map(|(chord, control)| {
                 let handle = self.registry.handle(mount, control)?;
                 Some(ShortcutBinding {
@@ -417,6 +470,7 @@ impl Live {
             owner,
             mount,
             frame,
+            overlays: self.overlays.clone(),
             shortcuts,
             children,
             public_children,
@@ -438,11 +492,19 @@ impl Live {
         let modals = RefCell::new(Vec::new());
         let collect_modal = |modal| modals.borrow_mut().push(modal);
         let child_frame = frame.with_modal_mount(&collect_modal);
-        let drawn = Draw {
+        let editing = state.client_editors.has_focused_editor();
+        let draw = Draw {
             palette: &Palette::HEIKO,
             registry: &self.registry,
             mount: current.mount,
             bindings: &current.frame.bindings,
+            preserve_focus: Some(&|handle| {
+                editing
+                    && matches!(
+                        self.registry.resolve(&current.owner, handle),
+                        Some(Target::Direct(Effect::OpenOverlay(_)))
+                    )
+            }),
             on_press: Rc::new(move |state, handle| {
                 if let Some(live) = live.upgrade() {
                     live.lock().expect("client root").press(state, handle);
@@ -472,24 +534,68 @@ impl Live {
             },
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
-        }
-        .render_with_shortcuts(
-            &current.frame.plan,
-            &|key, label| {
-                let field = self.fields.control(key)?.clone();
-                Some(draw_text_field(state, &controller, field, label))
-            },
-            &|handle| self.shortcut_for(handle),
-        )
-        .map(|frame| frame.view.key("luau-window-root").w_full().h_full());
+        };
+        let input = |key: &NodeKey, label: &str| {
+            let field = self.fields.control(key)?.clone();
+            Some(draw_text_field(state, &controller, field, label))
+        };
+        let hint = |handle| self.shortcut_for(handle);
+        let drawn = (|| {
+            let base =
+                draw.render_with_shortcuts(&current.frame.plan, &input, &hint)?;
+            let mut rendered_overlays = Vec::new();
+            for (id, overlay) in current.overlays.visible(&current.frame) {
+                let anchor = self
+                    .registry
+                    .control_key(current.mount, &overlay.anchor)
+                    .map(|key| heiko_ui_tree_rune::client::control_id(&key))
+                    .ok_or("missing client overlay anchor")?;
+                let contents =
+                    draw.render_with_shortcuts(&overlay.plan, &input, &hint)?;
+                let id = id.clone();
+                let mount = current.mount;
+                let dismiss = Arc::downgrade(&controller);
+                let panel = overlays::surface(
+                    &id,
+                    overlay,
+                    &anchor,
+                    super::frame::CLIENT_OVERLAY_BOUNDARY,
+                    contents.view,
+                    frame.theme,
+                    frame.client_overlay_viewport,
+                )
+                .modal_tx(
+                    true,
+                    move |state: &mut RuneShellState, tx| {
+                        if let Some(live) = dismiss.upgrade()
+                            && live
+                                .lock()
+                                .expect("client overlay")
+                                .dismiss(state, mount, &id)
+                        {
+                            tx.instant();
+                        }
+                    },
+                );
+                rendered_overlays.push(panel);
+            }
+            Ok::<_, String>((
+                base.view.key("luau-window-root").w_full().h_full(),
+                rendered_overlays,
+            ))
+        })();
         match drawn {
-            Ok(view) => {
+            Ok((view, overlays)) => {
+                for overlay in overlays {
+                    (frame.mount_client_overlay)(overlay);
+                }
                 for modal in modals.into_inner() {
                     (frame.mount_modal)(modal);
                 }
                 view
             }
             Err(_) => {
+                self.overlays.clear();
                 self.expire_frame();
                 self.failure = Some(self.root.validation_summary());
                 self.draw_recovery(state, frame.theme, &controller)
@@ -638,16 +744,68 @@ impl Live {
         handle: Handle,
         source: Source,
     ) {
-        if !matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
-        {
+        if !self.activation_allowed(state) {
             return;
         }
         let Some(current) = &self.rendered else {
             return;
         };
+        let exposed = current.overlays.exposed(&current.frame);
+        if !exposed
+            .iter()
+            .any(|key| self.registry.handle(current.mount, key) == Some(handle))
+        {
+            return;
+        }
         let Ok(event) = Event::capture(handle, source) else {
             return;
         };
+        let Some(Target::Direct(effect)) =
+            self.registry.resolve(&current.owner, handle)
+        else {
+            return;
+        };
+        let overlay_effect = match effect {
+            Effect::OpenOverlay(id) => Some(
+                current.overlays.can_open(&current.frame, id)
+                    && self.registry.handle(
+                        current.mount,
+                        &current.frame.overlays[id].anchor,
+                    ) == Some(handle),
+            ),
+            Effect::DismissOverlay(id) => {
+                Some(current.overlays.top() == Some(id))
+            }
+            _ => None,
+        };
+        if let Some(valid) = overlay_effect {
+            if !valid {
+                return;
+            }
+            let accepted = self.dispatcher.activate(
+                &self.registry,
+                &current.owner,
+                event,
+                |candidate| candidate == effect,
+                |_| unreachable!("root navigation uses direct bindings"),
+            );
+            if let Ok(accepted) = accepted {
+                match accepted.effect {
+                    Effect::OpenOverlay(id) => {
+                        let restore_field =
+                            state.client_editors.suspend_preedit();
+                        let overlay = &current.frame.overlays[&id];
+                        self.overlays.open(id, overlay, restore_field);
+                        self.overlay_changed = true;
+                    }
+                    Effect::DismissOverlay(_) => self.close_top(state),
+                    _ => unreachable!(
+                        "the dispatcher resolved the same overlay effect"
+                    ),
+                }
+            }
+            return;
+        }
         let pages = state
             .client_page_entries()
             .into_iter()
@@ -661,6 +819,51 @@ impl Live {
             &pages,
             |_| unreachable!("root navigation uses direct bindings"),
         );
+    }
+
+    fn activation_allowed(&self, state: &RuneShellState) -> bool {
+        !self.overlay_changed
+            && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
+            && state.client_consent.offer.is_none()
+            && !super::uses_native_route(state)
+            && !super::shortcuts::has_overlay(state)
+            && self.input.as_ref().is_some_and(|input| {
+                state.with_workspace(|workspace| {
+                    heiko_ui_client::route::Route::from(workspace.route())
+                        == input.navigation.route
+                        && workspace
+                            .active_project_id()
+                            .as_ref()
+                            .map(|id| id.as_str())
+                            == input.navigation.project.as_deref()
+                })
+            })
+    }
+
+    fn dismiss(
+        &mut self,
+        state: &mut RuneShellState,
+        mount: MountId,
+        id: &NodeKey,
+    ) -> bool {
+        if !self.activation_allowed(state)
+            || self
+                .rendered
+                .as_ref()
+                .is_none_or(|current| current.mount != mount)
+            || self.overlays.top() != Some(id)
+        {
+            return false;
+        }
+        self.close_top(state);
+        true
+    }
+
+    fn close_top(&mut self, state: &mut RuneShellState) {
+        if let Some(field) = self.overlays.pop() {
+            state.client_editors.focus_suspended_editor(field);
+        }
+        self.overlay_changed = true;
     }
 }
 
@@ -676,8 +879,10 @@ fn draw_text_field(
     let edit = state.client_editors.view(&field);
     let key = field.key();
     let edit_control = field.clone();
+    let resumed = field.clone();
     let edit_live = Arc::downgrade(live);
     let change_live = edit_live.clone();
+    let restore_live = edit_live.clone();
     text_input(&edit, text_style(Type::BODY))
         .key(key)
         .label(label)
@@ -689,6 +894,13 @@ fn draw_text_field(
         .on_edit(edit_access(move |state: &mut RuneShellState| {
             edit_field(state, &edit_live, &edit_control)
         }))
+        .on_focus_change(move |state: &mut RuneShellState, focused, _| {
+            if focused
+                && authorized_field(&restore_live, state, &resumed).is_some()
+            {
+                state.client_editors.restore_preedit(&resumed);
+            }
+        })
         .on_input_change(move |state: &mut RuneShellState, _| {
             commit_field(state, &change_live, &field);
         })
@@ -1575,6 +1787,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod overlay_focus;
     mod shared_fields;
     mod theme_tokens;
 }

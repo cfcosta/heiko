@@ -63,6 +63,14 @@ function heiko.ui.root(spec)
 	return declaration("root", spec, rootFields)
 end
 
+function heiko.ui.window(body, overlays)
+	return { piece = "window", body = body, overlays = array(overlays) }
+end
+
+function heiko.ui.overlay(spec)
+	return table.freeze(table.clone(spec))
+end
+
 function heiko.ui.style(content, style)
 	return { piece = "styled", content = content, style = style }
 end

@@ -453,6 +453,33 @@ the selected state and omits disabled buttons from keyboard traversal and
 action dispatch. The native renderer supplies hit targets, text wrapping and
 theme values. Mounted native surfaces own their presentation.
 
+## Open an anchored overlay
+
+A window root can return `ui.window(body, overlays)`. Give each
+`ui.overlay` an ID, an accessible label, a kind of `"popover"` or
+`"sheet"`, a content piece and the stable key of its opener. The
+opener uses `nav.open_overlay(id)`. An optional close button uses
+`nav.dismiss_overlay(id)`.
+
+```luau
+local trigger = ui.button("Options", nav.open_overlay("options"), "options-trigger")
+return ui.window(ui.stack({trigger, body}), {
+    ui.overlay {
+        id = "options",
+        anchor = "options-trigger",
+        kind = "popover",
+        label = "Options",
+        content = ui.button("Close", nav.dismiss_overlay("options"), "close-options"),
+    },
+})
+```
+
+Rune positions the overlay inside the window's usable space and limits
+the active stack to two levels. A nested overlay's opener belongs to the
+current overlay. Escape, Android Back and outside clicks dismiss the top
+layer through Rune. Removing an opener closes its layer and any layer
+above it. Native permission and recovery screens take priority.
+
 ## Bind a keyboard shortcut
 
 A root can declare `shortcuts = { { chord = "mod+shift+j", control =

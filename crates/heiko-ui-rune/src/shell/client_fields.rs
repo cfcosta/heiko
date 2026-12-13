@@ -230,6 +230,7 @@ struct Editor {
     handle: FieldHandle,
     native: TextEdit,
     committed: String,
+    suspended_preedit: Option<rune::Ime>,
 }
 
 #[derive(Clone, Default)]
@@ -319,6 +320,43 @@ impl LocalEditors {
         )
     }
 
+    pub(super) fn has_focused_editor(&self) -> bool {
+        self.editors.values().any(|editor| editor.native.focused)
+    }
+
+    /// Rune normally commits preedit on focus loss. Opening a client modal
+    /// pauses this local composition until the same field takes focus again.
+    pub(super) fn suspend_preedit(&mut self) -> Option<FieldHandle> {
+        let editor = self.editors.values_mut().find(|editor| {
+            editor.native.focused && editor.native.preedit().is_some()
+        })?;
+        let (text, cursor) = editor.native.preedit()?;
+        editor.suspended_preedit = Some(rune::Ime::Preedit(
+            text.to_owned(),
+            cursor,
+            editor.native.preedit_clauses(),
+        ));
+        editor.native.cancel_composition();
+        Some(editor.handle)
+    }
+
+    pub(super) fn focus_suspended_editor(&mut self, handle: FieldHandle) {
+        if let Some(editor) = self.editors.values_mut().find(|editor| {
+            editor.handle == handle && editor.suspended_preedit.is_some()
+        }) {
+            editor.native.focused = true;
+        }
+    }
+
+    pub(super) fn restore_preedit(&mut self, field: &Control) {
+        if let Some(editor) = self.editors.get_mut(&field.identity)
+            && editor.handle == field.handle
+            && let Some(preedit) = editor.suspended_preedit.take()
+        {
+            editor.native.ime(&preedit);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn native(&self, field: &Control) -> Option<&TextEdit> {
         self.current(field)
@@ -343,10 +381,12 @@ impl LocalEditors {
                         .get(&field.name)
                         .unwrap_or(&field.initial)
                         .clone(),
+                    suspended_preedit: None,
                 });
         if editor.handle != field.handle {
             editor.handle = field.handle;
             editor.native = TextEdit::new(editor.committed.clone());
+            editor.suspended_preedit = None;
         }
         &mut editor.native
     }
@@ -398,16 +438,18 @@ pub(super) struct Mounted {
 }
 
 impl Mounted {
-    pub(super) fn paint(
+    pub(super) fn paint<'a>(
         &mut self,
         context: Option<Context>,
-        node: &Node,
+        nodes: impl IntoIterator<Item = &'a Node>,
     ) -> Result<(), String> {
         if self.current != context {
             self.clear();
         }
         let mut requested = BTreeMap::new();
-        names(node, &mut requested)?;
+        for node in nodes {
+            names(node, &mut requested)?;
+        }
         let Some(context) = context else {
             return requested.is_empty().then_some(()).ok_or_else(|| {
                 "this view does not hold an active text field grant".to_owned()

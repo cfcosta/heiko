@@ -18,8 +18,12 @@ pub struct ContentFrame<'a> {
     pub titlebar_inset: f32,
     pub theme: &'a Theme,
     pub mount_modal: &'a dyn Fn(El),
+    pub(super) mount_client_overlay: &'a dyn Fn(El),
+    pub(super) client_overlay_viewport: (f32, f32),
     body_mounted: &'a Cell<bool>,
 }
+
+pub(super) const CLIENT_OVERLAY_BOUNDARY: &str = "client-overlay-boundary";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BodyAlreadyMounted;
@@ -35,6 +39,8 @@ impl ContentFrame<'_> {
             titlebar_inset: self.titlebar_inset,
             theme: self.theme,
             mount_modal,
+            mount_client_overlay: self.mount_client_overlay,
+            client_overlay_viewport: self.client_overlay_viewport,
             body_mounted: self.body_mounted,
         }
     }
@@ -73,6 +79,7 @@ pub(super) fn render(
     let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
     if let Some(prompt) = super::client_consent::prompt(s, cx, &t) {
+        super::luau_root::suspend_overlays(s);
         return prompt;
     }
 
@@ -84,6 +91,20 @@ pub(super) fn render(
 
     let modals = std::cell::RefCell::new(Vec::new());
     let mount_modal = |modal| modals.borrow_mut().push(modal);
+    let client_overlays = std::cell::RefCell::new(Vec::new());
+    let mount_client_overlay =
+        |overlay| client_overlays.borrow_mut().push(overlay);
+    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
+    let safe_top = safe_top.max(cx.full_screen_top_inset());
+    let safe_bottom = safe_bottom.max(cx.keyboard_inset());
+    let client_overlay_viewport = if s.phone_preview {
+        (390.0, 844.0)
+    } else {
+        (
+            (width - safe_left - safe_right).max(0.0),
+            (height - safe_top - safe_bottom).max(0.0),
+        )
+    };
     let body_mounted = Cell::new(false);
     let mut base = contents(
         s,
@@ -93,6 +114,8 @@ pub(super) fn render(
             titlebar_inset,
             theme: &t,
             mount_modal: &mount_modal,
+            mount_client_overlay: &mount_client_overlay,
+            client_overlay_viewport,
             body_mounted: &body_mounted,
         },
     );
@@ -154,6 +177,12 @@ pub(super) fn render(
             );
     }
 
+    let base = el()
+        .key(CLIENT_OVERLAY_BOUNDARY)
+        .w_full()
+        .h_full()
+        .child(base)
+        .children(client_overlays.into_inner());
     if s.phone_preview {
         let mut phone_frame = el()
             .key("phone-preview-frame")
@@ -186,10 +215,6 @@ pub(super) fn render(
             .child(phone_frame);
         return escape(s, root);
     }
-
-    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
-    let safe_top = safe_top.max(cx.full_screen_top_inset());
-    let safe_bottom = safe_bottom.max(cx.keyboard_inset());
 
     let mut root = el()
         .key("shell-root")

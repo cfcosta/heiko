@@ -488,6 +488,7 @@ impl RuneShellState {
             .map_err(|error| error.safe_summary())?;
         let bindings = Bindings::<()>::default();
         Draw {
+            preserve_focus: None,
             palette: &Palette::HEIKO,
             registry: &bindings,
             mount,

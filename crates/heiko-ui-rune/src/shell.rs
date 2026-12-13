@@ -67,7 +67,10 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         {
             render(state, frame)
         }
-        _ => legacy_contents(state, frame),
+        _ => {
+            luau_root::suspend_overlays(state);
+            legacy_contents(state, frame)
+        }
     })
 }
 

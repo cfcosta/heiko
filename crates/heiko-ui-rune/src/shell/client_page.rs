@@ -395,6 +395,7 @@ impl Mounted {
         };
         let page = Arc::downgrade(self);
         let drawn = Draw {
+            preserve_focus: None,
             palette: &Palette::HEIKO,
             registry: &live.bindings,
             mount: self.mount,
