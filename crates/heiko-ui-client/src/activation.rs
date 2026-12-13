@@ -76,6 +76,7 @@ pub enum Effect {
     DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
     AgentForm(crate::agent_form::Binding),
     ModelsPage(crate::models_page::Binding),
+    InboxList(crate::inbox_list::Binding),
     RepositoryRows(crate::repository_rows::Binding),
     RepositoryAdd(crate::repository_add::Binding),
     PairFlow(crate::pair_flow::Binding),

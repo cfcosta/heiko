@@ -385,6 +385,10 @@ pub struct ResolvedInboxItem {
     pub resolution: String,
 }
 
+pub(crate) fn inbox_plugin_resolution_id(plugin: &str, item: &str) -> String {
+    format!("inbox-plugin/{plugin}/{item}")
+}
+
 /// Model entry shown on the Models screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelEntry {
@@ -2698,14 +2702,20 @@ impl RuneShellState {
 
     /// Resolved items shown on the Inbox Done tab for the active project.
     pub fn done_inbox_entries(&self) -> Vec<ResolvedInboxItem> {
+        self.done_inbox_entries_with(&self.plugin_inbox_items())
+    }
+
+    pub(crate) fn done_inbox_entries_with(
+        &self,
+        plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
+    ) -> Vec<ResolvedInboxItem> {
         let active_proj = self
             .active_workspace_project_id()
             .map(|p| p.0)
             .or_else(|| self.selected_project.clone());
-        let active_plugin_ids: HashSet<String> = self
-            .plugin_inbox_items()
-            .into_iter()
-            .map(|(_, item)| item.id)
+        let active_plugin_ids: HashSet<String> = plugin_items
+            .iter()
+            .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
             .collect();
         let active_waiting_runs: HashSet<&str> = self
             .waiting_inbox_items()
@@ -2717,7 +2727,7 @@ impl RuneShellState {
         let mut seen_ids = HashSet::new();
 
         for item in &self.resolved_inbox {
-            if active_plugin_ids.contains(&item.id) {
+            if active_plugin_ids.contains(item.id.as_str()) {
                 continue;
             }
             if let Some(proj) = active_proj.as_deref()
@@ -2807,11 +2817,8 @@ impl RuneShellState {
                 _ => None,
             })
         };
-        if let Some(selected) = selected_id.as_deref()
-            && let Some(found) =
-                entries.iter().find(|entry| entry.id == selected).cloned()
-        {
-            return Some(found);
+        if let Some(selected) = selected_id {
+            return entries.into_iter().find(|entry| entry.id == selected);
         }
         entries.into_iter().next()
     }

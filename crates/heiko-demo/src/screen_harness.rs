@@ -933,6 +933,19 @@ impl RuneSession {
                         heiko_ui_state::route::Route::Repositories,
                     );
                     true
+                } else if matches!(
+                    screen,
+                    "client-inbox" | "client-inbox-unloaded"
+                ) {
+                    self.ensure_packaged_fixture_root()?;
+                    let state = self.runner.state_mut();
+                    state.update_workspace(|ws| {
+                        if screen == "client-inbox-unloaded" {
+                            ws.reset_replica();
+                        }
+                        ((), ws.navigate(heiko_ui_state::route::Route::inbox()))
+                    });
+                    true
                 } else if screen == "client-models" {
                     self.ensure_packaged_fixture_root()?;
                     self.runner.state_mut().navigate_workspace(
@@ -1226,6 +1239,14 @@ impl RuneSession {
                 };
                 catalog.models.access.signed_in =
                     spec["signed_in"].as_bool().unwrap_or(false);
+                if let Some(closed) = spec["closed_runs"].as_array() {
+                    catalog.closed_runs = closed
+                        .iter()
+                        .filter_map(|id| id.as_str())
+                        .map(|id| heiko_agent::tool::RunId(id.into()))
+                        .collect();
+                }
+
                 if let Some(providers) = spec["providers"].as_array() {
                     catalog.models.access.providers =
                         serde_json::from_value(Value::Array(providers.clone()))
@@ -1356,6 +1377,20 @@ impl RuneSession {
                         view.with_origin(heiko_ui_state::view::Origin::Fork {
                             from: heiko_agent::tool::RunId(parent.into()),
                             turn: 1,
+                        });
+                }
+                use heiko_ui_state::view::RunStatus;
+                view.status = match spec["inbox_status"].as_str() {
+                    Some("waiting" | "done") => RunStatus::Finished(
+                        heiko_agent::event::StopReason::Stop,
+                    ),
+                    _ => view.status,
+                };
+                if spec["inbox_status"].as_str() == Some("waiting") {
+                    view.main_conflicts =
+                        Some(heiko_ui_state::queue::MainConflicts {
+                            files: vec!["fixture.txt".into()],
+                            ..Default::default()
                         });
                 }
                 // The launch request the run answers (issue #102).

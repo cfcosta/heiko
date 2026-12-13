@@ -241,6 +241,7 @@ fn destination(
         Effect::LocalWorkspace(_)
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::ModelsPage(_)
+        | Effect::InboxList(_)
         | Effect::RepositoryRows(_)
         | Effect::RepositoryAdd(_)
         | Effect::PairFlow(_)

@@ -467,8 +467,13 @@ fn render_inbox_list(
                 !is_phone && preview_id.as_deref() == Some(entry.id.as_str());
             let entry_id = entry.id.clone();
             let run_id = entry.run_id.clone();
+            let legacy_key = entry
+                .id
+                .strip_prefix("inbox-plugin/")
+                .and_then(|qualified| qualified.split_once('/'))
+                .map_or(entry.id.as_str(), |(_, item)| item);
             let mut r = row()
-                .key(format!("inbox-done-item-{}", entry.id))
+                .key(format!("inbox-done-item-{legacy_key}"))
                 .role("button")
                 .label(entry.title.clone())
                 .checked(selected)
@@ -560,90 +565,127 @@ fn render_inbox_list(
         .or_else(|| s.selected_project.clone())
         .unwrap_or_default();
     for (plugin, pitem) in plugin_items {
-        let mut card = col()
-            .key(format!("inbox-plugin-{}", pitem.id))
-            .w_full()
-            .min_w(0.0)
-            .px(sp(3.5))
-            .py(sp(2.5))
-            .gap(sp(1.5))
-            .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-            .child(
-                text(&pitem.title)
-                    .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
-                    .color(t.text)
-                    .truncate(),
-            );
-        if !pitem.line.is_empty() {
-            card = card.child(
-                text(&pitem.line)
-                    .font(text_style(Type::CAPTION))
-                    .color(t.muted)
-                    .wrap(),
-            );
-        }
-        if !pitem.actions.is_empty() {
-            let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
-            for (aidx, act) in pitem.actions.iter().enumerate() {
-                let action_name = act.action.clone();
-                let action_args = act.args.clone();
-                let proj_param = proj_for_act.clone();
-                let run_param = pitem.run.clone();
-                let resolved_item = crate::state::ResolvedInboxItem {
-                    id: pitem.id.clone(),
-                    project_id: proj_for_act.clone(),
-                    run_id: pitem.run.as_ref().map(|r| r.0.to_string()),
-                    title: pitem.title.clone(),
-                    summary: pitem.line.clone(),
-                    resolution: if act.said.trim().is_empty() {
-                        act.label.clone()
-                    } else {
-                        act.said.clone()
-                    },
-                };
-                btns = btns.child(
-                    pieces::btn(
-                        &act.label,
-                        if act.primary {
-                            BtnKind::Primary
-                        } else {
-                            BtnKind::Secondary
-                        },
-                        BtnSize::Small,
-                        t,
-                    )
-                    .key(format!("inbox-plugin-act-{}-{aidx}", pitem.id))
-                    .focusable(true)
-                    .on_press(
-                        move |state: &mut RuneShellState| {
-                            state.record_resolved_inbox(resolved_item.clone());
-                            let mut origin = Origin {
-                                run: run_param.clone(),
-                                params: Default::default(),
-                            };
-                            if !proj_param.is_empty() {
-                                origin.params.insert(
-                                    "project".to_owned(),
-                                    proj_param.clone(),
-                                );
-                            }
-                            crate::plugins::dispatch_plugin_action(
-                                state,
-                                plugin,
-                                &action_name,
-                                &action_args,
-                                &origin,
-                            );
-                        },
-                    ),
-                );
-            }
-            card = card.child(btns);
-        }
-        list = list.child(card);
+        list = list.child(inbox_plugin_row(
+            plugin,
+            &pitem,
+            &proj_for_act,
+            None,
+            t,
+        ));
     }
 
     list
+}
+
+pub(crate) fn inbox_plugin_row(
+    plugin: &'static str,
+    pitem: &heiko_ui_plugin::points::InboxItem,
+    project: &str,
+    installation: Option<u64>,
+    t: &Theme,
+) -> El {
+    let key = if installation.is_some() {
+        format!("inbox-plugin-{plugin}-{}", pitem.id)
+    } else {
+        format!("inbox-plugin-{}", pitem.id)
+    };
+    let mut card = col()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .gap(sp(1.5))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .child(
+            text(&pitem.title)
+                .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
+                .color(t.text)
+                .truncate(),
+        );
+    if !pitem.line.is_empty() {
+        card = card.child(
+            text(&pitem.line)
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .wrap(),
+        );
+    }
+    if !pitem.actions.is_empty() {
+        let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
+        for (aidx, act) in pitem.actions.iter().enumerate() {
+            let expected_action = act.clone();
+            let expected_id = pitem.id.clone();
+            let action_name = act.action.clone();
+            let action_args = act.args.clone();
+            let proj_param = project.to_owned();
+            let run_param = pitem.run.clone();
+            let resolved_item = crate::state::ResolvedInboxItem {
+                id: crate::state::inbox_plugin_resolution_id(plugin, &pitem.id),
+                project_id: project.to_owned(),
+                run_id: pitem.run.as_ref().map(|r| r.0.to_string()),
+                title: pitem.title.clone(),
+                summary: pitem.line.clone(),
+                resolution: if act.said.trim().is_empty() {
+                    act.label.clone()
+                } else {
+                    act.said.clone()
+                },
+            };
+            btns = btns.child(
+                pieces::btn(
+                    &act.label,
+                    if act.primary {
+                        BtnKind::Primary
+                    } else {
+                        BtnKind::Secondary
+                    },
+                    BtnSize::Small,
+                    t,
+                )
+                .key(format!("inbox-plugin-act-{}-{aidx}", pitem.id))
+                .focusable(true)
+                .on_press(
+                    move |state: &mut RuneShellState| {
+                        let current_project = state.active_workspace_project_id();
+                    if installation.is_some_and(|expected| !matches!(
+                        &state.window_root, crate::shell::root::ActiveRoot::Installed { installation, .. } if *installation == expected
+                    ))
+                        || state.is_inbox_done_tab()
+                        || !state.with_workspace(|ws| matches!(ws.route(), Route::Inbox { done: false, .. }))
+                        || current_project.as_ref().is_none_or(|project| project.as_str() != proj_param)
+                        || !state.plugin_inbox_items().iter().any(|(owner, item)| {
+                            *owner == plugin && item.id == expected_id && item.run == run_param
+                                && item.actions.get(aidx) == Some(&expected_action)
+                        })
+                    {
+                        return;
+                    }
+                    state.record_resolved_inbox(resolved_item.clone());
+                        let mut origin = Origin {
+                            run: run_param.clone(),
+                            params: Default::default(),
+                        };
+                        if !proj_param.is_empty() {
+                            origin.params.insert(
+                                "project".to_owned(),
+                                proj_param.clone(),
+                            );
+                        }
+                        crate::plugins::dispatch_plugin_action(
+                            state,
+                            plugin,
+                            &action_name,
+                            &action_args,
+                            &origin,
+                        );
+                    },
+                ),
+            );
+        }
+        card = card.child(btns);
+    }
+    card
 }
 
 fn inbox_row(
@@ -721,7 +763,7 @@ fn inbox_row(
     )
 }
 
-fn render_inbox_preview(
+pub(crate) fn render_inbox_preview(
     s: &RuneShellState,
     layout: ShellLayout,
     is_done_tab: bool,

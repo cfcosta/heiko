@@ -635,6 +635,7 @@ pub struct HeadlessWorkspace {
     merkle_session: Option<ClassBReconcileSession>,
     /// Highest host Class B generation confirmed/published on this replica.
     confirmed_generation: u64,
+    inbox_history_loaded: bool,
     /// The new runs this interface asked for that the host has not
     /// started (issue #102).
     pub launches: Launches,
@@ -707,6 +708,7 @@ impl HeadlessWorkspace {
             composer_draft_key_loaded: None,
             merkle_session: None,
             confirmed_generation: 0,
+            inbox_history_loaded: false,
             launches: Launches::default(),
             composer_launch_to_open: None,
             new_run_issues: BTreeMap::new(),
@@ -1007,6 +1009,7 @@ impl HeadlessWorkspace {
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
         self.merkle_session = None;
+        self.inbox_history_loaded = false;
         self.confirmed_generation = 0;
         self.sync_composer_draft();
     }
@@ -1271,11 +1274,16 @@ impl HeadlessWorkspace {
         !run.status.is_live() || run.ending.is_some()
     }
 
+    /// Empty tabs are authoritative after history or a coherent replica arrived.
+    pub fn inbox_history_available(&self) -> bool {
+        self.inbox_history_loaded || self.confirmed_generation > 0
+    }
+
     /// Resolves the run currently previewed by [`Route::Inbox`], if any.
     ///
     /// Matches an explicit `item` id (`"inbox-<run_id>"` or `"<run_id>"`)
-    /// against waiting inbox runs, falling back to the first waiting inbox
-    /// run when `item` is `None` or no longer waiting.
+    /// against waiting inbox runs. The first waiting run is implicit only
+    /// before an item has been selected.
     pub fn inbox_preview_run(&self) -> Option<RunId> {
         let Route::Inbox { done, item } = &self.route else {
             return None;
@@ -1285,14 +1293,12 @@ impl HeadlessWorkspace {
         }
         if let Some(selected) = item {
             let target = selected.strip_prefix("inbox-").unwrap_or(selected);
-            if let Some(run) = self
+            return self
                 .synced
                 .runs
                 .iter()
                 .find(|r| r.id.0.as_ref() == target && self.run_in_inbox(r))
-            {
-                return Some(run.id.clone());
-            }
+                .map(|run| run.id.clone());
         }
         self.synced
             .runs
@@ -1406,12 +1412,14 @@ impl HeadlessWorkspace {
                 self.restore_projects();
             }
             HostUpdate::History(_) => {
+                self.inbox_history_loaded = true;
                 // What happened while heiko was closed is not news.
                 for run in self.synced.runs.iter().skip(known_runs) {
                     self.run_ui.set_seen(&run.id, replies(run));
                 }
             }
             HostUpdate::Snapshot(_) => {
+                self.inbox_history_loaded = true;
                 self.observe_client_release();
                 self.observe_shared_client_graph();
                 self.restore_projects();

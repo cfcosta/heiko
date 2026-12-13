@@ -139,6 +139,18 @@ export type RepositoryRows = {
     read rows: { read [number]: RepositoryRow }, read selected: RepositoryRow?,
     read destinations: RepositoryDestinations?, read can_move: boolean,
 }
+export type InboxListAction = {
+    read kind: "tab", read done: boolean,
+} | { read kind: "select", read row: string } | { read kind: "new_run" }
+export type InboxList = {
+    read revision: string, read controls_revision: string, read waiting: number, read done: number,
+    read showing_done: boolean, read loaded: boolean, read preview: boolean, read has_plugin_rows: boolean,
+    read count: number, read start: number, read anchor_index: number?,
+    read rows: { read [number]: {
+        read id: string, read revision: string, read title: string, read caption: string,
+        read selected: boolean, read selectable: boolean,
+    } },
+}
 export type ModelsPageAction = { read kind: "select", read row: string } | { read kind: "refresh" }
 export type ModelsPageRow = {
     read id: string, read revision: string, read model: string, read label: string,
@@ -340,6 +352,7 @@ export type Window = {
     read issues_graph: IssueGraph?,
     read agent_form: AgentForm?,
     read models_page: ModelsPage?,
+    read inbox: InboxList?,
     read repository_rows: RepositoryRows?,
     read repository_add: RepositoryAdd?,
     read pair_flow: PairFlow?,
@@ -375,6 +388,7 @@ export type Navigation = {
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
     read models_page: (ModelsPageAction) -> Action,
+    read inbox: (InboxListAction) -> Action,
     read repository_rows: (RepositoryRowsAction) -> Action,
     read repository_add: (RepositoryAddAction) -> Action,
     read pair_flow: (PairAction) -> Action,

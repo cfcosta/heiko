@@ -32,22 +32,13 @@ pub static SCREENS: &[(&str, Screen)] = &[
         });
     }),
     ("inbox-ask", |ws, _| {
-        let _ = ws.navigate(Route::Inbox {
-            done: false,
-            item: Some("ask:plugin-docs".into()),
-        });
+        let _ = ws.navigate(Route::inbox());
     }),
     ("inbox-stopped", |ws, _| {
-        let _ = ws.navigate(Route::Inbox {
-            done: false,
-            item: Some("stopped:lane-audit".into()),
-        });
+        let _ = ws.navigate(Route::inbox());
     }),
     ("inbox-land", |ws, _| {
-        let _ = ws.navigate(Route::Inbox {
-            done: false,
-            item: Some("land:rotation-jitter".into()),
-        });
+        let _ = ws.navigate(Route::inbox());
     }),
     ("inbox-move", |ws, _| {
         let _ = ws.navigate(Route::Inbox {
@@ -56,16 +47,10 @@ pub static SCREENS: &[(&str, Screen)] = &[
         });
     }),
     ("inbox-pr", |ws, _| {
-        let _ = ws.navigate(Route::Inbox {
-            done: false,
-            item: Some("pr-merge:mutants-triage".into()),
-        });
+        let _ = ws.navigate(Route::inbox());
     }),
     ("inbox-issues", |ws, _| {
-        let _ = ws.navigate(Route::Inbox {
-            done: false,
-            item: Some("issues".into()),
-        });
+        let _ = ws.navigate(Route::inbox());
     }),
     ("inbox-rule", |ws, _| {
         let _ = ws.navigate(Route::Inbox {

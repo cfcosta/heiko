@@ -288,6 +288,8 @@ fn element_to_probed_box(info: ElementInfo) -> ProbedBox {
 }
 
 #[cfg(test)]
+mod inbox_list_tests;
+#[cfg(test)]
 mod models_page_tests;
 #[cfg(test)]
 mod repository_add_tests;

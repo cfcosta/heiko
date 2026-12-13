@@ -48,6 +48,7 @@ use super::{
 };
 use crate::RuneShellState;
 
+mod inbox_list;
 mod models_page;
 mod native_diff;
 mod overlays;
@@ -302,6 +303,8 @@ struct NativeMounts {
     setup_task: MountId,
     pairing: MountId,
     models: MountId,
+    inbox_preview: MountId,
+    inbox_plugins: MountId,
     repository_add: MountId,
 }
 
@@ -323,6 +326,10 @@ impl NativeMounts {
             pairing: MountId::allocate()
                 .expect("pairing native controls mount"),
             models: MountId::allocate().expect("model account panels mount"),
+            inbox_preview: MountId::allocate()
+                .expect("Inbox native preview mount"),
+            inbox_plugins: MountId::allocate()
+                .expect("Inbox plugin rows mount"),
             repository_add: MountId::allocate()
                 .expect("repository add actions mount"),
         }
@@ -346,6 +353,7 @@ struct Input {
     plugin_directory_releases: bool,
     settings: Option<settings::Page>,
     models_page: Option<heiko_ui_client::models_page::View>,
+    inbox: Option<inbox_list::Page>,
     model_accounts: Option<models_page::Accounts>,
     repository_rows: Option<heiko_ui_client::repository_rows::View>,
     repository_add: Option<heiko_ui_client::repository_add::View>,
@@ -513,6 +521,7 @@ impl Input {
                     viewports.get(&NodeKey(key.to_owned()))
                 })
         };
+        let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let key = if compact {
             sidebar::DRAWER_KEY
         } else {
@@ -616,6 +625,7 @@ impl Input {
                 plugin_directory_releases,
                 settings,
                 models_page,
+                inbox,
                 model_accounts,
                 repository_rows,
                 repository_add,
@@ -702,6 +712,17 @@ impl Input {
         {
             mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
         }
+        if self.inbox.as_ref().is_some_and(|page| page.view.preview) {
+            mounts.insert(inbox_list::PREVIEW.into(), sidebar.inbox_preview);
+        }
+        if self
+            .inbox
+            .as_ref()
+            .is_some_and(|page| page.view.has_plugin_rows)
+        {
+            mounts
+                .insert(inbox_list::PLUGIN_ROWS.into(), sidebar.inbox_plugins);
+        }
         if self.repository_rows.is_some() {
             mounts.insert(repository_rows::ADD.into(), sidebar.repository_add);
         }
@@ -756,6 +777,10 @@ impl Input {
         if let Some(repositories) = &self.repository_rows {
             props["repository_rows"] = serde_json::to_value(repositories)
                 .expect("repository rows serialize");
+        }
+        if let Some(inbox) = &self.inbox {
+            props["inbox"] =
+                serde_json::to_value(&inbox.view).expect("Inbox summary");
         }
         if let Some(models) = &self.models_page {
             props["models_page"] =
@@ -1104,11 +1129,13 @@ impl Live {
             props["phone_navigation"]["drawer_open"] =
                 serde_json::Value::Bool(self.overlays.contains(DRAWER));
         }
+        let mounts =
+            input.mounts(self.native_diff.as_ref(), &self.native_mounts);
         let frame = self
             .root
             .render_window(
                 &props,
-                &input.mounts(self.native_diff.as_ref(), &self.native_mounts),
+                &mounts,
                 &self.viewports,
                 input.secret_entry.as_ref(),
             )
@@ -1126,6 +1153,17 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
+        if frame.body.is_some()
+            && frame.children.values().any(|mount| {
+                *mount == self.native_mounts.inbox_preview
+                    || *mount == self.native_mounts.inbox_plugins
+            })
+        {
+            return Err(format!(
+                "{} · the legacy body already owns the Inbox",
+                self.root.validation_summary()
+            ));
+        }
         if frame.body.is_some()
             && frame
                 .children
@@ -1538,6 +1576,27 @@ impl Live {
                         return Some(crate::repos_plugins_screens::repository_add_actions(
                             state, frame.layout, frame.theme,
                         ));
+                    }
+                    if *mount == self.native_mounts.inbox_preview {
+                        let inbox = self.input.as_ref()?.inbox.as_ref()?;
+                        return inbox.view.preview.then(|| {
+                            crate::screens::render_inbox_preview(
+                                state,
+                                frame.layout,
+                                inbox.view.showing_done,
+                                frame.theme,
+                            )
+                        });
+                    }
+                    if *mount == self.native_mounts.inbox_plugins {
+                        return self.input.as_ref()?.inbox.as_ref().map(
+                            |page| {
+                                page.draw_plugins(
+                                    self.installation,
+                                    frame.theme,
+                                )
+                            },
+                        );
                     }
                     if *mount == self.native_mounts.models {
                         let accounts =
@@ -2329,6 +2388,28 @@ impl Live {
                     .is_ok()
             {
                 repository_rows::apply(state, binding, target);
+            }
+            return;
+        }
+        if let Effect::InboxList(binding) = effect {
+            let inbox =
+                inbox_list::Page::capture(state, state.is_compact(), |key| {
+                    self.viewports.get(&NodeKey(key.to_owned()))
+                });
+            if let Some(inbox) = inbox
+                && inbox.admits(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("Inbox uses direct bindings"),
+                    )
+                    .is_ok()
+            {
+                inbox.apply(state, binding);
             }
             return;
         }
