@@ -8,6 +8,7 @@
 //! it draws is a view tree (ADR 0045).
 
 pub mod card;
+pub mod model;
 pub mod page;
 
 use std::collections::BTreeSet;
@@ -462,7 +463,7 @@ impl UiPlugin for McpUi {
     /// the command back.
     fn reply(&self, reply: Value, handle: &Handle) {
         if let Ok(reply) = serde_json::from_value::<Reply>(reply) {
-            page::answered(handle, reply);
+            model::answered(handle, reply);
         }
     }
 
@@ -473,7 +474,7 @@ impl UiPlugin for McpUi {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        page::on_action(action, args, view);
+        model::on_action(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -590,7 +591,7 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
     let answer =
         |label: &str, act: Act, primary: bool, said: String| InboxAction {
             label: label.into(),
-            action: page::ACT.into(),
+            action: model::ACT.into(),
             args: serde_json::to_value(act).unwrap_or(Value::Null),
             primary,
             said,
