@@ -691,7 +691,10 @@ fn client_service_installed_window_executes_exact_invoice_with_default_policy()
 {
     use heiko_ui_plugin::client_services::{Error, INSTALLED_PRINCIPAL};
 
-    let mut fixture = InstalledChecklist::with_port(std::convert::identity);
+    let mut fixture = InstalledChecklist::with_port(
+        heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+        std::convert::identity,
+    );
     let channels = fixture.take_channels();
     let root = fixture.directory.path();
     let host = &fixture.host;

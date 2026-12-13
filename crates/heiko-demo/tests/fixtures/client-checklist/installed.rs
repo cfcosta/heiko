@@ -22,6 +22,7 @@ use heiko_ui::{
 };
 use heiko_ui_client::{
     PackageId,
+    contract::OfflinePolicy,
     resolve::{PublishedService, Resolutions, resolve},
 };
 use heiko_ui_plugin::{ProjectCtx, Services, client_services::Port, vcs::Open};
@@ -48,7 +49,10 @@ pub struct InstalledChecklist {
 }
 
 impl InstalledChecklist {
-    pub fn with_port(configure_port: impl FnOnce(Port) -> Port) -> Self {
+    pub fn with_port(
+        offline: OfflinePolicy,
+        configure_port: impl FnOnce(Port) -> Port,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let data = root.join("data");
@@ -79,6 +83,16 @@ impl InstalledChecklist {
                 )
                 .unwrap();
             }
+        }
+        if offline == OfflinePolicy::Queue {
+            let contract = provider.join("src/contract.luau");
+            let contents = std::fs::read_to_string(&contract).unwrap();
+            let updated = contents.replace(
+                "returns = \"row\" }",
+                "returns = \"row\", offline = \"queue\" }",
+            );
+            assert_ne!(updated, contents);
+            std::fs::write(contract, updated).unwrap();
         }
         let export = packages::read(&provider)
             .unwrap()

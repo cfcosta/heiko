@@ -18,7 +18,10 @@ use std::{
 #[cfg(test)]
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
-use heiko_ui_client::{binding::MountId, operation::OperationId};
+use heiko_ui_client::{
+    binding::MountId,
+    operation::{OperationId, Outcome},
+};
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_rune::{
     RuneShellState,
@@ -26,6 +29,7 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
+    shell::client_page::CommandReport,
     view,
 };
 use heiko_ui_state::{
@@ -422,6 +426,14 @@ impl PhoneRuneState {
                 self.last_alert = Some((title, message));
             }
             RemoteOut::ClientScopeChanged(scope) => {
+                if self.shell.client_scope != scope {
+                    for submission in self.shell.take_client_submissions() {
+                        self.shell.report_client_command(
+                            &submission.key(),
+                            CommandReport::Outcome(Outcome::Denied),
+                        );
+                    }
+                }
                 self.shell.client_scope = scope;
                 self.shell.client_operations.clear();
                 self.client_read = None;
@@ -477,6 +489,26 @@ impl PhoneRuneState {
         };
         let ws_events = self.shell.take_workspace_events();
         let mut forwarded = false;
+        for submission in self.shell.take_client_submissions() {
+            let key = submission.key();
+            if let Some(scope) = self.shell.paired_submission_scope(&submission)
+            {
+                if !remote.events_tx.submit_client(
+                    scope,
+                    submission.origin.package,
+                    submission.operation,
+                ) {
+                    self.shell
+                        .report_client_command(&key, CommandReport::Refused);
+                }
+            } else {
+                self.shell.report_client_command(
+                    &key,
+                    CommandReport::Outcome(Outcome::Denied),
+                );
+            }
+            forwarded = true;
+        }
         if let Some(scope) = &self.shell.client_scope {
             let next = self.shell.active_client_read(scope);
             if self.client_read != next {

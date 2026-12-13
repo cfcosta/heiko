@@ -370,12 +370,14 @@ impl RemoteEventsTx {
         scope: ClientScope,
         package: PackageId,
         operation: Frozen,
-    ) {
-        let _ = self.tx.send(RemoteIn::ClientSubmit {
-            scope,
-            package,
-            operation,
-        });
+    ) -> bool {
+        self.tx
+            .send(RemoteIn::ClientSubmit {
+                scope,
+                package,
+                operation,
+            })
+            .is_ok()
     }
 
     pub fn observe_client(&self, observation: Observation) {

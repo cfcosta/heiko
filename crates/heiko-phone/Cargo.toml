@@ -33,6 +33,15 @@ rune = { workspace = true, features = ["tooling"] }
 [dev-dependencies]
 hegeltest.workspace = true
 heiko-crdt.workspace = true
+heiko-luau-plugins.workspace = true
+heiko-luau-plugins-host.workspace = true
+heiko-phones.workspace = true
+heiko-store-sqlite.workspace = true
+heiko-testing.workspace = true
+heiko-ui.workspace = true
+heiko-vcs.workspace = true
+sqlx.workspace = true
+heiko-ui-client-luau.workspace = true
 qrcode.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

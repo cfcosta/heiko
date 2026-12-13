@@ -840,6 +840,25 @@ impl RuneShellState {
         true
     }
 
+    /// Resolves the pairing still entitled to deliver the captured request.
+    pub fn paired_submission_scope(
+        &self,
+        submission: &Submission,
+    ) -> Option<ClientScope> {
+        let scope = self.client_scope.as_ref()?;
+        (submission.authority == CommandAuthority::HostPolicy
+            && self.client_pages.values().any(|page| {
+                page.mount == submission.initiator
+                    && page.origin == submission.origin
+                    && page.active()
+                    && self.page_in_scope(
+                        page,
+                        Some(&submission.operation.request().project),
+                    )
+            }))
+        .then(|| scope.clone())
+    }
+
     pub fn take_client_submissions(&mut self) -> Vec<Submission> {
         std::mem::take(&mut self.client_submissions)
     }

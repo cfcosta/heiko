@@ -254,14 +254,17 @@ fn desktop_client_submission_drains_the_real_click_once_in_both_layouts() {
     for rooted in [false, true] {
         let (requests, seen) = std_mpsc::channel();
         let gate = Arc::new(Semaphore::new(0));
-        let mut fixture = InstalledChecklist::with_port(|inner| {
-            Arc::new(Audit {
-                inner,
-                requests,
-                gate: gate.clone(),
-                lose_answer: rooted,
-            })
-        });
+        let mut fixture = InstalledChecklist::with_port(
+            heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+            |inner| {
+                Arc::new(Audit {
+                    inner,
+                    requests,
+                    gate: gate.clone(),
+                    lose_answer: rooted,
+                })
+            },
+        );
         let (mut bridge, mut runner, wakes) = start(rooted, &mut fixture);
         press(&mut runner, "Finish Invoice");
         press(&mut runner, "Finish Invoice");
@@ -325,14 +328,17 @@ fn desktop_client_submission_matches_captured_handoff_across_owner_schedule(
         tc.draw(gs::vecs(gs::integers::<u8>().max_value(6)).max_size(20));
     let (requests, seen) = std_mpsc::channel();
     let gate = Arc::new(Semaphore::new(0));
-    let mut fixture = InstalledChecklist::with_port(|inner| {
-        Arc::new(Audit {
-            inner,
-            requests,
-            gate: gate.clone(),
-            lose_answer,
-        })
-    });
+    let mut fixture = InstalledChecklist::with_port(
+        heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+        |inner| {
+            Arc::new(Audit {
+                inner,
+                requests,
+                gate: gate.clone(),
+                lose_answer,
+            })
+        },
+    );
     let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
     if denied {
         fixture

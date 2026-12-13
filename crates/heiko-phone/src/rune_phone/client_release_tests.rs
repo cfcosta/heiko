@@ -456,3 +456,594 @@ async fn client_release_activate_crash_before_and_after_pointer_commit() {
     );
     restarted.stop();
 }
+
+fn submission_phone(
+    path: &Path,
+    desk: &Credentials,
+    capable: bool,
+) -> PhoneRuneState {
+    let scope = ClientScope::from(desk);
+    let mut outbox = Outbox::load(path);
+    outbox.bind_host(desk.host_id);
+    outbox.bind_client_scope(&scope);
+    if capable {
+        assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
+    }
+    outbox.store(path).unwrap();
+    let mut phone = open(path, desk);
+    until(&mut phone, |phone| {
+        phone.shell.client_scope.as_ref() == Some(&scope)
+    });
+    phone
+}
+
+fn submission_page(
+    phone: &mut PhoneRuneState,
+    scope: &ClientScope,
+    queued: bool,
+) -> Arc<heiko_ui_rune::shell::client_page::Mounted> {
+    use heiko_ui_client::{
+        RecordId,
+        Revision,
+        contract::ServiceContract,
+        imports::ServiceImport,
+        read::{Page, RawPage, RawRecord, ReadState},
+        resolve::{PublishedService, Resolution, Resolutions, resolve},
+    };
+    use heiko_ui_client_luau::{Program, list_page::ListPage};
+    use heiko_ui_plugin::client_services::Origin;
+    use heiko_ui_rune::shell::client_page::Mounted;
+    use heiko_ui_state::catalog::Project;
+    use serde_json::json;
+
+    let package = PackageId::new("tracker-panel");
+    let mut spec = json!({
+        "tasks": {
+            "version": 1, "scope": "project",
+            "row": {"title": "string", "done": "boolean"},
+            "queries": {"list": {"returns": "rows", "limit": 20}},
+            "commands": {"finish": {"target": "row", "returns": "row"}},
+        }
+    });
+    if queued {
+        spec["tasks"]["commands"]["finish"]["offline"] = json!("queue");
+    }
+    let contract = ServiceContract::parse_json(&spec.to_string()).unwrap();
+    let schema = &contract.0["tasks"];
+    let pins = resolve(
+        &package,
+        &[],
+        &[PublishedService {
+            provider: PackageId::new("tracker"),
+            name: "tracker.tasks".to_owned(),
+            schema: schema.clone(),
+        }],
+        &BTreeMap::new(),
+        [(
+            "tasks".to_owned(),
+            ServiceImport {
+                service: "tracker.tasks".to_owned(),
+                version: schema.version,
+                queries: ["list".to_owned()].into(),
+                commands: ["finish".to_owned()].into(),
+                optional: false,
+            },
+        )],
+        &Resolutions::new(),
+    )
+    .unwrap();
+    let Resolution::Available(pin) = &pins["tasks"] else {
+        panic!("paired page pin")
+    };
+    let program = Program::v1(package.clone(), [("client".to_owned(), r#"
+local h = require('heiko')
+local tasks = h.services.tasks
+return h.ui.project_page {id = 'tasks', title = 'Paired checklist', body = tasks.list():each(function(row)
+    return h.ui.button('Finish ' .. row.title, tasks.finish(row))
+end)}
+"#.to_owned())].into());
+    let mounted = Mounted::new(
+        ListPage::load(program, "client".to_owned(), &pins).unwrap(),
+        Origin {
+            host: scope.host.to_string(),
+            principal: scope.pairing.clone(),
+            package,
+        },
+        "work".to_owned(),
+        1,
+    )
+    .unwrap();
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(Catalog {
+        projects: vec![Project::new("work", "Work", [])],
+        ..Catalog::default()
+    })));
+    phone.shell.select_workspace_project(&"work".into());
+    phone.shell.mount_client_page(Arc::clone(&mounted)).unwrap();
+    phone.shell.open_client_page(mounted.address()).unwrap();
+    let page = Page::validate(
+        mounted.query().clone(),
+        RawPage {
+            snapshot: Revision::new("v1"),
+            rows: vec![RawRecord {
+                id: RecordId::new("9007199254740993"),
+                revision: Revision::new("v1"),
+                fields: [
+                    ("title".to_owned(), json!("Invoice")),
+                    ("done".to_owned(), json!(false)),
+                ]
+                .into(),
+            }],
+            next: None,
+        },
+        &pin.queries["list"],
+        &pin.row,
+    )
+    .unwrap();
+    mounted.publish(&ReadState::Ready(page)).unwrap();
+    mounted
+}
+
+fn queue_from_phone_press(
+    phone: &mut PhoneRuneState,
+    scope: &ClientScope,
+    offline: bool,
+) -> heiko_ui_rune::shell::client_page::Submission {
+    let mounted = submission_page(phone, scope, offline);
+    press_paired_invoice(phone);
+    let [submission] = phone.shell.pending_client_submissions() else {
+        panic!("exactly one native page command")
+    };
+    assert_eq!(submission.initiator, mounted.mount());
+    assert_eq!(submission.origin.host, scope.host.to_string());
+    assert_eq!(submission.origin.principal, scope.pairing);
+    assert_eq!(submission.operation.request().project, "work");
+    assert_eq!(
+        submission.operation.request().target.id.as_str(),
+        "9007199254740993"
+    );
+    assert_eq!(
+        submission.operation.request().target.revision.as_str(),
+        "v1"
+    );
+    submission.clone()
+}
+
+fn press_paired_invoice(phone: &mut PhoneRuneState) {
+    let runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+    let button = runner
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.label.as_deref() == Some("Finish Invoice"))
+        .and_then(|el| el.key)
+        .expect("real paired page action");
+    click(phone, &button);
+    click(phone, &button);
+}
+
+#[test]
+fn phone_client_submission_persists_the_real_pressed_command_and_restores_exactly_once()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let desk = credentials(7, "original-pairing");
+    let scope = ClientScope::from(&desk);
+    let path = root.path();
+    let mut phone = submission_phone(path, &desk, true);
+    let submission = queue_from_phone_press(&mut phone, &scope, true);
+    let id = submission.operation.request().id;
+    until(&mut phone, |phone| {
+        phone.shell.client_operations.contains_key(&id)
+            && Outbox::load(path).client_operations(&scope).count() == 1
+    });
+    for _ in 0..32 {
+        phone.poll();
+    }
+    assert!(phone.shell.pending_client_submissions().is_empty());
+    let durable = Outbox::load(path);
+    let record = durable.client_operations(&scope).next().unwrap();
+    assert_eq!(record.frozen(), Some(submission.operation.clone()));
+    let dot = record.dot();
+    phone.stop();
+    drop(phone);
+    let mut restarted = open(path, &desk);
+    until(&mut restarted, |phone| {
+        phone.shell.client_operations.contains_key(&id)
+    });
+    let durable = Outbox::load(path);
+    let [record] = durable
+        .client_operations(&scope)
+        .collect::<Vec<_>>()
+        .try_into()
+        .ok()
+        .unwrap();
+    assert_eq!(record.dot(), dot);
+    assert_eq!(record.frozen(), Some(submission.operation));
+}
+
+#[test]
+fn phone_client_submission_rejects_ineligible_offline_and_replaced_pairing() {
+    for (known, offline) in [(false, true), (true, false)] {
+        let root = tempfile::tempdir().unwrap();
+        let desk = credentials(7, "original-pairing");
+        let scope = ClientScope::from(&desk);
+        let mut phone = submission_phone(root.path(), &desk, known);
+        let _ = queue_from_phone_press(&mut phone, &scope, offline);
+        until(&mut phone, |phone| {
+            phone.last_alert.as_ref().is_some_and(|(title, _)| {
+                title == "Could not queue this change"
+            })
+        });
+        assert!(phone.shell.pending_client_submissions().is_empty());
+        assert_eq!(
+            Outbox::load(root.path()).client_operations(&scope).count(),
+            0
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let desk = credentials(7, "original-pairing");
+    let scope = ClientScope::from(&desk);
+    let replacement = ClientScope::from(&credentials(7, "replacement-pairing"));
+    let mut phone = submission_phone(root.path(), &desk, true);
+    let _ = queue_from_phone_press(&mut phone, &scope, true);
+    phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(
+        replacement.clone(),
+    )));
+    phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope.clone())));
+    for _ in 0..32 {
+        phone.poll();
+    }
+    assert!(phone.shell.pending_client_submissions().is_empty());
+    let retained = Outbox::load(root.path());
+    assert_eq!(retained.client_operations(&scope).count(), 0);
+    assert_eq!(retained.client_operations(&replacement).count(), 0);
+}
+
+#[test]
+fn phone_client_submission_refuses_a_disarmed_page_before_handoff() {
+    let root = tempfile::tempdir().unwrap();
+    let desk = credentials(7, "original-pairing");
+    let scope = ClientScope::from(&desk);
+    let mut phone = submission_phone(root.path(), &desk, true);
+    let page = submission_page(&mut phone, &scope, true);
+    press_paired_invoice(&mut phone);
+    assert_eq!(phone.shell.pending_client_submissions().len(), 1);
+    page.disarm();
+    for _ in 0..32 {
+        phone.poll();
+    }
+    assert!(phone.shell.pending_client_submissions().is_empty());
+    assert_eq!(
+        Outbox::load(root.path()).client_operations(&scope).count(),
+        0
+    );
+}
+
+#[path = "../../../heiko-demo/tests/fixtures/client-checklist/installed.rs"]
+mod garden;
+
+#[test]
+fn phone_client_submission_replays_one_real_provider_effect_after_reconnect() {
+    use heiko_luau_plugins_host::registry::client_authority::{
+        Grant,
+        Operation,
+        Policy,
+    };
+    use heiko_phones::{Act, Phones};
+    use heiko_ui::mirror::Mirror;
+    use heiko_ui_client::{contract::OfflinePolicy, read::ReadState};
+    use heiko_ui_client_luau::{
+        Cancellation,
+        bundle::{Approval, load_contributions},
+        list_page::ListPage,
+    };
+    use heiko_ui_plugin::client_services::{Origin, Read};
+    use heiko_ui_rune::shell::client_page::Mounted;
+    use heiko_ui_state::{
+        catalog::Project,
+        workspace::headless::HeadlessWorkspace,
+    };
+
+    let mut fixture = garden::InstalledChecklist::with_port(
+        OfflinePolicy::Queue,
+        std::convert::identity,
+    );
+    let mut channels = fixture.take_channels();
+    let catalog = Catalog {
+        projects: vec![Project::new(garden::PROJECT, garden::PROJECT, [])],
+        ..Catalog::default()
+    };
+    let (app, mirror) = Mirror::new();
+    let mut workspace = HeadlessWorkspace::new(fixture.host.replica_id());
+    workspace.apply(&HostUpdate::catalog(catalog.clone()), 0);
+    let _publisher = fixture.host.attach_mirror(
+        mirror,
+        Arc::new(Mutex::new(workspace)),
+        channels.events_tx,
+        channels.closed.clone(),
+    );
+    let root = fixture.directory.path();
+    let device = root.join("phone");
+    std::fs::create_dir(&device).unwrap();
+    let replica = heiko_crdt::dot::ReplicaId::from_bytes([6; 16]);
+    Outbox::with_replica(replica).store(&device).unwrap();
+    let (phones, mut credentials) = fixture.io.block_on(async {
+        let phones =
+            Phones::open(root.join("server"), app, Arc::new(|| {})).await;
+        phones
+            .act(Act::Listen {
+                ip: "127.0.0.1".to_owned(),
+                port: 0,
+            })
+            .await;
+        phones.act(Act::Allow { allow: true }).await;
+        listening(&phones, true).await;
+        phones.act(Act::ShowCode).await;
+        let code = phones.code().expect("real pairing code");
+        let (socket, credentials) = heiko_remote::client::pair(
+            &code.address,
+            code.fingerprint,
+            &code.secret,
+            "Rune phone",
+            replica,
+        )
+        .await
+        .unwrap();
+        assert_eq!(socket.client_services(), Some(ClientServices::V1));
+        drop(socket);
+        phones.act(Act::Allow { allow: false }).await;
+        listening(&phones, false).await;
+        (phones, credentials)
+    });
+    let scope = ClientScope::from(&credentials);
+    let package = PackageId::new(garden::LAYOUT);
+    let provider = PackageId::new(garden::PROVIDER);
+    let origin = Origin {
+        host: scope.host.to_string(),
+        principal: scope.pairing.clone(),
+        package: package.clone(),
+    };
+    fixture.registry.set_client_service_policy(Policy {
+        host: origin.host.clone(),
+        projects: [(
+            origin.principal.clone(),
+            [garden::PROJECT.to_owned()].into(),
+        )]
+        .into(),
+        approved_clients: [(origin.principal.clone(), package.clone())].into(),
+        selected_providers: [(garden::SERVICE.to_owned(), provider.clone())]
+            .into(),
+        grants: [
+            Operation::Query("list".to_owned()),
+            Operation::Command("finish".to_owned()),
+        ]
+        .into_iter()
+        .map(|operation| Grant {
+            principal: origin.principal.clone(),
+            caller: package.clone(),
+            project: garden::PROJECT.to_owned(),
+            provider: provider.clone(),
+            service: garden::SERVICE.to_owned(),
+            operation,
+        })
+        .collect(),
+    });
+    let mut phone = submission_phone(&device, &credentials, true);
+    phone.apply_remote_out(RemoteOut::Host(HostUpdate::catalog(catalog)));
+    phone
+        .shell
+        .select_workspace_project(&garden::PROJECT.into());
+    let installed = fixture
+        .host
+        .installed_client_presentations()
+        .into_iter()
+        .find(|item| item.archive.metadata().package == package)
+        .unwrap();
+    let contributions = load_contributions(
+        &installed.archive,
+        &Approval {
+            package: &package,
+            digest: installed.archive.digest(),
+            pins: &installed.pins,
+        },
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let mounted = Mounted::new(
+        ListPage::from_collection(contributions, Some("tasks")).unwrap(),
+        origin.clone(),
+        garden::PROJECT.to_owned(),
+        1,
+    )
+    .unwrap();
+    phone.shell.mount_client_page(Arc::clone(&mounted)).unwrap();
+    phone.shell.open_client_page(mounted.address()).unwrap();
+    let pin = installed.pins["tasks"].clone();
+    assert_eq!(pin.commands["finish"].offline, OfflinePolicy::Queue);
+    let ready = fixture
+        .io
+        .block_on(fixture.service.read(
+            origin.clone(),
+            Read {
+                project: garden::PROJECT.to_owned(),
+                pin: pin.clone(),
+                method: "list".to_owned(),
+                arguments: BTreeMap::new(),
+                cursor: None,
+            },
+        ))
+        .unwrap();
+    mounted.publish(&ReadState::Ready(ready)).unwrap();
+    let control = mounted
+        .resolve_control(
+            &pin,
+            "finish",
+            &heiko_ui_client::RecordId::new(garden::INVOICE),
+            None,
+        )
+        .unwrap();
+    click(&mut phone, &control.key);
+    let frozen = phone.shell.pending_client_submissions()[0]
+        .operation
+        .clone();
+    let id = frozen.request().id;
+    assert_eq!(
+        frozen.request().target.revision.as_str(),
+        garden::INVOICE_BASE
+    );
+    until(&mut phone, |phone| {
+        phone.shell.client_operations.contains_key(&id)
+            && Outbox::load(&device).client_operations(&scope).count() == 1
+    });
+    assert!(fixture.io.block_on(fixture.effects()).is_empty());
+    phone.stop();
+    drop(phone);
+    let pending = Outbox::load(&device);
+    assert_eq!(
+        pending.client_operations(&scope).next().unwrap().frozen(),
+        Some(frozen.clone())
+    );
+
+    let mut reopened = open(&device, &credentials);
+    until(&mut reopened, |phone| {
+        phone.shell.client_operations.contains_key(&id)
+    });
+    reopened.stop();
+    drop(reopened);
+
+    let (address, fingerprint) = fixture.io.block_on(async {
+        phones.act(Act::Allow { allow: true }).await;
+        listening(&phones, true).await;
+        phones.listening().unwrap()
+    });
+    assert_eq!(credentials.fingerprint, fingerprint);
+    credentials.address = address;
+    assert_eq!(ClientScope::from(&credentials), scope);
+    for pass in 0..2 {
+        if pass != 0 {
+            pending.store(&device).unwrap();
+        }
+        let mut connected = open(&device, &credentials);
+        until(&mut connected, |phone| {
+            matches!(
+                phone.client_operation_state(id),
+                Some(
+                    ClientOperationState::AppliedAwaitingRefresh(_)
+                        | ClientOperationState::Complete(_)
+                )
+            )
+        });
+        let effects = fixture.io.block_on(fixture.effects());
+        assert_eq!(effects, [format!("test-record/{}", garden::INVOICE)]);
+        let final_outbox = Outbox::load(&device);
+        if let Some(had) = final_outbox
+            .client_operations(&scope)
+            .find(|entry| entry.id == id)
+        {
+            assert_eq!(had.frozen(), Some(frozen.clone()));
+        }
+        while channels.updates_rx.try_recv().is_ok() {}
+        connected.stop();
+    }
+    channels.closed.cancel();
+}
+
+async fn listening(phones: &heiko_phones::Phones, available: bool) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while phones.listening().is_some() != available {
+            assert!(
+                phones.error().is_none(),
+                "loopback pairing: {:?}",
+                phones.error()
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[hegel::test(test_cases = 16)]
+fn phone_client_submission_matches_scoped_outbox_across_save_retry_and_forget(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+
+    let save_failure = tc.draw(gs::booleans());
+    let forget = tc.draw(gs::booleans());
+    let idle_polls = tc.draw(gs::integers::<u8>().max_value(20));
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let desk = credentials(7, "first-pairing");
+    let scope = ClientScope::from(&desk);
+    let next = credentials(7, "second-pairing");
+    let next_scope = ClientScope::from(&next);
+    let mut phone = submission_phone(path, &desk, true);
+    let captured = queue_from_phone_press(&mut phone, &scope, true);
+    let operation = captured.operation.clone();
+    let id = operation.request().id;
+    let outbox = path.join(heiko_remote::outbox::OUTBOX_FILE);
+    let backup = path.join("before-submit.cbor");
+    if save_failure {
+        fs::rename(&outbox, &backup).unwrap();
+        fs::create_dir(&outbox).unwrap();
+        until(&mut phone, |phone| {
+            phone.last_alert.as_ref().is_some_and(|(title, _)| {
+                title == "Could not save a change on this phone"
+            })
+        });
+        assert!(
+            outbox.is_dir(),
+            "the failed save never replaced the durable state"
+        );
+        fs::remove_dir(&outbox).unwrap();
+        fs::rename(&backup, &outbox).unwrap();
+    }
+    until(&mut phone, |phone| {
+        phone.shell.client_operations.contains_key(&id)
+            && Outbox::load(path).client_operations(&scope).count() == 1
+    });
+    let before = Outbox::load(path);
+    let row = before.client_operations(&scope).next().unwrap();
+    let delivery = row.dot();
+    assert_eq!(row.frozen(), Some(operation.clone()));
+    assert_eq!(before.client_operations(&next_scope).count(), 0);
+    for _ in 0..idle_polls {
+        phone.poll();
+    }
+    assert!(phone.shell.pending_client_submissions().is_empty());
+    let old_notice = phone.shell.client_operations[&id].clone();
+    if forget {
+        phone.forget();
+        until(&mut phone, |phone| {
+            phone.shell.client_scope.is_none()
+                && Outbox::load(path).client_operations(&scope).count() == 0
+        });
+    }
+    phone.stop();
+    drop(phone);
+    let active = if forget { &next } else { &desk };
+    let active_scope = ClientScope::from(active);
+    let mut reopened = open(path, active);
+    until(&mut reopened, |phone| {
+        phone.shell.client_scope.as_ref() == Some(&active_scope)
+    });
+    let durable = Outbox::load(path);
+    if forget {
+        assert_eq!(durable.client_operations(&scope).count(), 0);
+        assert_eq!(durable.client_operations(&next_scope).count(), 0);
+        assert!(!reopened.apply_remote_out(RemoteOut::ClientOperation {
+            origin: captured.origin,
+            notice: old_notice
+        }));
+        assert!(!reopened.shell.client_operations.contains_key(&id));
+    } else {
+        let [row] = durable
+            .client_operations(&scope)
+            .collect::<Vec<_>>()
+            .try_into()
+            .ok()
+            .unwrap();
+        assert_eq!(row.dot(), delivery);
+        assert_eq!(row.frozen(), Some(operation));
+        assert_eq!(durable.client_operations(&next_scope).count(), 0);
+    }
+}
