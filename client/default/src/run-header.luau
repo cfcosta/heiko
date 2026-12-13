@@ -1,0 +1,106 @@
+local heiko = require("heiko")
+local ui = heiko.ui
+
+local function render(
+	chrome: heiko.RunChrome,
+	window: heiko.Window,
+	navigation: heiko.Navigation,
+	body: heiko.Piece,
+	children: heiko.RootChildren
+): heiko.Piece
+	if not chrome.available then
+		return {
+			piece = "stack",
+			key = "run-header",
+			children = {
+				ui.style(ui.text("Run not found"), { text = "heading" }),
+				ui.style(ui.text("Select a run from the sidebar or start a new run."), { text = "body" }),
+				ui.button("Back", navigation.back(), "run-missing-back"),
+			},
+		}
+	end
+
+	local items: { heiko.Piece } = {
+		ui.style(ui.text(chrome.branch), { text = "caption" }),
+		ui.style(ui.text(chrome.title), { text = "heading" }),
+	}
+
+	if chrome.fork_origin ~= nil then
+		table.insert(
+			items,
+			ui.style(ui.text("Forked from turn " .. tostring(chrome.fork_origin)), { text = "caption" })
+		)
+	end
+
+	local review = chrome.review
+	if review ~= nil then
+		table.insert(
+			items,
+			ui.style(
+				ui.row({
+					ui.button("Review & ship", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
+					ui.style(ui.text(review.stage), { text = "caption" }),
+				}),
+				{ spacing = "normal" }
+			)
+		)
+	end
+
+	for _, slot in window.slots do
+		if slot.point == "run_status" then
+			local child = children[slot.name]
+			if child then
+				table.insert(items, child)
+			end
+		end
+	end
+
+	local alert = chrome.alert
+	if alert ~= nil then
+		table.insert(
+			items,
+			ui.style(
+				ui.stack({
+					ui.style(
+						ui.row({
+							ui.style(ui.text(alert.title), { text = "body", tone = "bad" }),
+							ui.button("Dismiss", navigation.run_header({ kind = "dismiss_alert" }), "run-alert-dismiss-btn"),
+						}),
+						{ spacing = "normal" }
+					),
+					ui.style(ui.text(alert.message), { text = "caption" }),
+				}),
+				{ spacing = "small" }
+			)
+		)
+	end
+
+	local fork_failure = chrome.fork_failure
+	if fork_failure ~= nil then
+		local detail: { heiko.Piece } = {
+			ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
+			ui.style(ui.text(fork_failure.error), { text = "caption" }),
+		}
+		if fork_failure.prompt ~= "" then
+			table.insert(detail, ui.style(ui.text(fork_failure.prompt), { text = "caption" }))
+		end
+		local controls: { heiko.Piece } = {
+			ui.button("Retry", navigation.run_header({ kind = "retry_fork" }), "fork-retry-btn"),
+		}
+		if fork_failure.can_edit then
+			table.insert(controls, ui.button("Edit draft", navigation.run_header({ kind = "edit_fork" }), "fork-edit-btn"))
+		end
+		table.insert(controls, ui.button("Dismiss", navigation.run_header({ kind = "dismiss_fork" }), "fork-dismiss-btn"))
+		table.insert(detail, ui.style(ui.row(controls), { spacing = "small" }))
+		table.insert(items, ui.style(ui.stack(detail), { spacing = "small" }))
+	end
+
+	local header: heiko.Piece = {
+		piece = "stack",
+		key = "run-header",
+		children = items,
+	}
+	return ui.with_header(header, body)
+end
+
+return table.freeze({ render = render })

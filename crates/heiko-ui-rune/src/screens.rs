@@ -145,12 +145,23 @@ pub fn render_screen(
     layout: ShellLayout,
     mount_modal: &dyn Fn(El),
 ) -> El {
+    render_screen_with_options(s, layout, mount_modal, true)
+}
+
+pub(crate) fn render_screen_with_options(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    mount_modal: &dyn Fn(El),
+    include_run_header: bool,
+) -> El {
     let t = Theme::heiko();
     let route = s.with_workspace(|ws| ws.route().clone());
     match route {
         Route::Inbox { .. } => inbox_screen(s, layout, &t),
         Route::NewRun => new_run_screen(s, layout, &t),
-        Route::Run(run_id) => workspace_run_screen(s, &run_id, layout, &t),
+        Route::Run(run_id) => {
+            workspace_run_screen(s, &run_id, layout, &t, include_run_header)
+        }
         Route::Runs => runs_phone_screen(s, layout, &t),
         Route::More => more_phone_screen(s, layout, &t),
         Route::History => history_screen(s, layout, &t),
@@ -2540,6 +2551,7 @@ fn workspace_run_screen(
     run_id: &heiko_agent::tool::RunId,
     layout: ShellLayout,
     t: &Theme,
+    include_header: bool,
 ) -> El {
     let run_opt = s.with_workspace(|ws| {
         ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
@@ -2558,37 +2570,42 @@ fn workspace_run_screen(
     let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
     let is_phone = layout.is_phone();
     let thread_w = size::THREAD.min(content_width(s, layout));
-    let branch = s
-        .runs
-        .iter()
-        .find(|r| r.id == run.id.0.as_ref())
-        .map(|r| r.branch.clone())
-        .unwrap_or_else(|| "main".to_owned());
+    let run_head = if include_header {
+        let branch = s
+            .runs
+            .iter()
+            .find(|r| r.id == run.id.0.as_ref())
+            .map(|r| r.branch.clone())
+            .unwrap_or_else(|| "main".to_owned());
 
-    let mut run_head = col()
-        .w_full()
-        .min_w(0.0)
-        .items_start()
-        .gap(sp(2.5))
-        .pb(sp(3.5))
-        .child(pieces::name_tag(&branch, t))
-        .child(pieces::page_title(&run.title, is_phone, t));
-    if let heiko_ui_state::view::Origin::Fork { turn, .. } = &run.origin {
-        run_head = run_head.child(
-            text(format!("Forked from turn {turn}"))
-                .key("run-fork-origin")
-                .font(text_style(Type::CAPTION))
-                .color(t.dim),
-        );
-    }
-    let review = s.with_workspace(|ws| {
-        let pr = ws.synced.pull_requests.get(&run.id);
-        heiko_ui_state::ship::offers_review(&run, pr)
-            .then(|| ws.review_ship(&run.id))
-    });
-    if let Some(review) = review {
-        run_head = run_head.child(review_ship_link(&run.id, &review, t));
-    }
+        let mut run_head = col()
+            .w_full()
+            .min_w(0.0)
+            .items_start()
+            .gap(sp(2.5))
+            .pb(sp(3.5))
+            .child(pieces::name_tag(&branch, t))
+            .child(pieces::page_title(&run.title, is_phone, t));
+        if let heiko_ui_state::view::Origin::Fork { turn, .. } = &run.origin {
+            run_head = run_head.child(
+                text(format!("Forked from turn {turn}"))
+                    .key("run-fork-origin")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            );
+        }
+        let review = s.with_workspace(|ws| {
+            let pr = ws.synced.pull_requests.get(&run.id);
+            heiko_ui_state::ship::offers_review(&run, pr)
+                .then(|| ws.review_ship(&run.id))
+        });
+        if let Some(review) = review {
+            run_head = run_head.child(review_ship_link(&run.id, &review, t));
+        }
+        Some(run_head)
+    } else {
+        None
+    };
 
     let mut feed_items: Vec<El> = Vec::new();
     for (idx, item) in run.items.iter().enumerate() {
@@ -2756,27 +2773,29 @@ fn workspace_run_screen(
         feed_items.push(render_pending_steer(run.id.0.as_ref(), steer, t));
     }
 
-    if let Some(intent) = s.forks.get(run.id.0.as_ref())
-        && let Some(error) = intent.error.as_deref()
-    {
-        feed_items.push(render_fork_failure(
-            run.id.0.as_ref(),
-            intent,
-            error,
-            is_phone,
-            t,
-        ));
-    }
+    if include_header {
+        if let Some(intent) = s.forks.get(run.id.0.as_ref())
+            && let Some(error) = intent.error.as_deref()
+        {
+            feed_items.push(render_fork_failure(
+                run.id.0.as_ref(),
+                intent,
+                error,
+                is_phone,
+                t,
+            ));
+        }
 
-    if let Some(alert) =
-        s.run_alert.as_ref().filter(|alert| *run.id.0 == *alert.run)
-    {
-        feed_items.push(render_run_alert_banner(
-            &alert.title,
-            &alert.message,
-            is_phone,
-            t,
-        ));
+        if let Some(alert) =
+            s.run_alert.as_ref().filter(|alert| *run.id.0 == *alert.run)
+        {
+            feed_items.push(render_run_alert_banner(
+                &alert.title,
+                &alert.message,
+                is_phone,
+                t,
+            ));
+        }
     }
 
     let at_run = AtRun { run: run.info() };
@@ -2820,6 +2839,10 @@ fn workspace_run_screen(
         );
     }
 
+    let mut thread = col().w_full().max_w(size::THREAD).min_w(0.0);
+    if let Some(run_head) = run_head {
+        thread = thread.child(run_head);
+    }
     let feed = col()
         .key("run-transcript-scroll")
         .w_full()
@@ -2831,14 +2854,7 @@ fn workspace_run_screen(
         .pt(sp(5.0))
         .pb(sp(2.0))
         .scroll(ScrollSpec { stick_bottom: true })
-        .child(
-            col()
-                .w_full()
-                .max_w(size::THREAD)
-                .min_w(0.0)
-                .child(run_head)
-                .children(feed_items),
-        );
+        .child(thread.children(feed_items));
 
     let composer_bands =
         drawn_point(s, points::COMPOSER_BAND, &at_run, thread_w);

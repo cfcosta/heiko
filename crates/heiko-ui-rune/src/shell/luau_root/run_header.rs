@@ -1,0 +1,155 @@
+//! Narrow selected-run header, review eligibility, and alert bindings.
+
+use heiko_agent::tool::RunId;
+use heiko_ui_client::run_header::{
+    Action,
+    Alert,
+    Binding,
+    Chrome,
+    ForkFailure,
+    ReviewOffer,
+};
+use heiko_ui_state::{
+    client_workspace::SelectedRun,
+    route::Route,
+    ship::{offers_review, review_ship},
+    view::Origin,
+    workspace::headless::HeadlessWorkspace,
+};
+
+use super::canonical_digest as digest;
+use crate::RuneShellState;
+
+const MAX_TITLE_BYTES: usize = 8192;
+pub(super) const HEADER_KEY: &str = "run-header";
+
+#[derive(PartialEq)]
+pub(super) struct RunHeader {
+    pub(super) chrome: Chrome,
+    run_id: Option<RunId>,
+}
+
+impl RunHeader {
+    /// Reads only narrow header fields, review eligibility, and run-scoped
+    /// alerts from the borrowed selected run without cloning or touching the
+    /// transcript.
+    pub(super) fn capture(
+        state: &RuneShellState,
+        workspace: &HeadlessWorkspace,
+        selected: &SelectedRun<'_>,
+    ) -> Option<Self> {
+        let Route::Run(route_id) = workspace.route() else {
+            return None;
+        };
+        let project = workspace.active_project_id();
+        let project_id = project.as_ref().map(|id| id.as_str());
+        let Some(run) = selected
+            .run()
+            .filter(|run| run.title.len() <= MAX_TITLE_BYTES)
+        else {
+            return Some(Self {
+                chrome: Chrome {
+                    revision: digest((
+                        "unavailable",
+                        route_id.0.as_ref(),
+                        project_id,
+                    )),
+                    available: false,
+                    branch: String::new(),
+                    title: String::new(),
+                    fork_origin: None,
+                    review: None,
+                    alert: None,
+                    fork_failure: None,
+                },
+                run_id: None,
+            });
+        };
+        let branch = state
+            .runs
+            .iter()
+            .find(|entry| entry.id == run.id.0.as_ref())
+            .map(|entry| entry.branch.clone())
+            .unwrap_or_else(|| "main".to_owned());
+        let title = run.title.clone();
+        let fork_origin = match &run.origin {
+            Origin::Fork { turn, .. } => Some(*turn),
+            Origin::Root | Origin::SubAgent { .. } => None,
+        };
+        let pr = workspace.synced.pull_requests.get(&run.id);
+        let review = offers_review(run, pr).then(|| {
+            let ship = review_ship(Some(run), pr, workspace.ship.get(&run.id));
+            ReviewOffer {
+                stage: ship.stage.label().to_owned(),
+            }
+        });
+        let alert = state
+            .run_alert
+            .as_ref()
+            .filter(|alert| *run.id.0 == *alert.run)
+            .map(|alert| Alert {
+                title: alert.title.clone(),
+                message: alert.message.clone(),
+            });
+        let fork_failure =
+            state.forks.get(run.id.0.as_ref()).and_then(|intent| {
+                let error = intent.error.as_deref()?;
+                Some(ForkFailure {
+                    error: error.to_owned(),
+                    prompt: intent.prompt.clone(),
+                    can_edit: !intent.prompt.is_empty()
+                        || !intent.images.is_empty(),
+                })
+            });
+        let revision = digest((
+            project_id,
+            run.id.0.as_ref(),
+            &branch,
+            &title,
+            fork_origin,
+            &review,
+            &alert,
+            &fork_failure,
+        ));
+        Some(Self {
+            chrome: Chrome {
+                revision,
+                available: true,
+                branch,
+                title,
+                fork_origin,
+                review,
+                alert,
+                fork_failure,
+            },
+            run_id: Some(run.id.clone()),
+        })
+    }
+
+    pub(super) fn admits(&self, binding: &Binding) -> bool {
+        self.run_id.is_some() && self.chrome.admits(binding)
+    }
+
+    pub(super) fn apply(self, state: &mut RuneShellState, binding: &Binding) {
+        let Some(run_id) = self.run_id else {
+            return;
+        };
+        match &binding.action {
+            Action::OpenReview {} => {
+                state.navigate_workspace(Route::PullRequest(run_id));
+            }
+            Action::DismissAlert {} => {
+                state.dismiss_run_alert();
+            }
+            Action::RetryFork {} => {
+                state.retry_fork(run_id.0.as_ref());
+            }
+            Action::EditFork {} => {
+                state.edit_fork(run_id.0.as_ref());
+            }
+            Action::DismissFork {} => {
+                state.dismiss_fork(run_id.0.as_ref());
+            }
+        }
+    }
+}

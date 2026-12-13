@@ -660,7 +660,7 @@ impl Children {
 impl RuneShellState {
     /// Stages a verified package's eligible public slots in this window.
     #[cfg(test)]
-    fn mount_client_child_package(
+    pub(super) fn mount_client_child_package(
         &mut self,
         verified: &Verified,
         approval: &Approval<'_>,

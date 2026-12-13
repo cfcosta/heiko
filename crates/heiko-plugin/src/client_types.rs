@@ -373,6 +373,7 @@ export type Window = {
     read issue_form: IssueForm?,
     read native_diff: { read slot: "native/workspace-diff" }?,
     read run_header: RunHeaderRead?,
+    read run_chrome: RunChrome?,
     read workspace_terminal: {
         read project: string, read revision: string,
         read repositories: { read [number]: string }, read picker_open: boolean,
@@ -415,6 +416,7 @@ export type Navigation = {
     read project_picker: ("submit" | "cancel") -> Action,
     read search: (SearchAction) -> Action,
     read plugin_directory: (PluginDirectoryAction) -> Action,
+    read run_header: (RunHeaderAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {

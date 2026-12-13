@@ -15,6 +15,7 @@ local inbox_list = require("inbox-list")
 local repository_rows = require("repository-rows")
 local repository_add = require("repository-add")
 local pair_flow = require("pair-flow")
+local run_header = require("run-header")
 
 local layout = {}
 
@@ -79,6 +80,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			return heiko.ui.with_header(heiko.ui.style(heiko.ui.text(settings.title), {text = "heading"}), content)
 		end
 		return content
+	end
+	if window.run_chrome then
+		return run_header.render(window.run_chrome, window, navigation, body, children)
 	end
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end

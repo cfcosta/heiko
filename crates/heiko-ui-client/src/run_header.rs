@@ -25,6 +25,25 @@ macro_rules! statuses {
             "export type RunHeaderStatus = never", $(" | \"", $text, "\""),+,
             "\nexport type RunHeader = { read project: string, read id: string, read title: string, read status: RunHeaderStatus, read revision: string }\n",
             "export type RunHeaderRead = { read state: \"ready\" | \"stale\", read header: RunHeader } | { read state: \"unavailable\" }\n",
+            "export type RunReviewOffer = { read stage: string }\n",
+            "export type RunAlert = { read title: string, read message: string }\n",
+            "export type RunForkFailure = { read error: string, read prompt: string, read can_edit: boolean }\n",
+            "export type RunChrome = {\n",
+            "    read revision: string,\n",
+            "    read available: boolean,\n",
+            "    read branch: string,\n",
+            "    read title: string,\n",
+            "    read fork_origin: number?,\n",
+            "    read review: RunReviewOffer?,\n",
+            "    read alert: RunAlert?,\n",
+            "    read fork_failure: RunForkFailure?,\n",
+            "}\n",
+            "export type RunHeaderAction =\n",
+            "    | { read kind: \"open_review\" }\n",
+            "    | { read kind: \"dismiss_alert\" }\n",
+            "    | { read kind: \"retry_fork\" }\n",
+            "    | { read kind: \"edit_fork\" }\n",
+            "    | { read kind: \"dismiss_fork\" }\n",
         );
     };
 }
@@ -51,4 +70,135 @@ pub enum Read {
     Ready { header: Header },
     Stale { header: Header },
     Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewOffer {
+    pub stage: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alert {
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForkFailure {
+    pub error: String,
+    pub prompt: String,
+    pub can_edit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chrome {
+    pub revision: String,
+    pub available: bool,
+    pub branch: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_origin: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewOffer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<Alert>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_failure: Option<ForkFailure>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    OpenReview {},
+    DismissAlert {},
+    RetryFork {},
+    EditFork {},
+    DismissFork {},
+}
+
+pub type Binding = crate::RevisionBinding<Action>;
+
+impl Chrome {
+    pub fn bind(&self, action: Action) -> Option<Binding> {
+        if !self.available {
+            return None;
+        }
+        let allowed = match &action {
+            Action::OpenReview {} => self.review.is_some(),
+            Action::DismissAlert {} => self.alert.is_some(),
+            Action::RetryFork {} => self.fork_failure.is_some(),
+            Action::EditFork {} => self
+                .fork_failure
+                .as_ref()
+                .is_some_and(|failure| failure.can_edit),
+            Action::DismissFork {} => self.fork_failure.is_some(),
+        };
+        allowed.then(|| Binding {
+            action,
+            revision: self.revision.clone(),
+        })
+    }
+
+    pub fn admits(&self, binding: &Binding) -> bool {
+        self.bind(binding.action.clone()).as_ref() == Some(binding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready_chrome() -> Chrome {
+        Chrome {
+            revision: "rev-1".into(),
+            available: true,
+            branch: "feat/header".into(),
+            title: "Port header".into(),
+            fork_origin: Some(3),
+            review: Some(ReviewOffer {
+                stage: "Ready for review".into(),
+            }),
+            alert: Some(Alert {
+                title: "Send failed".into(),
+                message: "Offline".into(),
+            }),
+            fork_failure: Some(ForkFailure {
+                error: "Refused".into(),
+                prompt: "Retry prompt".into(),
+                can_edit: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn chrome_binds_only_eligible_actions_and_rejects_stale_revisions() {
+        let chrome = ready_chrome();
+        let review = chrome.bind(Action::OpenReview {}).expect("eligible");
+        assert!(chrome.admits(&review));
+
+        let mut changed = chrome.clone();
+        changed.revision = "rev-2".into();
+        assert!(!changed.admits(&review));
+
+        let mut ineligible = chrome.clone();
+        ineligible.review = None;
+        assert!(ineligible.bind(Action::OpenReview {}).is_none());
+        assert!(!ineligible.admits(&review));
+
+        let mut unavailable = chrome.clone();
+        unavailable.available = false;
+        assert!(unavailable.bind(Action::OpenReview {}).is_none());
+        assert!(unavailable.bind(Action::DismissAlert {}).is_none());
+        assert!(!unavailable.admits(&review));
+
+        let mut no_edit = chrome;
+        no_edit.fork_failure.as_mut().unwrap().can_edit = false;
+        assert!(no_edit.bind(Action::EditFork {}).is_none());
+        assert!(no_edit.bind(Action::RetryFork {}).is_some());
+        assert!(no_edit.bind(Action::DismissFork {}).is_some());
+    }
 }

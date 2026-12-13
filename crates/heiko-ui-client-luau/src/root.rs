@@ -339,6 +339,9 @@ impl Root {
             let plugin_directory = view.get("plugin_directory")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let run_chrome = view.get("run_chrome")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -379,6 +382,7 @@ impl Root {
                     phone_list,
                     search_view.clone(),
                     plugin_directory,
+                    run_chrome,
                 )?,
                 sealed,
                 slots,
@@ -805,6 +809,7 @@ fn navigation(
     phone_list: Option<heiko_ui_client::phone_navigation::List>,
     search: Option<search::View>,
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
+    run_chrome: Option<heiko_ui_client::run_header::Chrome>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -1019,6 +1024,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("inbox-preview:{:?}", binding.action),
                 effect: Effect::InboxPreview(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "run_header",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = run_chrome
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this run header action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("run-header:{:?}", binding.action),
+                effect: Effect::RunHeader(binding),
             })
         })?,
     )?;

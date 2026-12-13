@@ -53,6 +53,21 @@ impl ContentFrame<'_> {
         &self,
         state: &RuneShellState,
     ) -> Result<El, BodyAlreadyMounted> {
+        self.mount_legacy_body_inner(state, true)
+    }
+
+    pub(crate) fn mount_legacy_body_without_run_header(
+        &self,
+        state: &RuneShellState,
+    ) -> Result<El, BodyAlreadyMounted> {
+        self.mount_legacy_body_inner(state, false)
+    }
+
+    fn mount_legacy_body_inner(
+        &self,
+        state: &RuneShellState,
+        include_run_header: bool,
+    ) -> Result<El, BodyAlreadyMounted> {
         if self.body_mounted.replace(true) {
             return Err(BodyAlreadyMounted);
         }
@@ -62,10 +77,11 @@ impl ContentFrame<'_> {
             .min_w(0.0)
             .min_h(0.0)
             .grow(1.0)
-            .child(crate::screens::render_screen(
+            .child(crate::screens::render_screen_with_options(
                 state,
                 self.layout,
                 self.mount_modal,
+                include_run_header,
             )))
     }
 }

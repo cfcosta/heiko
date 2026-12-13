@@ -51,6 +51,42 @@ use crate::RuneShellState;
 mod inbox_list;
 mod inbox_preview;
 
+fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
+    use heiko_ui_client::plan::Node;
+    match node {
+        Node::Styled { content, .. } => frame_has_key(content, key),
+        Node::Text { key: node_key, .. }
+        | Node::Badge { key: node_key, .. } => {
+            node_key.as_ref().is_some_and(|k| k.0 == key)
+        }
+        Node::Row {
+            key: node_key,
+            children,
+        }
+        | Node::Stack {
+            key: node_key,
+            children,
+        } => {
+            node_key.as_ref().is_some_and(|k| k.0 == key)
+                || children.iter().any(|child| frame_has_key(child, key))
+        }
+        Node::Header { header, content } => {
+            frame_has_key(header, key) || frame_has_key(content, key)
+        }
+        Node::Footer { footer, content } => {
+            frame_has_key(footer, key) || frame_has_key(content, key)
+        }
+        Node::Split { rail, content, .. } => {
+            frame_has_key(rail, key) || frame_has_key(content, key)
+        }
+        Node::Button { key: node_key, .. }
+        | Node::Input { key: node_key, .. }
+        | Node::Graph { key: node_key, .. }
+        | Node::VirtualList { key: node_key, .. }
+        | Node::Mount { key: node_key, .. } => node_key.0 == key,
+    }
+}
+
 fn canonical_digest(value: impl serde::Serialize) -> String {
     heiko_crdt::canonical::hex_encode(
         &heiko_crdt::canonical::hash_value(
@@ -77,6 +113,7 @@ mod phone_navigation;
 mod plugin_directory;
 pub(crate) mod repository_add;
 pub(crate) mod repository_rows;
+mod run_header;
 mod scoped_plugin;
 mod settings;
 mod setup;
@@ -368,6 +405,7 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::run_header::Read>,
+    run_chrome: Option<run_header::RunHeader>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -442,6 +480,7 @@ impl Input {
             route,
             issues_graph,
             run_header,
+            run_chrome,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
@@ -484,6 +523,8 @@ impl Input {
             let selected_run = workspace.selected_client_run();
             let run_header = selected_run
                 .header(state.remote_page_connection().unwrap_or(true));
+            let run_chrome =
+                run_header::RunHeader::capture(state, workspace, &selected_run);
             let project = navigation.project.as_deref();
             let pages = match staged_pages {
                 Some(staged) => {
@@ -521,6 +562,7 @@ impl Input {
                 workspace.route().clone(),
                 graph,
                 run_header,
+                run_chrome,
                 workspace.client_repository_filter(),
                 state
                     .supports_client_workspace_terminal()
@@ -644,6 +686,7 @@ impl Input {
                 navigation,
                 issues_graph,
                 run_header,
+                run_chrome,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -785,6 +828,10 @@ impl Input {
         if let Some(header) = &self.run_header {
             props["run_header"] =
                 serde_json::to_value(header).expect("native run header");
+        }
+        if let Some(chrome) = &self.run_chrome {
+            props["run_chrome"] = serde_json::to_value(&chrome.chrome)
+                .expect("native run chrome");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -1574,7 +1621,21 @@ impl Live {
             }),
             child: &|token| {
                 if current.frame.body == Some(token) {
-                    child_frame.mount_legacy_body(state).ok()
+                    let owns_run_header = self
+                        .input
+                        .as_ref()
+                        .is_some_and(|input| input.run_chrome.is_some())
+                        && frame_has_key(
+                            current.frame.plan.root(),
+                            run_header::HEADER_KEY,
+                        );
+                    if owns_run_header {
+                        child_frame
+                            .mount_legacy_body_without_run_header(state)
+                            .ok()
+                    } else {
+                        child_frame.mount_legacy_body(state).ok()
+                    }
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
@@ -2325,6 +2386,19 @@ impl Live {
         let effect = effect.clone();
         let owner = current.owner.clone();
         match &effect {
+            Effect::RunHeader(binding) => {
+                let header = state.with_workspace(|workspace| {
+                    let selected = workspace.selected_client_run();
+                    run_header::RunHeader::capture(state, workspace, &selected)
+                });
+                if let Some(header) = header
+                    && header.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    header.apply(state, binding);
+                }
+                return;
+            }
             Effect::PluginDirectory(binding) => {
                 let index = state.with_workspace(|workspace| {
                     plugin_directory::Index::capture(state, workspace)
@@ -3967,6 +4041,7 @@ end}
     mod phone_navigation;
     mod plugin_directory;
     mod project_picker;
+    mod run_header;
     mod shared_fields;
     mod sidebar;
     mod theme_tokens;
