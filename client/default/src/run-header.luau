@@ -1,5 +1,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
+local run_fork = require("run-fork")
+local direnv_contributions = require("direnv-contributions")
 
 local function render(
 	chrome: heiko.RunChrome,
@@ -82,8 +84,19 @@ local function render(
 		)
 	end
 
+	if window.direnv_contributions ~= nil then
+		local direnv_banner = direnv_contributions.render_banner(window.direnv_contributions, navigation)
+		if direnv_banner ~= nil then
+			table.insert(items, direnv_banner)
+		end
+	end
+
 	local fork_failure = chrome.fork_failure
-	if fork_failure ~= nil then
+	if window.run_fork ~= nil then
+		if window.run_fork.failure ~= nil then
+			table.insert(items, run_fork.render_failure(window.run_fork.failure, navigation))
+		end
+	elseif fork_failure ~= nil then
 		local detail: { heiko.Piece } = {
 			ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
 			ui.style(ui.text(fork_failure.error), { text = "caption" }),

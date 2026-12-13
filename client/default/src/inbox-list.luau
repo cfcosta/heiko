@@ -1,5 +1,6 @@
 local heiko = require("heiko")
 local ui = heiko.ui
+local direnv_contributions = require("direnv-contributions")
 
 local function render_preview(
 	preview: heiko.InboxPreview,
@@ -87,8 +88,16 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		end,
 	}
 	local waiting = if not inbox.loaded then "Loading Inbox…" elseif inbox.showing_done then "No resolved items yet." else "All caught up."
+	local direnv_inbox = if window.direnv_contributions ~= nil
+		then direnv_contributions.render_inbox(window.direnv_contributions, nav, children)
+		else nil
 	local plugins = children["native/inbox-plugin-rows"]
-	local body = if inbox.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else plugins or ui.text(waiting)
+	local body = if inbox.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else direnv_inbox or plugins or ui.text(waiting)
+	if inbox.count > 0 and direnv_inbox then
+		body = ui.with_header(direnv_inbox, body)
+	elseif inbox.count == 0 and direnv_inbox and plugins then
+		body = ui.with_footer(direnv_inbox, plugins)
+	end
 	if inbox.count > 0 and plugins then
 		body = ui.with_footer(body, plugins)
 	end

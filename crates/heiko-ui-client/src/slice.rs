@@ -435,6 +435,90 @@ define_client_slice!(
     luau_types: crate::run_steer::LUAU_TYPES,
 );
 
+define_client_slice!(
+    TranscriptText,
+    mod: transcript_text,
+    effect: TranscriptText,
+    prop: "transcript_text",
+    key_prefix: "transcript-text",
+    view_type: "TranscriptTextView",
+    action_type: "TranscriptTextAction",
+    unavailable: "this Transcript text action is unavailable",
+    luau_types: crate::transcript_text::LUAU_TYPES,
+);
+
+define_client_slice!(
+    TranscriptTools,
+    mod: transcript_tools,
+    effect: TranscriptTools,
+    prop: "transcript_tools",
+    key_prefix: "transcript-tools",
+    view_type: "TranscriptTools",
+    action_type: "TranscriptToolsAction",
+    unavailable: "this Transcript tools action is unavailable",
+    luau_types: crate::transcript_tools::LUAU_TYPES,
+);
+
+define_client_slice!(
+    RunFork,
+    mod: run_fork,
+    effect: RunFork,
+    prop: "run_fork",
+    key_prefix: "run-fork",
+    view_type: "RunFork",
+    action_type: "RunForkAction",
+    unavailable: "this Run fork action is unavailable",
+    luau_types: crate::run_fork::LUAU_TYPES,
+);
+
+define_client_slice!(
+    OutputsRead,
+    mod: outputs_read,
+    effect: OutputsRead,
+    prop: "outputs_read",
+    key_prefix: "outputs-read",
+    view_type: "OutputsRead",
+    action_type: "OutputsReadAction",
+    unavailable: "this Outputs read action is unavailable",
+    luau_types: crate::outputs_read::LUAU_TYPES,
+);
+
+define_client_slice!(
+    OutputsDestination,
+    mod: outputs_destination,
+    effect: OutputsDestination,
+    prop: "outputs_destination",
+    key_prefix: "outputs-destination",
+    view_type: "OutputsDestination",
+    action_type: "OutputsDestinationAction",
+    unavailable: "this Outputs save action is unavailable",
+    luau_types: crate::outputs_destination::LUAU_TYPES,
+);
+
+define_client_slice!(
+    DirenvContributions,
+    mod: direnv_contributions,
+    effect: DirenvContributions,
+    prop: "direnv_contributions",
+    key_prefix: "direnv-contributions",
+    view_type: "DirenvContributions",
+    action_type: "DirenvContributionsAction",
+    unavailable: "this directory environment action is unavailable",
+    luau_types: crate::direnv_contributions::LUAU_TYPES,
+);
+
+define_client_slice!(
+    DirenvSettings,
+    mod: direnv_settings,
+    effect: DirenvSettings,
+    prop: "direnv_settings",
+    key_prefix: "direnv-settings",
+    view_type: "DirenvSettings",
+    action_type: "DirenvSettingsAction",
+    unavailable: "this direnv settings action is unavailable",
+    luau_types: crate::direnv_settings::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -467,5 +551,12 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::ComposerSubmit);
         $cb!($crate::slice::NewRun);
         $cb!($crate::slice::RunSteer);
+        $cb!($crate::slice::TranscriptText);
+        $cb!($crate::slice::TranscriptTools);
+        $cb!($crate::slice::RunFork);
+        $cb!($crate::slice::OutputsRead);
+        $cb!($crate::slice::OutputsDestination);
+        $cb!($crate::slice::DirenvContributions);
+        $cb!($crate::slice::DirenvSettings);
     };
 }

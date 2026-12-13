@@ -63,7 +63,8 @@ impl Page {
         let plugins = plugins
             .iter()
             .filter(|(owner, item)| {
-                !ambiguous.contains(&(*owner, item.id.as_str()))
+                *owner != "heiko-direnv"
+                    && !ambiguous.contains(&(*owner, item.id.as_str()))
             })
             .collect::<Vec<_>>();
         let showing = if done { DONE } else { WAITING };

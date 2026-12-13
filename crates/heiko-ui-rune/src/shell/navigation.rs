@@ -291,6 +291,13 @@ fn destination(
         | Effect::ComposerSubmit(_)
         | Effect::NewRun(_)
         | Effect::RunSteer(_)
+        | Effect::TranscriptText(_)
+        | Effect::TranscriptTools(_)
+        | Effect::RunFork(_)
+        | Effect::OutputsRead(_)
+        | Effect::OutputsDestination(_)
+        | Effect::DirenvContributions(_)
+        | Effect::DirenvSettings(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

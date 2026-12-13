@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local direnv_contributions = require("direnv-contributions")
 
 local function initials(name: string): string
 	local first = utf8.offset(name, 2)
@@ -36,9 +37,19 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 		table.insert(header_row, selected_btn)
 	end
 	table.insert(header_row, add_btn)
-	local trigger: heiko.Piece = if #others > 0
-		then ui.style(ui.stack({ui.row(header_row), ui.row(others)}), {spacing = "small"})
-		else ui.row(header_row)
+	local trigger_items: {heiko.Piece} = {ui.row(header_row)}
+	if #others > 0 then
+		table.insert(trigger_items, ui.row(others))
+	end
+	if not create_only and window.direnv_contributions ~= nil then
+		local direnv_menu = direnv_contributions.render_project_menu(window.direnv_contributions, nav)
+		if direnv_menu ~= nil then
+			table.insert(trigger_items, direnv_menu)
+		end
+	end
+	local trigger: heiko.Piece = if #trigger_items > 1
+		then ui.style(ui.stack(trigger_items), {spacing = "small"})
+		else trigger_items[1]
 
 	local content: {heiko.Piece} = {
 		ui.style(ui.text("New project"), {text = "heading"}),

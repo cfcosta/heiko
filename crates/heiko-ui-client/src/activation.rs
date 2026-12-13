@@ -125,6 +125,13 @@ pub enum Effect {
     ComposerSubmit(crate::composer_submit::Binding),
     NewRun(crate::new_run::Binding),
     RunSteer(crate::run_steer::Binding),
+    TranscriptText(crate::transcript_text::Binding),
+    TranscriptTools(crate::transcript_tools::Binding),
+    RunFork(crate::run_fork::Binding),
+    OutputsRead(crate::outputs_read::Binding),
+    OutputsDestination(crate::outputs_destination::Binding),
+    DirenvContributions(crate::direnv_contributions::Binding),
+    DirenvSettings(crate::direnv_settings::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

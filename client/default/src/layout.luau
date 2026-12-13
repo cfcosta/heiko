@@ -31,6 +31,9 @@ local phones_management = require("phones-management")
 local decide_settings = require("decide-settings")
 local new_run = require("new-run")
 local run_steer = require("run-steer")
+local outputs_read = require("outputs-read")
+local outputs_destination = require("outputs-destination")
+local direnv_settings = require("direnv-settings")
 
 local layout = {}
 
@@ -118,6 +121,20 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	if window.decide_settings and window.decide_settings.placement == "key_page" then
 		return decide_settings.render(window.decide_settings, navigation, children)
+	end
+	if window.outputs_read then
+		local read_view = outputs_read.render(window.outputs_read, window, navigation)
+		if window.outputs_destination then
+			local dest_view = outputs_destination.render(window.outputs_destination, window, navigation, children)
+			return heiko.ui.with_footer(read_view, dest_view)
+		end
+		return read_view
+	end
+	if window.outputs_destination then
+		return outputs_destination.render(window.outputs_destination, window, navigation, children)
+	end
+	if window.direnv_settings then
+		return direnv_settings.render(window.direnv_settings, window, navigation, children)
 	end
 	if window.settings then
 		local settings = window.settings

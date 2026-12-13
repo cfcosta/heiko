@@ -57,6 +57,8 @@ pub(crate) mod composer_model;
 mod composer_slash;
 mod composer_submit;
 mod decide_settings;
+pub(crate) mod direnv_contributions;
+mod direnv_settings;
 mod google_account;
 mod inbox_list;
 mod inbox_preview;
@@ -65,6 +67,8 @@ mod issue_detail;
 pub(crate) mod issue_triage;
 mod issues_board;
 mod openrouter_account;
+pub(crate) mod outputs_destination;
+mod outputs_read;
 mod phones_management;
 mod plan_screen;
 mod review_draft;
@@ -143,6 +147,7 @@ mod plugin_directory;
 pub(crate) mod repository_add;
 pub(crate) mod repository_rows;
 mod review_status;
+mod run_fork;
 mod run_header;
 mod run_steer;
 mod scoped_plugin;
@@ -152,6 +157,8 @@ mod setup_ready;
 mod setup_repos;
 mod sidebar;
 mod transcript_page;
+mod transcript_text;
+mod transcript_tools;
 
 const NAVIGATION_LISTS: [&str; 6] = [
     sidebar::KEY,
@@ -215,6 +222,8 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         && !key.starts_with(inspector::FETCH_PREFIX)
         && !key.starts_with(composer_slash::FETCH_PREFIX)
         && !key.starts_with(composer_context::FETCH_PREFIX)
+        && !key.starts_with(transcript_text::FETCH_PREFIX)
+        && !key.starts_with(transcript_tools::FETCH_PREFIX)
     {
         return true;
     }
@@ -232,6 +241,8 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .chain(&live.inbox_preview_plugin)
             .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
+            || live.transcript_text_mounts.accepts(state, plugin, key)
+            || live.transcript_tools_mounts.accepts(state, plugin, key)
     })
 }
 
@@ -267,6 +278,8 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         live.setup_provider = None;
         live.inbox_preview_plugin = None;
         live.inspector_panel = None;
+        live.transcript_text_mounts.clear();
+        live.transcript_tools_mounts.clear();
     }
 }
 
@@ -387,6 +400,8 @@ pub(super) fn prepare_release(
         .and_then(|view| native_diff::Mounted::select(view, None));
     let mut native_mounts = NativeMounts::default();
     let mut review_draft_mounts = review_draft::DraftMounts::default();
+    let mut transcript_text_mounts = transcript_text::SlotMounts::new();
+    let mut transcript_tools_mounts = transcript_tools::Mounts::default();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
@@ -395,6 +410,8 @@ pub(super) fn prepare_release(
             native.as_ref(),
             &mut native_mounts,
             &mut review_draft_mounts,
+            &mut transcript_text_mounts,
+            &mut transcript_tools_mounts,
         ),
     )
     .map_err(|error| error.safe_summary())?;
@@ -403,6 +420,8 @@ pub(super) fn prepare_release(
     live.native_diff = native;
     live.native_mounts = native_mounts;
     live.review_draft_mounts = review_draft_mounts;
+    live.transcript_text_mounts = transcript_text_mounts;
+    live.transcript_tools_mounts = transcript_tools_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     live.reconcile_native_plugins(state);
@@ -482,6 +501,13 @@ struct Input {
     composer_submit: Option<composer_submit::ComposerSubmit>,
     new_run: Option<new_run::NewRun>,
     run_steer: Option<run_steer::RunSteer>,
+    transcript_text: Option<transcript_text::TranscriptText>,
+    transcript_tools: Option<transcript_tools::TranscriptTools>,
+    run_fork: Option<run_fork::RunFork>,
+    outputs_read: Option<outputs_read::OutputsRead>,
+    outputs_destination: Option<outputs_destination::OutputsDestination>,
+    direnv_contributions: Option<direnv_contributions::DirenvContributions>,
+    direnv_settings: Option<direnv_settings::DirenvSettings>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -550,6 +576,7 @@ impl Input {
             &Arc::new(Mutex::new(google_account::Tracker::default())),
             &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
             None,
+            None,
         )
     }
 
@@ -587,6 +614,7 @@ impl Input {
             &Arc::new(Mutex::new(google_account::Tracker::default())),
             &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
             None,
+            None,
         )
     }
 
@@ -615,6 +643,7 @@ impl Input {
         google_signin: &Arc<Mutex<google_account::Tracker>>,
         chatgpt_signin: &Arc<Mutex<chatgpt_account::Tracker>>,
         decide_key_entry: Option<&Arc<Mutex<decide_settings::KeyEntryState>>>,
+        outputs_read_state: Option<&outputs_read::OutputsReadState>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -842,6 +871,27 @@ impl Input {
             let selected = workspace.selected_client_run();
             run_steer::RunSteer::capture(state, workspace, &selected)
         });
+        let transcript_text = transcript_text::TranscriptText::capture(state);
+        let transcript_tools =
+            transcript_tools::TranscriptTools::capture(state);
+        let run_fork = state.with_workspace(|workspace| {
+            let selected = workspace.selected_client_run();
+            run_fork::RunFork::capture(state, workspace, &selected)
+        });
+        let outputs_read = state.with_workspace(|workspace| {
+            outputs_read::OutputsRead::capture(
+                state,
+                workspace,
+                outputs_read_state,
+            )
+        });
+        let outputs_destination =
+            outputs_destination::OutputsDestination::capture(state);
+        let direnv_contributions =
+            direnv_contributions::DirenvContributions::capture(state);
+        let direnv_settings = state.with_workspace(|workspace| {
+            direnv_settings::DirenvSettings::capture(state, workspace)
+        });
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -882,14 +932,18 @@ impl Input {
         let plugin_directory_releases = plugin_directory.is_some()
             && !compact
             && state.desktop_layouts.is_some();
-        let settings = settings::Page::capture(
-            state,
-            &route,
-            project,
-            &project_pages,
-            &public_slots,
-            crate::ShellLayout::from_width(viewport.0),
-        );
+        let settings = if direnv_settings.is_none() {
+            settings::Page::capture(
+                state,
+                &route,
+                project,
+                &project_pages,
+                &public_slots,
+                crate::ShellLayout::from_width(viewport.0),
+            )
+        } else {
+            None
+        };
         let repository_add = state.with_workspace(|workspace| {
             repository_add::Entry::capture(
                 state,
@@ -980,6 +1034,13 @@ impl Input {
                 composer_submit,
                 new_run,
                 run_steer,
+                transcript_text,
+                transcript_tools,
+                run_fork,
+                outputs_read,
+                outputs_destination,
+                direnv_contributions,
+                direnv_settings,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1030,6 +1091,8 @@ impl Input {
         native: Option<&native_diff::Mounted>,
         native_mounts: &mut NativeMounts,
         review_draft_mounts: &mut review_draft::DraftMounts,
+        transcript_text_mounts: &mut transcript_text::SlotMounts,
+        transcript_tools_mounts: &mut transcript_tools::Mounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -1223,9 +1286,28 @@ impl Input {
         {
             mount(decide_settings::SLOT);
         }
+        if self
+            .outputs_destination
+            .as_ref()
+            .is_some_and(|od| od.view.has_confirm_slot)
+        {
+            mount(outputs_destination::CONFIRM_SLOT);
+        }
+        if self
+            .direnv_contributions
+            .as_ref()
+            .is_some_and(|d| d.view.has_review_slot)
+        {
+            mount(direnv_contributions::REVIEW_SLOT);
+        }
         if let Some(draft) = &self.review_draft {
             mounts.extend(draft.mounts(review_draft_mounts));
         }
+        mounts.extend(
+            transcript_text_mounts.sync_mounts(self.transcript_text.as_ref()),
+        );
+        transcript_tools_mounts.sync_slots(self.transcript_tools.as_ref());
+        mounts.extend(transcript_tools_mounts.slot_mounts());
         mounts
     }
 
@@ -1377,6 +1459,41 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "transcript_text",
+            self.transcript_text.as_ref().map(|t| &t.view),
+        );
+        insert_prop(
+            &mut props,
+            "transcript_tools",
+            self.transcript_tools.as_ref().map(|t| &t.view),
+        );
+        insert_prop(
+            &mut props,
+            "run_fork",
+            self.run_fork.as_ref().map(|f| &f.view),
+        );
+        insert_prop(
+            &mut props,
+            "outputs_read",
+            self.outputs_read.as_ref().map(|o| &o.view),
+        );
+        insert_prop(
+            &mut props,
+            "outputs_destination",
+            self.outputs_destination.as_ref().map(|o| &o.view),
+        );
+        insert_prop(
+            &mut props,
+            "direnv_contributions",
+            self.direnv_contributions.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
+            "direnv_settings",
+            self.direnv_settings.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
             "active_work",
             self.active_work.as_ref().map(|a| &a.view),
         );
@@ -1453,6 +1570,9 @@ pub(crate) struct Live {
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
     review_draft_mounts: review_draft::DraftMounts,
+    transcript_text_mounts: transcript_text::SlotMounts,
+    transcript_tools_mounts: transcript_tools::Mounts,
+    outputs_read_state: outputs_read::OutputsReadState,
     approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     workspace_extract: workspace_extract::Tracker,
     compare_drop_confirm: compare_forks::PendingDropConfirm,
@@ -1510,6 +1630,9 @@ impl Live {
             native_diff: None,
             native_mounts: NativeMounts::default(),
             review_draft_mounts: review_draft::DraftMounts::default(),
+            transcript_text_mounts: transcript_text::SlotMounts::new(),
+            transcript_tools_mounts: transcript_tools::Mounts::default(),
+            outputs_read_state: outputs_read::OutputsReadState::default(),
             approved_plans: BTreeSet::new(),
             workspace_extract: workspace_extract::Tracker::default(),
             compare_drop_confirm: compare_forks::PendingDropConfirm::default(),
@@ -1660,6 +1783,7 @@ impl Live {
                 &current.google_signin,
                 &current.chatgpt_signin,
                 Some(&current.decide_key_entry),
+                Some(&current.outputs_read_state),
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1743,6 +1867,8 @@ impl Live {
         self.setup_provider = None;
         self.inbox_preview_plugin = None;
         self.inspector_panel = None;
+        self.transcript_text_mounts.clear();
+        self.transcript_tools_mounts.clear();
         self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
@@ -1862,6 +1988,30 @@ impl Live {
             None => self.inspector_panel = None,
             Some(_) => {}
         }
+        let rendered_mounts: BTreeSet<MountId> = self
+            .rendered
+            .as_ref()
+            .map(|rendered| rendered.frame.children.values().copied().collect())
+            .unwrap_or_default();
+        self.transcript_text_mounts.reconcile_plugins(
+            state,
+            self.installation,
+            self.input.as_ref().and_then(|i| i.transcript_text.as_ref()),
+            &rendered_mounts,
+        );
+        if let Some(tools) = self
+            .input
+            .as_ref()
+            .and_then(|i| i.transcript_tools.as_ref())
+        {
+            tools.reconcile(
+                state,
+                self.installation,
+                &mut self.transcript_tools_mounts,
+            );
+        } else {
+            self.transcript_tools_mounts.clear();
+        }
     }
 
     fn reconcile_settings(&mut self, state: &RuneShellState) {
@@ -1919,6 +2069,8 @@ impl Live {
             self.native_diff.as_ref(),
             &mut self.native_mounts,
             &mut self.review_draft_mounts,
+            &mut self.transcript_text_mounts,
+            &mut self.transcript_tools_mounts,
         );
         let frame = self
             .root
@@ -2034,6 +2186,16 @@ impl Live {
             }) {
                 return Err(format!(
                     "{} · the legacy workspace body already owns its diff",
+                    self.root.validation_summary()
+                ));
+            }
+            if self
+                .transcript_text_mounts
+                .mount_ids()
+                .any(|id| frame.children.values().any(|mount| *mount == id))
+            {
+                return Err(format!(
+                    "{} · the legacy body already owns transcript text slots",
                     self.root.validation_summary()
                 ));
             }
@@ -2586,6 +2748,18 @@ impl Live {
                                 &child_frame,
                                 &self.decide_key_entry,
                             ),
+                            outputs_destination::CONFIRM_SLOT => self
+                                .input
+                                .as_ref()?
+                                .outputs_destination
+                                .as_ref()?
+                                .draw_confirm_slot(frame.layout, frame.theme),
+                            direnv_contributions::REVIEW_SLOT => self
+                                .input
+                                .as_ref()?
+                                .direnv_contributions
+                                .as_ref()?
+                                .draw_review(frame.theme),
                             new_run::COMPOSER_SLOT => self
                                 .input
                                 .as_ref()?
@@ -2774,6 +2948,35 @@ impl Live {
                             draft,
                             state,
                             frame.theme,
+                        )
+                    {
+                        return Some(el);
+                    }
+                    if let Some(slot) =
+                        self.transcript_text_mounts.slot_name(*mount)
+                        && let Some(text) = self
+                            .input
+                            .as_ref()
+                            .and_then(|i| i.transcript_text.as_ref())
+                        && let Some(el) = text.draw_slot(
+                            slot,
+                            state,
+                            &child_frame,
+                            self.installation,
+                            &self.transcript_text_mounts,
+                        )
+                    {
+                        return Some(el);
+                    }
+                    if let Some(tools) = self
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.transcript_tools.as_ref())
+                        && let Some(el) = tools.draw_mount(
+                            state,
+                            &child_frame,
+                            &self.transcript_tools_mounts,
+                            *mount,
                         )
                     {
                         return Some(el);
@@ -3828,6 +4031,111 @@ impl Live {
                     steer,
                     |s| s.admits(binding),
                     |_, s| s.apply(state, binding),
+                );
+                return;
+            }
+            Effect::TranscriptText(binding) => {
+                let text = transcript_text::TranscriptText::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    text,
+                    |t| t.admits(binding),
+                    |_, t| {
+                        let _ = t.apply(state, binding);
+                    },
+                );
+                return;
+            }
+            Effect::TranscriptTools(binding) => {
+                let tools = transcript_tools::TranscriptTools::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    tools,
+                    |t| t.admits(binding),
+                    |_, t| t.apply(state, binding),
+                );
+                return;
+            }
+            Effect::RunFork(binding) => {
+                let fork = state.with_workspace(|workspace| {
+                    let selected = workspace.selected_client_run();
+                    run_fork::RunFork::capture(state, workspace, &selected)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    fork,
+                    |f| f.admits(binding),
+                    |_, f| f.apply(state, binding),
+                );
+                return;
+            }
+            Effect::OutputsRead(binding) => {
+                let outputs = state.with_workspace(|workspace| {
+                    outputs_read::OutputsRead::capture(
+                        state,
+                        workspace,
+                        Some(&self.outputs_read_state),
+                    )
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    outputs,
+                    |o| o.admits(binding),
+                    |live, o| {
+                        let _ = o.apply(
+                            state,
+                            binding,
+                            &mut live.outputs_read_state,
+                        );
+                    },
+                );
+                return;
+            }
+            Effect::OutputsDestination(binding) => {
+                let dest =
+                    outputs_destination::OutputsDestination::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    dest,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::DirenvContributions(binding) => {
+                let dc =
+                    direnv_contributions::DirenvContributions::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    dc,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::DirenvSettings(binding) => {
+                let ds = state.with_workspace(|workspace| {
+                    direnv_settings::DirenvSettings::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    ds,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
                 );
                 return;
             }
@@ -5551,6 +5859,8 @@ end}
     mod composer_slash;
     mod composer_submit;
     mod decide_settings;
+    mod direnv_contributions;
+    mod direnv_settings;
     mod google_account;
     mod history;
     mod inspector;
@@ -5563,6 +5873,8 @@ end}
     mod nav_ownership;
     mod new_run;
     mod openrouter_account;
+    mod outputs_destination;
+    mod outputs_read;
     mod overlay_focus;
     mod phone_navigation;
     mod phones_management;
@@ -5574,6 +5886,7 @@ end}
     mod review_open;
     mod review_ownership;
     mod review_status;
+    mod run_fork;
     mod run_header;
     mod run_steer;
     mod setup_ownership;
@@ -5581,6 +5894,8 @@ end}
     mod sidebar;
     mod theme_tokens;
     mod transcript_page;
+    mod transcript_text;
+    mod transcript_tools;
     mod virtual_rows;
     mod workspace_conflicts;
     mod workspace_diff;

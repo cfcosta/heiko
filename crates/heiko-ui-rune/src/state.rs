@@ -618,8 +618,8 @@ pub struct RunAlert {
 /// The source composer input consumed by a fork, held until success or dismissal.
 #[derive(Clone, Debug)]
 pub(crate) struct ForkIntent {
-    request: String,
-    turn: Option<u32>,
+    pub(crate) request: String,
+    pub(crate) turn: Option<u32>,
     pub(crate) prompt: String,
     model: ModelChoice,
     pub(crate) images: Vec<ComposerImage>,
@@ -1311,6 +1311,12 @@ impl RuneShellState {
                 error.as_deref(),
             );
             crate::shell::finish_issue_triage(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
+            crate::shell::luau_root::outputs_destination::finish_save(
                 self,
                 plugin,
                 request,
