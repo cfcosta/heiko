@@ -512,7 +512,7 @@ fn lower_button(
     }
     let target = &binding.target;
     if &target.record.id != record {
-        return Err(Error::runtime("row control uses a different row"));
+        return Err(Error::external(crate::budget::WrongRow));
     }
     let key = NodeKey(
         table

@@ -60,8 +60,20 @@ pub enum FailureKind {
     Elapsed,
     Memory,
     Cancelled,
+    WrongRow,
     Runtime,
 }
+
+#[derive(Debug)]
+pub(crate) struct WrongRow;
+
+impl fmt::Display for WrongRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("row control uses a different row")
+    }
+}
+
+impl std::error::Error for WrongRow {}
 
 #[derive(Debug)]
 pub struct Failure {
@@ -80,6 +92,7 @@ impl Failure {
             FailureKind::Elapsed => "time limit exceeded",
             FailureKind::Memory => "memory limit exceeded",
             FailureKind::Cancelled => "evaluation cancelled",
+            FailureKind::WrongRow => "row control uses a different row",
             FailureKind::Runtime => "evaluation or validation failed",
         };
         format!(
@@ -245,6 +258,9 @@ fn error_kind(error: &Error) -> FailureKind {
         Error::MemoryError(_) => FailureKind::Memory,
         Error::CallbackError { cause, .. }
         | Error::WithContext { cause, .. } => error_kind(cause),
+        Error::ExternalError(cause) if cause.is::<WrongRow>() => {
+            FailureKind::WrongRow
+        }
         _ => FailureKind::Runtime,
     }
 }
