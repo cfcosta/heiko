@@ -43,6 +43,7 @@ use heiko_ui_state::{
 use rune::{El, ScrollSpec, col, row, text};
 use serde::{Deserialize, Serialize};
 
+use super::{client_children::Children, root::StagedRelease};
 use crate::{RuneShellState, client_consent::Approval};
 
 const MAX_PREFERENCE_BYTES: u64 = 64 * 1024;
@@ -52,6 +53,12 @@ const MAX_PREFERENCE_BYTES: u64 = 64 * 1024;
 struct Choice {
     root: Option<Identity>,
     composer: Option<Identity>,
+}
+
+struct StagedLayout {
+    children: Children,
+    root: Option<StagedRelease>,
+    recover: bool,
 }
 
 #[derive(Clone)]
@@ -466,9 +473,12 @@ impl RuneShellState {
             });
         match result {
             Ok(candidate) => {
-                self.window_root = candidate.window_root;
-                self.public_children = candidate.public_children;
-                self.packaged_root_recovery = candidate.packaged_root_recovery;
+                self.public_children = candidate.children;
+                if let Some(root) = candidate.root {
+                    self.publish_staged_root(root);
+                } else if candidate.recover {
+                    self.recover_client_release(false);
+                }
                 let layouts =
                     self.desktop_layouts.as_mut().expect("desktop options");
                 layouts.chosen = choice;
@@ -488,8 +498,8 @@ impl RuneShellState {
         layouts: &DesktopLayouts,
         choice: Choice,
         revert_root: bool,
-    ) -> Result<Self, String> {
-        let mut candidate = self.clone();
+    ) -> Result<StagedLayout, String> {
+        let mut children = self.public_children.clone();
         for previous in [
             layouts.chosen.root.as_ref(),
             layouts.chosen.composer.as_ref(),
@@ -502,7 +512,7 @@ impl RuneShellState {
                 .flatten()
                 .any(|next| next.package == previous.package)
             {
-                candidate.unmount_client_child_package(&previous.package);
+                children.unmount_package(&previous.package);
             }
         }
         let composer = choice
@@ -533,28 +543,38 @@ impl RuneShellState {
             })
             .chain(composer.iter())
         {
-            candidate.mount_client_release_children(archive, notice)?;
+            children.mount_release(
+                archive,
+                notice,
+                self.client_scope.as_ref(),
+            )?;
         }
         if let Some((notice, _)) = &composer {
-            candidate.stage_client_composer_override(&notice.package)?;
+            children.stage_composer_override(self, &notice.package)?;
         } else {
-            candidate.set_client_composer_override(None)?;
+            children.set_composer_override(None)?;
         }
-        match &root {
-            Some((notice, archive)) => {
-                let staged = candidate.stage_release_root(archive, notice)?;
-                if self.window_root.release_owner().is_none_or(|owner| {
-                    owner.notice != *notice || owner.peer != self.client_scope
-                }) {
-                    candidate.publish_staged_root(staged);
-                }
-            }
-            None if revert_root || layouts.chosen.root.is_some() => {
-                candidate.recover_client_release(false)
-            }
-            None => {}
-        }
-        Ok(candidate)
+        let recover =
+            root.is_none() && (revert_root || layouts.chosen.root.is_some());
+        let root = root
+            .map(|(notice, archive)| {
+                let staged = self.stage_release_root_with_children(
+                    &archive, &notice, &children,
+                )?;
+                let changed =
+                    self.window_root.release_owner().is_none_or(|owner| {
+                        owner.notice != notice
+                            || owner.peer != self.client_scope
+                    });
+                Ok::<_, String>(changed.then_some(staged))
+            })
+            .transpose()?
+            .flatten();
+        Ok(StagedLayout {
+            children,
+            root,
+            recover,
+        })
     }
 
     fn refresh_desktop_layout_roles(&mut self) -> bool {
@@ -663,11 +683,11 @@ impl RuneShellState {
             {
                 self.recover_client_release(false);
             }
-            self.unmount_client_release_children(root);
+            self.public_children.unmount_release(root);
         }
         if let Some(composer) = &composer {
             let _ = self.set_client_composer_override(None);
-            self.unmount_client_release_children(composer);
+            self.public_children.unmount_release(composer);
         }
         let layouts = self.desktop_layouts.as_mut().expect("desktop options");
         if root.is_some() {
@@ -2368,6 +2388,96 @@ end }
                     fresh(runner.state_mut(), delivery);
                     assert_eq!(route(&runner), active);
                 }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn client_desktop_selection_never_clones_unrelated_transcripts() {
+        use crate::state::TranscriptItem;
+
+        for count in [16, 256, 1024] {
+            let directory = tempfile::tempdir().unwrap();
+            let dir = directory.path();
+            let root_choice =
+                plain(dir, "both", 1, ROOT, Some(ConsentChoice::Follow)).await;
+            let wrapper = plain(
+                dir,
+                "only-wrapper",
+                1,
+                OVERRIDE,
+                Some(ConsentChoice::Follow),
+            )
+            .await;
+            let mut state = workspace(dir, Route::NewRun);
+            let template = state.runs[0].clone();
+            let body = "x".repeat(8192);
+            state.runs = (0..count)
+                .map(|index| {
+                    let mut run = template.clone();
+                    run.id = format!("run-{index}");
+                    run.transcript = vec![TranscriptItem::Assistant {
+                        id: format!("text-{index}"),
+                        agent: "agent".into(),
+                        body: format!("{index}:{body}"),
+                    }];
+                    run
+                })
+                .collect();
+            let payload: usize = state
+                .runs
+                .iter()
+                .flat_map(|run| &run.transcript)
+                .map(|item| match item {
+                    TranscriptItem::Assistant { body, .. } => body.len(),
+                    _ => unreachable!(),
+                })
+                .sum();
+            assert!(payload >= count * 8192);
+            let mut window = RuneScreenRunner::new(state, (1280.0, 900.0));
+            assert_eq!(window.state().runs.len(), count);
+            for (role, choice, rejected, expected) in [
+                (
+                    Role::Root,
+                    Some(root_choice.clone()),
+                    false,
+                    "From root package",
+                ),
+                (
+                    Role::Composer,
+                    Some(root_choice.clone()),
+                    false,
+                    "From root package",
+                ),
+                (Role::Root, Some(wrapper), true, "From root package"),
+                (Role::Composer, None, false, "From root package"),
+            ] {
+                let before = window.state().layout_copy_probe.count();
+                let persisted = window
+                    .state()
+                    .desktop_layouts
+                    .as_ref()
+                    .unwrap()
+                    .chosen
+                    .clone();
+                window.state_mut().select_desktop_layout(role, choice);
+                let after = window.state().layout_copy_probe.count();
+                assert_eq!(payload * (after - before), 0, "{count} runs");
+                let layouts = window.state().desktop_layouts.as_ref().unwrap();
+                assert_eq!(layouts.error.is_some(), rejected);
+                if rejected {
+                    assert_eq!(layouts.chosen, persisted);
+                }
+                assert_eq!(
+                    DesktopLayouts::read_choice(
+                        &dir.join("client-desktop-layout.json")
+                    )
+                    .unwrap(),
+                    layouts.chosen
+                );
+                window.invalidate();
+                window.settle();
+                assert!(see(&window, expected));
             }
         }
     }

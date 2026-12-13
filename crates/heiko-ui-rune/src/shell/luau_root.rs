@@ -30,7 +30,7 @@ use rune::{El, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
-    client_children::Slot,
+    client_children::{Children, Slot},
     client_fields::{self, Context, Control, Mounted},
     client_page::PageEntry,
     navigation::KnownPages,
@@ -102,8 +102,13 @@ pub(super) fn prepare_verified(
         digest: verified.digest(),
         pins: &std::collections::BTreeMap::new(),
     };
-    let (declared, renderer) =
-        prepare_release(state, verified, &approval, installation)?;
+    let (declared, renderer) = prepare_release(
+        state,
+        verified,
+        &approval,
+        installation,
+        &state.public_children,
+    )?;
     if declared != *identity {
         return Err(
             "the packaged root declares a different contribution".into()
@@ -117,12 +122,14 @@ pub(super) fn prepare_release(
     verified: &heiko_ui_client::bundle::Verified,
     approval: &heiko_ui_client_luau::bundle::Approval<'_>,
     installation: u64,
+    children: &Children,
 ) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
-    let input = Input::capture(
+    let input = Input::capture_with_children(
         state,
         state.window_size,
         None,
         &verified.metadata().package,
+        children,
     );
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
@@ -158,6 +165,22 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
+    ) -> Self {
+        Self::capture_with_children(
+            state,
+            viewport,
+            mounting,
+            selected,
+            &state.public_children,
+        )
+    }
+
+    fn capture_with_children(
+        state: &RuneShellState,
+        viewport: (f32, f32),
+        mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
+        selected: &PackageId,
+        children: &Children,
     ) -> Self {
         let (
             navigation,
@@ -205,7 +228,7 @@ impl Input {
             let pages =
                 state.client_page_entries_for(navigation.project.as_deref());
             let public_slots =
-                state.selected_public_children(selected, workspace, &pages);
+                children.selected(state, selected, workspace, &pages);
             let slots = state.legacy_child_slots(
                 workspace.route(),
                 navigation.project.as_deref(),

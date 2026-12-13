@@ -717,9 +717,30 @@ pub(crate) struct PrInput {
     pub(crate) body: TextEdit,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct LayoutCopyProbe(Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(test)]
+impl LayoutCopyProbe {
+    pub(crate) fn count(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+impl Clone for LayoutCopyProbe {
+    fn clone(&self) -> Self {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(Arc::clone(&self.0))
+    }
+}
+
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
+    #[cfg(test)]
+    pub(crate) layout_copy_probe: LayoutCopyProbe,
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) client_editors: crate::shell::client_fields::LocalEditors,
     pub(crate) packaged_root_recovery: bool,
@@ -902,6 +923,8 @@ impl RuneShellState {
             legacy_children: Default::default(),
             public_children: Default::default(),
             desktop_layouts: None,
+            #[cfg(test)]
+            layout_copy_probe: LayoutCopyProbe::default(),
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),

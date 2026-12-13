@@ -186,20 +186,12 @@ impl Package {
     }
 }
 
-impl RuneShellState {
-    /// Stages a verified package's eligible public slots in this window.
-    pub fn mount_client_child_package(
-        &mut self,
-        verified: &Verified,
-        approval: &Approval<'_>,
-    ) -> Result<(), String> {
-        self.mount_child_package(verified, approval, None)
-    }
-
-    pub(super) fn mount_client_release_children(
+impl Children {
+    pub(super) fn mount_release(
         &mut self,
         verified: &Verified,
         notice: &Notice,
+        peer: Option<&ClientScope>,
     ) -> Result<(), String> {
         let Release::Published {
             digest, services, ..
@@ -215,6 +207,7 @@ impl RuneShellState {
                 pins: services,
             },
             Some(notice),
+            peer,
         )
     }
 
@@ -223,19 +216,19 @@ impl RuneShellState {
         verified: &Verified,
         approval: &Approval<'_>,
         notice: Option<&Notice>,
+        peer: Option<&ClientScope>,
     ) -> Result<(), String> {
         if approval.package == &native_composer().package {
             return Err("the native package owns the base composer".to_owned());
         }
         let current = self
-            .public_children
             .packages
             .iter_mut()
             .find(|installed| &installed.id == approval.package);
         if notice.is_some()
             && current.as_ref().is_some_and(|installed| {
                 installed.digest == verified.digest()
-                    && installed.peer == self.client_scope
+                    && installed.peer.as_ref() == peer
                     && installed.notice.as_deref() == notice
             })
         {
@@ -244,7 +237,7 @@ impl RuneShellState {
         let package = Package::load(
             verified,
             approval,
-            self.client_scope.clone(),
+            peer.cloned(),
             notice.cloned().map(Arc::new),
         )?;
         if let Some(current) = current {
@@ -255,16 +248,13 @@ impl RuneShellState {
                 *current = package;
             }
         } else {
-            self.public_children.packages.push(package);
+            self.packages.push(package);
         }
         Ok(())
     }
 
-    pub(super) fn unmount_client_release_children(
-        &mut self,
-        identity: &Identity,
-    ) {
-        self.public_children.packages.retain(|installed| {
+    pub(super) fn unmount_release(&mut self, identity: &Identity) {
+        self.packages.retain(|installed| {
             installed
                 .notice
                 .as_deref()
@@ -274,18 +264,16 @@ impl RuneShellState {
         });
     }
 
-    pub fn unmount_client_child_package(&mut self, package: &PackageId) {
-        self.public_children
-            .packages
-            .retain(|installed| &installed.id != package);
+    pub(super) fn unmount_package(&mut self, package: &PackageId) {
+        self.packages.retain(|installed| &installed.id != package);
     }
 
     /// Selects the exact composer override for this window.
-    pub fn set_client_composer_override(
+    pub(super) fn set_composer_override(
         &mut self,
         choice: Option<ClientContribution>,
     ) -> Result<(), String> {
-        self.public_children.composer_override = choice
+        self.composer_override = choice
             .map(|choice| {
                 MountId::allocate()
                     .map(|mount| (choice, mount))
@@ -295,8 +283,9 @@ impl RuneShellState {
         Ok(())
     }
 
-    pub(super) fn selected_public_children(
+    pub(super) fn selected(
         &self,
+        state: &RuneShellState,
         selected: &PackageId,
         workspace: &HeadlessWorkspace,
         project_pages: &[PageEntry],
@@ -312,11 +301,10 @@ impl RuneShellState {
             && workspace.active_project_id().is_some()
             || run.is_some_and(|run| run.ending.is_none());
         let declarations = self
-            .public_children
             .packages
             .iter()
             .flat_map(|package| {
-                let available = package.available(self);
+                let available = package.available(state);
                 package.entries.iter().map(move |entry| {
                     let mut declaration = entry.declaration.clone();
                     if !available {
@@ -329,8 +317,7 @@ impl RuneShellState {
         let registry = Registry::new(declarations)
             .expect("verified per-window contributions");
         let entry = |id: &ClientContribution| {
-            self.public_children
-                .packages
+            self.packages
                 .iter()
                 .flat_map(|package| &package.entries)
                 .find(|entry| &entry.declaration.id == id)
@@ -352,7 +339,7 @@ impl RuneShellState {
             }
         }
         if has_composer {
-            let explicit = self.public_children.composer_override.as_ref();
+            let explicit = self.composer_override.as_ref();
             let preference = Preference {
                 explicit: explicit.map(|(id, _)| id),
                 selected: Some(selected),
@@ -367,9 +354,7 @@ impl RuneShellState {
                             "composer".to_owned(),
                             entry,
                         ));
-                    } else if let Some(mount) =
-                        self.public_children.native_composer
-                    {
+                    } else if let Some(mount) = self.native_composer {
                         slots.push(Slot::native_composer(mount));
                     }
                 }
@@ -395,6 +380,77 @@ impl RuneShellState {
             slots.push(Slot::page(entry));
         }
         slots
+    }
+
+    pub(super) fn stage_composer_override(
+        &mut self,
+        state: &RuneShellState,
+        package: &PackageId,
+    ) -> Result<(), String> {
+        let mut composers = self
+            .packages
+            .iter()
+            .filter(|entry| &entry.id == package && entry.available(state))
+            .flat_map(|entry| &entry.entries)
+            .filter_map(|entry| match &entry.view {
+                View::Composer(wrapper) => Some((entry.mount, wrapper)),
+                _ => None,
+            });
+        let (Some((mount, wrapper)), None) =
+            (composers.next(), composers.next())
+        else {
+            return Err(format!(
+                "{} must declare one selectable composer",
+                package.as_str()
+            ));
+        };
+        state.draw_composer_wrapper(
+            wrapper,
+            mount,
+            0,
+            state.layout,
+            state.screen_width(),
+            || Some(el()),
+        )?;
+        self.set_composer_override(Some(wrapper.identity().clone()))
+    }
+}
+
+impl RuneShellState {
+    /// Stages a verified package's eligible public slots in this window.
+    pub fn mount_client_child_package(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+    ) -> Result<(), String> {
+        self.public_children.mount_child_package(
+            verified,
+            approval,
+            None,
+            self.client_scope.as_ref(),
+        )
+    }
+
+    pub fn unmount_client_child_package(&mut self, package: &PackageId) {
+        self.public_children.unmount_package(package);
+    }
+
+    /// Selects the exact composer override for this window.
+    pub fn set_client_composer_override(
+        &mut self,
+        choice: Option<ClientContribution>,
+    ) -> Result<(), String> {
+        self.public_children.set_composer_override(choice)
+    }
+
+    pub(super) fn selected_public_children(
+        &self,
+        selected: &PackageId,
+        workspace: &HeadlessWorkspace,
+        project_pages: &[PageEntry],
+    ) -> Vec<Slot> {
+        self.public_children
+            .selected(self, selected, workspace, project_pages)
     }
 
     pub(super) fn draw_public_child(
@@ -584,39 +640,6 @@ impl RuneShellState {
             .composer_override
             .as_ref()
             .is_some_and(|(identity, _)| &identity.package == package)
-    }
-
-    pub(super) fn stage_client_composer_override(
-        &mut self,
-        package: &PackageId,
-    ) -> Result<(), String> {
-        let mut composers = self
-            .public_children
-            .packages
-            .iter()
-            .filter(|entry| &entry.id == package && entry.available(self))
-            .flat_map(|entry| &entry.entries)
-            .filter_map(|entry| match &entry.view {
-                View::Composer(wrapper) => Some((entry.mount, wrapper)),
-                _ => None,
-            });
-        let (Some((mount, wrapper)), None) =
-            (composers.next(), composers.next())
-        else {
-            return Err(format!(
-                "{} must declare one selectable composer",
-                package.as_str()
-            ));
-        };
-        self.draw_composer_wrapper(
-            wrapper,
-            mount,
-            0,
-            self.layout,
-            self.screen_width(),
-            || Some(el()),
-        )?;
-        self.set_client_composer_override(Some(wrapper.identity().clone()))
     }
 
     pub(crate) fn wrap_legacy_composer(
@@ -841,7 +864,10 @@ mod tests {
         state.client_scope = Some(initial_scope.clone());
         let mut last_notice = first.clone();
         let mut last_scope = initial_scope.clone();
-        state.mount_client_release_children(&bytes, &first).unwrap();
+        state
+            .public_children
+            .mount_release(&bytes, &first, state.client_scope.as_ref())
+            .unwrap();
         let mount = |state: &RuneShellState| {
             assert_eq!(state.public_children.packages.len(), 1);
             state.public_children.packages[0].entries[0].mount
@@ -865,7 +891,8 @@ mod tests {
             }
             state.client_scope = Some(scope.clone());
             state
-                .mount_client_release_children(&bytes, &notice)
+                .public_children
+                .mount_release(&bytes, &notice, state.client_scope.as_ref())
                 .unwrap();
             let next_mount = mount(&state);
             let same = last_notice.publisher == notice.publisher

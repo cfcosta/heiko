@@ -24,7 +24,7 @@ use heiko_ui_client_luau::{
 use heiko_ui_state::pairing::ClientScope;
 use rune::{El, KeyEvent};
 
-use super::{ContentFrame, luau_root::Live};
+use super::{ContentFrame, client_children::Children, luau_root::Live};
 use crate::state::{RuneShellState, ShellAction};
 
 pub type Render =
@@ -242,6 +242,19 @@ impl RuneShellState {
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
     ) -> Result<StagedRelease, String> {
+        self.stage_release_root_with_children(
+            verified,
+            notice,
+            &self.public_children,
+        )
+    }
+
+    pub(super) fn stage_release_root_with_children(
+        &self,
+        verified: &heiko_ui_client::bundle::Verified,
+        notice: &Notice,
+        children: &Children,
+    ) -> Result<StagedRelease, String> {
         use heiko_ui_client::release::Release;
         let Release::Published {
             digest, services, ..
@@ -261,6 +274,7 @@ impl RuneShellState {
                 verified,
                 &approval,
                 installation,
+                children,
             )?;
         Ok(StagedRelease(ActiveRoot::Installed {
             id,
