@@ -84,6 +84,12 @@ options:
   --seed <u64>        test: override the Hegel seed for every property
   --screen-root <native|packaged|file.bundle>
                       test: select and verify the root used for application screens
+  --screen-root-matrix <root1,root2,...>
+                      test: run the same enumerated suite under each root and compare traces
+  --selector-map <file.json>
+                      test --screen-root-matrix: explicit semantic selector mappings per root
+  --exclude-layout-only
+                      test --screen-root-matrix: exclude intentional layout-only checks
   --screen-contribution <id>
                       test: require this contribution in an explicit bundle
   --screen-platform <desktop|phone>
@@ -138,6 +144,9 @@ struct Asked {
     allow_no_tests: bool,
     jobs: Option<usize>,
     screen_root: Option<String>,
+    screen_root_matrix: Option<String>,
+    selector_map: Option<PathBuf>,
+    exclude_layout_only: bool,
     screen_contribution: Option<String>,
     screen_platform: Option<ScreenPlatform>,
 }
@@ -190,6 +199,9 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         allow_no_tests: false,
         jobs: None,
         screen_root: None,
+        screen_root_matrix: None,
+        selector_map: None,
+        exclude_layout_only: false,
         screen_contribution: None,
         screen_platform: None,
     };
@@ -271,6 +283,20 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--screen-root" => {
                 asked.screen_root = Some(args.next().ok_or("--screen-root takes native, packaged, or a bundle file")?.clone());
             }
+            "--screen-root-matrix" => {
+                asked.screen_root_matrix = Some(
+                    args.next()
+                        .ok_or("--screen-root-matrix takes comma-separated roots like native,packaged")?
+                        .clone(),
+                );
+            }
+            "--selector-map" => {
+                asked.selector_map = Some(PathBuf::from(
+                    args.next()
+                        .ok_or("--selector-map takes a JSON file path")?,
+                ));
+            }
+            "--exclude-layout-only" => asked.exclude_layout_only = true,
             "--screen-contribution" => {
                 asked.screen_contribution = Some(
                     args.next()
@@ -349,17 +375,44 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     }
     if asked.command != "test"
         && (asked.screen_root.is_some()
+            || asked.screen_root_matrix.is_some()
+            || asked.selector_map.is_some()
+            || asked.exclude_layout_only
             || asked.screen_contribution.is_some()
             || asked.screen_platform.is_some())
     {
         return Err("screen options require the test command".to_owned());
     }
-    if asked.screen_contribution.is_some()
-        && !asked
-            .screen_root
-            .as_deref()
-            .is_some_and(|root| !matches!(root, "native" | "packaged"))
+    if asked.screen_root_matrix.is_some() && asked.screen_root.is_some() {
+        return Err(
+            "--screen-root-matrix cannot be combined with --screen-root"
+                .to_owned(),
+        );
+    }
+    if asked.screen_root_matrix.is_some() && (asked.bless || asked.watch) {
+        return Err(
+            "--screen-root-matrix cannot be combined with --bless or --watch"
+                .to_owned(),
+        );
+    }
+    if (asked.selector_map.is_some() || asked.exclude_layout_only)
+        && asked.screen_root_matrix.is_none()
     {
+        return Err(
+            "--selector-map and --exclude-layout-only require --screen-root-matrix"
+                .to_owned(),
+        );
+    }
+    let has_explicit_bundle = asked
+        .screen_root
+        .as_deref()
+        .is_some_and(|root| !matches!(root, "native" | "packaged"))
+        || asked.screen_root_matrix.as_deref().is_some_and(|list| {
+            list.split(',').map(str::trim).any(|root| {
+                !root.is_empty() && !matches!(root, "native" | "packaged")
+            })
+        });
+    if asked.screen_contribution.is_some() && !has_explicit_bundle {
         return Err("--screen-contribution requires an explicit screen bundle"
             .to_owned());
     }
@@ -957,6 +1010,9 @@ fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
 
 /// `test`: whether every package loads and passes.
 async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
+    if asked.screen_root_matrix.is_some() {
+        return test_matrix(asked, packages).await;
+    }
     let profile = match screen_profile(asked) {
         Ok(profile) => profile,
         Err(error) => {
@@ -1075,6 +1131,70 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
     all
 }
 
+async fn test_matrix(asked: &Asked, packages: Vec<Package>) -> bool {
+    use heiko_plugin::suite_matrix::{
+        MatrixConfig,
+        RootSpec,
+        SelectorMapSet,
+        format_summary,
+        run_matrix,
+    };
+
+    let matrix_spec = asked
+        .screen_root_matrix
+        .as_deref()
+        .expect("test_matrix requires --screen-root-matrix");
+    let roots = match RootSpec::parse_list(
+        matrix_spec,
+        asked.screen_contribution.as_deref(),
+    ) {
+        Ok(roots) => roots,
+        Err(error) => return fail(&error),
+    };
+    let selector_maps = match asked.selector_map.as_deref() {
+        Some(path) => match SelectorMapSet::load(path) {
+            Ok(maps) => maps,
+            Err(error) => return fail(&error),
+        },
+        None => SelectorMapSet::default(),
+    };
+    let jobs = asked.jobs.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+    });
+    let config = MatrixConfig {
+        roots,
+        platform: asked.screen_platform.unwrap_or_default(),
+        filter: asked.filter.clone(),
+        exact: None,
+        seed: asked.seed,
+        cases: asked.cases,
+        reproduce: asked.reproduce.clone(),
+        timeout: asked.timeout,
+        jobs,
+        exclude_layout_only: asked.exclude_layout_only,
+        layout_exclusions: Default::default(),
+        selector_maps,
+        allow_no_tests: asked.allow_no_tests,
+    };
+    match run_matrix(&packages, &config).await {
+        Ok(report) => {
+            if asked.json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&report)
+                        .expect("serialize matrix report")
+                );
+            } else {
+                print!("{}", format_summary(&report));
+            }
+            report.passed
+        }
+        Err(error) => fail(&error),
+    }
+}
+
 /// Diagnostic when a user-requested filter or replay selected zero tests.
 fn empty_selection_diagnostic(asked: &Asked) -> Option<String> {
     match (asked.filter.as_deref(), asked.reproduce.is_some()) {
@@ -1189,5 +1309,44 @@ mod tests {
         assert!(parse(&args(&["test", "--cases", "0"])).is_err());
         assert!(parse(&args(&["test", "--timeout", "0"])).is_err());
         assert!(parse(&args(&["test", "--seed", "not-a-num"])).is_err());
+    }
+
+    #[test]
+    fn parse_screen_root_matrix_options() {
+        let Cli::Run(asked) = parse(&args(&[
+            "test",
+            "tests/ui",
+            "--screen-root-matrix",
+            "native,packaged",
+            "--selector-map",
+            "selectors.json",
+            "--exclude-layout-only",
+            "--seed",
+            "7",
+        ]))
+        .expect("valid matrix flags") else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            asked.screen_root_matrix.as_deref(),
+            Some("native,packaged")
+        );
+        assert_eq!(
+            asked.selector_map.as_deref(),
+            Some(std::path::Path::new("selectors.json"))
+        );
+        assert!(asked.exclude_layout_only);
+        assert_eq!(asked.seed, Some(7));
+        assert!(
+            parse(&args(&[
+                "test",
+                "--screen-root",
+                "native",
+                "--screen-root-matrix",
+                "native,packaged",
+            ]))
+            .is_err()
+        );
+        assert!(parse(&args(&["test", "--exclude-layout-only"])).is_err());
     }
 }

@@ -14,6 +14,54 @@ heiko-plugin test tests/ui --filter onboarding --verbose
 heiko-plugin test tests/ui --watch
 ```
 
+## Root matrix comparison
+
+To run the same registered journeys under both the native root and the packaged
+Luau root with explicit case accounting, identical seeds and case counts, owner
+verification on every window, and portable semantic trace comparison:
+
+```sh
+# Pack the default Luau client root bundle once
+export HEIKO_PLUGINS_DIR="$PWD/plugins"
+heiko-plugin pack-client client/default --out /tmp/heiko-default-root.bundle
+export HEIKO_CLIENT_BUNDLE=/tmp/heiko-default-root.bundle
+
+# Run the suite matrix across both roots with JSON accounting
+heiko-plugin test tests/ui \
+  --screen-root-matrix native,packaged \
+  --seed 42 \
+  --json
+
+# Replay a filtered state machine with a known seed and case count
+heiko-plugin test tests/ui \
+  --screen-root-matrix native,packaged \
+  --filter 'onboarding workflow' \
+  --seed 42 \
+  --cases 8 \
+  --json
+
+# Exclude intentional layout-only checks (layout_sweep) while keeping workflows
+heiko-plugin test tests/ui \
+  --screen-root-matrix native,packaged \
+  --exclude-layout-only \
+  --seed 42
+
+# Supply explicit semantic selector mappings when a root renames controls
+heiko-plugin test tests/ui \
+  --screen-root-matrix native,packaged \
+  --selector-map path/to/selectors.json \
+  --seed 42
+```
+
+Matrix mode enumerates test identities once, reports `expected_tests`,
+`selected_tests`, `excluded_tests`, `excluded_by_reason`, and per-root
+`executed_tests`, `passed_tests`, `failed_tests`, and `executed_cases`.
+Intentional layout-only checks (`layout_sweep`) are separated from portable
+behaviors and workflows; a layout-only exclusion can never silently exclude a
+workflow or state machine. Single-root invocations (`--screen-root native`,
+`--screen-root packaged`, or `--screen-root <file.bundle>`) continue to work
+unchanged.
+
 ## Where tests belong
 
 - `screen_<feature>.luau` owns its selectors, viewport cases, and regressions.
