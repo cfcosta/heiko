@@ -27,10 +27,6 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{Class, Recovery},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-};
 use url::Url;
 
 use crate::common::{
@@ -179,69 +175,37 @@ fn http_error_classification_maps_credits_auth_and_rate_limits() {
     assert_eq!(class, Class::Fatal);
 }
 
-async fn start_mock_openrouter() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let sse = sample_sse_payload();
-    let handle = tokio::spawn(async move {
-        for _ in 0..3 {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = vec![0u8; 8192];
-            let n = socket.read(&mut buf).await.unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let first_line = req.lines().next().unwrap_or("");
-            if first_line.starts_with("POST /api/v1/auth/keys ") {
-                assert!(req.contains("code_challenge_method"));
-                let body = r#"{"key":"sk-or-v1-test-key","user_id":"user-42"}"#;
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-            } else if first_line.starts_with("GET /api/v1/key ") {
-                assert!(
-                    req.contains("authorization: Bearer sk-or-v1-test-key")
-                        || req.contains(
-                            "Authorization: Bearer sk-or-v1-test-key"
-                        )
-                );
-                let body = r#"{"data":{"label":"heiko-desktop"}}"#;
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-            } else if first_line.starts_with("POST /api/v1/responses ") {
-                assert!(req.contains(APP_REFERER));
-                assert!(req.contains(APP_TITLE));
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    sse.len()
-                );
-                let _ = socket.write_all(header.as_bytes()).await;
-                let _ = socket.write_all(&sse).await;
-            }
-        }
-    });
-    (format!("http://{addr}"), handle)
-}
-
-#[tokio::test]
-async fn oauth_pkce_exchange_and_streaming_responses_end_to_end() {
-    let (base, server) = start_mock_openrouter().await;
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_async(dir.path().join("openrouter"))
-        .await
-        .unwrap();
-    let endpoints = Endpoints {
+fn mock_endpoints(port: u16) -> Endpoints {
+    let base = format!("http://127.0.0.1:{port}");
+    Endpoints {
         auth_url: Url::parse(&format!("{base}/auth")).unwrap(),
         exchange_url: Url::parse(&format!("{base}/api/v1/auth/keys")).unwrap(),
         key_info_url: Url::parse(&format!("{base}/api/v1/key")).unwrap(),
         api_base_url: Url::parse(&format!("{base}/api/v1")).unwrap(),
-    };
-    let auth = OpenRouterAuth::with_dialer(store.clone(), endpoints, PlainTcp);
+    }
+}
+
+#[tokio::test]
+async fn oauth_pkce_exchange_and_streaming_responses_end_to_end() {
+    let sse = String::from_utf8(sample_sse_payload()).unwrap();
+    let (port, recorded) = spawn_mock_server(vec![
+        MockReply::json(
+            200,
+            r#"{"key":"sk-or-v1-test-key","user_id":"user-42"}"#,
+        ),
+        MockReply::json(200, r#"{"data":{"label":"heiko-desktop"}}"#),
+        MockReply::sse(sse),
+    ])
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_async(dir.path().join("openrouter"))
+        .await
+        .unwrap();
+    let auth = OpenRouterAuth::with_dialer(
+        store.clone(),
+        mock_endpoints(port),
+        PlainTcp,
+    );
 
     let sign_in = auth.begin_sign_in("http://127.0.0.1:8788/oauth2callback");
     assert!(sign_in.url.as_str().contains("code_challenge_method=S256"));
@@ -275,7 +239,24 @@ async fn oauth_pkce_exchange_and_streaming_responses_end_to_end() {
 
     auth.sign_out(&signed.account.id).await.unwrap();
     assert!(store.active_async().await.unwrap().is_none());
-    let _ = server.await;
+
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0].path, "/api/v1/auth/keys");
+    assert!(recorded[0].body.contains("code_challenge_method"));
+    assert_eq!(recorded[1].path, "/api/v1/key");
+    assert_eq!(
+        recorded[1].headers.get("authorization").map(String::as_str),
+        Some("Bearer sk-or-v1-test-key")
+    );
+    assert_eq!(recorded[2].path, "/api/v1/responses");
+    assert!(
+        recorded[2]
+            .headers
+            .values()
+            .any(|v| v.contains(APP_REFERER))
+    );
+    assert!(recorded[2].headers.values().any(|v| v.contains(APP_TITLE)));
 }
 
 #[test]
@@ -322,12 +303,7 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
             vec![("x-request-id".into(), "req-or-402".into())],
             r#"{"error":{"message":"Out of credits"}}"#,
         ),
-        MockReply {
-            status: 200,
-            content_type: "text/event-stream",
-            headers: Vec::new(),
-            body: sse,
-        },
+        MockReply::sse(sse),
     ])
     .await;
 
@@ -345,14 +321,8 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
         })
         .await
         .unwrap();
-    let base = format!("http://127.0.0.1:{port}");
-    let endpoints = Endpoints {
-        auth_url: Url::parse(&format!("{base}/auth")).unwrap(),
-        exchange_url: Url::parse(&format!("{base}/api/v1/auth/keys")).unwrap(),
-        key_info_url: Url::parse(&format!("{base}/api/v1/key")).unwrap(),
-        api_base_url: Url::parse(&format!("{base}/api/v1")).unwrap(),
-    };
-    let auth = OpenRouterAuth::with_dialer(store, endpoints, PlainTcp);
+    let auth =
+        OpenRouterAuth::with_dialer(store, mock_endpoints(port), PlainTcp);
     let client = OpenRouter::new(auth, id);
     let mut session = client
         .open(sample_settings("anthropic/claude-sonnet-4.6"))

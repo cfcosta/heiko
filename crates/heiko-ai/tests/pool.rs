@@ -26,15 +26,10 @@ use heiko_ai::ws::proto::{
 };
 use serde_json::{Value, json};
 
-fn body(n: u64) -> Body {
-    with_input(json!([{"type": "message", "text": n.to_string()}]))
-}
+use crate::common::body_with_input;
 
-fn with_input(items: Value) -> Body {
-    let mut body = serde_json::Map::new();
-    body.insert("model".into(), json!("gpt-5.5"));
-    body.insert("input".into(), items);
-    Body::from(body)
+fn body(n: u64) -> Body {
+    body_with_input(json!([{"type": "message", "text": n.to_string()}]))
 }
 
 /// A request of `path` with `items`: its `prompt_cache_key` is the path,
@@ -1472,7 +1467,7 @@ fn rotation_moves_lanes_and_closes() {
     assert_eq!(actions, vec![PoolAction::Close(0)]);
     assert_eq!(pool.connection_of(busy), None);
 
-    let next = with_input(json!([item("1"), item("more")]));
+    let next = body_with_input(json!([item("1"), item("more")]));
     let sent = pool.submit(idle, next).unwrap();
     assert!(
         matches!(&sent[..], [PoolAction::Open(3), PoolAction::Send { connection: 3, body, .. }]

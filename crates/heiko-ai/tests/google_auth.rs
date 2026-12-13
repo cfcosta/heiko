@@ -30,7 +30,7 @@ use heiko_ai::google::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::{io::AsyncWriteExt, net::TcpListener};
+use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::{
@@ -41,6 +41,7 @@ use crate::common::{
     google_mock_endpoints as mock_endpoints,
     read_http_request,
     spawn_mock_server,
+    write_http_reply,
 };
 
 fn fake_id_token(claims: &Value) -> String {
@@ -498,15 +499,11 @@ async fn spawn_rotating_server(
             } else {
                 (400, json!({ "error": "invalid_grant" }))
             };
-            let body = body.to_string();
-            let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            socket.write_all(head.as_bytes()).await.unwrap();
-            socket.write_all(body.as_bytes()).await.unwrap();
-            let _ = socket.shutdown().await;
+            write_http_reply(
+                &mut socket,
+                &MockReply::json(status, body.to_string()),
+            )
+            .await;
         }
     });
     (port, sent)

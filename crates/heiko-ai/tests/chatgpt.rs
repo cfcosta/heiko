@@ -5,7 +5,6 @@
 use std::{future::Future, path::PathBuf, time::Duration};
 
 use heiko_ai::chatgpt::{
-    AccountId,
     AccountStatus,
     CALLBACK_PATH,
     ChatGpt,
@@ -15,7 +14,6 @@ use heiko_ai::chatgpt::{
     Recovery,
     RedirectUri,
     Revocation,
-    SignedIn,
     Store,
 };
 use heiko_testing::fake_chatgpt::{
@@ -25,6 +23,8 @@ use heiko_testing::fake_chatgpt::{
     SimDialer,
 };
 use serde_json::json;
+
+use crate::common::chatgpt_sign_in as sign_in;
 
 type Client = ChatGpt<SimDialer>;
 
@@ -54,18 +54,6 @@ fn client(fake: &FakeChatGpt, dir: &std::path::Path) -> Client {
 }
 
 const REDIRECT: RedirectUri = RedirectUri::new(1455, CALLBACK_PATH);
-
-/// The whole browser round trip, through a pasted redirect URL.
-async fn sign_in(
-    chatgpt: &Client,
-    fake: &FakeChatGpt,
-    account: Option<&AccountId>,
-) -> Result<SignedIn, ChatGptError> {
-    let sign_in = chatgpt.start_sign_in(account, REDIRECT, false).await?;
-    let returned = fake.approve(sign_in.url());
-    let callback = sign_in.callback(&returned)?;
-    chatgpt.finish_sign_in(&sign_in, &callback).await
-}
 
 fn param(pairs: &[(String, String)], name: &str) -> Option<String> {
     pairs

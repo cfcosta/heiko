@@ -13,14 +13,13 @@ use heiko_ai::{
     event::{Accumulator, AssistantEvent},
     message::{AssistantMessage, Message},
     responses::request::{Lineage, Settings, ToolDefinition},
-    ws::proto::pool::Limits,
 };
 use heiko_testing::fake_openai::{FakeOpenAi, Received, Reply};
 
 use crate::common::{
-    SimConnector,
     draw_text_assistant_message,
     reply_for,
+    run_openai_client,
     user,
 };
 
@@ -92,18 +91,12 @@ where
     F: FnOnce(OpenAi, Reported) -> Fut + 'static,
     Fut: std::future::Future<Output = ()> + 'static,
 {
-    let fake = FakeOpenAi::new(replies(tc, n)).report_cache();
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
     let reported: Reported = Rc::default();
     let seen = reported.clone();
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        scenario(client, seen).await;
-        Ok(())
-    });
-    sim.run().unwrap();
+    let (fake, ()) = run_openai_client(
+        FakeOpenAi::new(replies(tc, n)).report_cache(),
+        move |client| scenario(client, seen),
+    );
     let received = fake.received();
     // What each path's responses reported is what the fake's cache
     // held for its requests.

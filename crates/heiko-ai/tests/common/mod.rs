@@ -4,13 +4,25 @@
 #![allow(dead_code)]
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
+    future::Future,
     io,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use hegel::TestCase;
 use heiko_ai::{
+    chatgpt::{
+        AccountId,
+        CALLBACK_PATH,
+        ChatGpt,
+        ChatGptError,
+        RedirectUri,
+        SignedIn,
+    },
+    client::OpenAi,
     google::{
         AccountRecord,
         DpopBinding,
@@ -33,13 +45,17 @@ use heiko_ai::{
         UserMessage,
     },
     responses::{input::response_items, request::Settings},
-    ws::io::connection::Connector,
+    ws::{
+        io::{connection::Connector, driver::Transport},
+        proto::{continuation::Body, pool::Limits},
+    },
 };
 use heiko_testing::{
-    fake_openai::{PORT, Reply},
+    fake_chatgpt::{FakeChatGpt, SimDialer},
+    fake_openai::{FakeOpenAi, PORT, Reply},
     openai,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -130,6 +146,15 @@ impl MockReply {
             body: body.into(),
         }
     }
+
+    pub fn sse(body: impl Into<String>) -> Self {
+        Self {
+            status: 200,
+            content_type: "text/event-stream",
+            headers: Vec::new(),
+            body: body.into(),
+        }
+    }
 }
 
 fn reason_phrase(status: u16) -> &'static str {
@@ -143,7 +168,7 @@ fn reason_phrase(status: u16) -> &'static str {
     }
 }
 
-async fn write_http_reply(socket: &mut TcpStream, reply: &MockReply) {
+pub async fn write_http_reply(socket: &mut TcpStream, reply: &MockReply) {
     let reason = reason_phrase(reply.status);
     let mut head = format!(
         "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\n\
@@ -275,6 +300,137 @@ pub fn model_settings(model: &str) -> Settings {
         model: model.to_owned(),
         ..Settings::default()
     }
+}
+
+pub fn brief_settings() -> Settings {
+    Settings {
+        model: "gpt-5.5".into(),
+        instructions: Some("Be brief.".into()),
+        ..Settings::default()
+    }
+}
+
+/// Minimal `response.create` [`Body`] with model `"gpt-5.5"` and `input: items`.
+pub fn body_with_input(items: Value) -> Body {
+    let mut body = Map::new();
+    body.insert("model".into(), json!("gpt-5.5"));
+    body.insert("input".into(), items);
+    Body::from(body)
+}
+
+/// Model of one connection's server-side response cache: maps each completed
+/// `response_id` to the full input+output items held behind it.
+#[derive(Default)]
+pub struct ServerCache {
+    pub held: HashMap<String, Vec<Value>>,
+}
+
+impl ServerCache {
+    /// Rebuilds the full input list the server sees for `body`, returning
+    /// `None` if `body` names a `previous_response_id` not in the cache.
+    pub fn rebuild(&self, body: &Map<String, Value>) -> Option<Vec<Value>> {
+        let input = body["input"].as_array().unwrap().clone();
+        match body.get("previous_response_id") {
+            Some(Value::String(id)) => self.held.get(id).map(|held| {
+                let mut items = held.clone();
+                items.extend(input);
+                items
+            }),
+            _ => Some(input),
+        }
+    }
+
+    pub fn insert(&mut self, response_id: String, items: Vec<Value>) {
+        self.held.insert(response_id, items);
+    }
+
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
+/// Runs `client` in a turmoil simulation beside `fake` installed on `"api"`,
+/// returning `fake`.
+pub fn simulate_fake_openai<F>(fake: FakeOpenAi, client: F) -> FakeOpenAi
+where
+    F: Future<Output = turmoil::Result> + 'static,
+{
+    let mut sim = turmoil::Builder::new().build();
+    fake.install(&mut sim, "api");
+    sim.client("client", client);
+    sim.run().unwrap();
+    fake
+}
+
+/// Runs `scenario` in a turmoil simulation beside `fake` installed on `"api"`,
+/// returning `(fake, value)`.
+pub fn simulate_openai_result<T, F, Fut>(
+    fake: FakeOpenAi,
+    scenario: F,
+) -> (FakeOpenAi, T)
+where
+    T: 'static,
+    F: FnOnce() -> Fut + 'static,
+    Fut: Future<Output = T> + 'static,
+{
+    let out: Rc<RefCell<Option<T>>> = Rc::default();
+    let slot = out.clone();
+    let fake = simulate_fake_openai(fake, async move {
+        *slot.borrow_mut() = Some(scenario().await);
+        Ok(())
+    });
+    let value = out.borrow_mut().take().expect("simulation completed");
+    (fake, value)
+}
+
+/// Runs `scenario` with an [`OpenAi`] client wired to `fake` on `"api"`,
+/// returning `(fake, value)`.
+pub fn run_openai_client<T, F, Fut>(
+    fake: FakeOpenAi,
+    scenario: F,
+) -> (FakeOpenAi, T)
+where
+    T: 'static,
+    F: FnOnce(OpenAi) -> Fut + 'static,
+    Fut: Future<Output = T> + 'static,
+{
+    simulate_openai_result(fake, move || async move {
+        let client =
+            OpenAi::with_connector(SimConnector::api(), Limits::default());
+        scenario(client).await
+    })
+}
+
+/// Runs `scenario` with a [`Transport`] wired to a [`FakeOpenAi`] answering
+/// `replies` on `"api"`, returning `(fake, value)`.
+pub fn run_transport<T, F, Fut>(
+    replies: Vec<Reply>,
+    limits: Limits,
+    scenario: F,
+) -> (FakeOpenAi, T)
+where
+    T: 'static,
+    F: FnOnce(Transport) -> Fut + 'static,
+    Fut: Future<Output = T> + 'static,
+{
+    simulate_openai_result(FakeOpenAi::new(replies), move || async move {
+        let transport = Transport::start(SimConnector::api(), limits);
+        scenario(transport).await
+    })
+}
+
+/// Completes one ChatGPT browser sign-in round trip against `fake`.
+pub async fn chatgpt_sign_in(
+    chatgpt: &ChatGpt<SimDialer>,
+    fake: &FakeChatGpt,
+    account: Option<&AccountId>,
+) -> Result<SignedIn, ChatGptError> {
+    let sign_in = chatgpt
+        .start_sign_in(account, RedirectUri::new(1455, CALLBACK_PATH), false)
+        .await?;
+    let returned = fake.approve(sign_in.url());
+    let callback = sign_in.callback(&returned)?;
+    chatgpt.finish_sign_in(&sign_in, &callback).await
 }
 
 /// Draws a wire-realistic text-only assistant message with `StopReason::Stop`

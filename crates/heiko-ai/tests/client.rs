@@ -1,14 +1,11 @@
 //! The OpenAI client (`heiko_ai::client`) over `FakeOpenAi`. The plan
 //! connector's own upgrade is in `chatgpt_transport.rs`.
 
-use std::{cell::RefCell, rc::Rc};
-
 use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
 use heiko_ai::{
-    client::OpenAi,
     cost,
     event::{AssistantEvent, DoneReason},
     llm::Llm,
@@ -19,15 +16,12 @@ use heiko_ai::{
         StopReason,
         TextContent,
         Usage,
-        UserContent,
-        UserMessage,
     },
     model::{ServiceTier, find},
     responses::{
         input::response_items,
         request::{ReasoningEffort, Settings, Wire},
     },
-    ws::proto::pool::Limits,
 };
 use heiko_testing::{
     fake_openai::{FakeOpenAi, Reply},
@@ -36,11 +30,13 @@ use heiko_testing::{
 use serde_json::json;
 
 use crate::common::{
-    SimConnector,
+    brief_settings,
     draw_text_assistant_message,
     hello,
     model_settings,
     reply_for,
+    run_openai_client,
+    user,
 };
 
 /// Runs one response for `settings` against a fake that answers with
@@ -53,31 +49,26 @@ fn one_response(
 ) -> (AssistantEvent, serde_json::Value) {
     let mut message = draw_text_assistant_message(tc, "resp_1");
     message.usage = usage;
-    let fake = FakeOpenAi::new(vec![reply_for(tc, &message)]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    let last: Rc<RefCell<Option<AssistantEvent>>> = Rc::default();
-    let seen = last.clone();
     let model_name = settings.model.clone();
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        assert!(!client.supports_output_token_limit());
-        let mut session =
-            client.session_on(settings, move |_| wire).await.unwrap();
-        // The session keeps the caller's settings.
-        assert_eq!(session.settings().model, model_name);
-        let mut response = session.respond(&hello(), 0);
-        while let Some(event) = response.next().await {
-            *seen.borrow_mut() = Some(event);
-        }
-        let stats = client.stats().await.unwrap();
-        assert_eq!(stats.lanes.full_requests, 1);
-        assert_eq!(stats.connections_opened, 1);
-        Ok(())
-    });
-    sim.run().unwrap();
-    let event = last.borrow_mut().take().expect("a terminal event");
+    let (fake, event) = run_openai_client(
+        FakeOpenAi::new(vec![reply_for(tc, &message)]),
+        move |client| async move {
+            assert!(!client.supports_output_token_limit());
+            let mut session =
+                client.session_on(settings, move |_| wire).await.unwrap();
+            // The session keeps the caller's settings.
+            assert_eq!(session.settings().model, model_name);
+            let mut response = session.respond(&hello(), 0);
+            let mut last = None;
+            while let Some(event) = response.next().await {
+                last = Some(event);
+            }
+            let stats = client.stats().await.unwrap();
+            assert_eq!(stats.lanes.full_requests, 1);
+            assert_eq!(stats.connections_opened, 1);
+            last.expect("a terminal event")
+        },
+    );
     (event, fake.received()[0].body.clone())
 }
 
@@ -228,33 +219,29 @@ fn every_terminal_usage_gets_its_cost(tc: TestCase) {
         cost: Default::default(),
     };
     let (frames, done) = terminal_frame(&tc, &usage);
-    let fake = FakeOpenAi::new(vec![Reply::Respond {
-        frames,
-        response_id: "resp_1".into(),
-        output_items: Vec::new(),
-    }]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    let last: Rc<RefCell<Option<AssistantEvent>>> = Rc::default();
-    let seen = last.clone();
     let wire = Wire {
         service_tier: tier.map(str::to_owned),
         ..Wire::of(model)
     };
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        let settings = model_settings(model);
-        let mut session =
-            client.session_on(settings, move |_| wire).await.unwrap();
-        let mut response = session.respond(&hello(), 0);
-        while let Some(event) = response.next().await {
-            *seen.borrow_mut() = Some(event);
-        }
-        Ok(())
-    });
-    sim.run().unwrap();
-    let event = last.borrow_mut().take().expect("a terminal event");
+    let (_, event) = run_openai_client(
+        FakeOpenAi::new(vec![Reply::Respond {
+            frames,
+            response_id: "resp_1".into(),
+            output_items: Vec::new(),
+        }]),
+        move |client| async move {
+            let mut session = client
+                .session_on(model_settings(model), move |_| wire)
+                .await
+                .unwrap();
+            let mut response = session.respond(&hello(), 0);
+            let mut last = None;
+            while let Some(event) = response.next().await {
+                last = Some(event);
+            }
+            last.expect("a terminal event")
+        },
+    );
     let got = match (&event, done) {
         (AssistantEvent::Done { usage, .. }, true)
         | (AssistantEvent::Error { usage, .. }, false) => usage,
@@ -278,44 +265,39 @@ fn a_filtered_response_is_priced() {
         cache_read: 1,
         ..Usage::default()
     };
-    let fake = FakeOpenAi::new(vec![Reply::Respond {
-        frames: vec![
-            json!({
-                "type": "response.created",
-                "response": {"id": "resp_1"},
-            }),
-            json!({"type": "response.incomplete", "response": {
-                "id": "resp_1",
-                "status": "incomplete",
-                "incomplete_details": {"reason": "content_filter"},
-                "usage": {
-                    "input_tokens": 1,
-                    "output_tokens": 0,
-                    "total_tokens": 0,
-                    "input_tokens_details": {"cached_tokens": 1},
-                },
-            }}),
-        ],
-        response_id: "resp_1".into(),
-        output_items: Vec::new(),
-    }]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    let last: Rc<RefCell<Option<AssistantEvent>>> = Rc::default();
-    let seen = last.clone();
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        let settings = model_settings("gpt-5.5");
-        let mut session = client.session(settings).await.unwrap();
-        let mut response = session.respond(&hello(), 0);
-        while let Some(event) = response.next().await {
-            *seen.borrow_mut() = Some(event);
-        }
-        Ok(())
-    });
-    sim.run().unwrap();
-    let event = last.borrow_mut().take().expect("a terminal event");
+    let (_, event) = run_openai_client(
+        FakeOpenAi::new(vec![Reply::Respond {
+            frames: vec![
+                json!({
+                    "type": "response.created",
+                    "response": {"id": "resp_1"},
+                }),
+                json!({"type": "response.incomplete", "response": {
+                    "id": "resp_1",
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "content_filter"},
+                    "usage": {
+                        "input_tokens": 1,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "input_tokens_details": {"cached_tokens": 1},
+                    },
+                }}),
+            ],
+            response_id: "resp_1".into(),
+            output_items: Vec::new(),
+        }]),
+        |client| async move {
+            let mut session =
+                client.session(model_settings("gpt-5.5")).await.unwrap();
+            let mut response = session.respond(&hello(), 0);
+            let mut last = None;
+            while let Some(event) = response.next().await {
+                last = Some(event);
+            }
+            last.expect("a terminal event")
+        },
+    );
     let AssistantEvent::Error { usage: got, .. } = event else {
         panic!("expected Error, got {event:?}");
     };
@@ -340,38 +322,29 @@ fn the_first_turn_continues_from_the_warm_up(tc: TestCase) {
         input: 1_000,
         ..Usage::default()
     };
-    let fake = FakeOpenAi::new(vec![
-        Reply::Respond {
-            frames: openai::draw_response_frames(&tc, &warm),
-            response_id: "resp_warm".into(),
-            output_items: Vec::new(),
+    let (fake, ()) = run_openai_client(
+        FakeOpenAi::new(vec![
+            Reply::Respond {
+                frames: openai::draw_response_frames(&tc, &warm),
+                response_id: "resp_warm".into(),
+                output_items: Vec::new(),
+            },
+            reply_for(&tc, &message),
+        ]),
+        |client| async move {
+            let mut session = client.session(brief_settings()).await.unwrap();
+            let usage = heiko_ai::llm::LlmSession::warm_up(&mut session, 0)
+                .await
+                .unwrap();
+            assert_eq!(usage.input, 1_000);
+            assert!(usage.cost.total > 0.0);
+            let mut response = session.respond(&hello(), 0);
+            while response.next().await.is_some() {}
+            let stats = client.stats().await.unwrap();
+            assert_eq!(stats.lanes.full_requests, 1);
+            assert_eq!(stats.lanes.delta_requests, 1);
         },
-        reply_for(&tc, &message),
-    ]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        let settings = Settings {
-            model: "gpt-5.5".into(),
-            instructions: Some("Be brief.".into()),
-            ..Settings::default()
-        };
-        let mut session = client.session(settings).await.unwrap();
-        let usage = heiko_ai::llm::LlmSession::warm_up(&mut session, 0)
-            .await
-            .unwrap();
-        assert_eq!(usage.input, 1_000);
-        assert!(usage.cost.total > 0.0);
-        let mut response = session.respond(&hello(), 0);
-        while response.next().await.is_some() {}
-        let stats = client.stats().await.unwrap();
-        assert_eq!(stats.lanes.full_requests, 1);
-        assert_eq!(stats.lanes.delta_requests, 1);
-        Ok(())
-    });
-    sim.run().unwrap();
+    );
     let received = fake.received();
     assert_eq!(received.len(), 2);
     let warm_up = &received[0].body;
@@ -390,28 +363,19 @@ fn the_first_turn_continues_from_the_warm_up(tc: TestCase) {
 /// A warm-up the server rejects is an error, not a hang.
 #[test]
 fn a_failed_warm_up_is_an_error() {
-    let fake = FakeOpenAi::new(vec![Reply::Error {
-        code: "server_error".into(),
-    }]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        let mut session = client
-            .session(Settings {
-                model: "gpt-5.5".into(),
-                ..Settings::default()
-            })
-            .await
-            .unwrap();
-        let error = heiko_ai::llm::LlmSession::warm_up(&mut session, 0)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("server_error"), "{error}");
-        Ok(())
-    });
-    sim.run().unwrap();
+    run_openai_client(
+        FakeOpenAi::new(vec![Reply::Error {
+            code: "server_error".into(),
+        }]),
+        |client| async move {
+            let mut session =
+                client.session(model_settings("gpt-5.5")).await.unwrap();
+            let error = heiko_ai::llm::LlmSession::warm_up(&mut session, 0)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("server_error"), "{error}");
+        },
+    );
 }
 
 /// Through the `Llm` trait, `OpenAi` opens sessions with the settings
@@ -423,39 +387,24 @@ fn llm_trait_streams_the_response(tc: TestCase) {
     use heiko_ai::llm::Llm;
 
     let message = draw_text_assistant_message(&tc, "resp_1");
-    let fake = FakeOpenAi::new(vec![reply_for(&tc, &message)]);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    let got: Rc<RefCell<Option<heiko_ai::message::AssistantMessage>>> =
-        Rc::default();
-    let seen = got.clone();
     let label = (message.model.clone(), message.timestamp);
     let model_name = message.model.clone();
-    sim.client("client", async move {
-        let llm: Box<dyn Llm> = Box::new(OpenAi::with_connector(
-            SimConnector::api(),
-            Limits::default(),
-        ));
-        let mut session = llm
-            .open(Settings {
-                model: label.0,
-                ..Settings::default()
-            })
-            .await
-            .unwrap();
-        // Through `Llm`, what the route needs beyond the settings stays
-        // the client's.
-        assert_eq!(session.settings().model, model_name);
-        let mut events = session.respond(&hello(), label.1);
-        let mut accumulator = heiko_ai::event::Accumulator::new();
-        while let Some(event) = events.next().await {
-            accumulator.push(event).unwrap();
-        }
-        *seen.borrow_mut() = Some(accumulator.finish().unwrap());
-        Ok(())
-    });
-    sim.run().unwrap();
-    let have = got.borrow_mut().take().unwrap();
+    let (_, have) = run_openai_client(
+        FakeOpenAi::new(vec![reply_for(&tc, &message)]),
+        move |client| async move {
+            let llm: Box<dyn Llm> = Box::new(client);
+            let mut session = llm.open(model_settings(&label.0)).await.unwrap();
+            // Through `Llm`, what the route needs beyond the settings stays
+            // the client's.
+            assert_eq!(session.settings().model, model_name);
+            let mut events = session.respond(&hello(), label.1);
+            let mut accumulator = heiko_ai::event::Accumulator::new();
+            while let Some(event) = events.next().await {
+                accumulator.push(event).unwrap();
+            }
+            accumulator.finish().unwrap()
+        },
+    );
     let mut want = message;
     want.usage.cost = have.usage.cost.clone();
     assert_eq!(have, want);
@@ -522,49 +471,38 @@ fn send_reasoning_history(
             output_items: response_items(message),
         })
         .collect();
-    let fake = FakeOpenAi::new(replies);
-    let results = Rc::new(RefCell::new(((0, 0), Vec::new())));
-    let seen = results.clone();
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    sim.client("client", async move {
-        let client =
-            OpenAi::with_connector(SimConnector::api(), Limits::default());
-        let mut session =
-            client.session_on(settings, move |_| wire).await.unwrap();
-        let mut transcript = Vec::new();
-        for (turn, message) in messages.into_iter().enumerate() {
-            if turn > 0 {
-                heiko_ai::llm::LlmSession::set_reasoning(
-                    &mut session,
-                    transitions[turn - 1],
-                );
-            }
-            transcript.push(Message::User(UserMessage {
-                content: UserContent::Text(format!("question {turn}")),
-                timestamp: 0,
-            }));
-            let mut response = session.respond(&transcript, 0);
-            let mut done = None;
-            while let Some(event) = response.next().await {
-                if let AssistantEvent::Done { usage, .. } = event {
-                    done = Some(usage);
+    let (fake, (counts, usages)) =
+        run_openai_client(FakeOpenAi::new(replies), move |client| async move {
+            let mut session =
+                client.session_on(settings, move |_| wire).await.unwrap();
+            let mut transcript = Vec::new();
+            let mut usages = Vec::new();
+            for (turn, message) in messages.into_iter().enumerate() {
+                if turn > 0 {
+                    heiko_ai::llm::LlmSession::set_reasoning(
+                        &mut session,
+                        transitions[turn - 1],
+                    );
                 }
+                transcript.push(user(&format!("question {turn}")));
+                let mut response = session.respond(&transcript, 0);
+                let mut done = None;
+                while let Some(event) = response.next().await {
+                    if let AssistantEvent::Done { usage, .. } = event {
+                        done = Some(usage);
+                    }
+                }
+                usages.push(done.expect("completed scripted turn"));
+                transcript.push(Message::Assistant(message));
             }
-            seen.borrow_mut()
-                .1
-                .push(done.expect("completed scripted turn"));
-            transcript.push(Message::Assistant(message));
-        }
-        let stats = client.stats().await.unwrap();
-        seen.borrow_mut().0 =
-            (stats.lanes.full_requests, stats.lanes.delta_requests);
-        Ok(())
-    });
-    sim.run().unwrap();
-    let results = results.borrow();
+            let stats = client.stats().await.unwrap();
+            (
+                (stats.lanes.full_requests, stats.lanes.delta_requests),
+                usages,
+            )
+        });
     assert!(fake.violations().is_empty());
-    (fake.received(), results.0, results.1.clone())
+    (fake.received(), counts, usages)
 }
 
 /// Property inventory: session model-class overrides and effort changes

@@ -9,7 +9,7 @@ use hegel::{
     generators::{self as gs, Generator as _},
 };
 use heiko_ai::{
-    chatgpt::{AccountId, CALLBACK_PATH, ChatGpt, Config, RedirectUri, Store},
+    chatgpt::{AccountId, ChatGpt, Config, Store},
     client::OpenAi,
     event::AssistantEvent,
     responses::request::{Lineage, Settings, ToolDefinition, Wire},
@@ -21,7 +21,7 @@ use heiko_testing::{
 };
 use serde_json::json;
 
-use crate::common::hello;
+use crate::common::{brief_settings as settings, chatgpt_sign_in, hello};
 
 /// Where the fake Responses WebSocket listens; `api.openai.com` is the
 /// fake auth server's API host, which serves plain HTTP.
@@ -56,26 +56,12 @@ where
             SimDialer,
             config(&chat),
         );
-        let sign_in = chatgpt
-            .start_sign_in(None, RedirectUri::new(1455, CALLBACK_PATH), false)
-            .await
-            .unwrap();
-        let callback = sign_in.callback(&chat.approve(sign_in.url())).unwrap();
-        let signed_in =
-            chatgpt.finish_sign_in(&sign_in, &callback).await.unwrap();
+        let signed_in = chatgpt_sign_in(&chatgpt, &chat, None).await.unwrap();
         test(chat, api, chatgpt, signed_in.account).await;
         drop(dir);
         Ok(())
     });
     sim.run().unwrap();
-}
-
-fn settings() -> Settings {
-    Settings {
-        model: "gpt-5.5".into(),
-        instructions: Some("Be brief.".into()),
-        ..Settings::default()
-    }
 }
 
 /// A short completed response.

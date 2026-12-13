@@ -6,8 +6,6 @@
 //! connection does not hold fails with `previous_response_not_found`, and
 //! a new connection starts empty.
 
-use std::collections::HashMap;
-
 use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
@@ -29,6 +27,8 @@ use heiko_testing::generators::{
     text,
 };
 use serde_json::{Map, Value, json};
+
+use crate::common::{ServerCache, body_with_input};
 
 /// What the server does with one request, drawn per request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::DefaultGenerator)]
@@ -85,12 +85,6 @@ impl Fault {
     }
 }
 
-#[derive(Default)]
-struct Server {
-    /// Responses held by the current connection.
-    held: HashMap<String, Vec<Value>>,
-}
-
 /// Everything observed while driving the lane.
 #[derive(Default, Debug)]
 struct Log {
@@ -105,7 +99,7 @@ struct Log {
 /// A lane, the server it talks to, and the history of its turns so far.
 struct LaneMachine {
     lane: Lane,
-    server: Server,
+    server: ServerCache,
     log: Log,
     history: LaneHistory,
     /// Whether, from the lane's point of view, the connection still holds
@@ -171,25 +165,10 @@ impl LaneMachine {
                         Fault::None
                     };
                     if this_fault == Fault::Evict {
-                        self.server.held.clear();
+                        self.server.clear();
                     }
                     // The server's view of the input.
-                    let rebuilt = match &previous {
-                        Some(Value::String(id)) => {
-                            self.server.held.get(id).map(|held| {
-                                let mut items = held.clone();
-                                items.extend(
-                                    body["input"]
-                                        .as_array()
-                                        .unwrap()
-                                        .iter()
-                                        .cloned(),
-                                );
-                                items
-                            })
-                        }
-                        _ => Some(body["input"].as_array().unwrap().clone()),
-                    };
+                    let rebuilt = self.server.rebuild(&body);
                     let Some(rebuilt) = rebuilt else {
                         assert_eq!(
                             this_fault,
@@ -423,7 +402,7 @@ fn lane_against_simulated_server_body(tc: TestCase) {
     settings.insert("instructions".into(), json!(tc.draw(text(16))));
     let machine = LaneMachine {
         lane: Lane::new(),
-        server: Server::default(),
+        server: ServerCache::default(),
         log: Log::default(),
         history: LaneHistory {
             settings,
@@ -457,17 +436,10 @@ fn clean_lane_sends_deltas(tc: TestCase) {
     assert_eq!(stats.delta_requests, history.turns.len() as u64 - 1);
 }
 
-fn body(items: Value) -> Body {
-    let mut body = serde_json::Map::new();
-    body.insert("model".into(), json!("gpt-5.5"));
-    body.insert("input".into(), items);
-    Body::from(body)
-}
-
 /// A completed lane whose next request would be a delta.
 fn lane_with_continuation() -> Lane {
     let mut lane = Lane::new();
-    lane.submit(body(json!([{"type": "message", "text": "a"}])))
+    lane.submit(body_with_input(json!([{"type": "message", "text": "a"}])))
         .unwrap();
     lane.handle(Event::Completed {
         response_id: "resp_1".into(),
@@ -477,7 +449,7 @@ fn lane_with_continuation() -> Lane {
 }
 
 fn next_body() -> Body {
-    body(json!([
+    body_with_input(json!([
         {"type": "message", "text": "a"},
         {"type": "message", "text": "b"},
         {"type": "message", "text": "c"}

@@ -1,8 +1,6 @@
 //! The delta rule (`heiko_ai::ws::proto::continuation`), checked against a
 //! model of the server's per-connection response cache.
 
-use std::collections::HashMap;
-
 use hegel::{TestCase, generators as gs};
 use heiko_ai::ws::proto::continuation::{
     self,
@@ -15,6 +13,8 @@ use heiko_testing::generators::{
     lane::{LaneHistory, Turn, item, lane_history},
 };
 use serde_json::{Map, Value, json};
+
+use crate::common::ServerCache;
 
 /// A request prepared from a JSON body, as a JSON body again.
 struct Prepared {
@@ -41,47 +41,24 @@ fn record(
     Continuation::record(&Body::from(full.clone()), output_items, response_id)
 }
 
-/// The server side of one connection: the full item list behind every
-/// response it holds, as OpenAI keeps them in memory.
-#[derive(Default)]
-struct Server {
-    responses: HashMap<String, Vec<Value>>,
-}
-
-impl Server {
-    /// The input the server sees for a request: the held items of
-    /// `previous_response_id`, then the request's own input.
-    fn rebuild(&self, body: &serde_json::Map<String, Value>) -> Vec<Value> {
-        let input = body["input"].as_array().unwrap().clone();
-        match body.get("previous_response_id") {
-            Some(Value::String(id)) => {
-                let mut items = self.responses[id].clone();
-                items.extend(input);
-                items
-            }
-            _ => input,
-        }
-    }
-}
-
 /// Runs a lane over a clean history and returns the kind of each request.
 /// Asserts, turn by turn, that the server rebuilds the full input.
 fn run_lane(
     history: &LaneHistory,
     perturb: impl Fn(usize, &mut serde_json::Map<String, Value>),
 ) -> Vec<RequestKind> {
-    let mut server = Server::default();
+    let mut server = ServerCache::default();
     let mut continuation: Option<Continuation> = None;
     let mut kinds = Vec::new();
     for (i, turn) in history.turns.iter().enumerate() {
         let mut full = history.full_body(i);
         perturb(i, &mut full);
         let prepared = prepare(continuation.as_ref(), full.clone());
-        let seen = server.rebuild(&prepared.body);
+        let seen = server.rebuild(&prepared.body).unwrap();
         assert_eq!(seen, full["input"].as_array().unwrap().clone(), "turn {i}");
         let mut held = seen;
         held.extend(turn.output_items.iter().cloned());
-        server.responses.insert(turn.response_id.clone(), held);
+        server.insert(turn.response_id.clone(), held);
         continuation = Some(record(
             &full,
             turn.output_items.clone(),
@@ -271,15 +248,15 @@ fn a_real_turn_continues_from_a_warm_up(tc: TestCase) {
     let mut warm_up = first.clone();
     warm_up.insert("input".into(), json!([]));
     warm_up.insert("generate".into(), json!(false));
-    let mut server = Server::default();
-    server.responses.insert("resp_warm".into(), Vec::new());
+    let mut server = ServerCache::default();
+    server.insert("resp_warm".into(), Vec::new());
     let continuation = record(&warm_up, Vec::new(), "resp_warm".into());
     let prepared = prepare(Some(&continuation), first.clone());
     assert_eq!(prepared.kind, RequestKind::Delta);
     assert_eq!(prepared.body["previous_response_id"], json!("resp_warm"));
     assert_eq!(prepared.body["input"], first["input"]);
     assert_eq!(
-        server.rebuild(&prepared.body),
+        server.rebuild(&prepared.body).unwrap(),
         first["input"].as_array().unwrap().clone()
     );
     assert!(prepared.body.get("generate").is_none());

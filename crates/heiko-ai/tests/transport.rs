@@ -19,7 +19,7 @@ use heiko_ai::{
     },
     responses::{
         input::{response_items, to_input},
-        request::{Settings, body},
+        request::body,
     },
     ws::{
         io::driver::Transport,
@@ -35,7 +35,14 @@ use heiko_testing::{
 };
 use serde_json::{Value, json};
 
-use crate::common::{SimConnector, model_settings, user};
+use crate::common::{
+    SimConnector,
+    brief_settings,
+    model_settings,
+    reply_for,
+    run_transport,
+    user,
+};
 
 /// A fault the server applies to one turn's first attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
@@ -221,11 +228,7 @@ fn run_over_transport_body(tc: TestCase) {
         .build();
     fake.install(&mut sim, "api");
 
-    let settings = Settings {
-        model: "gpt-5.5".into(),
-        instructions: Some("Be brief.".into()),
-        ..Settings::default()
-    };
+    let settings = brief_settings();
     let outcome: Rc<RefCell<Option<Outcome>>> = Rc::default();
     {
         let turns = turns.clone();
@@ -378,67 +381,35 @@ fn clean_run_is_all_deltas(tc: TestCase) {
     let mut messages = Vec::new();
     let mut replies = Vec::new();
     for i in 0..turn_count {
-        let mut message = tc.draw(openai::wire_assistant_message());
-        message.stop_reason = completed_stop_reason(&message);
-        message.error_message = None;
-        message.response_id = Some(format!("resp_{i}"));
-        replies.push(Reply::Respond {
-            frames: openai::draw_response_frames(&tc, &message),
-            response_id: format!("resp_{i}"),
-            output_items: response_items(&message),
-        });
+        let (message, reply) = respond(&tc, &format!("resp_{i}"));
+        replies.push(reply);
         messages.push(message);
     }
-    let fake = FakeOpenAi::new(replies);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    let stats: Rc<RefCell<Option<PoolStats>>> = Rc::default();
-    {
-        let stats = stats.clone();
-        sim.client("client", async move {
-            let transport =
-                Transport::start(SimConnector::api(), Limits::default());
+    let (fake, stats) = run_transport(
+        replies,
+        Limits::default(),
+        move |transport| async move {
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
             let settings = model_settings("gpt-5.5");
             let mut transcript = vec![user("start")];
             for message in &messages {
-                let mut response = lane.request(
+                let response = lane.request(
                     body(&settings, to_input(&transcript)),
                     message.model.clone(),
                     0,
                 );
-                let mut accumulator = Accumulator::new();
-                while let Some(event) = response.next().await {
-                    accumulator.push(event).unwrap();
-                }
-                let message = accumulator.finish().unwrap();
+                let message = collect(response).await;
                 transcript.push(Message::Assistant(message.clone()));
                 transcript.extend(results_for(&message));
                 transcript.push(user("next"));
             }
-            *stats.borrow_mut() = Some(transport.stats().await.unwrap());
-            Ok(())
-        });
-    }
-    sim.run().unwrap();
-    let stats = stats.borrow_mut().take().unwrap();
+            transport.stats().await.unwrap()
+        },
+    );
     assert_eq!(stats.connections_opened, 1);
     assert_eq!(stats.lanes.full_requests, 1);
     assert_eq!(stats.lanes.delta_requests, turn_count as u64 - 1);
     assert_eq!(fake.connections(), 1);
-}
-
-/// Runs `client` against a fake with `replies`, returning the fake.
-fn simulate<F>(replies: Vec<Reply>, client: F) -> FakeOpenAi
-where
-    F: std::future::Future<Output = turmoil::Result> + 'static,
-{
-    let fake = FakeOpenAi::new(replies);
-    let mut sim = turmoil::Builder::new().build();
-    fake.install(&mut sim, "api");
-    sim.client("client", client);
-    sim.run().unwrap();
-    fake
 }
 
 /// A response for `id`, with its frames and output items.
@@ -447,12 +418,18 @@ fn respond(tc: &TestCase, id: &str) -> (AssistantMessage, Reply) {
     message.stop_reason = completed_stop_reason(&message);
     message.error_message = None;
     message.response_id = Some(id.into());
-    let reply = Reply::Respond {
-        frames: openai::draw_response_frames(tc, &message),
-        response_id: id.into(),
-        output_items: response_items(&message),
-    };
+    let reply = reply_for(tc, &message);
     (message, reply)
+}
+
+async fn drain(
+    mut response: heiko_ai::ws::io::driver::Response,
+) -> Vec<AssistantEvent> {
+    let mut events = Vec::new();
+    while let Some(event) = response.next().await {
+        events.push(event);
+    }
+    events
 }
 
 async fn collect(
@@ -476,13 +453,11 @@ fn dropping_responses(tc: TestCase) {
     };
     let (second, second_reply) = respond(&tc, "resp_2");
     let (third, third_reply) = respond(&tc, "resp_3");
-    let got: Rc<RefCell<Vec<AssistantMessage>>> = Rc::default();
-    let seen = got.clone();
     let labels = [
         (second.model.clone(), second.timestamp),
         (third.model.clone(), third.timestamp),
     ];
-    simulate(
+    let (_, got) = run_transport(
         vec![
             // The client drops this response after its first event; the
             // server still streams the rest, as a real one would.
@@ -494,9 +469,8 @@ fn dropping_responses(tc: TestCase) {
             second_reply,
             third_reply,
         ],
-        async move {
-            let transport =
-                Transport::start(SimConnector::api(), Limits::default());
+        Limits::default(),
+        move |transport| async move {
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
             let settings = model_settings("gpt-5.5");
             let input = to_input(&[user("hi")]);
@@ -531,12 +505,9 @@ fn dropping_responses(tc: TestCase) {
             while let Some(event) = kept.next().await {
                 accumulator.push(event).unwrap();
             }
-            seen.borrow_mut()
-                .extend([finished, accumulator.finish().unwrap()]);
-            Ok(())
+            vec![finished, accumulator.finish().unwrap()]
         },
     );
-    let got = got.borrow();
     for (have, want) in got.iter().zip([&second, &third]) {
         let mut want = want.clone();
         want.usage.cost = have.usage.cost.clone();
@@ -551,27 +522,28 @@ fn dropping_responses(tc: TestCase) {
 fn dropping_an_unread_finished_response_keeps_the_next(tc: TestCase) {
     let (_, first_reply) = respond(&tc, "resp_1");
     let (second, second_reply) = respond(&tc, "resp_2");
-    let got: Rc<RefCell<Option<AssistantMessage>>> = Rc::default();
-    let seen = got.clone();
     let label = (second.model.clone(), second.timestamp);
-    simulate(vec![first_reply, second_reply], async move {
-        let transport =
-            Transport::start(SimConnector::api(), Limits::default());
-        let lane = transport.open_lane(Affinity::default()).await.unwrap();
-        let settings = model_settings("gpt-5.5");
-        let input = to_input(&[user("hi")]);
-        let first =
-            lane.request(body(&settings, input.clone()), "gpt-5.5".into(), 0);
-        // The whole response arrives and the driver ends the request; the
-        // caller reads none of it.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        let second_response =
-            lane.request(body(&settings, input), label.0, label.1);
-        drop(first);
-        *seen.borrow_mut() = Some(collect(second_response).await);
-        Ok(())
-    });
-    let mut have = got.borrow_mut().take().unwrap();
+    let (_, mut have) = run_transport(
+        vec![first_reply, second_reply],
+        Limits::default(),
+        move |transport| async move {
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let settings = model_settings("gpt-5.5");
+            let input = to_input(&[user("hi")]);
+            let first = lane.request(
+                body(&settings, input.clone()),
+                "gpt-5.5".into(),
+                0,
+            );
+            // The whole response arrives and the driver ends the request; the
+            // caller reads none of it.
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let second_response =
+                lane.request(body(&settings, input), label.0, label.1);
+            drop(first);
+            collect(second_response).await
+        },
+    );
     have.usage.cost = second.usage.cost.clone();
     assert_eq!(have, second);
 }
@@ -580,29 +552,22 @@ fn dropping_an_unread_finished_response_keeps_the_next(tc: TestCase) {
 /// `Error`, even though no response frame ever arrived.
 #[test]
 fn server_error_fails_with_start_and_error() {
-    let events: Rc<RefCell<Vec<AssistantEvent>>> = Rc::default();
-    let seen = events.clone();
-    simulate(
+    let (_, events) = run_transport(
         vec![Reply::Error {
             code: "server_error".into(),
         }],
-        async move {
-            let transport =
-                Transport::start(SimConnector::api(), Limits::default());
+        Limits::default(),
+        |transport| async move {
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
             let settings = model_settings("gpt-5.5");
-            let mut response = lane.request(
+            let response = lane.request(
                 body(&settings, to_input(&[user("hi")])),
                 "gpt-5.5".into(),
                 7,
             );
-            while let Some(event) = response.next().await {
-                seen.borrow_mut().push(event);
-            }
-            Ok(())
+            drain(response).await
         },
     );
-    let events = events.borrow();
     assert!(
         matches!(&events[..], [AssistantEvent::Start { timestamp: 7, .. }, AssistantEvent::Error { message, .. }] if message.contains("server_error")),
         "{events:?}"
@@ -620,9 +585,7 @@ fn lost_connection_ends_the_skip(tc: TestCase) {
     };
     let (next, next_reply) = respond(&tc, "resp_2");
     let label = (next.model.clone(), next.timestamp);
-    let got: Rc<RefCell<Option<AssistantMessage>>> = Rc::default();
-    let seen = got.clone();
-    let fake = simulate(
+    let (fake, have) = run_transport(
         vec![
             // Streams all but the terminal frame, then drops the socket.
             Reply::DropAfter {
@@ -631,9 +594,8 @@ fn lost_connection_ends_the_skip(tc: TestCase) {
             },
             next_reply,
         ],
-        async move {
-            let transport =
-                Transport::start(SimConnector::api(), Limits::default());
+        Limits::default(),
+        move |transport| async move {
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
             let settings = model_settings("gpt-5.5");
             let input = to_input(&[user("hi")]);
@@ -650,12 +612,10 @@ fn lost_connection_ends_the_skip(tc: TestCase) {
             // Let the drop and the lost connection play out.
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             let second = lane.request(body(&settings, input), label.0, label.1);
-            *seen.borrow_mut() = Some(collect(second).await);
-            Ok(())
+            collect(second).await
         },
     );
     assert_eq!(fake.connections(), 2);
-    let have = got.borrow_mut().take().unwrap();
     let mut want = next.clone();
     want.usage.cost = have.usage.cost.clone();
     assert_eq!(have, want);
@@ -677,43 +637,34 @@ fn concurrent_runs_get_a_connection_each(tc: TestCase) {
             Box::new(reply),
         ));
     }
-    let stats: Rc<RefCell<Option<PoolStats>>> = Rc::default();
-    let seen = stats.clone();
-    let fake = simulate(replies, async move {
-        let transport =
-            Transport::start(SimConnector::api(), Limits::default());
-        let mut handles = Vec::new();
-        for _ in 0..lanes {
-            handles
-                .push(transport.open_lane(Affinity::default()).await.unwrap());
-        }
-        let settings = model_settings("gpt-5.5");
-        let requests = handles.iter().map(|lane| {
-            let response = lane.request(
-                body(&settings, to_input(&[user("hi")])),
-                "gpt-5.5".into(),
-                0,
-            );
-            async move {
-                let mut response = response;
-                let mut events = Vec::new();
-                while let Some(event) = response.next().await {
-                    events.push(event);
-                }
-                events
+    let (fake, stats) = run_transport(
+        replies,
+        Limits::default(),
+        move |transport| async move {
+            let mut handles = Vec::new();
+            for _ in 0..lanes {
+                handles.push(
+                    transport.open_lane(Affinity::default()).await.unwrap(),
+                );
             }
-        });
-        for events in futures_util::future::join_all(requests).await {
-            assert!(
-                matches!(events.last(), Some(AssistantEvent::Done { .. })),
-                "{events:?}"
-            );
-        }
-        *seen.borrow_mut() = Some(transport.stats().await.unwrap());
-        Ok(())
-    });
+            let settings = model_settings("gpt-5.5");
+            let requests = handles.iter().map(|lane| {
+                drain(lane.request(
+                    body(&settings, to_input(&[user("hi")])),
+                    "gpt-5.5".into(),
+                    0,
+                ))
+            });
+            for events in futures_util::future::join_all(requests).await {
+                assert!(
+                    matches!(events.last(), Some(AssistantEvent::Done { .. })),
+                    "{events:?}"
+                );
+            }
+            transport.stats().await.unwrap()
+        },
+    );
     assert_eq!(fake.violations(), Vec::<String>::new());
-    let stats = stats.borrow_mut().take().unwrap();
     assert_eq!(stats.connections_opened as usize, lanes);
     assert_eq!(fake.connections() as usize, lanes);
     // No request names a lane, and each went on a connection of its own.
@@ -736,34 +687,33 @@ fn runs_one_after_another_reuse_a_connection(tc: TestCase) {
     for i in 0..runs {
         replies.push(respond(&tc, &format!("resp_{i}")).1);
     }
-    let stats: Rc<RefCell<Option<PoolStats>>> = Rc::default();
-    let seen = stats.clone();
-    let fake = simulate(replies, async move {
-        let transport =
-            Transport::start(SimConnector::api(), Limits::default());
-        let settings = model_settings("gpt-5.5");
-        for _ in 0..runs {
-            let lane = transport.open_lane(Affinity::default()).await.unwrap();
-            let mut response = lane.request(
-                body(&settings, to_input(&[user("hi")])),
-                "gpt-5.5".into(),
-                0,
-            );
-            let mut last = None;
-            while let Some(event) = response.next().await {
-                assert!(
-                    !matches!(event, AssistantEvent::Error { .. }),
-                    "{event:?}"
+    let (fake, stats) = run_transport(
+        replies,
+        Limits::default(),
+        move |transport| async move {
+            let settings = model_settings("gpt-5.5");
+            for _ in 0..runs {
+                let lane =
+                    transport.open_lane(Affinity::default()).await.unwrap();
+                let mut response = lane.request(
+                    body(&settings, to_input(&[user("hi")])),
+                    "gpt-5.5".into(),
+                    0,
                 );
-                last = Some(event);
+                let mut last = None;
+                while let Some(event) = response.next().await {
+                    assert!(
+                        !matches!(event, AssistantEvent::Error { .. }),
+                        "{event:?}"
+                    );
+                    last = Some(event);
+                }
+                assert!(matches!(last, Some(AssistantEvent::Done { .. })));
+                drop(lane);
             }
-            assert!(matches!(last, Some(AssistantEvent::Done { .. })));
-            drop(lane);
-        }
-        *seen.borrow_mut() = Some(transport.stats().await.unwrap());
-        Ok(())
-    });
-    let stats = stats.borrow_mut().take().unwrap();
+            transport.stats().await.unwrap()
+        },
+    );
     assert_eq!(stats.connections_opened, 1);
     assert_eq!(stats.connections_reused as usize, runs - 1);
     assert_eq!(fake.connections(), 1);
@@ -784,31 +734,34 @@ fn a_cancelled_tail_closes_its_connection(tc: TestCase) {
     let cut = Reply::StallAfter { frames, after: 1 };
     let (next, next_reply) = respond(&tc, "resp_2");
     let label = (next.model.clone(), next.timestamp);
-    let got: Rc<RefCell<Option<AssistantMessage>>> = Rc::default();
-    let seen = got.clone();
-    let fake = simulate(vec![cut, next_reply], async move {
-        let transport =
-            Transport::start(SimConnector::api(), Limits::default());
-        let settings = model_settings("gpt-5.5");
-        let input = to_input(&[user("hi")]);
-        let first = transport.open_lane(Affinity::default()).await.unwrap();
-        let mut response =
-            first.request(body(&settings, input.clone()), "gpt-5.5".into(), 0);
-        assert!(matches!(
-            response.next().await,
-            Some(AssistantEvent::Start { .. })
-        ));
-        drop(response);
-        drop(first);
-        let second = transport.open_lane(Affinity::default()).await.unwrap();
-        let response = second.request(body(&settings, input), label.0, label.1);
-        *seen.borrow_mut() = Some(collect(response).await);
-        Ok(())
-    });
+    let (fake, have) = run_transport(
+        vec![cut, next_reply],
+        Limits::default(),
+        move |transport| async move {
+            let settings = model_settings("gpt-5.5");
+            let input = to_input(&[user("hi")]);
+            let first = transport.open_lane(Affinity::default()).await.unwrap();
+            let mut response = first.request(
+                body(&settings, input.clone()),
+                "gpt-5.5".into(),
+                0,
+            );
+            assert!(matches!(
+                response.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            drop(response);
+            drop(first);
+            let second =
+                transport.open_lane(Affinity::default()).await.unwrap();
+            let response =
+                second.request(body(&settings, input), label.0, label.1);
+            collect(response).await
+        },
+    );
     assert_eq!(fake.connections(), 2);
     // Not Lite: nothing to interrupt.
     assert!(fake.interrupts().is_empty());
-    let have = got.borrow_mut().take().unwrap();
     let mut want = next.clone();
     want.usage.cost = have.usage.cost.clone();
     assert_eq!(have, want);
@@ -833,44 +786,39 @@ fn cut_lite_then_ask(
     };
     let (next, next_reply) = respond(tc, "resp_2");
     let label = (next.model.clone(), next.timestamp);
-    let got: Rc<RefCell<Option<AssistantMessage>>> = Rc::default();
-    let seen = got.clone();
-    let fake = simulate(vec![cut, next_reply], async move {
-        let transport =
-            Transport::start(SimConnector::api(), Limits::default());
-        let settings = Settings {
-            model: "gpt-6.1-sol".into(),
-            ..Settings::default()
-        };
-        let wire = heiko_ai::responses::request::Wire {
-            lite: true,
-            ..Default::default()
-        };
-        let input = to_input(&[user("hi")]);
-        let lane = transport.open_lane(Affinity::default()).await.unwrap();
-        let mut response = lane.request(
-            heiko_ai::responses::request::body_on(
-                &settings,
-                &wire,
-                input.clone(),
-            ),
-            "gpt-6.1-sol".into(),
-            0,
-        );
-        assert!(matches!(
-            response.next().await,
-            Some(AssistantEvent::Start { .. })
-        ));
-        drop(response);
-        let response = lane.request(
-            heiko_ai::responses::request::body_on(&settings, &wire, input),
-            label.0,
-            label.1,
-        );
-        *seen.borrow_mut() = Some(collect(response).await);
-        Ok(())
-    });
-    let have = got.borrow_mut().take().unwrap();
+    let (fake, have) = run_transport(
+        vec![cut, next_reply],
+        Limits::default(),
+        move |transport| async move {
+            let settings = model_settings("gpt-6.1-sol");
+            let wire = heiko_ai::responses::request::Wire {
+                lite: true,
+                ..Default::default()
+            };
+            let input = to_input(&[user("hi")]);
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let mut response = lane.request(
+                heiko_ai::responses::request::body_on(
+                    &settings,
+                    &wire,
+                    input.clone(),
+                ),
+                "gpt-6.1-sol".into(),
+                0,
+            );
+            assert!(matches!(
+                response.next().await,
+                Some(AssistantEvent::Start { .. })
+            ));
+            drop(response);
+            let response = lane.request(
+                heiko_ai::responses::request::body_on(&settings, &wire, input),
+                label.0,
+                label.1,
+            );
+            collect(response).await
+        },
+    );
     (have, next, fake)
 }
 
@@ -974,29 +922,26 @@ fn a_spoiled_response_frees_its_lane(tc: TestCase) {
         });
         wants.push((message, spoil));
     }
-    let got: Rc<RefCell<Vec<Vec<AssistantEvent>>>> = Rc::default();
-    let seen = got.clone();
     let labels: Vec<_> = wants
         .iter()
         .map(|(message, _)| (message.model.clone(), message.timestamp))
         .collect();
-    simulate(replies, async move {
-        let transport = Transport::start(SimConnector::api(), limits());
-        let lane = transport.open_lane(Affinity::default()).await.unwrap();
-        let settings = model_settings("gpt-5.5");
-        let input = to_input(&[user("hi")]);
-        for (model, timestamp) in labels {
-            let mut response =
-                lane.request(body(&settings, input.clone()), model, timestamp);
-            let mut events = Vec::new();
-            while let Some(event) = response.next().await {
-                events.push(event);
+    let (_, got) =
+        run_transport(replies, limits(), move |transport| async move {
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let settings = model_settings("gpt-5.5");
+            let input = to_input(&[user("hi")]);
+            let mut out = Vec::new();
+            for (model, timestamp) in labels {
+                let response = lane.request(
+                    body(&settings, input.clone()),
+                    model,
+                    timestamp,
+                );
+                out.push(drain(response).await);
             }
-            seen.borrow_mut().push(events);
-        }
-        Ok(())
-    });
-    let got = got.borrow();
+            out
+        });
     assert_eq!(got.len(), wants.len());
     for (events, (want, spoil)) in got.iter().zip(&wants) {
         // A lane that refused the request ends it at once.
@@ -1059,9 +1004,7 @@ fn one_message(id: &str, text: &str, closed: Option<&str>) -> Vec<Value> {
 /// Two requests on one lane: the first answered with `first`, the second
 /// with a clean message. The events each got.
 fn spoiled_then_clean(first: Vec<Value>) -> [Vec<AssistantEvent>; 2] {
-    let got: Rc<RefCell<Vec<Vec<AssistantEvent>>>> = Rc::default();
-    let seen = got.clone();
-    simulate(
+    let (_, got) = run_transport(
         vec![
             Reply::Respond {
                 frames: first,
@@ -1074,26 +1017,22 @@ fn spoiled_then_clean(first: Vec<Value>) -> [Vec<AssistantEvent>; 2] {
                 output_items: vec![],
             },
         ],
-        async move {
-            let transport = Transport::start(SimConnector::api(), limits());
+        limits(),
+        |transport| async move {
             let lane = transport.open_lane(Affinity::default()).await.unwrap();
             let settings = model_settings("gpt-5.5");
+            let mut out = Vec::new();
             for _ in 0..2 {
-                let mut response = lane.request(
+                let response = lane.request(
                     body(&settings, to_input(&[user("hi")])),
                     "gpt-5.5".into(),
                     0,
                 );
-                let mut events = Vec::new();
-                while let Some(event) = response.next().await {
-                    events.push(event);
-                }
-                seen.borrow_mut().push(events);
+                out.push(drain(response).await);
             }
-            Ok(())
+            out
         },
     );
-    let got = got.borrow();
     [got[0].clone(), got[1].clone()]
 }
 
