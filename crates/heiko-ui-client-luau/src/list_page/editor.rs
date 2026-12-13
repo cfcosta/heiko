@@ -1,11 +1,29 @@
 //! Validates a stateful row editor declaration in its owning list page.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
-use heiko_ui_client::imports::valid_alias;
+use heiko_ui_client::{
+    RecordId,
+    activation::{Refusal, Target},
+    binding::{Owner, Registry},
+    imports::valid_alias,
+    read::{Page, QueryKey},
+};
 use mlua::{AnyUserData, Error, Function, Lua, Table, Value};
+use serde_json::{Map, Value as Data, json};
 
-use super::{Imports, Query};
+use super::{Imports, ListPage, Query};
+use crate::{
+    Cancellation,
+    component::{
+        Component,
+        actions::{ActionError, ActionMount, Edit},
+    },
+    rows::EditBase,
+};
 
 /// A locally defined, revision-bound editor for one row of the page query.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,4 +217,94 @@ fn component_module(lua: &Lua, component: &Table) -> mlua::Result<String> {
         return Err(invalid());
     }
     Ok(module.to_owned())
+}
+
+pub struct EditorInstance {
+    pub action: ActionMount,
+    pub inputs: Data,
+    pub edits: BTreeMap<String, Edit>,
+}
+
+impl ListPage {
+    /// Stages one editor against the exact scope and revision of an approved page read.
+    pub fn mount_editor(
+        &self,
+        owner: Owner,
+        query: &QueryKey,
+        read: &Page,
+        record: &RecordId,
+        id: &str,
+        registry: &mut Registry<Target>,
+        cancel: &Cancellation,
+    ) -> Result<EditorInstance, ActionError> {
+        let invalid = || ActionError::Dispatch(Refusal::Invalid);
+        let scope = &query.scope;
+        if read.key() != query
+            || *query
+                != self.query(
+                    scope.host.clone(),
+                    scope.principal.clone(),
+                    scope.project.clone(),
+                )
+            || owner.package != self.page.contribution.package
+            || owner.contribution != self.page.contribution.contribution
+            || owner.project.as_deref() != Some(scope.project.as_str())
+        {
+            return Err(invalid());
+        }
+        let definition = self
+            .editors()
+            .iter()
+            .find(|editor| editor.id == id)
+            .ok_or_else(invalid)?;
+        let row = read
+            .rows()
+            .iter()
+            .find(|row| &row.reference.id == record)
+            .ok_or_else(invalid)?;
+        let inputs = Data::Object(
+            definition
+                .input_fields
+                .iter()
+                .map(|(name, field)| {
+                    let value =
+                        match row.fields.get(field).ok_or_else(invalid)? {
+                            heiko_ui_client::read::FieldValue::String(
+                                value,
+                            ) => Data::String(value.clone()),
+                            heiko_ui_client::read::FieldValue::Boolean(
+                                value,
+                            ) => Data::Bool(*value),
+                        };
+                    Ok((name.clone(), value))
+                })
+                .collect::<Result<Map<_, _>, ActionError>>()?,
+        );
+        let component = Component::install_scoped(
+            self.collection.program().clone(),
+            definition.module.clone(),
+            json!({}),
+            &inputs,
+            self.collection.pins().clone(),
+            None,
+            None,
+            cancel,
+        )
+        .map_err(ActionError::Component)?;
+        let action = ActionMount::bind(component, owner, registry)?;
+        let base = EditBase::from_read(action.id(), read, record)
+            .expect("validated read row");
+        let edits = BTreeMap::from([(
+            definition.edit_key.clone(),
+            Edit {
+                scope: query.scope.clone(),
+                base: Arc::new(base),
+            },
+        )]);
+        Ok(EditorInstance {
+            action,
+            inputs,
+            edits,
+        })
+    }
 }

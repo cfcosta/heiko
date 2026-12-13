@@ -48,6 +48,24 @@ pub struct EditBase {
     claim: Claim,
 }
 
+impl EditBase {
+    pub(crate) fn from_read(
+        mount: MountId,
+        page: &Page,
+        record: &heiko_ui_client::RecordId,
+    ) -> Option<Self> {
+        let record =
+            page.rows().iter().find(|row| &row.reference.id == record)?;
+        Some(Self {
+            mount,
+            claim: Claim {
+                scope: page.key().scope.clone(),
+                record: record.reference.clone(),
+            },
+        })
+    }
+}
+
 pub struct Rows {
     mount: MountId,
     issued: Vec<Issued>,

@@ -363,6 +363,13 @@ The page owner, editor ID and provider record ID identify the instance.
 page query. `edit.key` names the edit base that `update` receives and
 `edit.source` uses the same typed query as the list body.
 
+Opening **Edit** captures the row's inputs and revision. The helper's
+**Review** step changes its own model, and **Finish** submits the captured
+revision through the same command queue as a direct list action. A newer
+read can reorder rows while the editor stays attached to its original
+record. Closing the editor or leaving the page releases its local model.
+An admitted command remains recoverable through the host after that point.
+
 Use `heiko-plugin examples project-row-editor` for `src/client.luau` and
 `heiko-plugin examples stateful-edit` for `src/stateful-edit.luau` in a
 checklist starter. Use `heiko-plugin examples row-editor-test` for

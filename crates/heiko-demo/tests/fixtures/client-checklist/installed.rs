@@ -53,6 +53,14 @@ impl InstalledChecklist {
         offline: OfflinePolicy,
         configure_port: impl FnOnce(Port) -> Port,
     ) -> Self {
+        Self::with_sources(offline, configure_port, false)
+    }
+
+    pub fn with_sources(
+        offline: OfflinePolicy,
+        configure_port: impl FnOnce(Port) -> Port,
+        row_editor: bool,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let data = root.join("data");
@@ -83,6 +91,36 @@ impl InstalledChecklist {
                 )
                 .unwrap();
             }
+        }
+        if row_editor {
+            let examples =
+                fixtures.join("../../../../heiko-plugin/examples/client-sdk");
+            for folder in [&provider, &layout] {
+                std::fs::copy(
+                    examples.join("project-row-editor.luau"),
+                    folder.join("src/client.luau"),
+                )
+                .unwrap();
+                std::fs::copy(
+                    examples.join("stateful-edit.luau"),
+                    folder.join("src/stateful-edit.luau"),
+                )
+                .unwrap();
+            }
+            std::fs::copy(
+                examples.join("row-editor-contract.luau"),
+                provider.join("src/contract.luau"),
+            )
+            .unwrap();
+            let implementation = std::fs::read_to_string(
+                examples.join("row-editor-provider.luau"),
+            )
+            .unwrap();
+            std::fs::write(
+                provider.join("src/plugin.luau"),
+                implementation.replace("task/", "test-record/"),
+            )
+            .unwrap();
         }
         if offline == OfflinePolicy::Queue {
             let contract = provider.join("src/contract.luau");
@@ -193,15 +231,28 @@ impl InstalledChecklist {
                 registry.reload(&*repo, &installed.commit).await;
             }
             let store = registry.stores().of(PROVIDER, PROJECT).await.unwrap();
-            seed_checklist(
-                &store,
-                &database,
-                "test-record/",
-                INVOICE,
-                INVOICE_BASE,
-                false,
-            )
-            .await;
+            if row_editor {
+                seed_rows(
+                    &store,
+                    &database,
+                    "test-record/",
+                    INVOICE,
+                    INVOICE_BASE,
+                    false,
+                    true,
+                )
+                .await;
+            } else {
+                seed_checklist(
+                    &store,
+                    &database,
+                    "test-record/",
+                    INVOICE,
+                    INVOICE_BASE,
+                    false,
+                )
+                .await;
+            }
             (registry, heiko_store_sqlite::memory().await.unwrap())
         });
         let projects = root.join("projects.json");
@@ -270,17 +321,33 @@ pub async fn seed_checklist(
     base: &str,
     identical: bool,
 ) {
+    seed_rows(store, database, prefix, second_row, base, identical, false)
+        .await;
+}
+
+async fn seed_rows(
+    store: &Arc<Kv>,
+    database: &Path,
+    prefix: &str,
+    second_row: &str,
+    base: &str,
+    identical: bool,
+    row_editor: bool,
+) {
     let mut tx = store.session().await;
     let mail = if identical { "Identical" } else { "Mail" };
     let invoice = if identical { "Identical" } else { "Invoice" };
-    tx.put(
-        &format!("{prefix}{MAIL}"),
-        json!({"id":MAIL,"revision":"r-a","title":mail,"done":false}),
-    );
-    tx.put(
-        &format!("{prefix}{second_row}"),
-        json!({"id":second_row,"revision":base,"title":invoice,"done":false}),
-    );
+    for (id, revision, title, note) in [
+        (MAIL, "r-a", mail, "Buy a stamp"),
+        (second_row, base, invoice, "File before Friday"),
+    ] {
+        let mut value =
+            json!({"id":id,"revision":revision,"title":title,"done":false});
+        if row_editor {
+            value["note"] = json!(note);
+        }
+        tx.put(&format!("{prefix}{id}"), value);
+    }
     tx.commit().await.unwrap();
     let counter = pool(database).await;
     sqlx::query("CREATE TABLE effect_count (id TEXT NOT NULL)")

@@ -1317,6 +1317,10 @@ impl RuneShellState {
         let ws = ws_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.reconcile_client_page_editors(
+            ws.route(),
+            ws.active_project_id().as_ref().map(|id| id.as_str()),
+        );
         self.client_consent.observe(ws.client_release());
         self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(

@@ -329,6 +329,97 @@ fn desktop_client_submission_drains_the_real_click_once_in_both_layouts() {
     }
 }
 
+#[test]
+fn client_page_component_saves_through_the_installed_desktop_owner() {
+    for reopen in [false, true] {
+        let (requests, seen) = std_mpsc::channel();
+        let gate = Arc::new(Semaphore::new(0));
+        let mut fixture = InstalledChecklist::with_sources(
+            heiko_ui_client::contract::OfflinePolicy::OnlineOnly,
+            |inner| {
+                Arc::new(Audit {
+                    inner,
+                    requests,
+                    gate: gate.clone(),
+                    lose_answer: false,
+                })
+            },
+            true,
+        );
+        let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
+        let open_editors = |runner: &mut RuneScreenRunner| {
+            let buttons: Vec<_> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|element| {
+                    (!element.exiting
+                        && element.role == "button"
+                        && element.label.as_deref() == Some("Edit"))
+                    .then_some(element.key)
+                    .flatten()
+                })
+                .collect();
+            assert_eq!(buttons.len(), 2);
+            for key in buttons {
+                runner.click(&key).unwrap();
+            }
+            assert!(sees(runner, "Review Invoice"));
+            assert!(sees(runner, "Review Mail"));
+        };
+        open_editors(&mut runner);
+        press(&mut runner, "Review Invoice");
+        assert!(sees(&runner, "Finish Invoice"));
+        assert!(sees(&runner, "Review Mail"));
+        assert!(runner.state().pending_client_submissions().is_empty());
+        assert!(seen.try_recv().is_err());
+        assert!(fixture.io.block_on(fixture.effects()).is_empty());
+
+        press(&mut runner, "Finish Invoice");
+        assert!(sees(&runner, "waiting"));
+        let [queued] = runner.state().pending_client_submissions() else {
+            panic!("one native editor submission")
+        };
+        let expected_key = queued.key();
+        let frozen = queued.operation.clone();
+        assert_eq!(frozen.request().target.id.as_str(), INVOICE);
+        assert_eq!(frozen.request().target.revision.as_str(), INVOICE_BASE);
+        assert_eq!(frozen.request().arguments["note"], "File before Friday");
+        pump(&mut bridge, &mut runner, &wakes, |runner| {
+            sees(runner, "Saving change")
+        });
+        let (origin, accepted) = seen
+            .try_recv()
+            .expect("native desktop bridge dispatches the submitted editor");
+        assert_eq!(origin, expected_key.origin);
+        assert_eq!(accepted, frozen);
+        assert!(fixture.io.block_on(fixture.effects()).is_empty());
+
+        if reopen {
+            runner.state_mut().navigate_workspace(Route::inbox());
+            runner.invalidate();
+            runner.settle();
+            runner.click("nav-client-page-garden-layout/tasks").unwrap();
+            pump(&mut bridge, &mut runner, &wakes, |runner| {
+                sees(runner, "Invoice")
+            });
+            open_editors(&mut runner);
+            assert!(!sees(&runner, "waiting"));
+        }
+        gate.add_permits(1);
+        pump(&mut bridge, &mut runner, &wakes, |runner| {
+            sees(runner, "Change saved")
+        });
+        assert_eq!(sees(&runner, "applied"), !reopen);
+        assert_eq!(sees(&runner, "Review Invoice"), reopen);
+        assert!(sees(&runner, "Review Mail"));
+        assert!(seen.try_recv().is_err());
+        assert_eq!(
+            fixture.io.block_on(fixture.effects()),
+            [format!("test-record/{INVOICE}")]
+        );
+    }
+}
+
 #[hegel::test(test_cases = 16)]
 fn desktop_client_submission_matches_captured_handoff_across_owner_schedule(
     tc: hegel::TestCase,

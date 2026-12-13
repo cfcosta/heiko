@@ -237,10 +237,14 @@ impl ActionMount {
         let mount = registry
             .mount(owner.clone())
             .map_err(ActionError::Binding)?;
-        let handles = registry
-            .paint(mount, component.frame.targets.clone())
-            .map(Arc::clone)
-            .map_err(ActionError::Binding)?;
+        let handles =
+            match registry.paint(mount, component.frame.targets.clone()) {
+                Ok(handles) => Arc::clone(handles),
+                Err(error) => {
+                    registry.unmount(mount);
+                    return Err(ActionError::Binding(error));
+                }
+            };
         Ok(Self {
             component,
             owner,

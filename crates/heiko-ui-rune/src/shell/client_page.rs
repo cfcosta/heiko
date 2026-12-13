@@ -47,6 +47,8 @@ use rune::{El, col, text};
 
 use crate::{RuneShellState, ShellAction};
 
+mod editors;
+
 pub type InstalledRead = (MountId, Origin, ClientRead);
 pub type DesktopRead = (CommandAuthority, InstalledRead);
 pub type InstalledReadReply = (u64, MountId, ReadState);
@@ -112,6 +114,7 @@ struct Live {
     dispatcher: Dispatcher,
     operations: Operations,
     command_report: Option<(OperationId, CommandReport)>,
+    editors: editors::Editors,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -245,6 +248,7 @@ impl Mounted {
                 dispatcher: Dispatcher::default(),
                 operations: Operations::default(),
                 command_report: None,
+                editors: editors::Editors::default(),
             }),
         });
         mounted.publish(&ReadState::Loading)?;
@@ -295,6 +299,7 @@ impl Mounted {
     fn clear_read(&self) {
         let mut live = self.live.lock().expect("mounted project page");
         let _ = live.bindings.paint(self.mount, []);
+        live.update_editors(None);
         live.frame = None;
         live.failure = None;
         live.read_state = "loading";
@@ -302,7 +307,9 @@ impl Mounted {
 
     /// Leaves the last rendered plan available while disabling all its actions.
     pub fn disarm(&self) {
-        self.live.lock().expect("mounted project page").active = false;
+        let mut live = self.live.lock().expect("mounted project page");
+        live.active = false;
+        live.update_editors(None);
     }
 
     /// Captures the same action a painted native control will send on press.
@@ -402,6 +409,12 @@ impl Mounted {
                     live.finish(settled.id);
                 }
             }
+        }
+        if !self.source.editors().is_empty() {
+            live.update_editors(match read {
+                ReadState::Ready(page) => Some(page),
+                _ => None,
+            });
         }
         live.frame = Some(candidate);
         live.failure = None;
@@ -517,6 +530,7 @@ impl Mounted {
             };
         };
         let page = Arc::downgrade(self);
+        let child_permits = permits.clone();
         let drawn = Draw {
             preserve_focus: None,
             palette: &Palette::HEIKO,
@@ -530,7 +544,17 @@ impl Mounted {
                     page.press(state, handle);
                 }
             }),
-            child: &|_| None,
+            child: &|token| {
+                frame.editor_rows.get(&token).map(|record| {
+                    self.draw_editors(
+                        &live,
+                        record,
+                        compact,
+                        width,
+                        child_permits.as_ref(),
+                    )
+                })
+            },
             compact,
             width,
         }
@@ -612,22 +636,29 @@ impl Mounted {
             &proposal,
             &SubmittedFields::new(),
         ) {
-            Ok(operation) => {
-                live.operations.submit(
-                    self.origin.clone(),
-                    &operation,
-                    Some(self.mount),
-                );
-                state.client_submissions.push(Submission {
-                    origin: self.origin.clone(),
-                    operation,
-                    initiator: self.mount,
-                    authority: self.authority,
-                });
-            }
+            Ok(operation) => self.submit(state, &mut live, operation),
             Err(_) => {
                 dispatcher.finish(accepted.request);
             }
+        }
+    }
+    fn submit(
+        &self,
+        state: &mut RuneShellState,
+        live: &mut Live,
+        operation: Frozen,
+    ) {
+        if live.operations.submit(
+            self.origin.clone(),
+            &operation,
+            Some(self.mount),
+        ) {
+            state.client_submissions.push(Submission {
+                origin: self.origin.clone(),
+                operation,
+                initiator: self.mount,
+                authority: self.authority,
+            });
         }
     }
 }
@@ -705,23 +736,29 @@ impl Live {
                     .operations
                     .get(key.operation)
                     .map(|entry| entry.state().clone());
-                if let Some(settled) = self.operations.answer(
+                let settled = self.operations.answer(
                     &key.origin,
                     key.operation,
                     outcome.clone(),
-                ) {
+                );
+                if settled.is_none()
+                    && before.as_ref()
+                        == self
+                            .operations
+                            .get(key.operation)
+                            .map(|entry| entry.state())
+                {
+                    return false;
+                }
+                if !matches!(outcome, Outcome::Accepted) {
+                    self.deliver_editor(key.operation, outcome);
+                }
+                if let Some(settled) = settled {
                     if matches!(settled.state, OperationState::Conflict(_)) {
                         self.dispatcher.finish(settled.id);
                     } else {
                         self.finish(settled.id);
                     }
-                } else if before.as_ref()
-                    == self
-                        .operations
-                        .get(key.operation)
-                        .map(|entry| entry.state())
-                {
-                    return false;
                 }
             }
         }
@@ -731,6 +768,7 @@ impl Live {
 
     fn fail(&mut self, mount: MountId, diagnostic: String) -> String {
         let _ = self.bindings.paint(mount, []);
+        self.update_editors(None);
         self.frame = None;
         self.read_state = "error";
         self.failure = Some(diagnostic.clone());
@@ -991,10 +1029,21 @@ impl RuneShellState {
             .get(&key)
             .is_some_and(|active| Arc::ptr_eq(active, mounted))
         {
+            mounted.disarm();
             self.client_pages.remove(&key);
             true
         } else {
             false
+        }
+    }
+
+    pub(crate) fn reconcile_client_page_editors(
+        &self,
+        route: &Route,
+        project: Option<&str>,
+    ) {
+        for page in self.client_pages.values() {
+            page.hide_editors(route, project);
         }
     }
 

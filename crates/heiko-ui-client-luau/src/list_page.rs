@@ -8,7 +8,7 @@ use heiko_ui_client::{
     binding::{LocalControl, MountId},
     contract::{Command, MAX_COMMAND_ARGUMENT_BYTES, QueryResult},
     diagnostic::SourceSpan,
-    plan::{BindingRef, Limits, Node, NodeKey, Plan},
+    plan::{BindingRef, Limits, MountToken, Node, NodeKey, Plan},
     points::Point,
     read::{FieldValue, QueryKey, QueryScope, ReadState},
     resolve::{PublicPin, Resolution, Resolutions},
@@ -40,7 +40,7 @@ use crate::{
 type Pins = BTreeMap<String, PublicPin>;
 
 mod editor;
-pub use editor::{RowEditor, RowEditorIssue};
+pub use editor::{EditorInstance, RowEditor, RowEditorIssue};
 
 pub(crate) fn install_pins(lua: &Lua, pins: Pins) {
     lua.set_app_data(Imports(pins));
@@ -123,6 +123,7 @@ pub struct Frame {
     pub bindings: BTreeMap<BindingRef, LocalControl>,
     pub targets: BTreeMap<LocalControl, Binding>,
     pub source: SourceSpan,
+    pub editor_rows: BTreeMap<MountToken, RecordId>,
     pub sources: BTreeMap<LocalControl, SourceSpan>,
 }
 
@@ -269,6 +270,7 @@ impl ListPage {
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
             let mut sources = BTreeMap::new();
+            let mut editor_rows = BTreeMap::new();
             let mut children = vec![Node::Text { key: None, text: page.title.clone() }];
             match read {
                 ReadState::Ready(page) if !read.is_empty() => {
@@ -287,9 +289,18 @@ impl ListPage {
                             })?;
                             let child = Node::decode(output(lua, value)?)
                                 .map_err(Error::external)?;
+                            let mut row = vec![child];
+                            if !list.editors.is_empty() {
+                                let token = MountToken(editor_rows.len() as u64);
+                                editor_rows.insert(token, record.reference.id.clone());
+                                row.push(Node::Mount {
+                                    key: NodeKey("row-editor".to_owned()),
+                                    token,
+                                });
+                            }
                             children.push(Node::Row {
                                 key: Some(NodeKey(format!("row:{}", record.reference.id.as_str()))),
-                                children: vec![child],
+                                children: row,
                             });
                         }
                         Ok(())
@@ -322,7 +333,7 @@ impl ListPage {
                 self.collection.program().modules.contains_key(module).then(|| relative.to_owned())
             }).unwrap_or_else(|| format!("src/{}.luau", self.collection.module()));
             let source = SourceSpan { file, line: info.line_defined.unwrap_or(1).max(1) };
-            Ok(Frame { plan, bindings, targets, source, sources })
+            Ok(Frame { plan, bindings, targets, source, sources, editor_rows })
         })
     }
 }
