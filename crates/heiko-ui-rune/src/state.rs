@@ -3045,15 +3045,14 @@ impl RuneShellState {
             self.slash_suggestions_dismissed = false;
         }
         self.composer_draft_key = key;
-        if self.composer.text != workspace_text {
-            if key_changed {
+        if key_changed {
+            if self.composer.text != workspace_text
+                || self.composer.is_composing()
+            {
                 self.composer.replace_text(workspace_text.to_owned());
-            } else {
-                merge_remote_text(
-                    &mut self.composer,
-                    workspace_text.to_owned(),
-                );
             }
+        } else if self.composer.text != workspace_text {
+            merge_remote_text(&mut self.composer, workspace_text.to_owned());
         }
     }
 

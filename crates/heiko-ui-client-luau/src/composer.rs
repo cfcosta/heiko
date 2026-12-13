@@ -5,6 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub use heiko_ui_client::composer::{FieldProps, Mode};
 use heiko_ui_client::{
     ClientContribution,
     binding::{LocalControl, Owner},
@@ -28,6 +29,15 @@ static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Props {
     pub compact: bool,
+}
+
+impl From<Props> for FieldProps {
+    fn from(props: Props) -> Self {
+        Self {
+            compact: props.compact,
+            mode: Mode::Run,
+        }
+    }
 }
 
 /// The bundled composer keeps this identity across wrapper frames.
@@ -64,11 +74,12 @@ impl Wrapper {
 
     pub fn compose<'a>(
         &self,
-        props: Props,
+        props: impl Into<FieldProps>,
         base: &'a Base,
         ancestry: &[Owner],
         cancel: &Cancellation,
     ) -> Result<Frame<'a>, Failure> {
+        let props = props.into();
         let source = format!(
             "src/{}.luau contribution {:?}",
             self.collection.module(),
@@ -735,5 +746,47 @@ return ui.stack({ui.text("Check project"), base})
         let (_, mut pass) = Lower::seal(&lua).unwrap();
         let failure = pass.value(&lua, Value::UserData(old), 1).unwrap_err();
         assert!(failure.to_string().contains("expired"));
+    }
+
+    #[test]
+    fn client_composer_field_props_expose_mode_without_draft_for_all_three_surfaces()
+     {
+        let wrapper = fixture(
+            r#"
+assert(props.draft == nil and base ~= nil)
+return ui.stack({ui.text("mode:" .. props.mode .. ":" .. tostring(props.compact)), base})
+"#,
+        );
+        let base = base();
+        let cancel = Cancellation::default();
+        for (mode, expected_mode) in [
+            (Mode::NewRun, "new_run"),
+            (Mode::Run, "run"),
+            (Mode::Preview, "preview"),
+        ] {
+            for compact in [false, true] {
+                let frame = wrapper
+                    .compose(FieldProps { compact, mode }, &base, &[], &cancel)
+                    .unwrap();
+                let (token, mounted) = frame.mounted.unwrap();
+                assert!(std::ptr::eq(mounted, &base));
+                let Node::Stack { children, .. } = frame.plan.root() else {
+                    panic!("expected stack");
+                };
+                assert_eq!(
+                    children,
+                    &[
+                        Node::Text {
+                            key: None,
+                            text: format!("mode:{expected_mode}:{compact}"),
+                        },
+                        Node::Mount {
+                            key: NodeKey("base".to_owned()),
+                            token,
+                        },
+                    ]
+                );
+            }
+        }
     }
 }

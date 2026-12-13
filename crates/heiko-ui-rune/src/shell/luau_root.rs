@@ -253,6 +253,7 @@ pub(super) fn prepare_verified(
     verified: &heiko_ui_client::bundle::Verified,
     identity: &heiko_ui_client::ClientContribution,
     installation: u64,
+    children: &Children,
 ) -> Result<Prepared, String> {
     let approval = heiko_ui_client_luau::bundle::Approval {
         package: &identity.package,
@@ -264,7 +265,7 @@ pub(super) fn prepare_verified(
         verified,
         &approval,
         installation,
-        &state.public_children,
+        children,
         None,
     )?;
     if declared != *identity {

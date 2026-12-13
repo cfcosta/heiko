@@ -14,7 +14,7 @@ use heiko_ui_client::{
 use heiko_ui_client_luau::{
     Cancellation,
     bundle::{Approval, load_contributions},
-    composer::{Base, Props, Wrapper},
+    composer::{Base, FieldProps, Mode, Wrapper},
     contributions::Collection,
     list_page::ListPage,
     status::{RunStatus, StatusLine, StatusSet},
@@ -202,6 +202,34 @@ fn native_composer() -> ClientContribution {
     }
 }
 
+pub(crate) fn composer_mode(
+    workspace: &HeadlessWorkspace,
+    run: Option<&heiko_ui_state::view::RunView>,
+) -> Option<Mode> {
+    match workspace.route() {
+        Route::NewRun if workspace.active_project_id().is_some() => {
+            Some(Mode::NewRun)
+        }
+        Route::Run(_) if run.is_some_and(|run| run.ending.is_none()) => {
+            Some(Mode::Run)
+        }
+        Route::Inbox { done: false, .. } => {
+            let target = workspace.composer_target_run()?;
+            workspace
+                .synced
+                .runs
+                .iter()
+                .any(|entry| {
+                    entry.id == target
+                        && entry.ending.is_none()
+                        && workspace.run_in_active_project(entry)
+                })
+                .then_some(Mode::Preview)
+        }
+        _ => None,
+    }
+}
+
 impl Package {
     fn load(
         verified: &Verified,
@@ -313,6 +341,23 @@ impl Children {
             Some(notice),
             peer,
         )
+    }
+
+    pub(super) fn mount_bundled_package(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+        peer: Option<&ClientScope>,
+    ) -> Result<(), String> {
+        if self.packages.iter().any(|installed| {
+            &installed.id == approval.package
+                && installed.digest == verified.digest()
+                && installed.peer.as_ref() == peer
+                && installed.notice.is_none()
+        }) {
+            return Ok(());
+        }
+        self.mount_child_package(verified, approval, None, peer)
     }
 
     fn mount_child_package(
@@ -438,9 +483,7 @@ impl Children {
         project_pages: &[PageEntry],
     ) -> Vec<Slot> {
         let route = workspace.route();
-        let has_composer = matches!(route, Route::NewRun)
-            && workspace.active_project_id().is_some()
-            || run.is_some_and(|run| run.ending.is_none());
+        let has_composer = composer_mode(workspace, run).is_some();
         let declarations = self
             .packages
             .iter()
@@ -606,6 +649,7 @@ impl Children {
             mount,
             0,
             state.layout,
+            Mode::Run,
             state.screen_width(),
             || Some(el()),
         )?;
@@ -735,12 +779,21 @@ impl RuneShellState {
                     _ => el(),
                 }
             }
-            View::Composer(wrapper) => self
-                .draw_composer_wrapper(
+            View::Composer(wrapper) => {
+                let mode = self
+                    .with_workspace(|workspace| {
+                        composer_mode(
+                            workspace,
+                            workspace.selected_client_run().run(),
+                        )
+                    })
+                    .unwrap_or(Mode::Run);
+                self.draw_composer_wrapper(
                     wrapper,
                     slot.mount,
                     installation,
                     frame.layout,
+                    mode,
                     frame.viewport.0,
                     || {
                         crate::screens::draw_scoped_composer(
@@ -751,7 +804,8 @@ impl RuneShellState {
                         )
                     },
                 )
-                .unwrap_or_else(unavailable),
+                .unwrap_or_else(unavailable)
+            }
         }
     }
 
@@ -761,6 +815,7 @@ impl RuneShellState {
         mount: MountId,
         window: u64,
         layout: ShellLayout,
+        mode: Mode,
         width: f32,
         native: impl Fn() -> Option<El>,
     ) -> Result<El, String> {
@@ -781,8 +836,9 @@ impl RuneShellState {
                 key: NodeKey("composer-input".to_owned()),
             },
         };
-        let props = Props {
+        let props = FieldProps {
             compact: layout.is_phone(),
+            mode,
         };
         let wrapped = wrapper
             .compose(props, &base, &[], &Cancellation::default())
@@ -824,9 +880,37 @@ impl RuneShellState {
             .is_some_and(|(identity, _)| &identity.package == package)
     }
 
-    pub(crate) fn wrap_legacy_composer(
+    /// Returns the active contribution owner for `Point::Composer` on the
+    /// current route, or `None` when no composer is active or the selected
+    /// override is unavailable.
+    pub fn active_composer_owner(&self) -> Option<ClientContribution> {
+        let (selected, _) = self.root_composer_selection();
+        self.with_workspace(|workspace| {
+            self.selected_public_children(&selected, workspace, &[])
+                .into_iter()
+                .find(|slot| slot.point == Point::Composer)
+                .filter(|slot| !slot.unavailable)
+                .map(|slot| slot.owner)
+        })
+    }
+
+    pub(crate) fn composer_override_unavailable(&self) -> bool {
+        if self.public_children.composer_override.is_none() {
+            return false;
+        }
+        let (selected, _) = self.root_composer_selection();
+        self.with_workspace(|workspace| {
+            self.selected_public_children(&selected, workspace, &[])
+                .into_iter()
+                .find(|slot| slot.point == Point::Composer)
+                .is_some_and(|slot| slot.unavailable)
+        })
+    }
+
+    pub(crate) fn wrap_composer_field(
         &self,
         layout: ShellLayout,
+        mode: Mode,
         native: impl Fn(Option<ComposerAuthority>) -> El,
     ) -> El {
         if self.public_children.packages.is_empty()
@@ -864,7 +948,15 @@ impl RuneShellState {
         else {
             return native(None);
         };
-        let route = self.with_workspace(|workspace| workspace.route().clone());
+        let (route, project, draft_key, target_run) =
+            self.with_workspace(|workspace| {
+                (
+                    workspace.route().clone(),
+                    workspace.active_project_id(),
+                    workspace.composer_draft_key(),
+                    workspace.composer_target_run(),
+                )
+            });
         let authority: ComposerAuthority = Rc::new(move |state| {
             if state.client_consent.offer.is_some()
                 || state.root_composer_selection().1 != installation
@@ -873,9 +965,13 @@ impl RuneShellState {
             }
             state.with_workspace(|workspace| {
                 workspace.route() == &route
+                    && workspace.active_project_id() == project
+                    && workspace.composer_draft_key() == draft_key
+                    && workspace.composer_target_run() == target_run
                     && state
                         .selected_public_children(&selected, workspace, &[])
-                        .contains(&slot)
+                        .iter()
+                        .any(|current| current == &slot && !current.unavailable)
             })
         });
         self.draw_composer_wrapper(
@@ -883,6 +979,7 @@ impl RuneShellState {
             mount,
             installation,
             layout,
+            mode,
             self.screen_width(),
             || Some(native(Some(Rc::clone(&authority)))),
         )
@@ -906,9 +1003,15 @@ impl RuneShellState {
     ) -> Rc<dyn Fn(&RuneShellState) -> bool> {
         let placement = Arc::downgrade(placement);
         let slot = slot.clone();
-        let (route, project) = self.with_workspace(|workspace| {
-            (workspace.route().clone(), workspace.active_project_id())
-        });
+        let (route, project, draft_key, target_run) =
+            self.with_workspace(|workspace| {
+                (
+                    workspace.route().clone(),
+                    workspace.active_project_id(),
+                    workspace.composer_draft_key(),
+                    workspace.composer_target_run(),
+                )
+            });
         Rc::new(move |state| {
             if placement.strong_count() == 0
                 || state.client_consent.offer.is_some()
@@ -929,6 +1032,12 @@ impl RuneShellState {
             state.with_workspace(|workspace| {
                 if workspace.route() != &route
                     || workspace.active_project_id() != project
+                {
+                    return false;
+                }
+                if slot.point == Point::Composer
+                    && (workspace.composer_draft_key() != draft_key
+                        || workspace.composer_target_run() != target_run)
                 {
                     return false;
                 }
@@ -1651,5 +1760,382 @@ end }}
             assert_eq!(calls(&runner), expected + count);
             assert_eq!(has(&runner, "New alpha status"), count >= 1);
         }
+    }
+
+    fn count_live_composer_inputs(runner: &RuneScreenRunner) -> usize {
+        runner
+            .elements()
+            .iter()
+            .filter(|el| {
+                !el.exiting && el.key.as_deref() == Some("composer-input")
+            })
+            .count()
+    }
+
+    fn composer_input_focused(runner: &RuneScreenRunner) -> bool {
+        runner.elements().iter().any(|el| {
+            !el.exiting
+                && el.key.as_deref() == Some("composer-input")
+                && el.focused
+        })
+    }
+
+    fn composer_field_state() -> RuneShellState {
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![
+                    Project::new("proj-a", "Alpha", []),
+                    Project::new("proj-b", "Beta", []),
+                ],
+                ..Default::default()
+            }),
+            0,
+        );
+        let run_a =
+            RunView::new(RunId("run-a".into()), "Alpha run", "coder", "model")
+                .in_project("proj-a", "proj-a");
+        let run_b =
+            RunView::new(RunId("run-b".into()), "Beta run", "coder", "model")
+                .in_project("proj-b", "proj-b");
+        state.apply_host_update(&HostUpdate::Run(Box::new(run_a)), 1);
+        state.apply_host_update(&HostUpdate::Run(Box::new(run_b)), 2);
+        state.select_workspace_project(&"proj-a".into());
+        state.navigate_workspace(Route::Run(RunId("run-a".into())));
+        state.take_workspace_events();
+        state
+    }
+
+    const BASELINE_COMPOSER: &str =
+        include_str!("../../../../client/default/src/composer.luau");
+
+    const HINT_WRAPPER: &str = r#"
+local ui = require("heiko").ui
+return ui.replace.composer {
+    id = "review-hint",
+    render = function(props, base)
+        return ui.stack({
+            ui.text("Review hint (" .. props.mode .. ")"),
+            base,
+        })
+    end,
+}
+"#;
+
+    fn mount_baseline_composer(state: &mut RuneShellState) {
+        let source = format!(
+            "local composer = (function()\n{BASELINE_COMPOSER}\nend)()\nreturn composer.contribution"
+        );
+        mount(state, "heiko-default-root", &source).unwrap();
+    }
+
+    #[test]
+    fn client_composer_field_unicode_preedit_swap_commit_project_switch_and_phone_return()
+     {
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            workspace::WorkspaceEvent,
+        };
+        use rune::Ime;
+
+        let mut catalog = root::Catalog::default();
+        let baseline_root =
+            root(&mut catalog, "heiko-default-root", "return body");
+        let wrapped_root = root(
+            &mut catalog,
+            "wrapped-layout",
+            "return ui.stack({ ui.text('Wrapped host'), body })",
+        );
+
+        let mut desktop_state = composer_field_state();
+        mount_baseline_composer(&mut desktop_state);
+        mount(&mut desktop_state, "wrapped-layout", HINT_WRAPPER).unwrap();
+
+        let mut desktop = RuneScreenRunner::with_root(
+            desktop_state,
+            (1440.0, 900.0),
+            &catalog,
+            &baseline_root,
+        )
+        .unwrap();
+
+        // Active contribution owner is baseline composer; exactly one editor exists.
+        assert_eq!(
+            desktop.state().active_composer_owner(),
+            Some(identity("heiko-default-root", "composer"))
+        );
+        assert_eq!(count_live_composer_inputs(&desktop), 1);
+        // Pickers, slash commands, and submit remain on separate mounts.
+        assert!(
+            desktop
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("composer-model-picker"))
+        );
+        assert!(
+            desktop
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("composer-slash-btn"))
+        );
+        assert!(
+            desktop
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("composer-submit"))
+        );
+
+        // Type Unicode on desktop and start IME preedit.
+        desktop.click("composer-input").unwrap();
+        assert!(composer_input_focused(&desktop));
+        desktop.ime(Ime::Commit("héllo 並行".into()));
+        let typed_events = desktop.state_mut().take_workspace_events();
+        assert!(typed_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Ui {
+                event,
+                class_a: Some(_),
+            } if event.plugin == COMPOSER_DRAFT_PLUGIN
+                && event.key == "draft.run.run-a"
+                && event.value.as_ref().and_then(|v| v.as_str()) == Some("héllo 並行")
+        )));
+        assert!(typed_events.iter().all(|ev| !matches!(
+            ev,
+            WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+        )));
+
+        desktop.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+        assert!(desktop.state().composer.is_composing());
+        assert_eq!(desktop.state().composer_text(), "héllo 並行");
+        assert!(
+            desktop.state_mut().take_workspace_events().is_empty(),
+            "IME preedit must stay local and never emit CRDT deltas"
+        );
+
+        // Swap to wrapped layout during active preedit: moves existing editor without cloning.
+        desktop.choose_root(&catalog, &wrapped_root).unwrap();
+        assert_eq!(
+            desktop.state().active_composer_owner(),
+            Some(identity("wrapped-layout", "review-hint"))
+        );
+        place(&desktop, "Review hint (run)");
+        assert_eq!(count_live_composer_inputs(&desktop), 1);
+        assert!(composer_input_focused(&desktop));
+        assert!(desktop.state().composer.is_composing());
+        assert!(desktop.state_mut().take_workspace_events().is_empty());
+
+        // Commit IME preedit while wrapped.
+        desktop.ime(Ime::Commit("語".into()));
+        assert!(!desktop.state().composer.is_composing());
+        assert_eq!(desktop.state().composer_text(), "héllo 並行語");
+        let commit_events = desktop.state_mut().take_workspace_events();
+        assert!(commit_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Ui {
+                event,
+                class_a: Some(_),
+            } if event.plugin == COMPOSER_DRAFT_PLUGIN
+                && event.key == "draft.run.run-a"
+                && event.value.as_ref().and_then(|v| v.as_str()) == Some("héllo 並行語")
+        )));
+        assert!(commit_events.iter().all(|ev| !matches!(
+            ev,
+            WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+        )));
+
+        // Change project to proj-b, resize to phone, and return to proj-a / run-a on phone.
+        desktop
+            .state_mut()
+            .select_workspace_project(&"proj-b".into());
+        desktop
+            .state_mut()
+            .navigate_workspace(Route::Run(RunId("run-b".into())));
+        desktop.resize(390.0, 844.0);
+        assert_eq!(desktop.state().composer_text(), "");
+        assert_eq!(count_live_composer_inputs(&desktop), 1);
+
+        desktop
+            .state_mut()
+            .select_workspace_project(&"proj-a".into());
+        desktop
+            .state_mut()
+            .navigate_workspace(Route::Run(RunId("run-a".into())));
+        desktop.invalidate();
+        desktop.settle();
+
+        assert_eq!(desktop.state().composer_text(), "héllo 並行語");
+        assert_eq!(
+            desktop.state().with_workspace(|ws| ws.route().clone()),
+            Route::Run(RunId("run-a".into()))
+        );
+        assert_eq!(
+            desktop.state().active_composer_owner(),
+            Some(identity("wrapped-layout", "review-hint"))
+        );
+        assert_eq!(count_live_composer_inputs(&desktop), 1);
+        desktop.click("composer-input").unwrap();
+        assert!(composer_input_focused(&desktop));
+    }
+
+    #[test]
+    fn client_composer_field_remove_wrapper_during_composition_blocks_late_edit_and_hidden_editor()
+     {
+        use heiko_ui_state::workspace::WorkspaceEvent;
+        use rune::Ime;
+
+        let mut catalog = root::Catalog::default();
+        let baseline_root =
+            root(&mut catalog, "heiko-default-root", "return body");
+
+        let mut state = composer_field_state();
+        let run_a2 = RunView::new(
+            RunId("run-a2".into()),
+            "Second alpha run",
+            "coder",
+            "model",
+        )
+        .in_project("proj-a", "proj-a");
+        state.apply_host_update(&HostUpdate::Run(Box::new(run_a2)), 3);
+        state.take_workspace_events();
+
+        mount_baseline_composer(&mut state);
+        mount(&mut state, "hint-pkg", HINT_WRAPPER).unwrap();
+        state
+            .set_client_composer_override(Some(identity(
+                "hint-pkg",
+                "review-hint",
+            )))
+            .unwrap();
+
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (1440.0, 900.0),
+            &catalog,
+            &baseline_root,
+        )
+        .unwrap();
+
+        assert_eq!(
+            runner.state().active_composer_owner(),
+            Some(identity("hint-pkg", "review-hint"))
+        );
+        runner.click("composer-input").unwrap();
+        runner.ime(Ime::Commit("keep-a".into()));
+        let _ = runner.state_mut().take_workspace_events();
+
+        // Start IME preedit on run-a.
+        runner.ime(Ime::Preedit("未".into(), Some((3, 3)), Vec::new()));
+        assert!(runner.state().composer.is_composing());
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+
+        // Remove the wrapper package during composition.
+        runner
+            .state_mut()
+            .unmount_client_child_package(&PackageId::new("hint-pkg"));
+        runner.invalidate();
+        runner.settle();
+
+        // Unavailable state: no hidden legacy editor may exist or satisfy focus.
+        place(&runner, "Composer hint-pkg is unavailable");
+        assert_eq!(runner.state().active_composer_owner(), None);
+        assert_eq!(count_live_composer_inputs(&runner), 0);
+        assert!(!composer_input_focused(&runner));
+        assert!(runner.click("composer-input").is_err());
+        assert!(runner.click("composer-submit").is_err());
+        assert_eq!(runner.state().composer_text(), "keep-a");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+
+        // Switch to another run and attempt to inject a late edit + Enter.
+        runner
+            .state_mut()
+            .navigate_workspace(Route::Run(RunId("run-a2".into())));
+        runner.invalidate();
+        runner.settle();
+        runner.ime(Ime::Commit("stale-late-edit".into()));
+        runner.send_key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods::default(),
+        });
+
+        let after_late = runner.state_mut().take_workspace_events();
+        assert!(
+            after_late.iter().all(|ev| !matches!(
+                ev,
+                WorkspaceEvent::Say { .. }
+                    | WorkspaceEvent::NewRun { .. }
+                    | WorkspaceEvent::Ui { .. }
+            )),
+            "late edit after wrapper removal must not forward change or submit: {after_late:?}"
+        );
+        assert_eq!(runner.state().composer_text(), "");
+        assert!(!runner.state().composer.is_composing());
+
+        // Clear override and return to run-a: original text is intact, preedit was never replicated.
+        runner
+            .state_mut()
+            .set_client_composer_override(None)
+            .unwrap();
+        runner
+            .state_mut()
+            .navigate_workspace(Route::Run(RunId("run-a".into())));
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(
+            runner.state().active_composer_owner(),
+            Some(identity("heiko-default-root", "composer"))
+        );
+        assert_eq!(count_live_composer_inputs(&runner), 1);
+        assert_eq!(runner.state().composer_text(), "keep-a");
+    }
+
+    #[test]
+    fn client_composer_field_modes_cover_new_run_existing_run_and_preview() {
+        let mut catalog = root::Catalog::default();
+        let host = root(&mut catalog, "wrapped-layout", "return body");
+
+        let mut state = composer_field_state();
+        let mut waiting = RunView::new(
+            RunId("run-wait".into()),
+            "Waiting run",
+            "coder",
+            "model",
+        )
+        .in_project("proj-a", "proj-a");
+        waiting
+            .items
+            .push(heiko_ui_state::view::Item::Text("Need input?".into()));
+        state.apply_host_update(&HostUpdate::Run(Box::new(waiting)), 4);
+        mount(&mut state, "wrapped-layout", HINT_WRAPPER).unwrap();
+
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (1440.0, 900.0),
+            &catalog,
+            &host,
+        )
+        .unwrap();
+
+        // 1. Existing run
+        place(&runner, "Review hint (run)");
+        assert_eq!(count_live_composer_inputs(&runner), 1);
+
+        // 2. New run
+        runner.state_mut().navigate_workspace(Route::NewRun);
+        runner.invalidate();
+        runner.settle();
+        place(&runner, "Review hint (new_run)");
+        assert_eq!(count_live_composer_inputs(&runner), 1);
+
+        // 3. Inbox preview
+        runner.state_mut().navigate_workspace(Route::Inbox {
+            done: false,
+            item: Some("inbox-run-wait".into()),
+        });
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(
+            runner.state().active_composer_owner(),
+            Some(identity("wrapped-layout", "review-hint"))
+        );
     }
 }

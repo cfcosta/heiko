@@ -5,6 +5,7 @@ pub mod activation;
 pub mod agent_form;
 pub mod binding;
 pub mod bundle;
+pub mod composer;
 pub mod contract;
 pub mod diagnostic;
 pub mod graph;

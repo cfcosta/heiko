@@ -322,12 +322,27 @@ impl RuneShellState {
             .and_then(|owner| Identity::from_notice(&owner.notice))
     }
 
+    fn unmount_packaged_default_children(&mut self) {
+        let default_id = super::packaged_root::identity();
+        if matches!(
+            &self.window_root,
+            ActiveRoot::Installed {
+                id,
+                release: None,
+                ..
+            } if *id == default_id
+        ) {
+            self.public_children.unmount_package(&default_id.package);
+        }
+    }
+
     /// Returns to the trusted native root and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
         self.retire_release_project_pages();
         if let Some(owner) = self.release_children_owner() {
             self.public_children.unmount_release(&owner);
         }
+        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
@@ -340,12 +355,25 @@ impl RuneShellState {
     ) -> Result<(), String> {
         let id = super::packaged_root::identity();
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let approval = heiko_ui_client_luau::bundle::Approval {
+            package: &id.package,
+            digest: verified.digest(),
+            pins: &std::collections::BTreeMap::new(),
+        };
+        let mut staged_children = self.public_children.clone();
+        staged_children.mount_bundled_package(
+            verified,
+            &approval,
+            self.client_scope.as_ref(),
+        )?;
         let Prepared { render, client } = super::luau_root::prepare_verified(
             self,
             verified,
             &id,
             installation,
+            &staged_children,
         )?;
+        self.public_children = staged_children;
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
@@ -364,6 +392,7 @@ impl RuneShellState {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let Prepared { render, client } =
             super::luau_root::prepare(self, root, installation)?;
+        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
@@ -383,6 +412,7 @@ impl RuneShellState {
     ) -> Result<(), Error> {
         let root = catalog.resolve(choice, self)?;
         self.retire_release_project_pages();
+        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         self.window_root = root;
         Ok(())

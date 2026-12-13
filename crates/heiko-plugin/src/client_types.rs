@@ -77,7 +77,8 @@ export type ComponentEvent =
     { read kind: "local", read name: string, read data: unknown }
     | { read kind: "service_outcome", read request: string, read outcome: ClientOutcome }
 export type Piece = { read piece: string }
-export type ComposerProps = { read compact: boolean }
+export type ComposerMode = "new_run" | "run" | "preview"
+export type ComposerProps = { read compact: boolean, read mode: ComposerMode }
 export type ComposerBase = { read __heiko_composer_base: "native" }
 type ComposerView = Piece | ComposerBase
 type ComposerContribution = { read point: "composer", read id: string, read wraps: string?, read render: (ComposerProps, ComposerBase) -> ComposerView }

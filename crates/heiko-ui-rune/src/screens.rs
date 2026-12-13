@@ -1590,23 +1590,18 @@ pub(crate) fn draw_inbox_reply(
     permits: ComposerAuthority,
     submit: ComposerSubmit,
 ) -> El {
-    state.wrap_legacy_composer(layout, |authority| {
-        let permits = Rc::clone(&permits);
-        let guarded: ComposerAuthority = Rc::new(move |state| {
-            permits(state)
-                && authority.as_ref().is_none_or(|check| check(state))
-        });
-        draw_composer(
-            state,
-            layout,
-            "Send",
-            "Or answer in your own words",
-            ComposerLook::Run,
-            theme,
-            Some(guarded),
-            Some(Rc::clone(&submit)),
-        )
-    })
+    draw_composer(
+        state,
+        layout,
+        "Send",
+        "Or answer in your own words",
+        ComposerLook::Run,
+        theme,
+        Some(permits),
+        Some(submit),
+        true,
+        heiko_ui_client::composer::Mode::Preview,
+    )
 }
 
 pub(crate) fn draw_scoped_composer(
@@ -1615,10 +1610,17 @@ pub(crate) fn draw_scoped_composer(
     theme: &Theme,
     permits: ComposerAuthority,
 ) -> Option<El> {
-    let route = state.with_workspace(|workspace| workspace.route().clone());
-    let (verb, placeholder, look) = match route {
-        Route::NewRun => ("Start", "Describe the task", ComposerLook::New),
-        Route::Run(_) => (
+    let mode = state.with_workspace(|workspace| {
+        crate::shell::client_children::composer_mode(
+            workspace,
+            workspace.selected_client_run().run(),
+        )
+    })?;
+    let (verb, placeholder, look) = match mode {
+        heiko_ui_client::composer::Mode::NewRun => {
+            ("Start", "Describe the task", ComposerLook::New)
+        }
+        heiko_ui_client::composer::Mode::Run => (
             "Send",
             "Steer the run",
             if layout.is_phone() {
@@ -1627,7 +1629,9 @@ pub(crate) fn draw_scoped_composer(
                 ComposerLook::Run
             },
         ),
-        _ => return None,
+        heiko_ui_client::composer::Mode::Preview => {
+            ("Send", "Or answer in your own words", ComposerLook::Run)
+        }
     };
     Some(draw_composer(
         state,
@@ -1638,6 +1642,8 @@ pub(crate) fn draw_scoped_composer(
         theme,
         Some(permits),
         None,
+        false,
+        mode,
     ))
 }
 
@@ -1649,20 +1655,92 @@ fn composer_bar(
     look: ComposerLook,
     theme: &Theme,
 ) -> El {
-    state.wrap_legacy_composer(layout, |authority| {
-        draw_composer(
-            state,
-            layout,
-            verb,
-            placeholder,
-            look,
-            theme,
-            authority,
-            None,
-        )
-    })
+    let mode = if look == ComposerLook::New {
+        heiko_ui_client::composer::Mode::NewRun
+    } else {
+        heiko_ui_client::composer::Mode::Run
+    };
+    draw_composer(
+        state,
+        layout,
+        verb,
+        placeholder,
+        look,
+        theme,
+        None,
+        None,
+        true,
+        mode,
+    )
 }
 
+fn draw_composer_field(
+    s: &RuneShellState,
+    is_new: bool,
+    placeholder: &str,
+    t: &Theme,
+    permits: Option<ComposerAuthority>,
+    submit: Option<ComposerSubmit>,
+) -> El {
+    let field_style = text_style(if is_new {
+        Type::COMPOSER_LARGE
+    } else {
+        Type::COMPOSER
+    });
+    let may_edit = permits.clone();
+    let may_notify = permits.clone();
+    let may_paste = permits.clone();
+    let may_enter = permits;
+    let field = text_input(&s.composer, field_style)
+        .key("composer-input")
+        .label("Prompt")
+        .w_full()
+        .min_w(0.0)
+        .min_h(if is_new {
+            size::COMPOSER_NEW
+        } else {
+            control::MEDIUM
+        })
+        .color(t.text)
+        .placeholder(placeholder, t.dim)
+        .on_edit(edit_access(move |state: &mut RuneShellState| {
+            if may_edit.as_ref().is_none_or(|allows| allows(state)) {
+                &mut state.composer
+            } else {
+                state.client_editors.ignore()
+            }
+        }))
+        .on_input_change(move |state: &mut RuneShellState, _tx| {
+            if may_notify.as_ref().is_none_or(|allows| allows(state)) {
+                state.composer_input_changed();
+            }
+        })
+        .on_input_paste(move |state: &mut RuneShellState, content, _tx| {
+            may_paste.as_ref().is_none_or(|allows| allows(state))
+                && state.attach_clipboard_content(content)
+        })
+        .on_submit(move |state: &mut RuneShellState, _tx| {
+            if may_enter.as_ref().is_none_or(|allows| allows(state)) {
+                if let Some(submit) = &submit {
+                    submit(state);
+                } else {
+                    state.apply(ShellAction::SubmitPrompt);
+                }
+            }
+        });
+
+    if s.focus_plugin_composer {
+        field.on_mount(|state: &mut RuneShellState, tx| {
+            if std::mem::take(&mut state.focus_plugin_composer) {
+                tx.focus_when_shown("composer-input", false);
+            }
+        })
+    } else {
+        field
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_composer(
     s: &RuneShellState,
     layout: ShellLayout,
@@ -1672,6 +1750,8 @@ fn draw_composer(
     t: &Theme,
     permits: Option<ComposerAuthority>,
     submit: Option<ComposerSubmit>,
+    wrap_field: bool,
+    mode: heiko_ui_client::composer::Mode,
 ) -> El {
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
@@ -2085,62 +2165,38 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    let field_style = text_style(if is_new {
-        Type::COMPOSER_LARGE
-    } else {
-        Type::COMPOSER
-    });
-    let may_edit = permits.clone();
-    let may_notify = permits.clone();
-    let may_paste = permits.clone();
-    let may_enter = permits.clone();
-    let submit_from_field = submit.clone();
-    let field = text_input(&s.composer, field_style)
-        .key("composer-input")
-        .label("Prompt")
-        .w_full()
-        .min_w(0.0)
-        .min_h(if is_new {
-            size::COMPOSER_NEW
-        } else {
-            control::MEDIUM
-        })
-        .color(t.text)
-        .placeholder(placeholder, t.dim)
-        .on_edit(edit_access(move |state: &mut RuneShellState| {
-            if may_edit.as_ref().is_none_or(|allows| allows(state)) {
-                &mut state.composer
-            } else {
-                state.client_editors.ignore()
-            }
-        }))
-        .on_input_change(move |state: &mut RuneShellState, _tx| {
-            if may_notify.as_ref().is_none_or(|allows| allows(state)) {
-                state.composer_input_changed();
-            }
-        })
-        .on_input_paste(move |state: &mut RuneShellState, content, _tx| {
-            may_paste.as_ref().is_none_or(|allows| allows(state))
-                && state.attach_clipboard_content(content)
-        })
-        .on_submit(move |state: &mut RuneShellState, _tx| {
-            if may_enter.as_ref().is_none_or(|allows| allows(state)) {
-                if let Some(submit) = &submit_from_field {
-                    submit(state);
-                } else {
-                    state.apply(ShellAction::SubmitPrompt);
-                }
-            }
-        });
-
-    let field = if s.focus_plugin_composer {
-        field.on_mount(|state: &mut RuneShellState, tx| {
-            if std::mem::take(&mut state.focus_plugin_composer) {
-                tx.focus_when_shown("composer-input", false);
-            }
+    let field = if wrap_field {
+        let base_permits = permits.clone();
+        let submit_from_field = submit.clone();
+        s.wrap_composer_field(layout, mode, |authority| {
+            let combined: Option<ComposerAuthority> =
+                match (&base_permits, authority) {
+                    (Some(outer), Some(inner)) => {
+                        let outer = Rc::clone(outer);
+                        Some(Rc::new(move |state| outer(state) && inner(state)))
+                    }
+                    (Some(outer), None) => Some(Rc::clone(outer)),
+                    (None, Some(inner)) => Some(inner),
+                    (None, None) => None,
+                };
+            draw_composer_field(
+                s,
+                is_new,
+                placeholder,
+                t,
+                combined,
+                submit_from_field.clone(),
+            )
         })
     } else {
-        field
+        draw_composer_field(
+            s,
+            is_new,
+            placeholder,
+            t,
+            permits.clone(),
+            submit.clone(),
+        )
     };
 
     let input_area = if s.composer_images.is_empty() {
@@ -2318,7 +2374,9 @@ fn draw_composer(
     .focusable(true)
     .motion(tok::motion::SNAPPY)
     .on_press(move |state: &mut RuneShellState| {
-        if may_submit.as_ref().is_none_or(|allows| allows(state)) {
+        if !state.composer_override_unavailable()
+            && may_submit.as_ref().is_none_or(|allows| allows(state))
+        {
             state.apply(ShellAction::SubmitPrompt);
         }
     });
@@ -2340,14 +2398,16 @@ fn draw_composer(
             pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if permits.as_ref().is_none_or(|allows| allows(state)) {
+                    if !state.composer_override_unavailable()
+                        && permits.as_ref().is_none_or(|allows| allows(state))
+                    {
                         state.apply(ShellAction::SaveForLater)
                     }
                 })
         };
         actions.push(save_button.key("composer-save-later"));
     }
-    if submit.is_none() {
+    if submit.is_none() && !s.composer_override_unavailable() {
         actions.push(submit_btn);
     }
 
