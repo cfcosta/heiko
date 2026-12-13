@@ -1,0 +1,229 @@
+--!strict
+
+local heiko = require("heiko")
+local ui = heiko.ui
+
+local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
+	local rows: { heiko.Piece } = {}
+	local line: { heiko.Piece } = {}
+	local limit = math.max(1, per_row)
+	for _, item in items do
+		table.insert(line, item)
+		if #line == limit then
+			table.insert(rows, ui.style(ui.row(line), { spacing = "small" }))
+			line = {}
+		end
+	end
+	if #line > 0 then
+		table.insert(rows, ui.style(ui.row(line), { spacing = "small" }))
+	end
+	return rows
+end
+
+local function render_dep(
+	relation: string,
+	dep: heiko.IssueDetailDep,
+	project: string,
+	compact: boolean,
+	nav: heiko.Navigation
+): heiko.Piece
+	local btn = ui.style(
+		ui.button(
+			dep.title,
+			nav.issue_detail({ kind = "open_dep", project = project, issue = dep.id }),
+			"issue-dep-" .. dep.id
+		),
+		{ accessible_name = dep.title }
+	)
+	if compact then
+		return ui.style(
+			ui.stack({
+				ui.style(ui.text(relation .. " · " .. dep.id), { text = "caption" }),
+				btn,
+			}),
+			{ spacing = "none" }
+		)
+	end
+	return ui.style(
+		ui.row({
+			ui.style(ui.text(relation), { text = "caption" }),
+			btn,
+			ui.badge(dep.id, false),
+		}),
+		{ spacing = "small", align = "center" }
+	)
+end
+
+local function render(
+	detail: heiko.IssueDetail,
+	window: heiko.Window,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren
+): heiko.Piece
+	local compact = window.viewport.width < 720
+	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+
+	local triage = if detail.has_triage or detail.has_moves then children["native/issue-detail-triage"] else nil
+
+	local meta_items: { heiko.Piece } = {
+		ui.button("← Issues", nav.issue_detail({ kind = "back" }), "issue-back-btn"),
+		ui.style(ui.text(detail.issue), { text = "caption" }),
+	}
+	if detail.column ~= "" then
+		table.insert(meta_items, ui.badge(detail.column, false))
+	end
+	if detail.show_priority_pill and detail.priority ~= "" then
+		table.insert(meta_items, ui.badge(detail.priority, false))
+	end
+
+	local action_items: { heiko.Piece } = {}
+	if detail.can_edit and triage == nil then
+		table.insert(
+			action_items,
+			ui.button(
+				"Edit",
+				nav.issue_detail({ kind = "open_edit", project = detail.project, issue = detail.issue }),
+				"issue-edit"
+			)
+		)
+	end
+	if detail.launch_state == "pending" then
+		table.insert(action_items, ui.style(ui.text("Starting…"), { text = "caption", tone = "info" }))
+	elseif detail.can_launch then
+		local launch_label = if detail.launch_state == "failed" then "Retry start" else "Start run"
+		table.insert(
+			action_items,
+			ui.button(
+				launch_label,
+				nav.issue_detail({ kind = "start_run", project = detail.project, issue = detail.issue }),
+				"issue-start-run"
+			)
+		)
+	end
+
+	local header_items: { heiko.Piece } = {}
+	if compact then
+		table.insert(header_items, ui.style(ui.row(meta_items), { spacing = "small", align = "center" }))
+		if #action_items > 0 then
+			table.insert(header_items, ui.style(ui.row(action_items), { spacing = "small", align = "center" }))
+		end
+	else
+		local top_items: { heiko.Piece } = {}
+		for _, item in meta_items do
+			table.insert(top_items, item)
+		end
+		for _, item in action_items do
+			table.insert(top_items, item)
+		end
+		table.insert(header_items, ui.style(ui.row(top_items), { spacing = "small", align = "center" }))
+	end
+
+	if detail.launch_error and detail.launch_error ~= "" then
+		table.insert(header_items, ui.style(ui.text(detail.launch_error), { text = "caption", tone = "bad" }))
+	end
+
+	local header = ui.style(ui.stack(header_items), { spacing = "small" })
+
+	if not detail.found then
+		return ui.with_header(
+			header,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text(detail.title), { text = "heading" }),
+					ui.style(ui.text("This issue is no longer available in this project."), { tone = "neutral" }),
+				}),
+				{ spacing = "normal" }
+			)
+		)
+	end
+
+	local body_items: { heiko.Piece } = {
+		ui.style(ui.text(detail.title), { text = "heading" }),
+	}
+
+	if triage then
+		table.insert(body_items, triage)
+	end
+
+	if detail.description == "" then
+		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
+	else
+		table.insert(body_items, ui.text(detail.description))
+	end
+
+	if #detail.tags > 0 then
+		local tag_pieces: { heiko.Piece } = {}
+		for _, tag in detail.tags do
+			table.insert(tag_pieces, ui.badge(tag, false))
+		end
+		local tags_per_row = math.clamp(math.floor(available / 90), 2, 8)
+		for _, line in chunk_rows(tag_pieces, tags_per_row) do
+			table.insert(body_items, line)
+		end
+	end
+
+	if #detail.runs > 0 then
+		local run_items: { heiko.Piece } = {
+			ui.style(ui.text("Runs"), { text = "caption" }),
+		}
+		for _, run in detail.runs do
+			local open = ui.style(
+				ui.button(run.title, nav.issue_detail({ kind = "open_run", run = run.id }), "issue-run-" .. run.id),
+				{ accessible_name = run.title }
+			)
+			if compact then
+				table.insert(
+					run_items,
+					ui.style(ui.stack({ open, ui.style(ui.text(run.kind), { text = "caption" }) }), { spacing = "none" })
+				)
+			else
+				table.insert(
+					run_items,
+					ui.style(
+						ui.row({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
+						{ spacing = "small", align = "center" }
+					)
+				)
+			end
+		end
+		table.insert(body_items, ui.style(ui.stack(run_items), { spacing = "small" }))
+	end
+
+	if #detail.waits_on > 0 or #detail.blocks > 0 then
+		local dep_items: { heiko.Piece } = {
+			ui.style(ui.text("Dependencies"), { text = "caption" }),
+		}
+		for _, dep in detail.waits_on do
+			table.insert(dep_items, render_dep("Blocked by", dep, detail.project, compact, nav))
+		end
+		for _, dep in detail.blocks do
+			table.insert(dep_items, render_dep("Blocks", dep, detail.project, compact, nav))
+		end
+		table.insert(body_items, ui.style(ui.stack(dep_items), { spacing = "small" }))
+	end
+
+	if #detail.prs > 0 then
+		local pr_items: { heiko.Piece } = {
+			ui.style(ui.text("Pull requests"), { text = "caption" }),
+		}
+		for _, pr in detail.prs do
+			local label = string.format("%s #%d", pr.repo, pr.number)
+			if pr.state ~= "" then
+				table.insert(
+					pr_items,
+					ui.style(
+						ui.row({ ui.text(label), ui.badge(pr.state, false) }),
+						{ spacing = "small", align = "center" }
+					)
+				)
+			else
+				table.insert(pr_items, ui.text(label))
+			end
+		end
+		table.insert(body_items, ui.style(ui.stack(pr_items), { spacing = "small" }))
+	end
+
+	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+end
+
+return table.freeze({ render = render })

@@ -1,0 +1,250 @@
+//! Shared client-slice contract and single-source registry macro.
+//!
+//! Each standard UI slice implements [`ClientSlice`] and is listed once in
+//! [`for_each_client_slice!`], eliminating duplicated Luau binding closures,
+//! generated `heiko.d.luau` declarations, and native dispatch boilerplate.
+
+use std::fmt;
+
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::activation::Effect;
+
+/// Metadata and binding contract for one standard Luau client slice.
+pub trait ClientSlice: 'static {
+    /// JSON property name on `Window`.
+    const PROP: &'static str;
+    /// Method name on `Navigation` (defaults to [`Self::PROP`]).
+    const NAV: &'static str = Self::PROP;
+    /// Prefix used when generating default control keys.
+    const KEY_PREFIX: &'static str;
+    /// Luau type name of the optional field on `Window`.
+    const VIEW_TYPE: &'static str;
+    /// Luau type name of the action argument on `Navigation`.
+    const ACTION_TYPE: &'static str;
+    /// Runtime error message when `bind` refuses an action.
+    const UNAVAILABLE: &'static str;
+    /// Luau type definitions emitted before `Window` / `Navigation`.
+    /// Leave empty if the slice's types are still inline in `CLIENT`.
+    const LUAU_TYPES: &'static str = "";
+
+    type View: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
+    type Action: DeserializeOwned
+        + fmt::Debug
+        + Clone
+        + PartialEq
+        + Eq
+        + Send
+        + Sync
+        + 'static;
+    type Binding: Clone + PartialEq + Eq + Send + Sync + 'static;
+
+    fn bind(view: &Self::View, action: Self::Action) -> Option<Self::Binding>;
+
+    fn action(binding: &Self::Binding) -> &Self::Action;
+
+    fn into_effect(binding: Self::Binding) -> Effect;
+
+    fn key(binding: &Self::Binding) -> String {
+        format!("{}:{:?}", Self::KEY_PREFIX, Self::action(binding))
+    }
+
+    fn admits(view: &Self::View, binding: &Self::Binding) -> bool {
+        Self::bind(view, Self::action(binding).clone()).as_ref()
+            == Some(binding)
+    }
+}
+
+macro_rules! define_client_slice {
+    (
+        $name:ident,
+        mod: $module:ident,
+        effect: $variant:ident,
+        prop: $prop:literal,
+        key_prefix: $key_prefix:literal,
+        view_type: $view_type:literal,
+        action_type: $action_type:literal,
+        unavailable: $unavailable:literal,
+        luau_types: $luau_types:expr $(,)?
+    ) => {
+        pub struct $name;
+
+        impl ClientSlice for $name {
+            const PROP: &'static str = $prop;
+            const KEY_PREFIX: &'static str = $key_prefix;
+            const VIEW_TYPE: &'static str = $view_type;
+            const ACTION_TYPE: &'static str = $action_type;
+            const UNAVAILABLE: &'static str = $unavailable;
+            const LUAU_TYPES: &'static str = $luau_types;
+
+            type View = crate::$module::View;
+            type Action = crate::$module::Action;
+            type Binding = crate::$module::Binding;
+
+            fn bind(
+                view: &Self::View,
+                action: Self::Action,
+            ) -> Option<Self::Binding> {
+                view.bind(action)
+            }
+
+            fn action(binding: &Self::Binding) -> &Self::Action {
+                &binding.action
+            }
+
+            fn into_effect(binding: Self::Binding) -> Effect {
+                Effect::$variant(binding)
+            }
+        }
+    };
+}
+
+define_client_slice!(
+    ActiveWork,
+    mod: active_work,
+    effect: ActiveWork,
+    prop: "active_work",
+    key_prefix: "active-work",
+    view_type: "ActiveWork",
+    action_type: "ActiveWorkAction",
+    unavailable: "this Active work action is unavailable",
+    luau_types: crate::active_work::LUAU_TYPES,
+);
+
+define_client_slice!(
+    History,
+    mod: history,
+    effect: History,
+    prop: "history",
+    key_prefix: "history",
+    view_type: "History",
+    action_type: "HistoryAction",
+    unavailable: "this History action is unavailable",
+    luau_types: crate::history::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ModelsPage,
+    mod: models_page,
+    effect: ModelsPage,
+    prop: "models_page",
+    key_prefix: "models-page",
+    view_type: "ModelsPage",
+    action_type: "ModelsPageAction",
+    unavailable: "this Models page action is unavailable",
+    luau_types: "",
+);
+
+define_client_slice!(
+    PairFlow,
+    mod: pair_flow,
+    effect: PairFlow,
+    prop: "pair_flow",
+    key_prefix: "pair-flow",
+    view_type: "PairFlow",
+    action_type: "PairAction",
+    unavailable: "this pairing action is unavailable",
+    luau_types: "",
+);
+
+define_client_slice!(
+    IssuesBoard,
+    mod: issues_board,
+    effect: IssuesBoard,
+    prop: "issues_board",
+    key_prefix: "issues-board",
+    view_type: "IssuesBoard",
+    action_type: "IssuesBoardAction",
+    unavailable: "this Issues action is unavailable",
+    luau_types: crate::issues_board::LUAU_TYPES,
+);
+
+define_client_slice!(
+    WorkspaceRail,
+    mod: workspace_rail,
+    effect: WorkspaceRail,
+    prop: "workspace_rail",
+    key_prefix: "workspace-rail",
+    view_type: "WorkspaceRail",
+    action_type: "WorkspaceRailAction",
+    unavailable: "this Workspace action is unavailable",
+    luau_types: crate::workspace_rail::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ReviewStatus,
+    mod: review_status,
+    effect: ReviewStatus,
+    prop: "review_status",
+    key_prefix: "review-status",
+    view_type: "ReviewStatus",
+    action_type: "ReviewStatusAction",
+    unavailable: "this Review & ship action is unavailable",
+    luau_types: crate::review_status::LUAU_TYPES,
+);
+
+define_client_slice!(
+    IssueDetail,
+    mod: issue_detail,
+    effect: IssueDetail,
+    prop: "issue_detail",
+    key_prefix: "issue-detail",
+    view_type: "IssueDetail",
+    action_type: "IssueDetailAction",
+    unavailable: "this Issue detail action is unavailable",
+    luau_types: crate::issue_detail::LUAU_TYPES,
+);
+
+define_client_slice!(
+    PlanScreen,
+    mod: plan_screen,
+    effect: PlanScreen,
+    prop: "plan_screen",
+    key_prefix: "plan-screen",
+    view_type: "PlanScreen",
+    action_type: "PlanScreenAction",
+    unavailable: "this Plan action is unavailable",
+    luau_types: crate::plan_screen::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ReviewDraft,
+    mod: review_draft,
+    effect: ReviewDraft,
+    prop: "review_draft",
+    key_prefix: "review-draft",
+    view_type: "ReviewDraft",
+    action_type: "ReviewDraftAction",
+    unavailable: "this pull request draft action is unavailable",
+    luau_types: crate::review_draft::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ReviewMerge,
+    mod: review_merge,
+    effect: ReviewMerge,
+    prop: "review_merge",
+    key_prefix: "review-merge",
+    view_type: "ReviewMerge",
+    action_type: "ReviewMergeAction",
+    unavailable: "this pull request merge action is unavailable",
+    luau_types: crate::review_merge::LUAU_TYPES,
+);
+
+/// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
+#[macro_export]
+macro_rules! for_each_client_slice {
+    ($cb:ident) => {
+        $cb!($crate::slice::ActiveWork);
+        $cb!($crate::slice::History);
+        $cb!($crate::slice::ModelsPage);
+        $cb!($crate::slice::PairFlow);
+        $cb!($crate::slice::IssuesBoard);
+        $cb!($crate::slice::WorkspaceRail);
+        $cb!($crate::slice::ReviewStatus);
+        $cb!($crate::slice::IssueDetail);
+        $cb!($crate::slice::PlanScreen);
+        $cb!($crate::slice::ReviewDraft);
+        $cb!($crate::slice::ReviewMerge);
+    };
+}

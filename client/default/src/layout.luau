@@ -1,6 +1,8 @@
 local heiko = require("heiko")
 local issues_graph = require("issues_graph")
 local issues_board = require("issues-board")
+local issue_detail = require("issue-detail")
+local plan_screen = require("plan-screen")
 local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
@@ -92,6 +94,12 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			save = function() return navigation.issue_form({ kind = "save" }) end,
 			cancel = function() return navigation.issue_form({ kind = "cancel" }) end,
 		})
+	end
+	if window.issue_detail then
+		return issue_detail.render(window.issue_detail, window, navigation, children)
+	end
+	if window.plan_screen then
+		return plan_screen.render(window.plan_screen, window, navigation, children)
 	end
 	if window.settings then
 		local settings = window.settings

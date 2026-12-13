@@ -360,14 +360,11 @@ export type Window = {
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
     read issues_graph: IssueGraph?,
-    read issues_board: IssuesBoard?,
     read agent_form: AgentForm?,
-    read models_page: ModelsPage?,
     read inbox: InboxList?,
     read inbox_preview: InboxPreview?,
     read repository_rows: RepositoryRows?,
     read repository_add: RepositoryAdd?,
-    read pair_flow: PairFlow?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
     read setup_ready: SetupReady?,
@@ -385,10 +382,7 @@ export type Window = {
         read project: string, read revision: string,
         read repositories: { read [number]: string }, read selected: string?,
     }?,
-    read workspace_rail: WorkspaceRail?,
-    read review_status: ReviewStatus?,
-    read active_work: ActiveWork?,
-    read history: History?,
+    -- __CLIENT_SLICE_WINDOW_FIELDS__
     read project_pages: { read [number]: { read address: PageAddress, read title: string } },
     read slots: { read [number]: { read name: string, read point: "run_status" | "project_page" | "composer", read owner: { read api: number, read package: string, read contribution: string } } },
     read text_fields: { read [number]: string }?,
@@ -406,12 +400,10 @@ export type Navigation = {
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
     read agent_form: (AgentFormAction) -> Action,
-    read models_page: (ModelsPageAction) -> Action,
     read inbox: (InboxListAction) -> Action,
     read inbox_preview: (InboxPreviewAction) -> Action,
     read repository_rows: (RepositoryRowsAction) -> Action,
     read repository_add: (RepositoryAddAction) -> Action,
-    read pair_flow: (PairAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,
     read setup_ready: (SetupReadyAction) -> Action,
@@ -425,12 +417,8 @@ export type Navigation = {
     read plugin_directory: (PluginDirectoryAction) -> Action,
     read run_header: (RunHeaderAction) -> Action,
     read transcript_page: (TranscriptPageAction) -> Action,
-    read issues_board: (IssuesBoardAction) -> Action,
     read inspector: (InspectorAction) -> Action,
-    read workspace_rail: (WorkspaceRailAction) -> Action,
-    read review_status: (ReviewStatusAction) -> Action,
-    read active_work: (ActiveWorkAction) -> Action,
-    read history: (HistoryAction) -> Action,
+    -- __CLIENT_SLICE_NAV_METHODS__
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
@@ -552,18 +540,46 @@ end
 "#;
 
 fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
-    let mut source = CLIENT.to_owned();
+    let mut window_fields = String::new();
+    let mut nav_methods = String::new();
+    let mut slice_types = String::new();
+    macro_rules! emit_client_slice {
+        ($slice:ty) => {
+            if !<$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES
+                .is_empty()
+            {
+                slice_types.push_str(
+                    <$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES,
+                );
+            }
+            writeln!(
+                window_fields,
+                "    read {}: {}?,",
+                <$slice as heiko_ui_client::slice::ClientSlice>::PROP,
+                <$slice as heiko_ui_client::slice::ClientSlice>::VIEW_TYPE,
+            )
+            .unwrap();
+            writeln!(
+                nav_methods,
+                "    read {}: ({}) -> Action,",
+                <$slice as heiko_ui_client::slice::ClientSlice>::NAV,
+                <$slice as heiko_ui_client::slice::ClientSlice>::ACTION_TYPE,
+            )
+            .unwrap();
+        };
+    }
+    heiko_ui_client::for_each_client_slice!(emit_client_slice);
+
+    let mut source = CLIENT
+        .replace("    -- __CLIENT_SLICE_WINDOW_FIELDS__\n", &window_fields)
+        .replace("    -- __CLIENT_SLICE_NAV_METHODS__\n", &nav_methods);
     for definition in heiko_ui_client::route::LUAU_TYPES {
         source.push_str(definition);
     }
     source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
     source.push_str(heiko_ui_client::transcript_page::LUAU_TYPES);
-    source.push_str(heiko_ui_client::issues_board::LUAU_TYPES);
     source.push_str(heiko_ui_client::inspector::LUAU_TYPES);
-    source.push_str(heiko_ui_client::workspace_rail::LUAU_TYPES);
-    source.push_str(heiko_ui_client::review_status::LUAU_TYPES);
-    source.push_str(heiko_ui_client::active_work::LUAU_TYPES);
-    source.push_str(heiko_ui_client::history::LUAU_TYPES);
+    source.push_str(&slice_types);
     if pins.values().any(|pin| {
         pin.commands
             .values()

@@ -26,7 +26,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:open("ship-review")
 			require_client_root(app)
 			app:assert_text("Ready for review")
-			app:assert_visible("ship-write")
+			assert(find_button(app, "Write", min_x) ~= nil, "Write button visible")
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
 
@@ -35,7 +35,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_text("Draft")
 			app:assert_text("Honor retry-after on 429 and 503")
 			app:assert_visible("ship-open")
-			app:assert_visible("ship-write")
+			assert(find_button(app, "Write again", min_x) ~= nil, "Write again button visible")
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
 
@@ -49,7 +49,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:open("ship-outdated")
 			require_client_root(app)
 			app:assert_text("Draft out of date")
-			app:assert_visible("ship-write")
+			assert(find_button(app, "Write again", min_x) ~= nil, "Write again button visible on outdated draft")
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
 
@@ -61,11 +61,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
 
-			-- Ready to merge exposes safe external link and native ship-merge adapter.
+			-- Ready to merge exposes safe external link and client Merge control.
 			app:open("ship-ready")
 			require_client_root(app)
 			app:assert_text("Ready to merge")
-			app:assert_visible("ship-merge")
+			assert(find_button(app, "Merge", min_x) ~= nil, "Merge button visible")
 			app:assert_layout_clean()
 			assert_no_ship_mutations(app:take_events())
 
@@ -171,7 +171,7 @@ t.screen("client_review_status drives working, failed, merged, overlong branch, 
 	})
 	app:assert_text("Failed")
 	app:assert_text("GitHub token expired")
-	app:assert_visible("ship-write")
+	assert(find_button(app, "Write again", 244) ~= nil, "Write again button visible on Failed")
 	app:assert_layout_clean()
 
 	-- Merged stage clears mutation controls.

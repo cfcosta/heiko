@@ -51,7 +51,11 @@ use crate::RuneShellState;
 mod inbox_list;
 mod inbox_preview;
 mod inspector;
+mod issue_detail;
 mod issues_board;
+mod plan_screen;
+mod review_draft;
+mod review_merge;
 mod workspace_rail;
 
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
@@ -345,83 +349,68 @@ pub(super) fn prepare_release(
         .native_diff
         .as_ref()
         .and_then(|view| native_diff::Mounted::select(view, None));
-    let native_mounts = NativeMounts::new();
+    let mut native_mounts = NativeMounts::default();
+    let mut review_draft_mounts = review_draft::DraftMounts::default();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.mounts(native.as_ref(), &native_mounts),
+        &input.mounts(
+            native.as_ref(),
+            &mut native_mounts,
+            &mut review_draft_mounts,
+        ),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.native_diff = native;
     live.native_mounts = native_mounts;
+    live.review_draft_mounts = review_draft_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     live.reconcile_native_plugins(state);
     Ok((identity, live.into_prepared()))
 }
 
+#[derive(Default)]
 struct NativeMounts {
-    brand: MountId,
-    picker: MountId,
-    project_name: MountId,
-    client_releases: MountId,
-    settings: MountId,
-    setup: MountId,
-    setup_name: MountId,
-    setup_filter: MountId,
-    setup_task: MountId,
-    pairing: MountId,
-    models: MountId,
-    inbox_preview_body: MountId,
-    inbox_preview_reply: MountId,
-    inbox_plugins: MountId,
-    issues_moves: MountId,
-    repository_add: MountId,
-    run_footer: MountId,
-    inspector_panel: MountId,
-    workspace_surface: MountId,
-    review_ship_controls: MountId,
+    slots: BTreeMap<&'static str, MountId>,
 }
 
 impl NativeMounts {
-    fn new() -> Self {
-        Self {
-            brand: MountId::allocate().expect("sidebar brand mount"),
-            picker: MountId::allocate().expect("sidebar project picker mount"),
-            project_name: MountId::allocate()
-                .expect("create-project field mount"),
-            client_releases: MountId::allocate()
-                .expect("client releases mount"),
-            settings: MountId::allocate().expect("settings body mount"),
-            setup: MountId::allocate().expect("setup provider mount"),
-            setup_name: MountId::allocate().expect("setup project name mount"),
-            setup_filter: MountId::allocate()
-                .expect("setup repository filter mount"),
-            setup_task: MountId::allocate().expect("setup first task mount"),
-            pairing: MountId::allocate()
-                .expect("pairing native controls mount"),
-            models: MountId::allocate().expect("model account panels mount"),
-            inbox_preview_body: MountId::allocate()
-                .expect("Inbox preview body mount"),
-            inbox_preview_reply: MountId::allocate()
-                .expect("Inbox preview reply mount"),
-            inbox_plugins: MountId::allocate()
-                .expect("Inbox plugin rows mount"),
-            issues_moves: MountId::allocate()
-                .expect("Issues proposed moves mount"),
-            repository_add: MountId::allocate()
-                .expect("repository add actions mount"),
-            run_footer: MountId::allocate().expect("run footer mount"),
-            inspector_panel: MountId::allocate()
-                .expect("inspector panel mount"),
-            workspace_surface: MountId::allocate()
-                .expect("workspace surface mount"),
-            review_ship_controls: MountId::allocate()
-                .expect("review ship controls mount"),
-        }
+    fn mount_for(&mut self, slot: &'static str) -> MountId {
+        *self
+            .slots
+            .entry(slot)
+            .or_insert_with(|| MountId::allocate().expect("native slot mount"))
+    }
+
+    fn matches(&self, mount: MountId, slot: &'static str) -> bool {
+        self.slots.get(slot).copied() == Some(mount)
+    }
+
+    fn contains_any(&self, frame: &Frame, slots: &[&'static str]) -> bool {
+        frame
+            .children
+            .values()
+            .any(|mount| slots.iter().any(|slot| self.matches(*mount, slot)))
+    }
+
+    fn slot_of(&self, mount: MountId) -> Option<&'static str> {
+        self.slots
+            .iter()
+            .find_map(|(&slot, &id)| (id == mount).then_some(slot))
+    }
+}
+
+fn insert_prop<T: serde::Serialize>(
+    props: &mut serde_json::Value,
+    key: &'static str,
+    value: Option<&T>,
+) {
+    if let Some(value) = value {
+        props[key] = serde_json::to_value(value).expect(key);
     }
 }
 
@@ -430,12 +419,16 @@ struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
     issues_board: Option<issues_board::IssuesBoard>,
+    issue_detail: Option<issue_detail::IssueDetail>,
+    plan_screen: Option<plan_screen::PlanScreen>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
     transcript_page: Option<transcript_page::TranscriptPage>,
     inspector: Option<inspector::Inspector>,
     workspace_rail: Option<workspace_rail::WorkspaceRail>,
     review_status: Option<review_status::ReviewStatus>,
+    review_draft: Option<review_draft::ReviewDraft>,
+    review_merge: Option<review_merge::ReviewMerge>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -497,6 +490,7 @@ impl Input {
             None,
             None,
             None,
+            &BTreeSet::new(),
         )
     }
 
@@ -527,6 +521,7 @@ impl Input {
             None,
             None,
             None,
+            &BTreeSet::new(),
         )
     }
 
@@ -548,6 +543,7 @@ impl Input {
         inspector_selected: Option<(&heiko_agent::tool::RunId, &str)>,
         review_selected_repo: Option<(&heiko_agent::tool::RunId, &str)>,
         history_selected: Option<(Option<&str>, &str)>,
+        approved_plans: &BTreeSet<(heiko_agent::tool::RunId, String)>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -574,6 +570,8 @@ impl Input {
             mcp_summary,
             native_diff,
             review_status,
+            review_draft,
+            review_merge,
             active_work,
             project_pages,
             legacy_slots,
@@ -668,6 +666,8 @@ impl Input {
                 review_selected_repo,
                 native_diff.is_some(),
             );
+            let review_draft = review_draft::ReviewDraft::capture(workspace);
+            let review_merge = review_merge::ReviewMerge::capture(workspace);
             let active_work =
                 active_work::ActiveWork::capture(state, workspace);
             (
@@ -686,6 +686,8 @@ impl Input {
                 super::mcp_summary::capture(state, workspace),
                 native_diff,
                 review_status,
+                review_draft,
+                review_merge,
                 active_work,
                 pages,
                 slots,
@@ -711,6 +713,9 @@ impl Input {
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
         let inbox_preview = inbox_preview::Preview::capture(state, compact);
         let issues_board = issues_board::IssuesBoard::capture(state);
+        let issue_detail = issue_detail::IssueDetail::capture(state);
+        let plan_screen =
+            plan_screen::PlanScreen::capture(state, approved_plans);
         let workspace_rail =
             workspace_rail::WorkspaceRail::capture(state, compact);
         let selected_inspector_section = inspector_selected
@@ -824,12 +829,16 @@ impl Input {
                 navigation,
                 issues_graph,
                 issues_board,
+                issue_detail,
+                plan_screen,
                 run_header,
                 run_chrome,
                 transcript_page,
                 inspector,
                 workspace_rail,
                 review_status,
+                review_draft,
+                review_merge,
                 active_work,
                 history,
                 workspace_repositories,
@@ -878,7 +887,8 @@ impl Input {
     fn mounts(
         &self,
         native: Option<&native_diff::Mounted>,
-        sidebar: &NativeMounts,
+        native_mounts: &mut NativeMounts,
+        review_draft_mounts: &mut review_draft::DraftMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -889,55 +899,51 @@ impl Input {
         if let Some(native) = native {
             mounts.insert(native_diff::SLOT.into(), native.id);
         }
+        let mut mount = |slot: &'static str| {
+            mounts.insert(slot.into(), native_mounts.mount_for(slot));
+        };
         if self.sidebar.is_some() {
-            mounts.insert(sidebar::BRAND.into(), sidebar.brand);
-            mounts.insert(sidebar::PICKER.into(), sidebar.picker);
+            mount(sidebar::BRAND);
+            mount(sidebar::PICKER);
         }
         if self.plugin_directory_releases {
-            mounts.insert(
-                plugin_directory::RELEASES.into(),
-                sidebar.client_releases,
-            );
+            mount(plugin_directory::RELEASES);
         }
-        mounts.insert(project_picker::SLOT.into(), sidebar.project_name);
+        mount(project_picker::SLOT);
         if self
             .settings
             .as_ref()
             .is_some_and(settings::Page::native_child)
         {
-            mounts.insert(settings::SLOT.into(), sidebar.settings);
+            mount(settings::SLOT);
         }
         if self
             .setup
             .as_ref()
             .is_some_and(setup::Snapshot::has_provider)
         {
-            mounts.insert(setup::SLOT.into(), sidebar.setup);
+            mount(setup::SLOT);
         }
         if let Some(view) = &self.setup_repos {
-            mounts.insert(setup_repos::FILTER.into(), sidebar.setup_filter);
+            mount(setup_repos::FILTER);
             if view.show_project_name {
-                mounts.insert(setup_repos::NAME.into(), sidebar.setup_name);
+                mount(setup_repos::NAME);
             }
         }
         if self.setup_ready.is_some() {
-            mounts.insert(setup_ready::TASK.into(), sidebar.setup_task);
+            mount(setup_ready::TASK);
         }
         if self
             .pair_flow
             .as_ref()
             .is_some_and(|flow| flow.has_native_controls)
         {
-            mounts.insert(pair_flow::CONTROLS.into(), sidebar.pairing);
+            mount(pair_flow::CONTROLS);
         }
         if let Some(preview) = &self.inbox_preview {
-            mounts
-                .insert(inbox_preview::BODY.into(), sidebar.inbox_preview_body);
+            mount(inbox_preview::BODY);
             if preview.view.has_reply {
-                mounts.insert(
-                    inbox_preview::REPLY.into(),
-                    sidebar.inbox_preview_reply,
-                );
+                mount(inbox_preview::REPLY);
             }
         }
         if self
@@ -945,53 +951,59 @@ impl Input {
             .as_ref()
             .is_some_and(|page| page.view.has_plugin_rows)
         {
-            mounts
-                .insert(inbox_list::PLUGIN_ROWS.into(), sidebar.inbox_plugins);
+            mount(inbox_list::PLUGIN_ROWS);
         }
         if self
             .issues_board
             .as_ref()
             .is_some_and(|board| board.view.has_moves)
         {
-            mounts
-                .insert(issues_board::MOVES_SLOT.into(), sidebar.issues_moves);
+            mount(issues_board::MOVES_SLOT);
+        }
+        if self.issue_detail.as_ref().is_some_and(|detail| {
+            detail.view.has_triage || detail.view.has_moves
+        }) {
+            mount(issue_detail::TRIAGE_SLOT);
+        }
+        if self
+            .plan_screen
+            .as_ref()
+            .is_some_and(|plan| plan.view.has_plugin_steps)
+        {
+            mount(plan_screen::STEPS_SLOT);
         }
         if self.repository_rows.is_some() {
-            mounts.insert(repository_rows::ADD.into(), sidebar.repository_add);
+            mount(repository_rows::ADD);
         }
         if self.model_accounts.is_some() {
-            mounts.insert(models_page::ACCOUNTS.into(), sidebar.models);
+            mount(models_page::ACCOUNTS);
         }
         if self.transcript_page.is_some() {
-            mounts.insert(transcript_page::FOOTER.into(), sidebar.run_footer);
+            mount(transcript_page::FOOTER);
         }
         if self
             .inspector
             .as_ref()
             .is_some_and(|inspector| inspector.view.has_panel_body)
         {
-            mounts
-                .insert(inspector::PANEL_SLOT.into(), sidebar.inspector_panel);
+            mount(inspector::PANEL_SLOT);
         }
         if self
             .workspace_rail
             .as_ref()
             .is_some_and(|rail| rail.view.has_surface)
         {
-            mounts.insert(
-                workspace_rail::SURFACE_SLOT.into(),
-                sidebar.workspace_surface,
-            );
+            mount(workspace_rail::SURFACE_SLOT);
         }
         if self
             .review_status
             .as_ref()
             .is_some_and(|review| review.view.has_native_controls)
         {
-            mounts.insert(
-                review_status::CONTROLS_SLOT.into(),
-                sidebar.review_ship_controls,
-            );
+            mount(review_status::CONTROLS_SLOT);
+        }
+        if let Some(draft) = &self.review_draft {
+            mounts.extend(draft.mounts(review_draft_mounts));
         }
         mounts
     }
@@ -1005,131 +1017,117 @@ impl Input {
             "slots": self.public_slots,
             "viewport": { "width": width, "height": height },
         });
-        if let Some(graph) = &self.issues_graph {
-            props["issues_graph"] = serde_json::to_value(graph)
-                .expect("validated graph projection");
-        }
-        if let Some(board) = &self.issues_board {
-            props["issues_board"] =
-                serde_json::to_value(&board.view).expect("native issues board");
-        }
-        if let Some(header) = &self.run_header {
-            props["run_header"] =
-                serde_json::to_value(header).expect("native run header");
-        }
-        if let Some(chrome) = &self.run_chrome {
-            props["run_chrome"] = serde_json::to_value(&chrome.chrome)
-                .expect("native run chrome");
-        }
-        if let Some(transcript) = &self.transcript_page {
-            props["transcript_page"] = serde_json::to_value(&transcript.page)
-                .expect("native transcript page");
-        }
-        if let Some(inspector) = &self.inspector {
-            props["inspector"] = serde_json::to_value(&inspector.view)
-                .expect("native inspector");
-        }
-        if let Some(rail) = &self.workspace_rail {
-            props["workspace_rail"] = serde_json::to_value(&rail.view)
-                .expect("native workspace rail");
-        }
-        if let Some(review) = &self.review_status {
-            props["review_status"] = serde_json::to_value(&review.view)
-                .expect("native review status");
-        }
-        if let Some(active) = &self.active_work {
-            props["active_work"] =
-                serde_json::to_value(&active.view).expect("native active work");
-        }
-        if let Some(history) = &self.history {
-            props["history"] =
-                serde_json::to_value(history).expect("native history view");
-        }
-        if let Some(repositories) = &self.workspace_repositories {
-            props["workspace_repositories"] =
-                serde_json::to_value(repositories)
-                    .expect("native workspace repositories");
-        }
-        if let Some(terminal) = &self.workspace_terminal {
-            props["workspace_terminal"] = serde_json::to_value(terminal)
-                .expect("native workspace terminal");
-        }
-        if let Some(summary) = &self.mcp_summary {
-            props["mcp_summary"] =
-                serde_json::to_value(summary).expect("native MCP summary");
-        }
-        if let Some(list) = &self.phone_list {
-            props["phone_list"] =
-                serde_json::to_value(list).expect("owned phone list");
-        }
-        if let Some(search) = &self.search {
-            props["search"] = serde_json::to_value(&search.view)
-                .expect("bounded search results");
-        }
-        if let Some(add) = &self.repository_add {
-            props["repository_add"] =
-                serde_json::to_value(add).expect("repository add serializes");
-        }
-        if let Some(repositories) = &self.repository_rows {
-            props["repository_rows"] = serde_json::to_value(repositories)
-                .expect("repository rows serialize");
-        }
-        if let Some(inbox) = &self.inbox {
-            props["inbox"] =
-                serde_json::to_value(&inbox.view).expect("Inbox summary");
-        }
-        if let Some(preview) = &self.inbox_preview {
-            props["inbox_preview"] =
-                serde_json::to_value(&preview.view).expect("Inbox preview");
-        }
-        if let Some(models) = &self.models_page {
-            props["models_page"] =
-                serde_json::to_value(models).expect("models page descriptor");
-        }
-        if let Some(pair) = &self.pair_flow {
-            props["pair_flow"] =
-                serde_json::to_value(pair).expect("pairing descriptor");
-        }
-        if let Some(ready) = &self.setup_ready {
-            props["setup_ready"] = serde_json::to_value(ready)
-                .expect("setup first task descriptor");
-        }
-        if let Some(repos) = &self.setup_repos {
-            props["setup_repos"] = serde_json::to_value(repos)
-                .expect("setup repositories descriptor");
-        }
-        if let Some(setup) = &self.setup {
-            props["setup"] =
-                serde_json::to_value(&setup.view).expect("setup descriptor");
-        }
-        if let Some(settings) = &self.settings {
-            props["settings"] = serde_json::to_value(&settings.view)
-                .expect("settings descriptor");
-        }
-        if let Some(directory) = &self.plugin_directory {
-            props["plugin_directory"] = serde_json::to_value(directory)
-                .expect("native plugin directory");
-        }
-        if let Some(drawer) = &self.phone_drawer {
-            props["phone_drawer"] =
-                serde_json::to_value(drawer).expect("owned phone drawer");
-        }
-        if let Some(phone) = &self.phone_navigation {
-            props["phone_navigation"] =
-                serde_json::to_value(phone).expect("owned phone navigation");
-        }
-        if let Some(sidebar) = &self.sidebar {
-            props["sidebar"] =
-                serde_json::to_value(sidebar).expect("owned sidebar");
-        }
-        if let Some(form) = &self.agent_form {
-            props["agent_form"] =
-                serde_json::to_value(form).expect("native Agent form");
-        }
-        if let Some(form) = &self.issue_form {
-            props["issue_form"] =
-                serde_json::to_value(form).expect("native issue editor");
-        }
+        insert_prop(&mut props, "issues_graph", self.issues_graph.as_ref());
+        insert_prop(
+            &mut props,
+            "issues_board",
+            self.issues_board.as_ref().map(|b| &b.view),
+        );
+        insert_prop(
+            &mut props,
+            "issue_detail",
+            self.issue_detail.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
+            "plan_screen",
+            self.plan_screen.as_ref().map(|p| &p.view),
+        );
+        insert_prop(&mut props, "run_header", self.run_header.as_ref());
+        insert_prop(
+            &mut props,
+            "run_chrome",
+            self.run_chrome.as_ref().map(|c| &c.chrome),
+        );
+        insert_prop(
+            &mut props,
+            "transcript_page",
+            self.transcript_page.as_ref().map(|t| &t.page),
+        );
+        insert_prop(
+            &mut props,
+            "inspector",
+            self.inspector.as_ref().map(|i| &i.view),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_rail",
+            self.workspace_rail.as_ref().map(|r| &r.view),
+        );
+        insert_prop(
+            &mut props,
+            "review_status",
+            self.review_status.as_ref().map(|r| &r.view),
+        );
+        insert_prop(
+            &mut props,
+            "review_draft",
+            self.review_draft.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
+            "review_merge",
+            self.review_merge.as_ref().map(|m| &m.view),
+        );
+        insert_prop(
+            &mut props,
+            "active_work",
+            self.active_work.as_ref().map(|a| &a.view),
+        );
+        insert_prop(&mut props, "history", self.history.as_ref());
+        insert_prop(
+            &mut props,
+            "workspace_repositories",
+            self.workspace_repositories.as_ref(),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_terminal",
+            self.workspace_terminal.as_ref(),
+        );
+        insert_prop(&mut props, "mcp_summary", self.mcp_summary.as_ref());
+        insert_prop(&mut props, "phone_list", self.phone_list.as_ref());
+        insert_prop(
+            &mut props,
+            "search",
+            self.search.as_ref().map(|s| &s.view),
+        );
+        insert_prop(&mut props, "repository_add", self.repository_add.as_ref());
+        insert_prop(
+            &mut props,
+            "repository_rows",
+            self.repository_rows.as_ref(),
+        );
+        insert_prop(&mut props, "inbox", self.inbox.as_ref().map(|i| &i.view));
+        insert_prop(
+            &mut props,
+            "inbox_preview",
+            self.inbox_preview.as_ref().map(|p| &p.view),
+        );
+        insert_prop(&mut props, "models_page", self.models_page.as_ref());
+        insert_prop(&mut props, "pair_flow", self.pair_flow.as_ref());
+        insert_prop(&mut props, "setup_ready", self.setup_ready.as_ref());
+        insert_prop(&mut props, "setup_repos", self.setup_repos.as_ref());
+        insert_prop(&mut props, "setup", self.setup.as_ref().map(|s| &s.view));
+        insert_prop(
+            &mut props,
+            "settings",
+            self.settings.as_ref().map(|s| &s.view),
+        );
+        insert_prop(
+            &mut props,
+            "plugin_directory",
+            self.plugin_directory.as_ref(),
+        );
+        insert_prop(&mut props, "phone_drawer", self.phone_drawer.as_ref());
+        insert_prop(
+            &mut props,
+            "phone_navigation",
+            self.phone_navigation.as_ref(),
+        );
+        insert_prop(&mut props, "sidebar", self.sidebar.as_ref());
+        insert_prop(&mut props, "agent_form", self.agent_form.as_ref());
+        insert_prop(&mut props, "issue_form", self.issue_form.as_ref());
         if self.native_diff.is_some() {
             props["native_diff"] =
                 serde_json::json!({ "slot": native_diff::SLOT });
@@ -1148,6 +1146,8 @@ pub(crate) struct Live {
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
+    review_draft_mounts: review_draft::DraftMounts,
+    approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
@@ -1196,7 +1196,9 @@ impl Live {
             installation,
             input: None,
             native_diff: None,
-            native_mounts: NativeMounts::new(),
+            native_mounts: NativeMounts::default(),
+            review_draft_mounts: review_draft::DraftMounts::default(),
+            approved_plans: BTreeSet::new(),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
@@ -1325,6 +1327,7 @@ impl Live {
                 selected_inspector,
                 selected_review_repo,
                 selected_history,
+                &current.approved_plans,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1426,11 +1429,8 @@ impl Live {
             .and_then(|input| input.model_accounts.as_ref())
             .filter(|_| {
                 self.rendered.as_ref().is_some_and(|rendered| {
-                    rendered
-                        .frame
-                        .children
-                        .values()
-                        .any(|mount| *mount == self.native_mounts.models)
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[models_page::ACCOUNTS])
                 })
             });
         if let Some(accounts) = accounts {
@@ -1448,11 +1448,8 @@ impl Live {
             .and_then(|input| input.setup.as_ref())
             .filter(|_| {
                 self.rendered.as_ref().is_some_and(|rendered| {
-                    rendered
-                        .frame
-                        .children
-                        .values()
-                        .any(|mount| *mount == self.native_mounts.setup)
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[setup::SLOT])
                 })
             });
         match active {
@@ -1474,9 +1471,8 @@ impl Live {
             .and_then(|preview| preview.plugin())
             .filter(|_| {
                 self.rendered.as_ref().is_some_and(|rendered| {
-                    rendered.frame.children.values().any(|mount| {
-                        *mount == self.native_mounts.inbox_preview_body
-                    })
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[inbox_preview::BODY])
                 })
             });
         match preview_plugin {
@@ -1510,9 +1506,8 @@ impl Live {
             .and_then(|inspector| inspector.panel_mount_spec())
             .filter(|_| {
                 self.rendered.as_ref().is_some_and(|rendered| {
-                    rendered.frame.children.values().any(|mount| {
-                        *mount == self.native_mounts.inspector_panel
-                    })
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[inspector::PANEL_SLOT])
                 })
             });
         match inspector_spec {
@@ -1544,11 +1539,8 @@ impl Live {
             .and_then(|input| input.settings.as_ref())
             .filter(|_| {
                 self.rendered.as_ref().is_some_and(|rendered| {
-                    rendered
-                        .frame
-                        .children
-                        .values()
-                        .any(|mount| *mount == self.native_mounts.settings)
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[settings::SLOT])
                 })
             });
         match active {
@@ -1591,8 +1583,11 @@ impl Live {
             props["phone_navigation"]["drawer_open"] =
                 serde_json::Value::Bool(self.overlays.contains(DRAWER));
         }
-        let mounts =
-            input.mounts(self.native_diff.as_ref(), &self.native_mounts);
+        let mounts = input.mounts(
+            self.native_diff.as_ref(),
+            &mut self.native_mounts,
+            &mut self.review_draft_mounts,
+        );
         let frame = self
             .root
             .render_window(
@@ -1628,44 +1623,44 @@ impl Live {
                     self.root.validation_summary(),
                 ));
             }
-            let owned_by_legacy: &[(&[MountId], &str)] = &[
+            let owned_by_legacy: &[(&[&'static str], &str)] = &[
                 (
                     &[
-                        self.native_mounts.inbox_preview_body,
-                        self.native_mounts.inbox_preview_reply,
-                        self.native_mounts.inbox_plugins,
+                        inbox_preview::BODY,
+                        inbox_preview::REPLY,
+                        inbox_list::PLUGIN_ROWS,
                     ],
                     "the legacy body already owns the Inbox",
                 ),
                 (
-                    &[self.native_mounts.models],
+                    &[models_page::ACCOUNTS],
                     "the legacy body already owns the model account panels",
                 ),
                 (
                     &[
-                        self.native_mounts.setup,
-                        self.native_mounts.setup_name,
-                        self.native_mounts.setup_filter,
-                        self.native_mounts.setup_task,
-                        self.native_mounts.pairing,
+                        setup::SLOT,
+                        setup_repos::NAME,
+                        setup_repos::FILTER,
+                        setup_ready::TASK,
+                        pair_flow::CONTROLS,
                     ],
                     "the legacy body already owns these native controls",
                 ),
                 (
-                    &[self.native_mounts.settings],
+                    &[settings::SLOT],
                     "the legacy body already owns this settings page",
                 ),
                 (
-                    &[self.native_mounts.client_releases],
+                    &[plugin_directory::RELEASES],
                     "the legacy Plugins page already owns client releases",
                 ),
                 (
-                    &[self.native_mounts.review_ship_controls],
+                    &[review_status::CONTROLS_SLOT],
                     "the legacy body already owns Review & ship controls",
                 ),
             ];
-            for (mounts, message) in owned_by_legacy {
-                if frame.children.values().any(|mount| mounts.contains(mount)) {
+            for (slots, message) in owned_by_legacy {
+                if self.native_mounts.contains_any(&frame, slots) {
                     return Err(format!(
                         "{} · {message}",
                         self.root.validation_summary()
@@ -2077,217 +2072,256 @@ impl Live {
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
-                    if *mount == self.native_mounts.project_name {
-                        let live = Arc::downgrade(&controller);
-                        return Some(
-                            state
-                                .draw_project_picker_name(
-                                    self.installation,
+                    if let Some(slot) = self.native_mounts.slot_of(*mount) {
+                        return match slot {
+                            project_picker::SLOT => {
+                                let live = Arc::downgrade(&controller);
+                                Some(
+                                    state
+                                        .draw_project_picker_name(
+                                            self.installation,
+                                            frame.theme,
+                                        )
+                                        .on_submit(
+                                            move |state: &mut RuneShellState,
+                                                  tx| {
+                                                if let Some(live) =
+                                                    live.upgrade()
+                                                {
+                                                    live.lock()
+                                                        .expect(
+                                                            "project picker",
+                                                        )
+                                                        .submit_project_picker(
+                                                            state,
+                                                        );
+                                                    tx.instant();
+                                                }
+                                            },
+                                        ),
+                                )
+                            }
+                            sidebar::BRAND => Some(super::sidebar_brand(
+                                frame.titlebar_inset,
+                                frame.theme,
+                            )),
+                            sidebar::PICKER => Some(super::project_selector(
+                                state,
+                                "",
+                                frame.theme,
+                            )),
+                            plugin_directory::RELEASES => {
+                                super::release_controls::panel(
+                                    state,
                                     frame.theme,
                                 )
-                                .on_submit(
-                                    move |state: &mut RuneShellState, tx| {
-                                        if let Some(live) = live.upgrade() {
-                                            live.lock()
-                                                .expect("project picker")
-                                                .submit_project_picker(state);
+                                .map(|panel| {
+                                    col()
+                                        .w_full()
+                                        .h_full()
+                                        .min_h(0.0)
+                                        .scroll(Default::default())
+                                        .child(panel)
+                                })
+                            }
+                            repository_rows::ADD => {
+                                Some(crate::repos_plugins_screens::repository_add_actions(
+                                    state, frame.layout, frame.theme,
+                                ))
+                            }
+                            transcript_page::FOOTER => {
+                                let run_id = &self
+                                    .input
+                                    .as_ref()?
+                                    .transcript_page
+                                    .as_ref()?
+                                    .run_id;
+                                crate::screens::workspace_run_footer(
+                                    state,
+                                    run_id,
+                                    frame.layout,
+                                    frame.theme,
+                                )
+                            }
+                            inspector::PANEL_SLOT => {
+                                let inspector =
+                                    self.input.as_ref()?.inspector.as_ref()?;
+                                let (_, mounted) =
+                                    self.inspector_panel.as_ref()?;
+                                inspector.draw_panel(
+                                    state,
+                                    &child_frame,
+                                    mounted,
+                                )
+                            }
+                            workspace_rail::SURFACE_SLOT => self
+                                .input
+                                .as_ref()?
+                                .workspace_rail
+                                .as_ref()?
+                                .draw_surface(state, frame.layout, frame.theme),
+                            review_status::CONTROLS_SLOT => self
+                                .input
+                                .as_ref()?
+                                .review_status
+                                .as_ref()?
+                                .draw_controls(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
+                                ),
+                            issue_detail::TRIAGE_SLOT => self
+                                .input
+                                .as_ref()?
+                                .issue_detail
+                                .as_ref()?
+                                .draw_triage(frame.theme),
+                            plan_screen::STEPS_SLOT => self
+                                .input
+                                .as_ref()?
+                                .plan_screen
+                                .as_ref()?
+                                .draw_steps(state, frame.layout),
+                            inbox_preview::BODY => self
+                                .input
+                                .as_ref()?
+                                .inbox_preview
+                                .as_ref()?
+                                .draw_body(
+                                    state,
+                                    &child_frame,
+                                    self.inbox_preview_plugin.as_ref(),
+                                ),
+                            inbox_preview::REPLY => {
+                                let preview = self
+                                    .input
+                                    .as_ref()?
+                                    .inbox_preview
+                                    .as_ref()?;
+                                let permits =
+                                    preview.reply_authority(self.installation)?;
+                                let revision = preview.view.revision.clone();
+                                let submit: crate::screens::ComposerSubmit =
+                                    Rc::new(move |state| {
+                                        let binding =
+                                            heiko_ui_client::inbox_preview::Binding {
+                                                action: heiko_ui_client::inbox_preview::Action::Send {},
+                                                revision: revision.clone(),
+                                            };
+                                        if let Some(live) =
+                                            inbox_preview::Preview::capture(
+                                                state,
+                                                state.is_compact(),
+                                            )
+                                            && live.admits(&binding)
+                                        {
+                                            live.apply(state, &binding);
+                                        }
+                                    });
+                                Some(crate::screens::draw_inbox_reply(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
+                                    permits,
+                                    submit,
+                                ))
+                            }
+                            inbox_list::PLUGIN_ROWS => {
+                                self.input.as_ref()?.inbox.as_ref().map(
+                                    |page| {
+                                        page.draw_plugins(
+                                            self.installation,
+                                            frame.theme,
+                                        )
+                                    },
+                                )
+                            }
+                            issues_board::MOVES_SLOT => self
+                                .input
+                                .as_ref()?
+                                .issues_board
+                                .as_ref()?
+                                .draw_moves(frame.theme),
+                            models_page::ACCOUNTS => {
+                                let accounts = self
+                                    .input
+                                    .as_ref()?
+                                    .model_accounts
+                                    .as_ref()?;
+                                Some(accounts.draw(
+                                    state,
+                                    &child_frame,
+                                    &self.model_accounts,
+                                ))
+                            }
+                            pair_flow::CONTROLS => {
+                                pair_flow::draw(state, &child_frame)
+                            }
+                            setup_ready::TASK => {
+                                let window = Arc::downgrade(&controller);
+                                let owner = current.mount;
+                                Some(crate::setup_screen::first_task_field(
+                                    state,
+                                    frame.layout.is_phone(),
+                                    frame.theme,
+                                    move |state, tx| {
+                                        if let Some(window) = window.upgrade() {
+                                            window
+                                                .lock()
+                                                .expect("client first task")
+                                                .submit_setup_task(
+                                                    state, owner,
+                                                );
                                             tx.instant();
                                         }
                                     },
-                                ),
-                        );
+                                ))
+                            }
+                            setup_repos::NAME => {
+                                Some(crate::setup_screen::setup_project_name(
+                                    state,
+                                    frame.theme,
+                                ))
+                            }
+                            setup_repos::FILTER => {
+                                Some(crate::setup_screen::setup_repo_filter(
+                                    state,
+                                    frame.theme,
+                                ))
+                            }
+                            setup::SLOT => {
+                                let setup =
+                                    self.input.as_ref()?.setup.as_ref()?;
+                                setup.draw(
+                                    state,
+                                    &child_frame,
+                                    self.setup_provider.as_ref()?,
+                                )
+                            }
+                            settings::SLOT => {
+                                let page =
+                                    self.input.as_ref()?.settings.as_ref()?;
+                                page.draw(
+                                    state,
+                                    &child_frame,
+                                    self.settings.as_ref(),
+                                )
+                            }
+                            _ => None,
+                        };
                     }
-                    if *mount == self.native_mounts.brand {
-                        return Some(super::sidebar_brand(
-                            frame.titlebar_inset,
-                            frame.theme,
-                        ));
-                    }
-                    if *mount == self.native_mounts.picker {
-                        return Some(super::project_selector(
-                            state,
-                            "",
-                            frame.theme,
-                        ));
-                    }
-                    if *mount == self.native_mounts.client_releases {
-                        return super::release_controls::panel(
+                    if let Some(draft) = self
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.review_draft.as_ref())
+                        && let Some(el) = self.review_draft_mounts.draw_mount(
+                            *mount,
+                            draft,
                             state,
                             frame.theme,
                         )
-                        .map(|panel| {
-                            col()
-                                .w_full()
-                                .h_full()
-                                .min_h(0.0)
-                                .scroll(Default::default())
-                                .child(panel)
-                        });
-                    }
-                    if *mount == self.native_mounts.repository_add {
-                        return Some(crate::repos_plugins_screens::repository_add_actions(
-                            state, frame.layout, frame.theme,
-                        ));
-                    }
-                    if *mount == self.native_mounts.run_footer {
-                        let run_id = &self
-                            .input
-                            .as_ref()?
-                            .transcript_page
-                            .as_ref()?
-                            .run_id;
-                        return crate::screens::workspace_run_footer(
-                            state,
-                            run_id,
-                            frame.layout,
-                            frame.theme,
-                        );
-                    }
-                    if *mount == self.native_mounts.inspector_panel {
-                        let inspector =
-                            self.input.as_ref()?.inspector.as_ref()?;
-                        let (_, mounted) = self.inspector_panel.as_ref()?;
-                        return inspector.draw_panel(
-                            state,
-                            &child_frame,
-                            mounted,
-                        );
-                    }
-                    if *mount == self.native_mounts.workspace_surface {
-                        return self
-                            .input
-                            .as_ref()?
-                            .workspace_rail
-                            .as_ref()?
-                            .draw_surface(state, frame.layout, frame.theme);
-                    }
-                    if *mount == self.native_mounts.review_ship_controls {
-                        return self
-                            .input
-                            .as_ref()?
-                            .review_status
-                            .as_ref()?
-                            .draw_controls(state, frame.layout, frame.theme);
-                    }
-                    if *mount == self.native_mounts.inbox_preview_body {
-                        return self
-                            .input
-                            .as_ref()?
-                            .inbox_preview
-                            .as_ref()?
-                            .draw_body(
-                                state,
-                                &child_frame,
-                                self.inbox_preview_plugin.as_ref(),
-                            );
-                    }
-                    if *mount == self.native_mounts.inbox_preview_reply {
-                        let preview =
-                            self.input.as_ref()?.inbox_preview.as_ref()?;
-                        let permits =
-                            preview.reply_authority(self.installation)?;
-                        let revision = preview.view.revision.clone();
-                        let submit: crate::screens::ComposerSubmit = Rc::new(
-                            move |state| {
-                                let binding =
-                                    heiko_ui_client::inbox_preview::Binding {
-                                        action: heiko_ui_client::inbox_preview::Action::Send {},
-                                        revision: revision.clone(),
-                                    };
-                                if let Some(live) =
-                                    inbox_preview::Preview::capture(
-                                        state,
-                                        state.is_compact(),
-                                    )
-                                    && live.admits(&binding)
-                                {
-                                    live.apply(state, &binding);
-                                }
-                            },
-                        );
-                        return Some(crate::screens::draw_inbox_reply(
-                            state,
-                            frame.layout,
-                            frame.theme,
-                            permits,
-                            submit,
-                        ));
-                    }
-                    if *mount == self.native_mounts.inbox_plugins {
-                        return self.input.as_ref()?.inbox.as_ref().map(
-                            |page| {
-                                page.draw_plugins(
-                                    self.installation,
-                                    frame.theme,
-                                )
-                            },
-                        );
-                    }
-                    if *mount == self.native_mounts.issues_moves {
-                        return self
-                            .input
-                            .as_ref()?
-                            .issues_board
-                            .as_ref()?
-                            .draw_moves(frame.theme);
-                    }
-                    if *mount == self.native_mounts.models {
-                        let accounts =
-                            self.input.as_ref()?.model_accounts.as_ref()?;
-                        return Some(accounts.draw(
-                            state,
-                            &child_frame,
-                            &self.model_accounts,
-                        ));
-                    }
-                    if *mount == self.native_mounts.pairing {
-                        return pair_flow::draw(state, &child_frame);
-                    }
-                    if *mount == self.native_mounts.setup_task {
-                        let window = Arc::downgrade(&controller);
-                        let owner = current.mount;
-                        return Some(crate::setup_screen::first_task_field(
-                            state,
-                            frame.layout.is_phone(),
-                            frame.theme,
-                            move |state, tx| {
-                                if let Some(window) = window.upgrade() {
-                                    window
-                                        .lock()
-                                        .expect("client first task")
-                                        .submit_setup_task(state, owner);
-                                    tx.instant();
-                                }
-                            },
-                        ));
-                    }
-                    if *mount == self.native_mounts.setup_name {
-                        return Some(crate::setup_screen::setup_project_name(
-                            state,
-                            frame.theme,
-                        ));
-                    }
-                    if *mount == self.native_mounts.setup_filter {
-                        return Some(crate::setup_screen::setup_repo_filter(
-                            state,
-                            frame.theme,
-                        ));
-                    }
-                    if *mount == self.native_mounts.setup {
-                        let setup = self.input.as_ref()?.setup.as_ref()?;
-                        return setup.draw(
-                            state,
-                            &child_frame,
-                            self.setup_provider.as_ref()?,
-                        );
-                    }
-                    if *mount == self.native_mounts.settings {
-                        let page = self.input.as_ref()?.settings.as_ref()?;
-                        return page.draw(
-                            state,
-                            &child_frame,
-                            self.settings.as_ref(),
-                        );
+                    {
+                        return Some(el);
                     }
                     if let Some(native) = self
                         .native_diff
@@ -2834,6 +2868,23 @@ impl Live {
             .is_ok()
     }
 
+    fn activate_slice<H>(
+        &mut self,
+        owner: &Owner,
+        event: &Event,
+        effect: &Effect,
+        host: Option<H>,
+        admits: impl FnOnce(&H) -> bool,
+        apply: impl FnOnce(&mut Self, H),
+    ) {
+        if let Some(host) = host
+            && admits(&host)
+            && self.activate_direct(owner, event, effect)
+        {
+            apply(self, host);
+        }
+    }
+
     fn activate(
         &mut self,
         state: &mut RuneShellState,
@@ -2937,12 +2988,41 @@ impl Live {
             }
             Effect::IssuesBoard(binding) => {
                 let board = issues_board::IssuesBoard::capture(state);
-                if let Some(board) = board
-                    && board.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    board.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    board,
+                    |b| b.admits(binding),
+                    |_, b| b.apply(state, binding),
+                );
+                return;
+            }
+            Effect::IssueDetail(binding) => {
+                let detail = issue_detail::IssueDetail::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    detail,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::PlanScreen(binding) => {
+                let plan = plan_screen::PlanScreen::capture(
+                    state,
+                    &self.approved_plans,
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    plan,
+                    |p| p.admits(binding),
+                    |live, p| p.apply(state, binding, &mut live.approved_plans),
+                );
                 return;
             }
             Effect::WorkspaceRail(binding) => {
@@ -2950,12 +3030,14 @@ impl Live {
                     state,
                     state.is_compact(),
                 );
-                if let Some(rail) = rail
-                    && rail.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    rail.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    rail,
+                    |r| r.admits(binding),
+                    |_, r| r.apply(state, binding),
+                );
                 return;
             }
             Effect::ReviewStatus(binding) => {
@@ -2973,37 +3055,71 @@ impl Live {
                         has_diff,
                     )
                 });
-                if let Some(review) = review
-                    && review.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    review.apply(
-                        state,
-                        binding,
-                        &mut self.review_selected_repo,
-                    );
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    review,
+                    |r| r.admits(binding),
+                    |live, r| {
+                        r.apply(state, binding, &mut live.review_selected_repo)
+                    },
+                );
+                return;
+            }
+            Effect::ReviewDraft(binding) => {
+                let draft =
+                    state.with_workspace(review_draft::ReviewDraft::capture);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    draft,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::ReviewMerge(binding) => {
+                let merge =
+                    state.with_workspace(review_merge::ReviewMerge::capture);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    merge,
+                    |m| m.admits(binding),
+                    |_, m| m.apply(state, binding),
+                );
                 return;
             }
             Effect::ActiveWork(binding) => {
                 let active = state.with_workspace(|workspace| {
                     active_work::ActiveWork::capture(state, workspace)
                 });
-                if let Some(active) = active
-                    && active.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    active.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    active,
+                    |a| a.admits(binding),
+                    |_, a| a.apply(state, binding),
+                );
                 return;
             }
             Effect::History(binding) => {
-                if let Some((proj, run_id)) = history::resolve(state, binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    self.history_selected = Some((proj, run_id.clone()));
-                    history::apply(state, run_id);
-                }
+                let resolved = history::resolve(state, binding);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    resolved,
+                    |_| true,
+                    |live, (proj, run_id)| {
+                        live.history_selected = Some((proj, run_id.clone()));
+                        history::apply(state, run_id);
+                    },
+                );
                 return;
             }
             Effect::Inspector(binding) => {
@@ -3341,11 +3457,9 @@ impl Live {
         };
         if input.pair_flow.is_some() {
             // Older packages can ignore pairing and retain the native flow.
-            return !current
-                .frame
-                .children
-                .values()
-                .any(|mount| *mount == self.native_mounts.pairing)
+            return !self
+                .native_mounts
+                .contains_any(&current.frame, &[pair_flow::CONTROLS])
                 && !current
                     .frame
                     .targets
@@ -4679,14 +4793,18 @@ end}
     mod active_work;
     mod history;
     mod inspector;
+    mod issue_detail;
     mod issues_board;
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
     mod overlay_focus;
     mod phone_navigation;
+    mod plan_screen;
     mod plugin_directory;
     mod project_picker;
+    mod review_draft;
+    mod review_merge;
     mod review_status;
     mod run_header;
     mod shared_fields;

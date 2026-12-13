@@ -295,12 +295,6 @@ impl Root {
             let inbox_preview = view.get("inbox_preview")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
-            let models_page = view.get("models_page")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let pair_flow = view.get("pair_flow")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
             let setup = view
                 .get("setup")
                 .map(|value| serde_json::from_value(value.clone()))
@@ -345,22 +339,7 @@ impl Root {
             let transcript_page = view.get("transcript_page")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
-            let issues_board = view.get("issues_board")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
             let inspector = view.get("inspector")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let workspace_rail = view.get("workspace_rail")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let review_status = view.get("review_status")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let active_work = view.get("active_work")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let history = view.get("history")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
             let mut props = view.clone();
@@ -383,14 +362,13 @@ impl Root {
                 navigation(
                     lua,
                     &frame,
+                    view,
                     workspace_repositories,
                     workspace_terminal,
-                    models_page,
                     inbox,
                     inbox_preview,
                     repository_rows,
                     repository_add,
-                    pair_flow,
                     setup,
                     setup_repos,
                     setup_ready,
@@ -405,12 +383,7 @@ impl Root {
                     plugin_directory,
                     run_chrome,
                     transcript_page,
-                    issues_board,
                     inspector,
-                    workspace_rail,
-                    review_status,
-                    active_work,
-                    history,
                 )?,
                 sealed,
                 slots,
@@ -823,18 +796,47 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
+fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
+    lua: &Lua,
+    nav: &Table,
+    frame: &Arc<()>,
+    view: &Data,
+) -> mlua::Result<()> {
+    let parsed: Option<S::View> = view
+        .get(S::PROP)
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(Error::external)?;
+    let current = frame.clone();
+    nav.raw_set(
+        S::NAV,
+        lua.create_function(move |lua, value: Value| {
+            let action: S::Action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = parsed
+                .as_ref()
+                .and_then(|view| S::bind(view, action))
+                .ok_or_else(|| Error::runtime(S::UNAVAILABLE))?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: S::key(&binding),
+                effect: S::into_effect(binding),
+            })
+        })?,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
+    view: &Data,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
-    models_page: Option<heiko_ui_client::models_page::View>,
     inbox: Option<heiko_ui_client::inbox_list::View>,
     inbox_preview: Option<heiko_ui_client::inbox_preview::View>,
     repository_rows: Option<heiko_ui_client::repository_rows::View>,
     repository_add: Option<heiko_ui_client::repository_add::View>,
-    pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<heiko_ui_client::setup::View>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
     setup_ready: Option<heiko_ui_client::setup_ready::View>,
@@ -849,14 +851,15 @@ fn navigation(
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     run_chrome: Option<heiko_ui_client::run_header::Chrome>,
     transcript_page: Option<heiko_ui_client::transcript_page::Page>,
-    issues_board: Option<heiko_ui_client::issues_board::View>,
     inspector: Option<heiko_ui_client::inspector::View>,
-    workspace_rail: Option<heiko_ui_client::workspace_rail::View>,
-    review_status: Option<heiko_ui_client::review_status::View>,
-    active_work: Option<heiko_ui_client::active_work::View>,
-    history: Option<heiko_ui_client::history::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
+    macro_rules! bind_registered_slice {
+        ($slice:ty) => {
+            bind_slice::<$slice>(lua, &nav, frame, view)?;
+        };
+    }
+    heiko_ui_client::for_each_client_slice!(bind_registered_slice);
     let current = frame.clone();
     nav.raw_set(
         "back",
@@ -1112,25 +1115,6 @@ fn navigation(
     )?;
     let current = frame.clone();
     nav.raw_set(
-        "issues_board",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = issues_board
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Issues action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("issues-board:{:?}", binding.action),
-                effect: Effect::IssuesBoard(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
         "inspector",
         lua.create_function(move |lua, value: Value| {
             let action = serde_json::from_value(output(lua, value)?)
@@ -1145,120 +1129,6 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("inspector:{:?}", binding.action),
                 effect: Effect::Inspector(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "workspace_rail",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = workspace_rail
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Workspace action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("workspace-rail:{:?}", binding.action),
-                effect: Effect::WorkspaceRail(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "review_status",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = review_status
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Review & ship action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("review-status:{:?}", binding.action),
-                effect: Effect::ReviewStatus(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "active_work",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = active_work
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Active work action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("active-work:{:?}", binding.action),
-                effect: Effect::ActiveWork(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "history",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = history
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                Error::runtime("this History action is unavailable")
-            })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("history:{:?}", binding.action),
-                effect: Effect::History(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "models_page",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = models_page
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Models page action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("models-page:{:?}", binding.action),
-                effect: Effect::ModelsPage(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "pair_flow",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = pair_flow
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this pairing action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("pair-flow:{:?}", binding.action),
-                effect: Effect::PairFlow(binding),
             })
         })?,
     )?;

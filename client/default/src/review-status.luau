@@ -1,6 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local review_draft = require("review-draft")
+local review_merge = require("review-merge")
 local ui = heiko.ui
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
@@ -215,7 +217,20 @@ local function render(
 		table.insert(body_items, ui.style(ui.stack(repo_items), { spacing = "small" }))
 	end
 
-	-- Native mutation controls adapter slot (Write / Open / Merge & draft editor).
+	-- Pull request write & per-repository draft editors (#357).
+	if window.review_draft then
+		table.insert(body_items, review_draft.render(window.review_draft, nav, children))
+	end
+
+	-- Pull request merge control (#359).
+	if window.review_merge then
+		local merge = review_merge.render(window.review_merge, window, nav)
+		if merge then
+			table.insert(body_items, merge)
+		end
+	end
+
+	-- Native mutation controls adapter slot (remaining Open action).
 	if view.has_native_controls then
 		local controls = children["native/review-ship-controls"]
 		if controls then

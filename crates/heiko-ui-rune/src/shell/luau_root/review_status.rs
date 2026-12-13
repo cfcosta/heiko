@@ -145,7 +145,6 @@ impl ReviewStatus {
         let run = workspace.synced.runs.iter().find(|r| r.id == run_id);
         let pr = workspace.synced.pull_requests.get(&run_id);
         let ship = workspace.review_ship(&run_id);
-        let editable = workspace.can_edit_pull_request(&run_id);
 
         let title_raw = pr
             .map(|p| p.title.as_str())
@@ -282,8 +281,13 @@ impl ReviewStatus {
             .as_deref()
             .filter(|e| !e.is_empty())
             .map(|e| display(e, 320));
-        let has_native_controls =
-            !ship.actions.is_empty() || (pr.is_some() && editable);
+        let has_native_controls = ship.actions.iter().any(|intent| {
+            !matches!(
+                intent,
+                heiko_ui_state::ship::ShipIntent::Write
+                    | heiko_ui_state::ship::ShipIntent::Merge
+            )
+        });
         let diff_slot =
             has_native_diff.then(|| super::native_diff::SLOT.to_owned());
         let stage = ship.stage.label().to_owned();

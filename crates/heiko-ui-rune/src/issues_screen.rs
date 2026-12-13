@@ -1126,7 +1126,7 @@ fn issue_action(
 
 /// The bar under an issue's title: its priority, the moves the person
 /// may make by hand, and Edit, all with no run.
-fn issue_triage_bar(
+pub(crate) fn issue_triage_bar(
     plugin: &'static str,
     edit_action: Option<&str>,
     project: &str,

@@ -100,6 +100,10 @@ pub enum Effect {
     ReviewStatus(crate::review_status::Binding),
     ActiveWork(crate::active_work::Binding),
     History(crate::history::Binding),
+    IssueDetail(crate::issue_detail::Binding),
+    PlanScreen(crate::plan_screen::Binding),
+    ReviewDraft(crate::review_draft::Binding),
+    ReviewMerge(crate::review_merge::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

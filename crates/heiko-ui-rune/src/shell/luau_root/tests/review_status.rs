@@ -48,6 +48,20 @@ fn install_review_status_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "review-draft".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/review-draft.luau"
+                    )
+                    .into(),
+                ),
+                (
+                    "review-merge".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/review-merge.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),
@@ -65,11 +79,35 @@ fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
     })
 }
 
+fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &runner.state().window_root
+    else {
+        return None;
+    };
+    let live = live.lock().unwrap();
+    let rendered = live.rendered.as_ref()?;
+    let local = LocalControl {
+        entity: None,
+        key: NodeKey(key.to_owned()),
+    };
+    let _handle = live.registry.handle(rendered.mount, &local)?;
+    let control_key = live.registry.control_key(rendered.mount, &local)?;
+    Some(control_id(&control_key))
+}
+
 fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+    let luau_key = match key {
+        "ship-write" => "review-draft-write",
+        other => other,
+    };
+    let client_key = client_control_id(runner, luau_key);
+    runner.elements().into_iter().any(|el| {
+        !el.exiting
+            && (el.key.as_deref() == Some(key)
+                || (client_key.is_some() && el.key == client_key))
+    })
 }
 
 fn button_by_label(

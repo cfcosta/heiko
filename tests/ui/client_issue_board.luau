@@ -76,7 +76,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_route('Issue { issue: "is-3f2a" }')
 			t.equal(#app:take_events(), 0, "selecting an issue never dispatches a move")
 
-			app:click("issue-back-btn")
+			click_button(app, "← Issues", min_x)
 			app:assert_route('Issues { view: List, column: Some("in_progress"), filters: {"done"} }')
 			require_client_root(app)
 			app:assert_layout_clean()
@@ -117,7 +117,7 @@ t.screen("client_issue_board keeps proposed moves separate from issue selection 
 	t.equal(#app:take_events(), 0, "issue selection does not dispatch proposed moves")
 
 	-- Returning to board still shows the mounted proposed move controls and dispatches exact move action.
-	app:click("issue-back-btn")
+	click_button(app, "← Issues", 244)
 	require_client_root(app)
 	app:assert_hittable("move-confirm-mv-1")
 	app:click("move-confirm-mv-1")
