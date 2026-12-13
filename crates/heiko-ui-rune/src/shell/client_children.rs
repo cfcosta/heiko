@@ -59,6 +59,8 @@ pub(crate) struct Children {
     packages: Vec<Package>,
     composer_override: Option<(ClientContribution, MountId)>,
     native_composer: Option<MountId>,
+    #[cfg(test)]
+    preparations: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Default for Children {
@@ -67,6 +69,8 @@ impl Default for Children {
             packages: Vec::new(),
             composer_override: None,
             native_composer: MountId::allocate().ok(),
+            #[cfg(test)]
+            preparations: Arc::default(),
         }
     }
 }
@@ -234,6 +238,9 @@ impl Children {
         {
             return Ok(());
         }
+        #[cfg(test)]
+        self.preparations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let package = Package::load(
             verified,
             approval,
@@ -382,15 +389,23 @@ impl Children {
         slots
     }
 
+    #[cfg(test)]
+    pub(super) fn preparation_count(&self) -> usize {
+        self.preparations.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(super) fn stage_composer_override(
         &mut self,
         state: &RuneShellState,
-        package: &PackageId,
+        archive: &Verified,
+        notice: &Notice,
     ) -> Result<(), String> {
         let mut composers = self
             .packages
             .iter()
-            .filter(|entry| &entry.id == package && entry.available(state))
+            .filter(|entry| {
+                entry.id == notice.package && entry.available(state)
+            })
             .flat_map(|entry| &entry.entries)
             .filter_map(|entry| match &entry.view {
                 View::Composer(wrapper) => Some((entry.mount, wrapper)),
@@ -401,18 +416,66 @@ impl Children {
         else {
             return Err(format!(
                 "{} must declare one selectable composer",
-                package.as_str()
+                notice.package.as_str()
             ));
         };
+        let identity = wrapper.identity().clone();
+        let mounted = state
+            .public_children
+            .packages
+            .iter()
+            .flat_map(|package| &package.entries)
+            .any(|entry| entry.mount == mount);
+        if mounted
+            && self
+                .composer_override
+                .as_ref()
+                .is_some_and(|(previous, _)| previous == &identity)
+        {
+            return Ok(());
+        }
+        let isolated = if mounted {
+            let Release::Published {
+                digest, services, ..
+            } = &notice.release
+            else {
+                return Err(
+                    "The installed composer has been withdrawn".to_owned()
+                );
+            };
+            #[cfg(test)]
+            self.preparations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // A failed choice must leave already mounted Lua state untouched.
+            let collection = load_contributions(
+                archive,
+                &Approval {
+                    package: &notice.package,
+                    digest,
+                    pins: services,
+                },
+                &Cancellation::default(),
+            )
+            .map_err(|error| error.safe_summary())?;
+            Some(
+                Wrapper::from_collection(
+                    collection,
+                    Some(identity.contribution.as_str()),
+                )
+                .map_err(|error| error.safe_summary())?,
+            )
+        } else {
+            None
+        };
         state.draw_composer_wrapper(
-            wrapper,
+            isolated.as_ref().unwrap_or(wrapper),
             mount,
             0,
             state.layout,
             state.screen_width(),
             || Some(el()),
         )?;
-        self.set_composer_override(Some(wrapper.identity().clone()))
+        self.set_composer_override(Some(identity))
     }
 }
 

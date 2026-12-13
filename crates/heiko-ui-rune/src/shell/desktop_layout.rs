@@ -73,6 +73,8 @@ pub(crate) struct DesktopLayouts {
     roles: BTreeMap<String, Result<Roles, ()>>,
     #[cfg(test)]
     local_loads: usize,
+    #[cfg(test)]
+    root_preparations: Arc<std::sync::atomic::AtomicUsize>,
     chosen: Choice,
     open: bool,
     error: Option<String>,
@@ -138,6 +140,8 @@ impl DesktopLayouts {
             roles: BTreeMap::new(),
             #[cfg(test)]
             local_loads: 0,
+            #[cfg(test)]
+            root_preparations: Arc::default(),
             chosen,
             open: error.is_some(),
             error,
@@ -182,6 +186,15 @@ impl DesktopLayouts {
     fn exact_local(&self, identity: &Identity) -> Option<&Local> {
         self.local.iter().find(|local| {
             Identity::from_notice(&local.notice).as_ref() == Some(identity)
+        })
+    }
+
+    fn known_roles(&self, identity: &Identity) -> Option<Result<Roles, ()>> {
+        let key = layout_control_key(Role::Root, identity);
+        self.roles.get(&key).copied().or_else(|| {
+            let mounted = self.local_pages.get(&identity.package)?;
+            (Identity::from_notice(&mounted.notice).as_ref() == Some(identity))
+                .then_some(mounted.roles)
         })
     }
 
@@ -534,6 +547,35 @@ impl RuneShellState {
             );
         }
 
+        for (role, identity) in [
+            (Role::Root, choice.root.as_ref()),
+            (Role::Composer, choice.composer.as_ref()),
+        ] {
+            if let Some((identity, roles)) = identity.and_then(|identity| {
+                layouts.known_roles(identity).map(|roles| (identity, roles))
+            }) {
+                let roles = roles.map_err(|()| {
+                    format!(
+                        "{} layout could not be loaded",
+                        identity.package.as_str()
+                    )
+                })?;
+                let eligible = match role {
+                    Role::Root => roles.root,
+                    Role::Composer => roles.composer,
+                };
+                if !eligible {
+                    let expected = match role {
+                        Role::Root => "a selectable window root",
+                        Role::Composer => "a selectable composer",
+                    };
+                    return Err(format!(
+                        "{} must declare {expected}",
+                        identity.package.as_str()
+                    ));
+                }
+            }
+        }
         for (notice, archive) in root
             .iter()
             .filter(|(notice, _)| {
@@ -549,8 +591,8 @@ impl RuneShellState {
                 self.client_scope.as_ref(),
             )?;
         }
-        if let Some((notice, _)) = &composer {
-            children.stage_composer_override(self, &notice.package)?;
+        if let Some((notice, archive)) = &composer {
+            children.stage_composer_override(self, archive, notice)?;
         } else {
             children.set_composer_override(None)?;
         }
@@ -558,14 +600,40 @@ impl RuneShellState {
             root.is_none() && (revert_root || layouts.chosen.root.is_some());
         let root = root
             .map(|(notice, archive)| {
-                let staged = self.stage_release_root_with_children(
-                    &archive, &notice, &children, false,
-                )?;
                 let changed =
                     self.window_root.release_owner().is_none_or(|owner| {
                         owner.notice != notice
                             || owner.peer != self.client_scope
                     });
+                if !changed {
+                    // Project pages belong to a separate transaction. Only
+                    // package-owned status or composer slots can change here.
+                    let same_slots = self.with_workspace(|workspace| {
+                        self.public_children.selected(
+                            self,
+                            &notice.package,
+                            workspace,
+                            &[],
+                        ) == children.selected(
+                            self,
+                            &notice.package,
+                            workspace,
+                            &[],
+                        )
+                    });
+                    if same_slots {
+                        return Ok(None);
+                    }
+                }
+                #[cfg(test)]
+                layouts
+                    .root_preparations
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // A changed slot set must render once before it can replace
+                // the old selection. Its staging VM cannot mutate the live root.
+                let staged = self.stage_release_root_with_children(
+                    &archive, &notice, &children, false,
+                )?;
                 Ok::<_, String>(changed.then_some(staged))
             })
             .transpose()?
@@ -593,18 +661,8 @@ impl RuneShellState {
                     return None;
                 }
                 let key = layout_control_key(Role::Root, &identity);
-                let found = layouts
-                    .roles
-                    .get(&key)
-                    .copied()
-                    .or_else(|| {
-                        let mounted =
-                            layouts.local_pages.get(&identity.package)?;
-                        (Identity::from_notice(&mounted.notice).as_ref()
-                            == Some(&identity))
-                        .then_some(mounted.roles)
-                    })
-                    .unwrap_or_else(|| {
+                let found =
+                    layouts.known_roles(&identity).unwrap_or_else(|| {
                         let (notice, archive) =
                             layouts.archive(self, &identity).map_err(|_| ())?;
                         let Release::Published {
@@ -2480,5 +2538,110 @@ end }
                 assert!(see(&window, expected));
             }
         }
+    }
+    #[tokio::test]
+    async fn client_desktop_selection_skips_discarded_preparations_for_equal_slots()
+     {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let stateful_root = ROOT
+            .replace("return ui.contributions", "local renders = 0\nreturn ui.contributions")
+            .replace(
+                "return ui.stack({\n            ui.text(\"Approved \"",
+                "renders += 1\n        return ui.stack({\n            ui.text(\"Render count \" .. tostring(renders)),\n            ui.text(\"Approved \"",
+            );
+        let root_choice =
+            plain(dir, "both", 1, &stateful_root, Some(ConsentChoice::Follow))
+                .await;
+        let wrapper = plain(
+            dir,
+            "only-wrapper",
+            1,
+            OVERRIDE,
+            Some(ConsentChoice::Follow),
+        )
+        .await;
+        let mut runner = RuneScreenRunner::new(
+            workspace(dir, Route::NewRun),
+            (1280.0, 900.0),
+        );
+        runner.click("desktop-layout-settings").unwrap();
+        let count = |runner: &RuneScreenRunner| {
+            let state = runner.state();
+            (
+                state
+                    .desktop_layouts
+                    .as_ref()
+                    .unwrap()
+                    .root_preparations
+                    .load(Relaxed),
+                state.public_children.preparation_count(),
+            )
+        };
+        let select = |runner: &mut RuneScreenRunner,
+                      role,
+                      choice,
+                      expected_work| {
+            let before = count(runner);
+            runner.state_mut().select_desktop_layout(role, choice);
+            let after = count(runner);
+            assert_eq!((after.0 - before.0, after.1 - before.1), expected_work);
+            runner.invalidate();
+            runner.settle();
+        };
+        assert_eq!(count(&runner), (0, 0));
+        select(&mut runner, Role::Root, Some(root_choice.clone()), (1, 1));
+        assert!(see(&runner, "Render count 1"));
+        runner.click("composer-input").unwrap();
+        runner.ime(Ime::Commit("A draft survives".into()));
+        let owner = match &runner.state().window_root {
+            root::ActiveRoot::Installed {
+                client: Some(live), ..
+            } => Arc::clone(live),
+            _ => panic!("installed stateful root"),
+        };
+        select(
+            &mut runner,
+            Role::Composer,
+            Some(root_choice.clone()),
+            (0, 1),
+        );
+        assert!(see(&runner, "Render count 1"));
+        select(
+            &mut runner,
+            Role::Composer,
+            Some(root_choice.clone()),
+            (0, 0),
+        );
+        assert!(see(&runner, "Render count 1"));
+
+        select(&mut runner, Role::Root, Some(wrapper.clone()), (0, 0));
+        assert!(
+            runner
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .error
+                .is_some()
+        );
+        assert!(see(&runner, "Render count 1"));
+
+        select(&mut runner, Role::Composer, Some(wrapper), (1, 1));
+        assert!(see(&runner, "From override package"));
+        assert!(see(&runner, "Render count 2"));
+        select(&mut runner, Role::Composer, None, (1, 0));
+        assert!(see(&runner, "From root package"));
+        assert!(see(&runner, "Render count 3"));
+        assert_eq!(runner.state().composer_text(), "A draft survives");
+        let root::ActiveRoot::Installed {
+            client: Some(live), ..
+        } = &runner.state().window_root
+        else {
+            panic!("layout changed the root installation")
+        };
+        assert!(Arc::ptr_eq(&owner, live));
     }
 }
