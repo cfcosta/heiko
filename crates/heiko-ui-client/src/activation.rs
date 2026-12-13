@@ -132,6 +132,13 @@ pub enum Effect {
     OutputsDestination(crate::outputs_destination::Binding),
     DirenvContributions(crate::direnv_contributions::Binding),
     DirenvSettings(crate::direnv_settings::Binding),
+    McpEditor(crate::mcp_editor::Binding),
+    McpActions(crate::mcp_actions::Binding),
+    AgentsOverview(crate::agents_overview::Binding),
+    AgentsNotices(crate::agents_notices::Binding),
+    AgentPanel(crate::agent_panel::Binding),
+    AgentWakes(crate::agent_wakes::Binding),
+    AgentKeys(crate::agent_keys::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -298,6 +298,13 @@ fn destination(
         | Effect::OutputsDestination(_)
         | Effect::DirenvContributions(_)
         | Effect::DirenvSettings(_)
+        | Effect::McpEditor(_)
+        | Effect::McpActions(_)
+        | Effect::AgentsOverview(_)
+        | Effect::AgentsNotices(_)
+        | Effect::AgentPanel(_)
+        | Effect::AgentWakes(_)
+        | Effect::AgentKeys(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

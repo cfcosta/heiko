@@ -6,6 +6,7 @@ local transcript_text = require("transcript-text")
 local transcript_tools = require("transcript-tools")
 local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
+local agent_panel = require("agent-panel")
 
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56
@@ -190,6 +191,9 @@ local function render(
 	local context = transcript_text.render_context(window.transcript_text, children)
 	if context ~= nil then
 		content = ui.with_header(context, content)
+	end
+	if window.agent_panel ~= nil and #window.agent_panel.latest_events > 0 then
+		content = ui.with_header(agent_panel.render_events(window.agent_panel, window), content)
 	end
 	content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
 

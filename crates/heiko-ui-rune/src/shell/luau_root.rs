@@ -48,6 +48,11 @@ use super::{
 };
 use crate::RuneShellState;
 
+mod agent_keys;
+mod agent_panel;
+pub(crate) mod agent_wakes;
+pub(crate) mod agents_notices;
+mod agents_overview;
 mod beads_page;
 mod chatgpt_account;
 mod compare_forks;
@@ -66,6 +71,8 @@ mod inspector;
 mod issue_detail;
 pub(crate) mod issue_triage;
 mod issues_board;
+mod mcp_actions;
+pub(crate) mod mcp_editor;
 mod openrouter_account;
 pub(crate) mod outputs_destination;
 mod outputs_read;
@@ -224,6 +231,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         && !key.starts_with(composer_context::FETCH_PREFIX)
         && !key.starts_with(transcript_text::FETCH_PREFIX)
         && !key.starts_with(transcript_tools::FETCH_PREFIX)
+        && !key.starts_with(agents_overview::FETCH_PREFIX)
     {
         return true;
     }
@@ -239,6 +247,7 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .chain(&live.setup_provider)
             .chain(live.model_accounts.values())
             .chain(&live.inbox_preview_plugin)
+            .chain(&live.agents_needs_you)
             .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
             || live.transcript_text_mounts.accepts(state, plugin, key)
@@ -277,6 +286,7 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         live.suspend_overlays();
         live.setup_provider = None;
         live.inbox_preview_plugin = None;
+        live.agents_needs_you = None;
         live.inspector_panel = None;
         live.transcript_text_mounts.clear();
         live.transcript_tools_mounts.clear();
@@ -400,6 +410,7 @@ pub(super) fn prepare_release(
         .and_then(|view| native_diff::Mounted::select(view, None));
     let mut native_mounts = NativeMounts::default();
     let mut review_draft_mounts = review_draft::DraftMounts::default();
+    let mut agents_notices_mounts = agents_notices::AnswerMounts::default();
     let mut transcript_text_mounts = transcript_text::SlotMounts::new();
     let mut transcript_tools_mounts = transcript_tools::Mounts::default();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
@@ -410,6 +421,7 @@ pub(super) fn prepare_release(
             native.as_ref(),
             &mut native_mounts,
             &mut review_draft_mounts,
+            &mut agents_notices_mounts,
             &mut transcript_text_mounts,
             &mut transcript_tools_mounts,
         ),
@@ -420,6 +432,7 @@ pub(super) fn prepare_release(
     live.native_diff = native;
     live.native_mounts = native_mounts;
     live.review_draft_mounts = review_draft_mounts;
+    live.agents_notices_mounts = agents_notices_mounts;
     live.transcript_text_mounts = transcript_text_mounts;
     live.transcript_tools_mounts = transcript_tools_mounts;
     live.install(&input, frame)?;
@@ -508,6 +521,14 @@ struct Input {
     outputs_destination: Option<outputs_destination::OutputsDestination>,
     direnv_contributions: Option<direnv_contributions::DirenvContributions>,
     direnv_settings: Option<direnv_settings::DirenvSettings>,
+    mcp_editor: Option<mcp_editor::McpEditor>,
+    mcp_actions: Option<mcp_actions::McpActions>,
+    agents_overview: Option<agents_overview::AgentsOverview>,
+    agents_needs_you: Option<agents_overview::NeedsYou>,
+    agents_notices: Option<agents_notices::AgentsNotices>,
+    agent_panel: Option<agent_panel::AgentPanel>,
+    agent_wakes: Option<agent_wakes::AgentWakes>,
+    agent_keys: Option<heiko_ui_client::agent_keys::View>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -577,6 +598,7 @@ impl Input {
             &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
             None,
             None,
+            None,
         )
     }
 
@@ -615,6 +637,7 @@ impl Input {
             &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
             None,
             None,
+            None,
         )
     }
 
@@ -643,6 +666,7 @@ impl Input {
         google_signin: &Arc<Mutex<google_account::Tracker>>,
         chatgpt_signin: &Arc<Mutex<chatgpt_account::Tracker>>,
         decide_key_entry: Option<&Arc<Mutex<decide_settings::KeyEntryState>>>,
+        agent_keys_entry: Option<&Arc<Mutex<agent_keys::KeyEntryState>>>,
         outputs_read_state: Option<&outputs_read::OutputsReadState>,
     ) -> (Self, Option<StatusInput>) {
         let effective_viewport = if state.phone_preview {
@@ -892,6 +916,25 @@ impl Input {
         let direnv_settings = state.with_workspace(|workspace| {
             direnv_settings::DirenvSettings::capture(state, workspace)
         });
+        let mcp_editor = state.with_workspace(|workspace| {
+            mcp_editor::McpEditor::capture(state, workspace)
+        });
+        let mcp_actions = state.with_workspace(|workspace| {
+            mcp_actions::McpActions::capture(state, workspace)
+        });
+        let agents_overview = state.with_workspace(|workspace| {
+            agents_overview::AgentsOverview::capture(state, workspace)
+        });
+        let agents_needs_you = state.with_workspace(|workspace| {
+            agents_overview::NeedsYou::capture(state, workspace)
+        });
+        let agents_notices = agents_notices::AgentsNotices::capture(state);
+        let agent_panel = agent_panel::AgentPanel::capture(state);
+        let agent_wakes = agent_wakes::AgentWakes::capture(state);
+        let agent_keys = state.with_workspace(|workspace| {
+            agent_keys::Index::capture(state, workspace, agent_keys_entry)
+                .map(|index| index.view())
+        });
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -1041,6 +1084,14 @@ impl Input {
                 outputs_destination,
                 direnv_contributions,
                 direnv_settings,
+                mcp_editor,
+                mcp_actions,
+                agents_overview,
+                agents_needs_you,
+                agents_notices,
+                agent_panel,
+                agent_wakes,
+                agent_keys,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1091,6 +1142,7 @@ impl Input {
         native: Option<&native_diff::Mounted>,
         native_mounts: &mut NativeMounts,
         review_draft_mounts: &mut review_draft::DraftMounts,
+        agents_notices_mounts: &mut agents_notices::AnswerMounts,
         transcript_text_mounts: &mut transcript_text::SlotMounts,
         transcript_tools_mounts: &mut transcript_tools::Mounts,
     ) -> BTreeMap<String, MountId> {
@@ -1300,8 +1352,29 @@ impl Input {
         {
             mount(direnv_contributions::REVIEW_SLOT);
         }
+        if self
+            .mcp_editor
+            .as_ref()
+            .is_some_and(|editor| editor.view.mode.is_some())
+        {
+            mount(mcp_editor::NAME_SLOT);
+            mount(mcp_editor::ENTRY_SLOT_NAME);
+        }
+        if self.agents_needs_you.is_some() {
+            mount(agents_overview::SLOT);
+        }
+        if self
+            .agent_keys
+            .as_ref()
+            .is_some_and(|keys| keys.has_entry_slot)
+        {
+            mount(agent_keys::SLOT);
+        }
         if let Some(draft) = &self.review_draft {
             mounts.extend(draft.mounts(review_draft_mounts));
+        }
+        if let Some(notices) = &self.agents_notices {
+            mounts.extend(notices.mounts(agents_notices_mounts));
         }
         mounts.extend(
             transcript_text_mounts.sync_mounts(self.transcript_text.as_ref()),
@@ -1494,6 +1567,37 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "mcp_editor",
+            self.mcp_editor.as_ref().map(|m| &m.view),
+        );
+        insert_prop(
+            &mut props,
+            "mcp_actions",
+            self.mcp_actions.as_ref().map(|m| &m.view),
+        );
+        insert_prop(
+            &mut props,
+            "agents_overview",
+            self.agents_overview.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "agents_notices",
+            self.agents_notices.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "agent_panel",
+            self.agent_panel.as_ref().map(|a| &a.view),
+        );
+        insert_prop(
+            &mut props,
+            "agent_wakes",
+            self.agent_wakes.as_ref().map(|a| &a.view),
+        );
+        insert_prop(&mut props, "agent_keys", self.agent_keys.as_ref());
+        insert_prop(
+            &mut props,
             "active_work",
             self.active_work.as_ref().map(|a| &a.view),
         );
@@ -1570,6 +1674,7 @@ pub(crate) struct Live {
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
     review_draft_mounts: review_draft::DraftMounts,
+    agents_notices_mounts: agents_notices::AnswerMounts,
     transcript_text_mounts: transcript_text::SlotMounts,
     transcript_tools_mounts: transcript_tools::Mounts,
     outputs_read_state: outputs_read::OutputsReadState,
@@ -1580,6 +1685,7 @@ pub(crate) struct Live {
     google_signin: Arc<Mutex<google_account::Tracker>>,
     chatgpt_signin: Arc<Mutex<chatgpt_account::Tracker>>,
     decide_key_entry: Arc<Mutex<decide_settings::KeyEntryState>>,
+    agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
     transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
@@ -1601,6 +1707,7 @@ pub(crate) struct Live {
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
     inbox_preview_plugin: Option<scoped_plugin::Mounted>,
+    agents_needs_you: Option<scoped_plugin::Mounted>,
     inspector_panel: Option<(String, scoped_plugin::Mounted)>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
 }
@@ -1630,6 +1737,7 @@ impl Live {
             native_diff: None,
             native_mounts: NativeMounts::default(),
             review_draft_mounts: review_draft::DraftMounts::default(),
+            agents_notices_mounts: agents_notices::AnswerMounts::default(),
             transcript_text_mounts: transcript_text::SlotMounts::new(),
             transcript_tools_mounts: transcript_tools::Mounts::default(),
             outputs_read_state: outputs_read::OutputsReadState::default(),
@@ -1647,6 +1755,9 @@ impl Live {
             )),
             decide_key_entry: Arc::new(Mutex::new(
                 decide_settings::KeyEntryState::default(),
+            )),
+            agent_keys_entry: Arc::new(Mutex::new(
+                agent_keys::KeyEntryState::default(),
             )),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
@@ -1674,6 +1785,7 @@ impl Live {
             settings: None,
             setup_provider: None,
             inbox_preview_plugin: None,
+            agents_needs_you: None,
             inspector_panel: None,
             model_accounts: BTreeMap::new(),
         }
@@ -1783,6 +1895,7 @@ impl Live {
                 &current.google_signin,
                 &current.chatgpt_signin,
                 Some(&current.decide_key_entry),
+                Some(&current.agent_keys_entry),
                 Some(&current.outputs_read_state),
             );
             let _ = current.refresh(state, input);
@@ -1866,6 +1979,7 @@ impl Live {
         self.settings = None;
         self.setup_provider = None;
         self.inbox_preview_plugin = None;
+        self.agents_needs_you = None;
         self.inspector_panel = None;
         self.transcript_text_mounts.clear();
         self.transcript_tools_mounts.clear();
@@ -1949,6 +2063,29 @@ impl Live {
                 );
             }
             None => self.inbox_preview_plugin = None,
+            Some(_) => {}
+        }
+        let needs_you = self
+            .input
+            .as_ref()
+            .and_then(|input| input.agents_needs_you.as_ref())
+            .filter(|_| {
+                self.rendered.as_ref().is_some_and(|rendered| {
+                    self.native_mounts
+                        .contains_any(&rendered.frame, &[agents_overview::SLOT])
+                })
+            });
+        match needs_you {
+            Some(needs_you)
+                if self
+                    .agents_needs_you
+                    .as_ref()
+                    .is_none_or(|mounted| !needs_you.matches(mounted)) =>
+            {
+                self.agents_needs_you =
+                    needs_you.mount(state, self.installation);
+            }
+            None => self.agents_needs_you = None,
             Some(_) => {}
         }
         let inspector_spec = self
@@ -2069,6 +2206,7 @@ impl Live {
             self.native_diff.as_ref(),
             &mut self.native_mounts,
             &mut self.review_draft_mounts,
+            &mut self.agents_notices_mounts,
             &mut self.transcript_text_mounts,
             &mut self.transcript_tools_mounts,
         );
@@ -2748,6 +2886,45 @@ impl Live {
                                 &child_frame,
                                 &self.decide_key_entry,
                             ),
+                            agent_keys::SLOT => agent_keys::draw(
+                                state,
+                                &child_frame,
+                                &self.agent_keys_entry,
+                            ),
+                            mcp_editor::NAME_SLOT => self
+                                .input
+                                .as_ref()?
+                                .mcp_editor
+                                .as_ref()
+                                .map(|editor| {
+                                    mcp_editor::draw_name_input(
+                                        state,
+                                        editor.scope(),
+                                        frame.theme,
+                                    )
+                                }),
+                            mcp_editor::ENTRY_SLOT_NAME => self
+                                .input
+                                .as_ref()?
+                                .mcp_editor
+                                .as_ref()
+                                .map(|editor| {
+                                    mcp_editor::draw_entry_input(
+                                        state,
+                                        editor.scope(),
+                                        frame.theme,
+                                    )
+                                }),
+                            agents_overview::SLOT => self
+                                .input
+                                .as_ref()?
+                                .agents_needs_you
+                                .as_ref()?
+                                .draw(
+                                    state,
+                                    &child_frame,
+                                    self.agents_needs_you.as_ref(),
+                                ),
                             outputs_destination::CONFIRM_SLOT => self
                                 .input
                                 .as_ref()?
@@ -2946,6 +3123,19 @@ impl Live {
                         && let Some(el) = self.review_draft_mounts.draw_mount(
                             *mount,
                             draft,
+                            state,
+                            frame.theme,
+                        )
+                    {
+                        return Some(el);
+                    }
+                    if let Some(notices) = self
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.agents_notices.as_ref())
+                        && let Some(el) = self.agents_notices_mounts.draw_mount(
+                            *mount,
+                            notices,
                             state,
                             frame.theme,
                         )
@@ -4139,6 +4329,102 @@ impl Live {
                 );
                 return;
             }
+            Effect::McpEditor(binding) => {
+                let editor = state.with_workspace(|workspace| {
+                    mcp_editor::McpEditor::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    editor,
+                    |e| e.admits(binding),
+                    |_, e| e.apply(state, binding),
+                );
+                return;
+            }
+            Effect::McpActions(binding) => {
+                let actions = state.with_workspace(|workspace| {
+                    mcp_actions::McpActions::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    actions,
+                    |a| a.admits(binding),
+                    |_, a| a.apply(state, binding),
+                );
+                return;
+            }
+            Effect::AgentsOverview(binding) => {
+                let overview = state.with_workspace(|workspace| {
+                    agents_overview::AgentsOverview::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    overview,
+                    |o| o.admits(binding),
+                    |_, o| o.apply(state, binding),
+                );
+                return;
+            }
+            Effect::AgentsNotices(binding) => {
+                let notices = agents_notices::AgentsNotices::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    notices,
+                    |n| n.admits(binding),
+                    |_, n| n.apply(state, binding),
+                );
+                return;
+            }
+            Effect::AgentPanel(binding) => {
+                let panel = agent_panel::AgentPanel::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    panel,
+                    |p| p.admits(binding),
+                    |_, p| p.apply(state, binding),
+                );
+                return;
+            }
+            Effect::AgentWakes(binding) => {
+                let wakes = agent_wakes::AgentWakes::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    wakes,
+                    |w| w.admits(binding),
+                    |_, w| w.apply(state, binding),
+                );
+                return;
+            }
+            Effect::AgentKeys(binding) => {
+                let index = state.with_workspace(|workspace| {
+                    agent_keys::Index::capture(
+                        state,
+                        workspace,
+                        Some(&self.agent_keys_entry),
+                    )
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    index,
+                    |k| k.admits(binding),
+                    |live, k| k.apply(state, binding, &live.agent_keys_entry),
+                );
+                return;
+            }
             Effect::ComposerMedia(_)
             | Effect::ComposerModel(_)
             | Effect::ComposerSlash(_)
@@ -4529,6 +4815,10 @@ impl Live {
         self.decide_key_entry
             .lock()
             .expect("decide key entry state")
+            .reconcile(state);
+        self.agent_keys_entry
+            .lock()
+            .expect("agent keys entry state")
             .reconcile(state);
     }
 
@@ -5850,6 +6140,11 @@ end}
     }
 
     mod active_work;
+    mod agent_keys;
+    mod agent_panel;
+    mod agent_wakes;
+    mod agents_notices;
+    mod agents_overview;
     mod beads_page;
     mod chatgpt_account;
     mod compare_forks;
@@ -5868,6 +6163,8 @@ end}
     mod issue_triage;
     mod issues_board;
     mod issues_ownership;
+    mod mcp_actions;
+    mod mcp_editor;
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;

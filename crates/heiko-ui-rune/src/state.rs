@@ -1322,6 +1322,24 @@ impl RuneShellState {
                 request,
                 error.as_deref(),
             );
+            crate::shell::luau_root::mcp_editor::finish_save(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
+            crate::shell::luau_root::agents_notices::finish_action(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
+            crate::shell::luau_root::agent_wakes::finish_action(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
         }
         if let HostUpdate::PluginFetched { plugin, key, reply } = update
             && self.accepts_legacy_child_fetch(plugin, key)

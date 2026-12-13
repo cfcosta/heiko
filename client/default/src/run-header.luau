@@ -2,6 +2,7 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
+local agent_panel = require("agent-panel")
 
 local function render(
 	chrome: heiko.RunChrome,
@@ -82,6 +83,10 @@ local function render(
 				{ spacing = "small" }
 			)
 		)
+	end
+
+	if window.agent_panel ~= nil then
+		table.insert(items, agent_panel.render_banner(window.agent_panel, window, navigation))
 	end
 
 	if window.direnv_contributions ~= nil then

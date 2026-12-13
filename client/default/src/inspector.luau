@@ -2,6 +2,10 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local agent_panel = require("agent-panel")
+local agents_notices = require("agents-notices")
+local agent_wakes = require("agent-wakes")
+local agent_keys = require("agent-keys")
 
 local DRAWER = "inspector-drawer"
 local DETAILS_LIST_KEY = "inspector-details"
@@ -149,6 +153,25 @@ local function render_panel(
 			end,
 		}
 		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
+		if window.agent_panel ~= nil then
+			local notices_piece = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
+				then agents_notices.render(window.agents_notices, window, nav, children)
+				else nil
+			local wakes_piece = if window.agent_wakes ~= nil and window.agent_wakes.placement == "inspector_preview"
+				then agent_wakes.render(window.agent_wakes, window, nav)
+				else nil
+			local keys_piece = if window.agent_keys ~= nil and window.agent_keys.placement == "inspector_preview"
+				then agent_keys.render(window.agent_keys, window, nav, children)
+				else nil
+			body = ui.with_header(
+				agent_panel.render_inspector(window.agent_panel, window, nav, children, {
+					notices = notices_piece,
+					wakes = wakes_piece,
+					keys = keys_piece,
+				}),
+				body
+			)
+		end
 	elseif insp.has_panel_body then
 		body = children["native/inspector-panel"]
 			or ui.style(ui.text("Panel unavailable."), { text = "caption" })

@@ -1,6 +1,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 local direnv_contributions = require("direnv-contributions")
+local agents_notices = require("agents-notices")
 
 local function render_preview(
 	preview: heiko.InboxPreview,
@@ -91,12 +92,26 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	local direnv_inbox = if window.direnv_contributions ~= nil
 		then direnv_contributions.render_inbox(window.direnv_contributions, nav, children)
 		else nil
+	local notices_inbox = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
+		then agents_notices.render(window.agents_notices, window, nav, children)
+		else nil
+	local inbox_banners: { heiko.Piece } = {}
+	if notices_inbox ~= nil then
+		table.insert(inbox_banners, notices_inbox)
+	end
+	if direnv_inbox ~= nil then
+		table.insert(inbox_banners, direnv_inbox)
+	end
+	local top_banners: heiko.Piece? = if #inbox_banners == 1
+		then inbox_banners[1]
+		elseif #inbox_banners > 1 then ui.style(ui.stack(inbox_banners), { spacing = "small" })
+		else nil
 	local plugins = children["native/inbox-plugin-rows"]
-	local body = if inbox.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else direnv_inbox or plugins or ui.text(waiting)
-	if inbox.count > 0 and direnv_inbox then
-		body = ui.with_header(direnv_inbox, body)
-	elseif inbox.count == 0 and direnv_inbox and plugins then
-		body = ui.with_footer(direnv_inbox, plugins)
+	local body = if inbox.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
+	if inbox.count > 0 and top_banners then
+		body = ui.with_header(top_banners, body)
+	elseif inbox.count == 0 and top_banners and plugins then
+		body = ui.with_footer(top_banners, plugins)
 	end
 	if inbox.count > 0 and plugins then
 		body = ui.with_footer(body, plugins)

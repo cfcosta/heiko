@@ -519,6 +519,90 @@ define_client_slice!(
     luau_types: crate::direnv_settings::LUAU_TYPES,
 );
 
+define_client_slice!(
+    McpEditor,
+    mod: mcp_editor,
+    effect: McpEditor,
+    prop: "mcp_editor",
+    key_prefix: "mcp-editor",
+    view_type: "McpEditor",
+    action_type: "McpEditorAction",
+    unavailable: "this MCP editor action is unavailable",
+    luau_types: crate::mcp_editor::LUAU_TYPES,
+);
+
+define_client_slice!(
+    McpActions,
+    mod: mcp_actions,
+    effect: McpActions,
+    prop: "mcp_actions",
+    key_prefix: "mcp-actions",
+    view_type: "McpActions",
+    action_type: "McpActionsAction",
+    unavailable: "this MCP server action is unavailable",
+    luau_types: crate::mcp_actions::LUAU_TYPES,
+);
+
+define_client_slice!(
+    AgentsOverview,
+    mod: agents_overview,
+    effect: AgentsOverview,
+    prop: "agents_overview",
+    key_prefix: "agents-overview",
+    view_type: "AgentsOverview",
+    action_type: "AgentsOverviewAction",
+    unavailable: "this Agents overview action is unavailable",
+    luau_types: crate::agents_overview::LUAU_TYPES,
+);
+
+define_client_slice!(
+    AgentsNotices,
+    mod: agents_notices,
+    effect: AgentsNotices,
+    prop: "agents_notices",
+    key_prefix: "agents-notices",
+    view_type: "AgentsNotices",
+    action_type: "AgentsNoticesAction",
+    unavailable: "this Agent notice action is unavailable",
+    luau_types: crate::agents_notices::LUAU_TYPES,
+);
+
+define_client_slice!(
+    AgentPanel,
+    mod: agent_panel,
+    effect: AgentPanel,
+    prop: "agent_panel",
+    key_prefix: "agent-panel",
+    view_type: "AgentPanel",
+    action_type: "AgentPanelAction",
+    unavailable: "this Agent panel action is unavailable",
+    luau_types: crate::agent_panel::LUAU_TYPES,
+);
+
+define_client_slice!(
+    AgentWakes,
+    mod: agent_wakes,
+    effect: AgentWakes,
+    prop: "agent_wakes",
+    key_prefix: "agent-wakes",
+    view_type: "AgentWakes",
+    action_type: "AgentWakesAction",
+    unavailable: "this Agent wakes action is unavailable",
+    luau_types: crate::agent_wakes::LUAU_TYPES,
+);
+
+define_client_slice!(
+    AgentKeys,
+    mod: agent_keys,
+    effect: AgentKeys,
+    prop: "agent_keys",
+    key_prefix: "agent-keys",
+    view_type: "AgentKeys",
+    action_type: "AgentKeysAction",
+    unavailable: "this Agent keys action is unavailable",
+    luau_types: crate::agent_keys::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -558,5 +642,12 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::OutputsDestination);
         $cb!($crate::slice::DirenvContributions);
         $cb!($crate::slice::DirenvSettings);
+        $cb!($crate::slice::McpEditor);
+        $cb!($crate::slice::McpActions);
+        $cb!($crate::slice::AgentsOverview);
+        $cb!($crate::slice::AgentsNotices);
+        $cb!($crate::slice::AgentPanel);
+        $cb!($crate::slice::AgentWakes);
+        $cb!($crate::slice::AgentKeys);
     };
 }

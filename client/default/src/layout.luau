@@ -7,6 +7,12 @@ local plan_screen = require("plan-screen")
 local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
+local mcp_editor = require("mcp-editor")
+local mcp_actions = require("mcp-actions")
+local agents_overview = require("agents-overview")
+local agents_notices = require("agents-notices")
+local agent_wakes = require("agent-wakes")
+local agent_keys = require("agent-keys")
 local sidebar = require("sidebar")
 local project_picker = require("project-picker")
 local phone_navigation = require("phone-navigation")
@@ -70,7 +76,21 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 				address = {package = address.package, page = address.page, params = params},
 			}), "manage-mcp")
 		end
-		return mcp_summary.render(mcp, window.virtual_lists.mcp, management)
+		local mcp_view = mcp_summary.render(mcp, window.virtual_lists.mcp, management)
+		local extras: { heiko.Piece } = {}
+		if window.mcp_editor then
+			table.insert(extras, mcp_editor.render(window.mcp_editor, navigation, children))
+		end
+		if window.mcp_actions then
+			local actions_view = mcp_actions.render(window.mcp_actions, navigation)
+			if actions_view ~= nil then
+				table.insert(extras, actions_view)
+			end
+		end
+		if #extras > 0 then
+			return heiko.ui.with_footer(mcp_view, heiko.ui.style(heiko.ui.stack(extras), { spacing = "small" }))
+		end
+		return mcp_view
 	end
 	if window.agent_form then
 		return agent_form.render(window.agent_form, {
@@ -135,6 +155,18 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	if window.direnv_settings then
 		return direnv_settings.render(window.direnv_settings, window, navigation, children)
+	end
+	if window.agent_wakes and window.agent_wakes.placement == "full_page" then
+		return agent_wakes.render(window.agent_wakes, window, navigation)
+	end
+	if window.agent_keys and window.agent_keys.placement == "full_page" then
+		return agent_keys.render(window.agent_keys, window, navigation, children)
+	end
+	if window.agents_overview then
+		local notices_piece = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
+			then agents_notices.render(window.agents_notices, window, navigation, children)
+			else nil
+		return agents_overview.render(window.agents_overview, window, navigation, children, notices_piece)
 	end
 	if window.settings then
 		local settings = window.settings
