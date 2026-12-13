@@ -393,6 +393,9 @@ impl Reads {
             }
             ClientReadStatus::Denied => Reply::Denied,
             ClientReadStatus::Unavailable => Reply::Unavailable,
+            ClientReadStatus::RefreshRequired => {
+                Reply::Failed(Failure::RefreshRequired)
+            }
             ClientReadStatus::Overflow { limit } => {
                 Reply::Failed(Failure::Overflow {
                     limit: limit as usize,

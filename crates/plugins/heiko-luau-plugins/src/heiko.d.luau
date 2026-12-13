@@ -727,6 +727,7 @@ type Heiko = {
 	store: HeikoStore,
 	records: {
 		list: () -> never,
+		page: () -> never,
 		record: () -> never,
 		transaction: (string) -> { read __heiko_transaction_module: string },
 	},

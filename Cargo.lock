@@ -3530,6 +3530,7 @@ dependencies = [
  "heiko-ui-data",
  "heiko-ui-plugin",
  "heiko-vcs",
+ "hmac",
  "image",
  "mlua",
  "notify-rust",

@@ -12,6 +12,9 @@ heiko.records = table.freeze({
 	list = function()
 		error("records.list is available through the client service port", 2)
 	end,
+	page = function()
+		error("records.page is available through the client service port", 2)
+	end,
 	record = function()
 		error("records.record is available through the client service port", 2)
 	end,

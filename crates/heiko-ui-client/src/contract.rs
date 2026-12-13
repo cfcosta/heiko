@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::{ContractError, RecordId, decode_json, read::FieldValue};
 
 pub const MAX_QUERY_LIMIT: u32 = 1000;
+const MAX_QUERY_FILTER_BYTES: usize = 16 * 1024;
 const MAX_COMMAND_ARGUMENTS: usize = 8;
 const MAX_ARGUMENT_NAME_BYTES: usize = 64;
 pub const MAX_COMMAND_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -61,8 +62,19 @@ pub struct Query {
 #[serde(rename_all = "snake_case")]
 pub enum QueryResult {
     Rows,
+    Paged(PageQuery),
     Graph(GraphShape),
     Record(RecordQuery),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageQuery {
+    /// Public row field sorted ascending, with the native record ID as a tie-breaker.
+    pub sort_by: String,
+    /// When specified, the query requires one equality argument of this field's type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,9 +112,27 @@ impl Query {
     pub fn accepts_arguments(
         &self,
         arguments: &BTreeMap<String, FieldValue>,
+        row: &BTreeMap<String, FieldType>,
     ) -> bool {
-        match self.returns {
+        match &self.returns {
             QueryResult::Record(_) => self.record_target(arguments).is_some(),
+            QueryResult::Paged(page) => match &page.filter_by {
+                None => arguments.is_empty(),
+                Some(field) => {
+                    arguments.len() == 1
+                        && match (row.get(field), arguments.get(field)) {
+                            (
+                                Some(FieldType::Boolean),
+                                Some(FieldValue::Boolean(_)),
+                            ) => true,
+                            (
+                                Some(FieldType::String),
+                                Some(FieldValue::String(value)),
+                            ) => value.len() <= MAX_QUERY_FILTER_BYTES,
+                            _ => false,
+                        }
+                }
+            },
             QueryResult::Rows | QueryResult::Graph(_) => arguments.is_empty(),
         }
     }
@@ -389,6 +419,24 @@ impl ServiceContract {
                 check_identifier(query, &format!("{name}.queries.{query}"))?;
             }
             for (query, result) in &service.queries {
+                if let QueryResult::Paged(page) = &result.returns {
+                    for (member, field) in [
+                        ("sort_by", Some(&page.sort_by)),
+                        ("filter_by", page.filter_by.as_ref()),
+                    ] {
+                        if let Some(field) = field
+                            && !service.row.contains_key(field)
+                        {
+                            return Err(ContractError {
+                                path: format!(
+                                    "{name}.queries.{query}.returns.paged.{member}"
+                                ),
+                                message: "expected a declared public row field"
+                                    .to_owned(),
+                            });
+                        }
+                    }
+                }
                 if let QueryResult::Record(record) = &result.returns {
                     check_identifier(
                         &record.edit,

@@ -10,6 +10,7 @@ use heiko_ui_client::{
     PackageId,
     RecordId,
     Revision,
+    contract::QueryResult,
     read::{Page, QueryKey, RawPage, RawRecord, ReadState, Record},
     resolve::{
         PublicPin,
@@ -31,6 +32,7 @@ use crate::{
     registry::{
         Registry,
         client_authority::{Call, Caller, Grant, Operation, Policy},
+        client_records::{self, PageAuthority},
     },
     runtime::{Files, Loaded},
     store::{Kv, Stores},
@@ -513,6 +515,7 @@ impl Fixture {
         {
             return Err("fixture read does not belong to this scope".to_owned());
         }
+        let query = &service.pin.queries[&key.scope.query];
         let page = match service.read {
             Scripted::Loading => return Ok(ReadState::Loading),
             Scripted::Unavailable => return Ok(ReadState::Unavailable),
@@ -526,7 +529,7 @@ impl Fixture {
             }
             _ if service.native => self
                 .registry
-                .query_client_records(
+                .query_client_records_page(
                     self.caller.clone(),
                     Call {
                         project: self.project.clone(),
@@ -535,12 +538,39 @@ impl Fixture {
                         arguments: serde_json::to_value(&key.scope.arguments)
                             .expect("typed query arguments"),
                     },
+                    key.cursor.clone(),
                 )
                 .await
                 .map_err(|error| format!("{error:?}"))?,
             _ => {
-                let query = &service.pin.queries[&key.scope.query];
                 let store = service.store.session().await;
+                if let QueryResult::Paged(page) = &query.returns {
+                    let result = client_records::paged(
+                        &store,
+                        key.clone(),
+                        query,
+                        page,
+                        &service.pin.row,
+                        &service.prefix,
+                        PageAuthority {
+                            package: &self.caller.package,
+                            pin: &service.pin.fingerprint,
+                            provider: "preview",
+                            presentation: None,
+                        },
+                    )
+                    .await;
+                    return match result {
+                        Ok(page) if matches!(service.read, Scripted::Stale) => {
+                            Ok(ReadState::Stale(page))
+                        }
+                        Ok(page) => Ok(ReadState::Ready(page)),
+                        Err(client_records::Error::Result(failure)) => {
+                            Ok(ReadState::Error(failure))
+                        }
+                        Err(error) => Err(format!("{error:?}")),
+                    };
+                }
                 let rows = if matches!(
                     query.returns,
                     heiko_ui_client::contract::QueryResult::Record(_)
@@ -588,7 +618,9 @@ impl Fixture {
                 .map_err(|error| format!("{error:?}"))?
             }
         };
-        let page = if self.reverse {
+        let page = if self.reverse
+            && !matches!(query.returns, QueryResult::Paged(_))
+        {
             Page::validate(
                 key.clone(),
                 RawPage {

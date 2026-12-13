@@ -297,9 +297,9 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         let mut methods = String::new();
         for (name, query) in &service.queries {
             let result = match &query.returns {
-                QueryResult::Rows | QueryResult::Record(_) => {
-                    query_type.clone()
-                }
+                QueryResult::Rows
+                | QueryResult::Record(_)
+                | QueryResult::Paged(_) => query_type.clone(),
                 QueryResult::Graph(shape) => {
                     let graph =
                         type_symbol(&format!("client-graph-{}", name), alias);
@@ -313,10 +313,18 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
                     graph
                 }
             };
-            let arguments = if matches!(query.returns, QueryResult::Record(_)) {
-                "string"
-            } else {
-                ""
+            let arguments = match &query.returns {
+                QueryResult::Record(_) => "string",
+                QueryResult::Paged(page) => match page
+                    .filter_by
+                    .as_ref()
+                    .and_then(|field| service.row.get(field))
+                {
+                    Some(FieldType::String) => "string",
+                    Some(FieldType::Boolean) => "boolean",
+                    None => "",
+                },
+                _ => "",
             };
             writeln!(
                 methods,

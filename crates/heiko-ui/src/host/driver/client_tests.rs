@@ -1897,6 +1897,13 @@ mod remote_lookup {
                 if call.pin != self.pin {
                     return Err(Error::Unavailable);
                 }
+                if call
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|cursor| cursor.token == "expired")
+                {
+                    return Err(Error::RefreshRequired);
+                }
                 let (field, rows) = match call.project.as_str() {
                     "garden" => {
                         let field = if call.cursor.is_some() {
@@ -2082,8 +2089,17 @@ mod remote_lookup {
             };
             assert_eq!(page.rows[0].id.as_str(), "private-second-row");
             assert!(page.next.is_none());
+            let mut expired = continued.clone();
+            expired.cursor.as_mut().unwrap().cursor.token = "expired".into();
+            let captured =
+                wire.capture_request(&owner, request(8, &expired)).await;
+            wire.dispatch(&driver, captured).await.unwrap();
+            assert_eq!(
+                read_answer(&mut owner, 8).await,
+                ClientReadStatus::RefreshRequired
+            );
             let calls = service.calls.lock().unwrap().len();
-            assert_eq!(calls, 6);
+            assert_eq!(calls, 7);
             for invalid in [
                 ClientQuery {
                     project: "other-project".into(),

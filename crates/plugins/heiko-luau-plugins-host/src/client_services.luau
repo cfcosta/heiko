@@ -42,6 +42,8 @@ local function kinds(handlers, path)
 		local handler = rawget(handlers, name)
 		if rawequal(handler, heiko.records.list) then
 			result[name] = "records_list"
+		elseif rawequal(handler, heiko.records.page) then
+			result[name] = "records_page"
 		elseif rawequal(handler, heiko.records.record) then
 			result[name] = "records_record"
 		elseif type(handler) == "table" and #names(handler, path .. "." .. name) == 1

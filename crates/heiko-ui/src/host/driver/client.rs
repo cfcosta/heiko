@@ -247,6 +247,7 @@ async fn remote_read(
         Err(Error::Overflow { .. }) => {
             ClientReadStatus::Overflow { limit: query.limit }
         }
+        Err(Error::RefreshRequired) => ClientReadStatus::RefreshRequired,
         Err(Error::Storage) => ClientReadStatus::Failed,
     }
 }
@@ -508,6 +509,7 @@ fn read_error(error: Error) -> Reply {
         Error::Unavailable => Reply::Unavailable,
         Error::Denied => Reply::Denied,
         Error::Overflow { limit } => Reply::Failed(Failure::Overflow { limit }),
+        Error::RefreshRequired => Reply::Failed(Failure::RefreshRequired),
         Error::Invalid | Error::ChangedPayload | Error::Storage => {
             Reply::Failed(Failure::ReadFailed(
                 "The client service could not read the records".to_owned(),

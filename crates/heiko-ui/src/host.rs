@@ -2375,6 +2375,9 @@ impl Host {
             Err(Error::Overflow { limit }) => {
                 ReadState::Error(Failure::Overflow { limit })
             }
+            Err(Error::RefreshRequired) => {
+                ReadState::Error(Failure::RefreshRequired)
+            }
             Err(_) => ReadState::Unavailable,
         }
     }

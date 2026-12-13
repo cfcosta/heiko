@@ -54,7 +54,8 @@ impl ClientServices for Provider {
         read: &Read,
     ) -> Option<tokio::sync::watch::Receiver<()>> {
         let registry = self.0.upgrade()?;
-        let service = registry.installed_read_service(origin, read).ok()?;
+        let (service, _, _) =
+            registry.installed_read_service(origin, read).ok()?;
         Some(registry.stores().watch_prefix(
             read.pin.provider.as_str(),
             &read.project,
@@ -68,7 +69,7 @@ impl ClientServices for Provider {
         read: &Read,
     ) -> Option<tokio::sync::watch::Receiver<()>> {
         let registry = self.0.upgrade()?;
-        let call = record_read_call(read.clone()).ok()?;
+        let (call, _) = record_read_call(read.clone());
         let prefix = registry
             .reserve_client_service(origin.clone(), call)
             .ok()?
@@ -250,7 +251,8 @@ impl ClientServices for Provider {
     ) -> HostFuture<'a, Result<Page, Error>> {
         Box::pin(async move {
             let host = self.0.upgrade().ok_or(Error::Unavailable)?;
-            host.query_client_records(origin, record_read_call(call)?)
+            let (call, cursor) = record_read_call(call);
+            host.query_client_records_page(origin, call, cursor)
                 .await
                 .map_err(read_error)
         })
@@ -327,17 +329,19 @@ impl Provider {
     }
 }
 
-fn record_read_call(read: Read) -> Result<Call, Error> {
-    if read.cursor.is_some() {
-        return Err(Error::Invalid);
-    }
-    Ok(Call {
-        project: read.project,
-        pin: read.pin,
-        operation: Operation::Query(read.method),
-        arguments: serde_json::to_value(read.arguments)
-            .expect("typed arguments"),
-    })
+fn record_read_call(
+    read: Read,
+) -> (Call, Option<heiko_ui_client::read::Cursor>) {
+    (
+        Call {
+            project: read.project,
+            pin: read.pin,
+            operation: Operation::Query(read.method),
+            arguments: serde_json::to_value(read.arguments)
+                .expect("typed arguments"),
+        },
+        read.cursor,
+    )
 }
 
 fn read_error(error: client_records::Error) -> Error {
@@ -353,6 +357,9 @@ fn read_error(error: client_records::Error) -> Error {
         client_records::Error::Storage(_) => Error::Storage,
         client_records::Error::Result(Failure::Overflow { limit }) => {
             Error::Overflow { limit }
+        }
+        client_records::Error::Result(Failure::RefreshRequired) => {
+            Error::RefreshRequired
         }
         client_records::Error::InvalidArguments
         | client_records::Error::InvalidRecord { .. }

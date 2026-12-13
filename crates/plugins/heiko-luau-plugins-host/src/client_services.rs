@@ -57,6 +57,7 @@ impl Description {
             for (handler, kind) in &observed.queries {
                 let (expected, spelling) = match schema.queries[handler].returns {
                     QueryResult::Rows => ("records_list", "heiko.records.list"),
+                    QueryResult::Paged(_) => ("records_page", "heiko.records.page"),
                     QueryResult::Graph(_) => ("function", "a graph projection function"),
                     QueryResult::Record(_) => ("records_record", "heiko.records.record"),
                 };

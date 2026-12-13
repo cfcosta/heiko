@@ -332,10 +332,23 @@ transaction can run a pure handler more than once. Enforce the call's
 limited capabilities at dispatch, including calls through helpers. A
 reader cannot write and a records handler cannot perform external work.
 
-`heiko.records.list` reads at most the limit plus one. Report overflow
-for this small, complete list. For a growing collection declare a paged
-query with a stable order, cursor and snapshot revision. The UI can
-request the next range without learning the storage format.
+`heiko.records.list` reads at most the limit plus one and reports overflow
+for a complete list beyond that limit. For a growing collection, register
+`heiko.records.page` as the handler for a paged query.
+
+```luau
+list = {
+    limit = 25,
+    returns = { paged = { sort_by = "title", filter_by = "open" } },
+}
+```
+
+Declare the sort and filter fields in the public row schema. When a query
+declares a filter, pass its value as the only argument, such as
+`heiko.services.tasks.list(true)`. Rows are ordered by the declared field
+and then by record ID. The native read protocol carries the continuation for
+the exact query and store revision. A changed store revision requires a new
+read from the first page.
 
 Existing stores can implement a lookup, a bounded reader and a
 transactional handler directly. Keep the same client interface and the

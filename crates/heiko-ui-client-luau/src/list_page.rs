@@ -316,6 +316,7 @@ impl ListPage {
                         ReadState::Stale(_) => "Records are out of date",
                         ReadState::Unavailable => "Records are unavailable",
                         ReadState::Denied => "Access to records was denied",
+                        ReadState::Error(heiko_ui_client::read::Failure::RefreshRequired) => "Records changed. Refresh to continue.",
                         ReadState::Error(_) => "Could not read records",
                     }.to_owned(),
                 }),
@@ -353,6 +354,7 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
                 arguments: BTreeMap::new(),
             };
             let descriptor = descriptor.clone();
+            let fields = pin.row.clone();
             service.raw_set(
                 method.as_str(),
                 lua.create_function(move |lua, mut values: MultiValue| {
@@ -368,11 +370,23 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
                             FieldValue::String(id.to_str()?.to_owned()),
                         );
                         if !values.is_empty()
-                            || !descriptor.accepts_arguments(&query.arguments)
+                            || !descriptor.accepts_arguments(&query.arguments, &fields)
                         {
                             return Err(Error::runtime(
                                 "a record read needs one valid ID",
                             ));
+                        }
+                    } else if let QueryResult::Paged(page) = &descriptor.returns {
+                        if let Some(field) = &page.filter_by {
+                            let value = match values.pop_front() {
+                                Some(Value::String(value)) => FieldValue::String(value.to_str()?.to_owned()),
+                                Some(Value::Boolean(value)) => FieldValue::Boolean(value),
+                                _ => return Err(Error::runtime("paged query needs its declared filter value")),
+                            };
+                            query.arguments.insert(field.clone(), value);
+                        }
+                        if !values.is_empty() || !descriptor.accepts_arguments(&query.arguments, &fields) {
+                            return Err(Error::runtime("paged query arguments do not match the declared filter"));
                         }
                     }
                     lua.create_userdata(query)

@@ -91,7 +91,7 @@ impl ClientQuery {
     pub fn key(&self, host: &str, principal: &str) -> Option<QueryKey> {
         let query = self.pin.queries.get(&self.method)?;
         if self.project.is_empty()
-            || !query.accepts_arguments(&self.arguments)
+            || !query.accepts_arguments(&self.arguments, &self.pin.row)
             || (matches!(query.returns, QueryResult::Record(_))
                 && self.cursor.is_some())
             || !self.pin.fingerprints_match()
@@ -138,5 +138,6 @@ pub enum ClientReadStatus {
     Denied,
     Invalid,
     Overflow { limit: u32 },
+    RefreshRequired,
     Failed,
 }

@@ -43,6 +43,7 @@ pub enum Error {
     Denied,
     Invalid,
     Overflow { limit: usize },
+    RefreshRequired,
     ChangedPayload,
     Storage,
 }

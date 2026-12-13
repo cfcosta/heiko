@@ -90,11 +90,13 @@ pub struct Page {
     rows: Vec<Record>,
     next: Option<Cursor>,
     limit: usize,
+    sort_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     Overflow { limit: usize },
+    RefreshRequired,
     Invalid(ContractError),
     ReadFailed(String),
 }
@@ -193,6 +195,14 @@ impl Page {
     ) -> Result<Self, Failure> {
         match &query.returns {
             QueryResult::Rows => {}
+            QueryResult::Paged(_) => {
+                if !query.accepts_arguments(&key.scope.arguments, schema) {
+                    return Err(invalid(
+                        "rows",
+                        "paged query arguments do not match the row schema",
+                    ));
+                }
+            }
             QueryResult::Graph(_) => {
                 return Err(invalid("rows", "query declares a graph result"));
             }
@@ -220,6 +230,13 @@ impl Page {
         }
         if page.snapshot.as_str().is_empty() {
             return Err(invalid("snapshot", "missing snapshot revision"));
+        }
+        if matches!(query.returns, QueryResult::Paged(_))
+            && key.cursor.as_ref().is_some_and(|cursor| {
+                cursor.scope == key.scope && cursor.snapshot != page.snapshot
+            })
+        {
+            return Err(Failure::RefreshRequired);
         }
         for (path, cursor) in [("cursor", &key.cursor), ("next", &page.next)] {
             if let Some(cursor) = cursor
@@ -253,12 +270,40 @@ impl Page {
             }
             rows.push(Record::validate(raw, schema, &path)?);
         }
+        let sort_by = match &query.returns {
+            QueryResult::Paged(page) => {
+                if let Some(field) = &page.filter_by
+                    && rows.iter().any(|row| {
+                        row.fields.get(field) != key.scope.arguments.get(field)
+                    })
+                {
+                    return Err(invalid(
+                        "rows",
+                        "record does not match the declared filter",
+                    ));
+                }
+                Some(page.sort_by.clone())
+            }
+            _ => None,
+        };
+        if let Some(sort) = &sort_by
+            && (!schema.contains_key(sort)
+                || rows
+                    .windows(2)
+                    .any(|pair| !ordered(sort, &pair[0], &pair[1])))
+        {
+            return Err(invalid(
+                "rows",
+                "paged rows must be in declared field and ID order",
+            ));
+        }
         Ok(Self {
             key,
             snapshot: page.snapshot,
             rows,
             next: page.next,
             limit,
+            sort_by,
         })
     }
 
@@ -318,13 +363,16 @@ impl Page {
             || self.key.scope != page.key.scope
             || self.snapshot != page.snapshot
             || self.limit != page.limit
+            || self.sort_by != page.sort_by
         {
             return Err(invalid(
                 "cursor",
                 "page does not continue this result",
             ));
         }
-        if page.rows.len() > self.limit - self.rows.len() {
+        if self.sort_by.is_none()
+            && page.rows.len() > self.limit - self.rows.len()
+        {
             return Err(Failure::Overflow { limit: self.limit });
         }
         let ids: BTreeSet<_> =
@@ -339,10 +387,25 @@ impl Page {
                 "record already appeared in this result",
             ));
         }
+        if let Some(sort) = &self.sort_by
+            && let (Some(last), Some(first)) =
+                (self.rows.last(), page.rows.first())
+            && !ordered(sort, last, first)
+        {
+            return Err(invalid(
+                "rows",
+                "paged rows must advance in declared field and ID order",
+            ));
+        }
         self.rows.extend(page.rows);
         self.next = page.next;
         Ok(())
     }
+}
+
+fn ordered(sort: &str, left: &Record, right: &Record) -> bool {
+    (&left.fields[sort], &left.reference.id)
+        < (&right.fields[sort], &right.reference.id)
 }
 
 fn invalid(path: impl Into<String>, message: &str) -> Failure {

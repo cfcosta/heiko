@@ -34,6 +34,7 @@ use sqlx::{
 };
 use tokio::sync::watch;
 
+pub(crate) mod client_pages;
 pub mod client_receipts;
 
 /// Maximum bytes in a single KV key.

@@ -1,12 +1,20 @@
 //! Bounded native reads for opted-in project records.
 
-use std::collections::BTreeMap;
-
 use heiko_ui_client::{
+    PackageId,
     RecordId,
     Revision,
-    contract::QueryResult,
-    read::{Failure, Page, QueryKey, QueryScope, RawPage, RawRecord},
+    contract::{PageQuery, QueryResult},
+    read::{
+        Cursor,
+        Failure,
+        FieldValue,
+        Page,
+        QueryKey,
+        QueryScope,
+        RawPage,
+        RawRecord,
+    },
 };
 use sha2::{Digest, Sha256};
 
@@ -17,7 +25,7 @@ use super::{
 };
 use crate::{
     client_services::RegisteredService,
-    store::{ListOpts, Session},
+    store::{ListOpts, Session, client_pages},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +50,8 @@ impl Registry {
             .await
             .map_err(Error::Storage)?;
         let session = store.session().await;
-        let service = self.installed_read_service(&caller, &read)?;
+        let (service, provider, layout) =
+            self.installed_read_service(&caller, &read)?;
         let key = QueryKey {
             scope: QueryScope {
                 host: caller.host,
@@ -52,27 +61,38 @@ impl Registry {
                 project: read.project,
                 version: read.pin.version,
                 query: read.method,
-                arguments: BTreeMap::new(),
+                arguments: read.arguments,
             },
-            cursor: None,
+            cursor: read.cursor,
         };
-        list(&session, key, &service).await
+        query_rows(
+            &session,
+            key,
+            &service,
+            PageAuthority {
+                package: &caller.package,
+                pin: &read.pin.fingerprint,
+                provider: &provider,
+                presentation: Some(&layout),
+            },
+        )
+        .await
     }
 
     pub(super) fn installed_read_service(
         &self,
         caller: &Caller,
         read: &heiko_ui_plugin::client_services::Read,
-    ) -> Result<RegisteredService, Error> {
-        if read.cursor.is_some()
-            || !read.arguments.is_empty()
-            || !matches!(
-                read.pin
-                    .queries
-                    .get(&read.method)
-                    .map(|query| &query.returns),
-                Some(QueryResult::Rows)
-            )
+    ) -> Result<(RegisteredService, String, String), Error> {
+        let query = read
+            .pin
+            .queries
+            .get(&read.method)
+            .ok_or(Error::InvalidArguments)?;
+        if !matches!(query.returns, QueryResult::Rows | QueryResult::Paged(_))
+            || (read.cursor.is_some()
+                && !matches!(query.returns, QueryResult::Paged(_)))
+            || !query.accepts_arguments(&read.arguments, &read.pin.row)
         {
             return Err(Error::InvalidArguments);
         }
@@ -82,16 +102,14 @@ impl Registry {
         use super::client_installed;
         let policy = self.0.client_service_policy.read().expect("not poisoned");
         let state = self.0.state.read().expect("not poisoned");
-        if state.disabled.contains(caller.package.as_str())
-            || !state
-                .presentations
-                .get(caller.package.as_str())
-                .is_some_and(|layout| {
-                    layout.pins.values().any(|pin| pin == &read.pin)
-                })
-        {
-            return Err(Error::Refused(Refusal::CallerNotApproved));
-        }
+        let layout = state
+            .presentations
+            .get(caller.package.as_str())
+            .filter(|layout| {
+                !state.disabled.contains(caller.package.as_str())
+                    && layout.pins.values().any(|pin| pin == &read.pin)
+            })
+            .ok_or(Error::Refused(Refusal::CallerNotApproved))?;
         let providers =
             client_installed::inventory(&state, &policy.selected_providers);
         if !client_installed::matches_provider(&read.pin, &providers) {
@@ -105,7 +123,12 @@ impl Registry {
             })
             .and_then(|provider| {
                 let (_, service) = read.pin.name.split_once('.')?;
-                provider.loaded.services.get(service).cloned()
+                let service = provider.loaded.services.get(service)?;
+                Some((
+                    service.clone(),
+                    provider.loaded.digest.clone(),
+                    layout.digest.clone(),
+                ))
             })
             .ok_or(Error::Refused(Refusal::ProviderUnavailable))
     }
@@ -116,10 +139,22 @@ impl Registry {
         caller: Caller,
         call: Call,
     ) -> Result<Page, Error> {
+        self.query_client_records_page(caller, call, None).await
+    }
+
+    pub(crate) async fn query_client_records_page(
+        &self,
+        caller: Caller,
+        call: Call,
+        cursor: Option<Cursor>,
+    ) -> Result<Page, Error> {
         if let Operation::Query(method) = &call.operation
             && let Some(query) = call.pin.queries.get(method)
             && matches!(query.returns, QueryResult::Record(_))
         {
+            if cursor.is_some() {
+                return Err(Error::InvalidArguments);
+            }
             let arguments = serde_json::from_value(call.arguments.clone())
                 .map_err(|_| Error::InvalidArguments)?;
             let id = query
@@ -182,21 +217,25 @@ impl Registry {
             .await
             .map_err(Error::Storage)?;
         let session = store.session().await;
-        let (key, service) = reserved
+        let provider = reserved.digest().to_owned();
+        let (key, service, package, fingerprint) = reserved
             .start(|authorized| {
                 let Operation::Query(query) = &authorized.call.operation else {
                     return Err(Error::InvalidArguments);
                 };
-                if authorized.service.schema.queries[query].returns
-                    != QueryResult::Rows
-                {
-                    return Err(Error::InvalidArguments);
-                }
-                if !authorized
-                    .call
-                    .arguments
-                    .as_object()
-                    .is_some_and(serde_json::Map::is_empty)
+                let descriptor = &authorized.service.schema.queries[query];
+                let arguments =
+                    serde_json::from_value(authorized.call.arguments.clone())
+                        .map_err(|_| Error::InvalidArguments)?;
+                if !matches!(
+                    descriptor.returns,
+                    QueryResult::Rows | QueryResult::Paged(_)
+                ) || (cursor.is_some()
+                    && !matches!(descriptor.returns, QueryResult::Paged(_)))
+                    || !descriptor.accepts_arguments(
+                        &arguments,
+                        &authorized.service.schema.row,
+                    )
                 {
                     return Err(Error::InvalidArguments);
                 }
@@ -208,19 +247,130 @@ impl Registry {
                     service: authorized.call.pin.name.clone(),
                     version: authorized.call.pin.version,
                     query: query.clone(),
-                    arguments: BTreeMap::new(),
+                    arguments,
                 };
                 Ok((
-                    QueryKey {
-                        scope,
-                        cursor: None,
-                    },
+                    QueryKey { scope, cursor },
                     authorized.service.clone(),
+                    authorized.caller.package.clone(),
+                    authorized.call.pin.fingerprint.clone(),
                 ))
             })
             .map_err(Error::Refused)??;
-        list(&session, key, &service).await
+        query_rows(
+            &session,
+            key,
+            &service,
+            PageAuthority {
+                package: &package,
+                pin: &fingerprint,
+                provider: &provider,
+                presentation: None,
+            },
+        )
+        .await
     }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct PageAuthority<'a> {
+    pub package: &'a PackageId,
+    pub pin: &'a str,
+    pub provider: &'a str,
+    pub presentation: Option<&'a str>,
+}
+
+async fn query_rows(
+    session: &Session,
+    key: QueryKey,
+    service: &RegisteredService,
+    authority: PageAuthority<'_>,
+) -> Result<Page, Error> {
+    let query = &service.schema.queries[&key.scope.query];
+    if let QueryResult::Paged(page) = &query.returns {
+        return paged(
+            session,
+            key,
+            query,
+            page,
+            &service.schema.row,
+            &service.prefix,
+            authority,
+        )
+        .await;
+    }
+    list(session, key, service).await
+}
+
+pub(crate) async fn paged(
+    session: &Session,
+    key: QueryKey,
+    query: &heiko_ui_client::contract::Query,
+    PageQuery { sort_by, filter_by }: &PageQuery,
+    schema: &std::collections::BTreeMap<
+        String,
+        heiko_ui_client::contract::FieldType,
+    >,
+    prefix: &str,
+    authority: PageAuthority<'_>,
+) -> Result<Page, Error> {
+    if !query.accepts_arguments(&key.scope.arguments, schema) {
+        return Err(Error::InvalidArguments);
+    }
+    if key
+        .cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.scope != key.scope)
+    {
+        return Err(Error::Result(Failure::RefreshRequired));
+    }
+    let context = serde_json::to_vec(&(&key.scope, prefix, authority))
+        .expect("canonical JSON fields");
+    let filter = filter_by.as_ref().map(|field| {
+        let value = match &key.scope.arguments[field] {
+            FieldValue::Boolean(false) => "0",
+            FieldValue::Boolean(true) => "1",
+            FieldValue::String(value) => value.as_str(),
+        };
+        (field.as_str(), value)
+    });
+    let page = session
+        .client_page(client_pages::Request {
+            prefix,
+            sort_by,
+            filter,
+            limit: u32::from(query.limit) as usize,
+            context: &context,
+            cursor: key.cursor.as_ref(),
+        })
+        .await
+        .map_err(|error| match error {
+            client_pages::Error::Storage(message) => Error::Storage(message),
+            client_pages::Error::RefreshRequired => {
+                Error::Result(Failure::RefreshRequired)
+            }
+        })?;
+    let rows = page
+        .values
+        .into_iter()
+        .map(|(store_key, value)| record(prefix, &store_key, value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let next = page.next.map(|token| Cursor {
+        scope: key.scope.clone(),
+        snapshot: page.revision.clone(),
+        token,
+    });
+    Page::validate(
+        key,
+        RawPage {
+            snapshot: page.revision,
+            rows,
+            next,
+        },
+        query,
+        schema,
+    )
+    .map_err(Error::Result)
 }
 
 async fn list(
@@ -298,6 +448,9 @@ pub(super) fn record(
     }
     Ok(raw)
 }
+
+#[cfg(test)]
+mod paged_tests;
 
 #[cfg(test)]
 mod tests {
