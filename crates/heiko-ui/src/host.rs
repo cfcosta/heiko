@@ -2269,6 +2269,40 @@ impl Host {
         self.catalog_feed.subscribe()
     }
 
+    /// Retrieves installed client layouts for this process's desktop UI.
+    pub fn installed_client_presentations(
+        &self,
+    ) -> Vec<heiko_ui_plugin::client_services::InstalledPresentation> {
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        heiko_ui_plugin::client_services::port(&services)
+            .map(|port| port.installed_presentations())
+            .unwrap_or_default()
+    }
+
+    pub async fn read_installed_client(
+        &self,
+        origin: heiko_ui_plugin::client_services::Origin,
+        call: heiko_ui_plugin::client_services::Read,
+    ) -> heiko_ui_client::read::ReadState {
+        use heiko_ui_client::read::{Failure, ReadState};
+        use heiko_ui_plugin::client_services::{self, Error};
+        if origin.host != self.replica_id().to_string() {
+            return ReadState::Denied;
+        }
+        let services = self.provided(heiko_ui_plugin::Services::default());
+        let Ok(port) = client_services::port(&services) else {
+            return ReadState::Unavailable;
+        };
+        match port.read_installed(origin, call).await {
+            Ok(page) => ReadState::Ready(page),
+            Err(Error::Denied) => ReadState::Denied,
+            Err(Error::Overflow { limit }) => {
+                ReadState::Error(Failure::Overflow { limit })
+            }
+            Err(_) => ReadState::Unavailable,
+        }
+    }
+
     /// The catalog now, for the process's entry point to open its window
     /// with, before the interface runs.
     #[allow(

@@ -30,6 +30,82 @@ pub enum Error {
 }
 
 impl Registry {
+    pub(super) async fn query_installed_client_records(
+        &self,
+        caller: Caller,
+        read: heiko_ui_plugin::client_services::Read,
+    ) -> Result<Page, Error> {
+        if read.cursor.is_some()
+            || !read.arguments.is_empty()
+            || !matches!(
+                read.pin
+                    .queries
+                    .get(&read.method)
+                    .map(|query| &query.returns),
+                Some(QueryResult::Rows)
+            )
+        {
+            return Err(Error::InvalidArguments);
+        }
+        if self.project_ctx(&read.project).is_none() {
+            return Err(Error::Refused(Refusal::UnknownProject));
+        }
+        let authorize = || {
+            use super::client_installed;
+            let policy =
+                self.0.client_service_policy.read().expect("not poisoned");
+            let state = self.0.state.read().expect("not poisoned");
+            if state.disabled.contains(caller.package.as_str())
+                || !state
+                    .presentations
+                    .get(caller.package.as_str())
+                    .is_some_and(|layout| {
+                        layout.pins.values().any(|pin| pin == &read.pin)
+                    })
+            {
+                return Err(Error::Refused(Refusal::CallerNotApproved));
+            }
+            let providers =
+                client_installed::inventory(&state, &policy.selected_providers);
+            if !client_installed::matches_provider(&read.pin, &providers) {
+                return Err(Error::Refused(Refusal::ProviderChanged));
+            }
+            state
+                .active
+                .iter()
+                .find(|active| {
+                    active.loaded.declaration.name == read.pin.provider.as_str()
+                })
+                .and_then(|provider| {
+                    let (_, service) = read.pin.name.split_once('.')?;
+                    provider.loaded.services.get(service).cloned()
+                })
+                .ok_or(Error::Refused(Refusal::ProviderUnavailable))
+        };
+        authorize()?;
+        let store = self
+            .stores()
+            .of(read.pin.provider.as_str(), &read.project)
+            .await
+            .map_err(Error::Storage)?;
+        let session = store.session().await;
+        let service = authorize()?;
+        let key = QueryKey {
+            scope: QueryScope {
+                host: caller.host,
+                principal: caller.principal,
+                provider: read.pin.provider.clone(),
+                service: read.pin.name.clone(),
+                project: read.project,
+                version: read.pin.version,
+                query: read.method,
+                arguments: BTreeMap::new(),
+            },
+            cursor: None,
+        };
+        list(&session, key, &service).await
+    }
+
     /// The native list marker reads at most the declared limit plus one.
     pub async fn query_client_records(
         &self,

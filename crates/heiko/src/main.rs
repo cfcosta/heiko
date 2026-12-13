@@ -44,6 +44,7 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
+    shell::client_page::{InstalledRead, InstalledReadReply},
     view,
 };
 use heiko_ui_state::{
@@ -293,6 +294,10 @@ struct LiveBridge {
     updates_rx: std_mpsc::Receiver<HostOut>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
+    installed_read: Option<InstalledRead>,
+    installed_read_generation: u64,
+    installed_reads_tx: std_mpsc::Sender<InstalledReadReply>,
+    installed_reads_rx: std_mpsc::Receiver<InstalledReadReply>,
     _instance_lock: Option<std::fs::File>,
 }
 
@@ -338,6 +343,7 @@ impl LiveBridge {
             }
         });
 
+        let (installed_reads_tx, installed_reads_rx) = std_mpsc::channel();
         Self {
             host,
             events_tx,
@@ -346,6 +352,10 @@ impl LiveBridge {
             updates_rx: std_rx,
             waker_slot,
             closed,
+            installed_read: None,
+            installed_read_generation: 0,
+            installed_reads_tx,
+            installed_reads_rx,
             _instance_lock: instance_lock,
         }
     }
@@ -368,13 +378,53 @@ impl LiveBridge {
             );
         }
         let mut changed = false;
+        let mut catalog_changed = false;
         while let Ok(out) = self.updates_rx.try_recv() {
-            if apply_host_out(state, &self.publisher, out) {
-                changed = true;
-            }
+            catalog_changed |=
+                matches!(&out, HostOut::Update(HostUpdate::Catalog(_)));
+            changed |= apply_host_out(state, &self.publisher, out);
         }
+        if catalog_changed {
+            changed |= state.update_installed_presentations(
+                self.host.installed_client_presentations(),
+            );
+        }
+        changed |= self.poll_installed_reads(state);
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
+        changed
+    }
+
+    fn poll_installed_reads(&mut self, state: &RuneShellState) -> bool {
+        let selection = state.active_installed_client_read();
+        if self.installed_read != selection {
+            self.installed_read = selection.clone();
+            self.installed_read_generation =
+                self.installed_read_generation.wrapping_add(1);
+            if let Some((mount, origin, call)) = selection {
+                let number = self.installed_read_generation;
+                let completions = self.installed_reads_tx.clone();
+                let waker = self.waker_slot.clone();
+                self.host.spawn(move |host| async move {
+                    let result = host.read_installed_client(origin, call).await;
+                    if completions.send((number, mount, result)).is_ok()
+                        && let Ok(slot) = waker.lock()
+                        && let Some(wake) = slot.as_ref()
+                    {
+                        wake();
+                    }
+                });
+            }
+        }
+        let mut changed = false;
+        while let Ok((number, mount, state_of_read)) =
+            self.installed_reads_rx.try_recv()
+        {
+            if number == self.installed_read_generation {
+                changed |=
+                    state.apply_installed_client_read(mount, &state_of_read);
+            }
+        }
         changed
     }
 
@@ -1825,6 +1875,7 @@ fn main() {
             Ok((host, events)) => {
                 let catalog = host.catalog_now();
                 let signed_in = host.signed_in();
+                let installed = host.installed_client_presentations();
                 let host_id = host.replica_id();
                 let (host, channels) = host.drive(events);
                 install_live_bridge(LiveBridge::start(
@@ -1855,6 +1906,7 @@ fn main() {
                         "heiko: could not read installed desktop layouts: {error}"
                     );
                 }
+                state.update_installed_presentations(installed);
                 state
             }
             Err(error) => {

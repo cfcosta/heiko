@@ -9,7 +9,15 @@ use heiko_ui_client::{
     },
 };
 use heiko_ui_plugin::{
-    client_services::{ClientServices, Error, Origin, Port, Read, Submission},
+    client_services::{
+        ClientServices,
+        Error,
+        InstalledPresentation,
+        Origin,
+        Port,
+        Read,
+        Submission,
+    },
     registry::HostFuture,
 };
 
@@ -30,6 +38,27 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn installed_presentations(&self) -> Vec<InstalledPresentation> {
+        self.0
+            .upgrade()
+            .map(|registry| registry.installed_presentations())
+            .unwrap_or_default()
+    }
+
+    fn read_installed(
+        &self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'_, Result<Page, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .query_installed_client_records(origin, call)
+                .await
+                .map_err(read_error)
+        })
+    }
+
     fn release_chunk(
         &self,
         origin: Origin,

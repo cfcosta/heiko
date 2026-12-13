@@ -87,6 +87,12 @@ composer choices are saved for new windows. Windows that are already open retain
 their own choices. **Use default composer** removes the override and selects the
 chosen root package's composer if it provides one.
 
+Use `heiko-plugin install <folder>` to install a tested layout package. A
+package that declares only `[client]` has no host actor. Approve new service
+operations on the Plugins page. The desktop then lists its project pages and
+offers the package in **Desktop layouts**. An update with new service operations
+leaves the last approved version available while the update awaits approval.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

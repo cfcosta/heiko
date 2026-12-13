@@ -1478,6 +1478,7 @@ impl RuneShellState {
         }
         drop(ws);
         self.revalidate_desktop_layouts();
+        self.refresh_local_project_pages();
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

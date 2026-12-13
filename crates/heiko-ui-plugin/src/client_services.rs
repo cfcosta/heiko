@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::{
     PackageId,
+    bundle::Verified,
     operation::{Frozen, OperationId, Outcome, Status},
     read::{Cursor, FieldValue, Page},
     release::{
@@ -50,7 +51,28 @@ pub enum Submission {
     Refused(Outcome),
 }
 
+/// Verified client code from the local host's installed package registry.
+#[derive(Clone)]
+pub struct InstalledPresentation {
+    pub archive: Verified,
+    pub byte_len: u64,
+    pub pins: BTreeMap<String, PublicPin>,
+}
+
 pub trait ClientServices: Send + Sync {
+    fn installed_presentations(&self) -> Vec<InstalledPresentation> {
+        Vec::new()
+    }
+
+    /// Reads for a selected installed desktop package through the trusted host.
+    fn read_installed(
+        &self,
+        _origin: Origin,
+        _call: Read,
+    ) -> HostFuture<'_, Result<Page, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
     fn release_chunk(
         &self,
         _origin: Origin,

@@ -172,6 +172,18 @@ impl Package {
         &self.pins
     }
 
+    /// Checks the real selected client entry independently of host test fixtures.
+    pub fn validate_descriptors(&self) -> Result<(), String> {
+        heiko_ui_client_luau::contributions::Collection::load(
+            self.program.clone(),
+            self.module.clone(),
+            self.pins.clone(),
+            &heiko_ui_client_luau::Cancellation::default(),
+        )
+        .map(|_| ())
+        .map_err(|error| error.safe_summary())
+    }
+
     pub fn source(&self) -> Result<ListPage, String> {
         ListPage::load_public(
             self.program.clone(),

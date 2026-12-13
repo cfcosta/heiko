@@ -584,7 +584,13 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
     let vcs = heiko_vcs::JjVcs {
         identity: heiko_vcs::Identity::default(),
     };
-    match packages::install(folder, &packages::data_dir(), &vcs).await {
+    let options = TestOptions {
+        screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
+        ..TestOptions::default()
+    };
+    match packages::install_with(folder, &packages::data_dir(), &vcs, &options)
+        .await
+    {
         Ok(installed) => {
             if asked.json {
                 println!("{}", json!(installed));

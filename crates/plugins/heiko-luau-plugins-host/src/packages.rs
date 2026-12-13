@@ -231,6 +231,7 @@ pub fn read(folder: &Path) -> Result<Files, String> {
 pub enum Role {
     Host,
     Layout,
+    Mixed,
 }
 
 /// What a package declares and reaches, as `heiko-plugin check` says it.
@@ -282,7 +283,11 @@ pub async fn summary(files: Files) -> Result<Summary, String> {
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
     Ok(Summary {
-        role: Role::Host,
+        role: if loaded.files.client.is_some() {
+            Role::Mixed
+        } else {
+            Role::Host
+        },
         reaches: loaded.declaration.uses.grown_from(&Uses::default(), &name),
         name,
         version,
@@ -332,14 +337,13 @@ pub async fn test_with(
     options: &crate::runtime::TestOptions,
 ) -> Result<Vec<TestResult>, String> {
     let name = files.manifest.name.clone();
-    let loaded = if options.screen_runner.is_some()
-        && files.client.as_ref().is_some_and(|client| !client.has_host)
-    {
-        crate::runtime::layout_test_subject(files).await
-    } else {
-        load(&name, files).await
-    }
-    .map_err(|error| format!("{name} does not load: {error}"))?;
+    let loaded =
+        if files.client.as_ref().is_some_and(|client| !client.has_host) {
+            crate::runtime::layout_test_subject(files).await
+        } else {
+            load(&name, files).await
+        }
+        .map_err(|error| format!("{name} does not load: {error}"))?;
     let mut screen_options = options.clone();
     if let Some(runner) = &options.screen_runner
         && loaded.files.client.is_some()
@@ -552,17 +556,47 @@ pub async fn install(
     data: &Path,
     vcs: &dyn heiko_ui_plugin::vcs::Vcs,
 ) -> Result<Installed, String> {
+    install_with(folder, data, vcs, &crate::runtime::TestOptions::default())
+        .await
+}
+
+pub async fn install_with(
+    folder: &Path,
+    data: &Path,
+    vcs: &dyn heiko_ui_plugin::vcs::Vcs,
+    options: &crate::runtime::TestOptions,
+) -> Result<Installed, String> {
     let read = folder.to_owned();
-    let (files, built_in_names) = tokio::task::spawn_blocking(move || {
-        let files = self::read(&read)?;
-        let built_in_names = packages::find()
-            .ok()
-            .and_then(|dir| crate::built_in::listed(&dir).ok())
-            .unwrap_or_default();
-        Ok::<_, String>((files, built_in_names))
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (files, snapshot, fixture, built_in_names) =
+        tokio::task::spawn_blocking(move || {
+            let snapshot = package_files(&read)?;
+            let files = Files::from_paths(&snapshot, PLUGIN)
+                .map_err(|error| format!("{}: {error}", read.display()))?;
+            let fixture =
+                tempfile::tempdir().map_err(|error| error.to_string())?;
+            for (path, bytes) in &snapshot {
+                let target = fixture.path().join(path);
+                std::fs::create_dir_all(
+                    target.parent().expect("snapshot base"),
+                )
+                .and_then(|()| std::fs::write(target, bytes))
+                .map_err(|error| format!("{path}: {error}"))?;
+            }
+            if files.client.is_some() {
+                crate::client_fixture::Package::preview(
+                    &files,
+                    fixture.path(),
+                )?
+                .validate_descriptors()?;
+            }
+            let built_in_names = packages::find()
+                .ok()
+                .and_then(|dir| crate::built_in::listed(&dir).ok())
+                .unwrap_or_default();
+            Ok::<_, String>((files, snapshot, fixture, built_in_names))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     let name = files.manifest.name.clone();
     let version = files.manifest.version.clone();
     if built_in_names.contains(&name) {
@@ -570,10 +604,23 @@ pub async fn install(
             "{name} is one of heiko's own: name yours otherwise"
         ));
     }
+    let client_only =
+        files.client.as_ref().is_some_and(|client| !client.has_host);
     let cancel = CancellationToken::new();
     let progress = Progress::default();
-    let results =
-        test(files, folder, Fixtures::Check, cancel, &progress).await?;
+    let install_options = crate::runtime::TestOptions {
+        screen_runner: options.screen_runner.clone(),
+        ..crate::runtime::TestOptions::default()
+    };
+    let results = test_with(
+        files,
+        fixture.path(),
+        Fixtures::Check,
+        cancel,
+        &progress,
+        &install_options,
+    )
+    .await?;
     let failed: Vec<String> = results
         .iter()
         .filter(|result| !result.passed)
@@ -592,12 +639,16 @@ pub async fn install(
             failed.join("\n  ")
         ));
     }
+    if client_only {
+        let receipt = client_test_receipt(data, &snapshot);
+        heiko_ai::files::write_private_async(&receipt, CLIENT_TEST_PASSED)
+            .await
+            .map_err(|error| {
+                format!("could not save the client test receipt: {error}")
+            })?;
+    }
     let repository = data.join(heiko_luau_plugins::repository::ROOT);
-    let from = folder.to_owned();
     let description = format!("install {name} {version}");
-    let files = tokio::task::spawn_blocking(move || package_files(&from))
-        .await
-        .map_err(|error| error.to_string())??;
     let open = vcs
         .open(
             &repository,
@@ -608,7 +659,7 @@ pub async fn install(
         .await
         .map_err(|error| format!("{}: {error}", repository.display()))?;
     let commit = open
-        .commit_folder_on_trunk(&name, &files, &description)
+        .commit_folder_on_trunk(&name, &snapshot, &description)
         .await
         .map_err(|error| format!("{}: {error}", repository.display()))?;
     Ok(Installed {
@@ -619,17 +670,65 @@ pub async fn install(
     })
 }
 
+const CLIENT_TEST_PASSED: &[u8] = b"heiko tested client package v1
+";
+
+fn client_test_receipt(data: &Path, paths: &[(String, Vec<u8>)]) -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    let mut sorted = paths.iter().collect::<Vec<_>>();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, bytes) in sorted {
+        hash.update((path.len() as u64).to_be_bytes());
+        hash.update(path.as_bytes());
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    }
+    data.join("tested-client-packages").join(
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    )
+}
+
+pub(crate) async fn passed_client_install(
+    data: &Path,
+    paths: &[(String, Vec<u8>)],
+) -> bool {
+    use tokio::io::AsyncReadExt;
+
+    let path = client_test_receipt(data, paths);
+    let Ok(file) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    let mut marker = Vec::new();
+    file.take(CLIENT_TEST_PASSED.len() as u64 + 1)
+        .read_to_end(&mut marker)
+        .await
+        .is_ok()
+        && marker == CLIENT_TEST_PASSED
+}
+
 /// A package's files, by their paths in it: `heiko.toml`, the README, and
 /// everything under `src/`, `tests/` and `fixtures/`. It blocks.
 fn package_files(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut found = Vec::new();
-    for top in [MANIFEST, "README.md"] {
+    for top in [
+        MANIFEST,
+        "README.md",
+        crate::client_fixture::PIN_FILE,
+        "client-assets.txt",
+    ] {
         if let Ok(bytes) = std::fs::read(folder.join(top)) {
             found.push((top.to_owned(), bytes));
         }
     }
     let mut dirs: Vec<String> =
-        ["src", "tests", "fixtures"].map(str::to_owned).to_vec();
+        ["src", "tests", "fixtures", "preview", "assets"]
+            .map(str::to_owned)
+            .to_vec();
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(folder.join(&dir)) else {
             continue;
@@ -640,9 +739,12 @@ fn package_files(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
                 continue;
             };
             let path = format!("{dir}/{name}");
-            if entry.path().is_dir() {
+            let kind = entry
+                .file_type()
+                .map_err(|error| format!("{path}: {error}"))?;
+            if kind.is_dir() {
                 dirs.push(path);
-            } else {
+            } else if kind.is_file() {
                 let bytes = std::fs::read(entry.path())
                     .map_err(|error| format!("{path}: {error}"))?;
                 found.push((path, bytes));

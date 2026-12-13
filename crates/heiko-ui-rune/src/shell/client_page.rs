@@ -28,7 +28,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, sp},
 };
-use heiko_ui_plugin::client_services::Origin;
+use heiko_ui_plugin::client_services::{Origin, Read as ClientRead};
 use heiko_ui_state::{
     pairing::ClientScope,
     remote::{ClientReadNotice, ClientReadSelection},
@@ -38,6 +38,9 @@ use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, col, text};
 
 use crate::{RuneShellState, ShellAction};
+
+pub type InstalledRead = (MountId, Origin, ClientRead);
+pub type InstalledReadReply = (u64, MountId, ReadState);
 
 #[derive(Clone)]
 pub struct Submission {
@@ -579,6 +582,52 @@ impl RuneShellState {
         };
         let mounted = self.mounted_client_page(&plugin, &page)?;
         mounted.matches_pairing(scope).then_some(mounted)
+    }
+
+    /// The selected project page supplied by the desktop host's installed registry.
+    pub fn active_installed_client_read(&self) -> Option<InstalledRead> {
+        let route = self.with_workspace(|workspace| workspace.route().clone());
+        let Route::Plugin { plugin, page, .. } = route else {
+            return None;
+        };
+        let mounted = self.mounted_client_page(&plugin, &page)?;
+        if mounted.origin.principal != super::desktop_layout::LOCAL_PUBLISHER {
+            return None;
+        }
+        let scope = &mounted.query.scope;
+        Some((
+            mounted.mount,
+            mounted.origin.clone(),
+            ClientRead {
+                project: scope.project.clone(),
+                pin: mounted.source.query_pin().clone(),
+                method: scope.query.clone(),
+                arguments: scope.arguments.clone(),
+                cursor: mounted.query.cursor.clone(),
+            },
+        ))
+    }
+
+    pub fn apply_installed_client_read(
+        &self,
+        mount: MountId,
+        read: &ReadState,
+    ) -> bool {
+        if self
+            .active_installed_client_read()
+            .is_none_or(|(current, _, _)| current != mount)
+        {
+            return false;
+        }
+        let Some(page) = self
+            .client_pages
+            .values()
+            .find(|page| page.mount() == mount)
+        else {
+            return false;
+        };
+        let _ = page.publish(read);
+        true
     }
 
     pub fn active_client_read(

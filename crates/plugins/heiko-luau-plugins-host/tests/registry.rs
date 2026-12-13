@@ -2953,3 +2953,370 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
         assert_eq!(actual_active, expected_active);
     }
 }
+
+#[test]
+fn client_desktop_install_admits_a_tested_layout_without_a_provider_actor() {
+    use std::{collections::BTreeMap, fs, path::Path};
+
+    use heiko_luau_plugins_host::{
+        client_fixture::PIN_FILE,
+        client_pins::SchemaPins,
+        packages,
+    };
+    use heiko_ui_client::{
+        PackageId,
+        resolve::{PublishedService, Resolution, Resolutions, resolve},
+    };
+    use heiko_ui_plugin::{
+        ProjectCtx,
+        client_services::{Origin, Read},
+        vcs::Open,
+    };
+
+    const CONTRACT: &str = r#"return {
+    tasks = {
+        version = 1,
+        scope = "project",
+        row = { title = "string" },
+        queries = {
+            list = { returns = "rows", limit = 10 },
+            review = { returns = "rows", limit = 10 },
+        },
+    },
+}"#;
+    const TRACKER: &str = r#"local h = require("heiko")
+return h.plugin {
+    uses = { store = true },
+    services = {
+        tasks = {
+            records = { prefix = "task/" },
+            queries = { list = h.records.list, review = h.records.list },
+        },
+    },
+}
+"#;
+    const LAYOUT: &str = r#"local h = require("heiko")
+return h.ui.project_page {
+    id = "tasks",
+    title = "Desktop Tasks",
+    body = h.services.tasks.list():each(function(row)
+        return h.ui.text(row.title)
+    end),
+}
+"#;
+    const CHECK: &str = r#"local t = require("heiko").test
+t.case("layout fixture", function()
+    t.equal("ready", "ready")
+end)
+"#;
+    let write = |folder: &Path, path: &str, source: &str| {
+        let target = folder.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, source).unwrap();
+    };
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let data = dir.join("data");
+    let tracker = dir.join("tracker-source");
+    let panel = dir.join("panel-source");
+    let version = "version = \"1.0.0\"\ndescription = \"fixture\"\n";
+
+    write(
+        &tracker,
+        "heiko.toml",
+        &format!(
+            "name = \"tracker\"\n{version}contract = \"src/contract.luau\"\n[client]\napi = 1"
+        ),
+    );
+    write(&tracker, "src/contract.luau", CONTRACT);
+    write(&tracker, "src/plugin.luau", TRACKER);
+    write(
+        &tracker,
+        "src/client.luau",
+        r#"local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, base) return base end }
+"#,
+    );
+    let panel_manifest = format!(
+        r#"name = "desk-panel"
+{version}
+[client]
+api = 1
+[client.imports]
+tasks = {{ service = "tracker.tasks", version = 1, queries = ["list"] }}
+"#
+    );
+    write(&panel, "heiko.toml", &panel_manifest);
+    write(&panel, "src/client.luau", LAYOUT);
+    write(&panel, "tests/panel.luau", CHECK);
+    let provider = packages::read(&tracker)
+        .unwrap()
+        .public_contract()
+        .unwrap()
+        .unwrap();
+    let manifest = packages::read(&panel).unwrap().manifest;
+    let imports = manifest.client.unwrap().imports;
+    let pins = resolve(
+        &PackageId::new("desk-panel"),
+        &[],
+        &[PublishedService {
+            provider: PackageId::new("tracker"),
+            name: "tracker.tasks".into(),
+            schema: provider.schema.0["tasks"].clone(),
+        }],
+        &BTreeMap::new(),
+        imports.clone(),
+        &Resolutions::new(),
+    )
+    .unwrap();
+    let lock = SchemaPins::from_resolutions(&pins);
+    lock.check(&imports).unwrap();
+    write(&panel, PIN_FILE, &serde_json::to_string(&lock).unwrap());
+
+    let vcs = jj_vcs();
+    block_on_io(async {
+        assert_eq!(
+            packages::summary(packages::read(&tracker).unwrap())
+                .await
+                .unwrap()
+                .role,
+            packages::Role::Mixed
+        );
+        assert_eq!(
+            packages::summary(packages::read(&panel).unwrap())
+                .await
+                .unwrap()
+                .role,
+            packages::Role::Layout
+        );
+        let provider = packages::install(&tracker, &data, &*vcs).await.unwrap();
+        let installed = packages::install(&panel, &data, &*vcs).await.unwrap();
+        assert_eq!(provider.repository, installed.repository);
+        let repo = vcs
+            .open(&installed.repository, Open::Existing)
+            .await
+            .unwrap();
+        let registry = Registry::at(
+            installed.repository.clone(),
+            data.join("allowed.json"),
+            || {},
+        );
+        registry.reload(&*repo, &installed.commit).await;
+        let approve =
+            |name: &str, overview: heiko_luau_plugins::Overview| match overview
+                .plugins
+                .into_iter()
+                .find(|entry| entry.name == name)
+                .unwrap()
+                .standing
+            {
+                Standing::Waiting { grown } => grown,
+                other => panic!("expected a review for {name}, got {other:?}"),
+            };
+        registry
+            .allow("tracker", &approve("tracker", registry.overview().await))
+            .await
+            .unwrap();
+        registry.reload(&*repo, &installed.commit).await;
+        let scope = approve("desk-panel", registry.overview().await);
+        assert_eq!(scope, ["read tracker.tasks.list through tracker"]);
+        assert!(registry.installed_presentations().is_empty());
+        assert!(registry.allow("desk-panel", &[]).await.is_err());
+        registry.allow("desk-panel", &scope).await.unwrap();
+        let layouts = registry.installed_presentations();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(
+            registry
+                .active()
+                .await
+                .iter()
+                .map(|active| active.loaded.declaration.name.as_str())
+                .collect::<Vec<_>>(),
+            ["tracker"]
+        );
+        let archive = &layouts[0].archive;
+        assert_eq!(archive.metadata().package.as_str(), "desk-panel");
+        assert!(archive.file("src/plugin.luau").is_none());
+        assert!(archive.file("tests/panel.luau").is_none());
+        let digest = archive.digest().to_owned();
+
+        let reopened = Registry::at(
+            installed.repository.clone(),
+            data.join("allowed.json"),
+            || {},
+        );
+        reopened.reload(&*repo, &installed.commit).await;
+        assert_eq!(reopened.active().await.len(), 1);
+        let layouts = reopened.installed_presentations();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(layouts[0].archive.digest(), digest);
+        reopened.lists_projects(&[ProjectCtx {
+            id: "work".into(),
+            name: "Work".into(),
+            repos: Vec::new(),
+        }]);
+        let store = reopened.stores().of("tracker", "work").await.unwrap();
+        let mut edit = store.session().await;
+        edit.put("task/one", serde_json::json!({"id":"one","revision":"r1","title":"Real stored task"}));
+        edit.commit().await.unwrap();
+        let origin = Origin {
+            host: "native-host".into(),
+            principal: "heiko-local-install".into(),
+            package: PackageId::new("desk-panel"),
+        };
+        let read = Read {
+            project: "work".into(),
+            pin: layouts[0].pins["tasks"].clone(),
+            method: "list".into(),
+            arguments: BTreeMap::new(),
+            cursor: None,
+        };
+        let port = reopened.client_service_port();
+        let page = port
+            .read_installed(origin.clone(), read.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            page.rows()[0].fields["title"],
+            heiko_ui_client::read::FieldValue::String(
+                "Real stored task".into()
+            )
+        );
+        let denied = port
+            .read_installed(
+                Origin {
+                    package: PackageId::new("unapproved"),
+                    ..origin.clone()
+                },
+                read.clone(),
+            )
+            .await;
+        assert!(denied.is_err());
+
+        write(
+            &panel,
+            "tests/panel.luau",
+            CHECK
+                .replace("ready\", \"ready", "ready\", \"broken")
+                .as_str(),
+        );
+        assert!(
+            packages::install(&panel, &data, &*vcs)
+                .await
+                .unwrap_err()
+                .contains("its tests fail")
+        );
+        write(&panel, "tests/panel.luau", CHECK);
+        write(
+            &panel,
+            "src/client.luau",
+            &format!("require('missing_helper')\n{LAYOUT}"),
+        );
+        assert!(packages::install(&panel, &data, &*vcs).await.is_err());
+        write(&panel, "src/client.luau", LAYOUT);
+        write(
+            &panel,
+            "heiko.toml",
+            &panel_manifest.replace(
+                "[client]",
+                "entry = \"src/required-host.luau\"\n[client]",
+            ),
+        );
+        assert!(
+            packages::install(&panel, &data, &*vcs)
+                .await
+                .unwrap_err()
+                .contains("required-host")
+        );
+
+        let trunk = repo.trunk().await.unwrap();
+        assert_eq!(trunk, installed.commit);
+        reopened.reload(&*repo, &trunk).await;
+        assert_eq!(
+            reopened.installed_presentations()[0].archive.digest(),
+            digest
+        );
+        let expanded_manifest =
+            panel_manifest.replace(r#"["list"]"#, r#"["list", "review"]"#);
+        write(&panel, "heiko.toml", &expanded_manifest);
+        let extra = packages::read(&panel)
+            .unwrap()
+            .manifest
+            .client
+            .unwrap()
+            .imports;
+        let provider = packages::read(&tracker)
+            .unwrap()
+            .public_contract()
+            .unwrap()
+            .unwrap();
+        let wider = resolve(
+            &PackageId::new("desk-panel"),
+            &[],
+            &[PublishedService {
+                provider: PackageId::new("tracker"),
+                name: "tracker.tasks".into(),
+                schema: provider.schema.0["tasks"].clone(),
+            }],
+            &BTreeMap::new(),
+            extra,
+            &Resolutions::new(),
+        )
+        .unwrap();
+        write(
+            &panel,
+            PIN_FILE,
+            &serde_json::to_string(&SchemaPins::from_resolutions(&wider))
+                .unwrap(),
+        );
+        let widened = packages::install(&panel, &data, &*vcs).await.unwrap();
+        reopened.reload(&*repo, &widened.commit).await;
+        assert_eq!(
+            approve("desk-panel", reopened.overview().await),
+            ["read tracker.tasks.review through tracker"]
+        );
+        assert_eq!(
+            reopened.installed_presentations()[0].archive.digest(),
+            digest
+        );
+        let cold = Registry::at(
+            installed.repository.clone(),
+            data.join("allowed.json"),
+            || {},
+        );
+        cold.reload(&*repo, &widened.commit).await;
+        assert_eq!(cold.installed_presentations()[0].archive.digest(), digest);
+        cold.lists_projects(&[ProjectCtx {
+            id: "work".into(),
+            name: "Work".into(),
+            repos: Vec::new(),
+        }]);
+        let mut denied = read.clone();
+        let Resolution::Available(proposed) = &wider["tasks"] else {
+            panic!("missing review");
+        };
+        denied.pin = proposed.public.clone();
+        denied.method = "review".into();
+        assert!(
+            cold.client_service_port()
+                .read_installed(origin.clone(), denied)
+                .await
+                .is_err()
+        );
+        cold.allow("desk-panel", &approve("desk-panel", cold.overview().await))
+            .await
+            .unwrap();
+        assert_ne!(cold.installed_presentations()[0].archive.digest(), digest);
+        cold.set_enabled("desk-panel", false).await.unwrap();
+        assert!(cold.installed_presentations().is_empty());
+
+        let without = repo
+            .commit_folder_on_trunk("desk-panel", &[], "uninstall layout")
+            .await
+            .unwrap();
+        reopened.reload(&*repo, &without).await;
+        assert_eq!(reopened.active().await.len(), 1);
+        assert!(reopened.installed_presentations().is_empty());
+        assert!(port.read_installed(origin, read).await.is_err());
+    });
+}

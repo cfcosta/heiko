@@ -3,18 +3,25 @@
 use std::{
     fs::File,
     io::{self, Read},
+    num::NonZeroU64,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use heiko_ui_client::{
     bundle::Verified,
-    release::{Notice, Release},
+    release::{FORMAT, Notice, Release, required_grants},
 };
-use heiko_ui_client_luau::bundle::Approval as ArchiveApproval;
+use heiko_ui_client_luau::{
+    Cancellation,
+    bundle::{Approval as ArchiveApproval, load_contributions},
+    list_page::ListPage,
+};
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, sp},
 };
+use heiko_ui_plugin::client_services::{InstalledPresentation, Origin};
 use heiko_ui_state::{
     client_release_cache::Cache,
     client_release_selection::{
@@ -49,9 +56,41 @@ pub(crate) struct DesktopLayouts {
     path: PathBuf,
     cache: Cache,
     notices: Vec<Notice>,
+    local: Vec<Local>,
+    local_pages: Vec<Arc<super::client_page::Mounted>>,
+    local_project: Option<String>,
     chosen: Choice,
     open: bool,
     error: Option<String>,
+}
+
+pub(super) const LOCAL_PUBLISHER: &str = "heiko-local-install";
+
+#[derive(Clone)]
+struct Local {
+    notice: Notice,
+    artifact: InstalledPresentation,
+}
+
+impl Local {
+    fn from_artifact(host: &str, artifact: InstalledPresentation) -> Self {
+        let metadata = artifact.archive.metadata();
+        let notice = Notice {
+            format: FORMAT,
+            host: host.to_owned(),
+            generation: NonZeroU64::MIN,
+            package: metadata.package.clone(),
+            publisher: LOCAL_PUBLISHER.to_owned(),
+            release: Release::Published {
+                digest: artifact.archive.digest().to_owned(),
+                bytes: artifact.byte_len,
+                api: metadata.api,
+                services: artifact.pins.clone(),
+                grants: required_grants(&artifact.pins),
+            },
+        };
+        Self { notice, artifact }
+    }
 }
 
 impl DesktopLayouts {
@@ -72,6 +111,9 @@ impl DesktopLayouts {
             path,
             cache,
             notices,
+            local: Vec::new(),
+            local_pages: Vec::new(),
+            local_project: None,
             chosen,
             open: error.is_some(),
             error,
@@ -106,11 +148,27 @@ impl DesktopLayouts {
         heiko_ai::files::write_private(&self.path, &bytes)
     }
 
+    fn all_notices(&self) -> impl Iterator<Item = &Notice> {
+        self.local
+            .iter()
+            .map(|local| &local.notice)
+            .chain(&self.notices)
+    }
+
+    fn exact_local(&self, identity: &Identity) -> Option<&Local> {
+        self.local.iter().find(|local| {
+            Identity::from_notice(&local.notice).as_ref() == Some(identity)
+        })
+    }
+
     fn archive(
         &self,
         state: &RuneShellState,
         identity: &Identity,
     ) -> Result<(Notice, Verified), String> {
+        if let Some(local) = self.exact_local(identity) {
+            return Ok((local.notice.clone(), local.artifact.archive.clone()));
+        }
         let notice = self
             .notices
             .iter()
@@ -220,6 +278,114 @@ impl RuneShellState {
             self.apply_desktop_layout(choice, false, false);
         }
         Ok(())
+    }
+
+    /// Applies the local host registry's installed presentation inventory.
+    pub fn update_installed_presentations(
+        &mut self,
+        installed: Vec<InstalledPresentation>,
+    ) -> bool {
+        let Some(layouts) = &mut self.desktop_layouts else {
+            return false;
+        };
+        let local = installed
+            .into_iter()
+            .map(|artifact| Local::from_artifact(&layouts.host, artifact))
+            .collect::<Vec<_>>();
+        if local
+            .iter()
+            .map(|entry| &entry.notice)
+            .eq(layouts.local.iter().map(|entry| &entry.notice))
+        {
+            return false;
+        }
+        let first_inventory = layouts.local.is_empty();
+        layouts.local = local;
+        layouts.local_project = None;
+        let choice = layouts.chosen.clone();
+        self.refresh_local_project_pages();
+        if first_inventory
+            && [choice.root.as_ref(), choice.composer.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|identity| identity.publisher == LOCAL_PUBLISHER)
+        {
+            self.apply_desktop_layout(choice, false, false);
+        } else {
+            self.revalidate_desktop_layouts();
+        }
+        true
+    }
+
+    pub(crate) fn refresh_local_project_pages(&mut self) {
+        if self.desktop_layouts.as_ref().is_none_or(|layouts| {
+            layouts.local.is_empty() && layouts.local_pages.is_empty()
+        }) {
+            return;
+        }
+        let project = self.with_workspace(|workspace| {
+            workspace.active_project_id().map(|project| project.0)
+        });
+        let Some(layouts) = &mut self.desktop_layouts else {
+            return;
+        };
+        if project == layouts.local_project && project.is_some() {
+            return;
+        }
+        layouts.local_project = project.clone();
+        let sources = layouts.local.clone();
+        let old = std::mem::take(&mut layouts.local_pages);
+        for page in old {
+            self.unmount_client_page(&page);
+        }
+        let Some(project) = project else { return };
+        let mut mounted = Vec::new();
+        for entry in sources {
+            let artifact = &entry.artifact;
+            let package = &entry.notice.package;
+            let approval = ArchiveApproval {
+                package,
+                digest: artifact.archive.digest(),
+                pins: &artifact.pins,
+            };
+            if let Ok(collection) = load_contributions(
+                &artifact.archive,
+                &approval,
+                &Cancellation::default(),
+            ) {
+                for declaration in
+                    collection.contributions().iter().filter(|entry| {
+                        entry.point
+                            == heiko_ui_client::points::Point::ProjectPage
+                    })
+                {
+                    let Ok(source) = ListPage::from_collection(
+                        collection.clone(),
+                        Some(declaration.id.contribution.as_str()),
+                    ) else {
+                        continue;
+                    };
+                    let origin = Origin {
+                        host: entry.notice.host.clone(),
+                        principal: LOCAL_PUBLISHER.to_owned(),
+                        package: package.clone(),
+                    };
+                    if let Ok(page) = super::client_page::Mounted::new(
+                        source,
+                        origin,
+                        project.clone(),
+                        1,
+                    ) && self.mount_client_page(page.clone()).is_ok()
+                    {
+                        mounted.push(page);
+                    }
+                }
+            }
+        }
+        self.desktop_layouts
+            .as_mut()
+            .expect("local layouts")
+            .local_pages = mounted;
     }
 
     fn apply_desktop_layout(
@@ -345,6 +511,9 @@ impl RuneShellState {
             return false;
         };
         let losing_authority = |choice: &Identity| {
+            if choice.publisher == LOCAL_PUBLISHER {
+                return layouts.exact_local(choice).is_none();
+            }
             layouts
                 .notices
                 .iter()
@@ -443,7 +612,7 @@ fn unavailable_reason(
 
 pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
     let layouts = state.desktop_layouts.as_ref()?;
-    if layouts.notices.is_empty()
+    if layouts.all_notices().next().is_none()
         && layouts.error.is_none()
         && layouts.chosen == Choice::default()
     {
@@ -478,13 +647,17 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
         col().w_full().gap(sp(1.5)).max_h(220.0).scroll(ScrollSpec {
             stick_bottom: false,
         });
-    for notice in &layouts.notices {
+    for notice in layouts.all_notices() {
         let Some(identity) = Identity::from_notice(notice) else {
             continue;
         };
         let key =
             format!("{}-{}", identity.package.as_str(), &identity.digest[..12]);
-        let unavailable = unavailable_reason(state, notice);
+        let unavailable = if layouts.exact_local(&identity).is_some() {
+            None
+        } else {
+            unavailable_reason(state, notice)
+        };
         let selector = |name, role, selected, suffix| {
             let title = if selected { "Selected" } else { name };
             let select = if unavailable.is_none() && !selected {
@@ -508,11 +681,15 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
             .w_full()
             .gap(sp(1.5))
             .flex_wrap()
-            .child(text(format!(
-                "{} · release {}",
-                identity.package.as_str(),
-                identity.generation
-            )))
+            .child(text(if layouts.exact_local(&identity).is_some() {
+                format!("{} · Installed locally", identity.package.as_str())
+            } else {
+                format!(
+                    "{} · release {}",
+                    identity.package.as_str(),
+                    identity.generation
+                )
+            }))
             .child(selector(
                 "Use root",
                 Role::Root,
@@ -801,6 +978,163 @@ end }
                 &identity.digest[..12]
             ))
             .unwrap();
+    }
+
+    #[test]
+    fn client_desktop_install_lists_a_local_page_once_with_both_roots() {
+        use heiko_ui_client::{
+            RecordId,
+            Revision,
+            read::{Page, QueryKey, QueryScope, RawPage, RawRecord, ReadState},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let provider = PackageId::new("tracker");
+        let package = PackageId::new("local-list-page");
+        let schema = ServiceContract::parse_json(
+            r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},
+            "queries":{"list":{"returns":"rows","limit":10}}}}"#,
+        )
+        .unwrap();
+        let imports = BTreeMap::from([(
+            "tasks".into(),
+            ServiceImport {
+                service: "tracker.tasks".into(),
+                version: 1.try_into().unwrap(),
+                queries: ["list".into()].into(),
+                commands: Default::default(),
+                optional: false,
+            },
+        )]);
+        let pins = resolve(
+            &package,
+            &[],
+            &[PublishedService {
+                provider: provider.clone(),
+                name: "tracker.tasks".into(),
+                schema: schema.0["tasks"].clone(),
+            }],
+            &BTreeMap::new(),
+            imports.clone(),
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let source = r#"
+local h = require("heiko")
+return h.ui.contributions({
+    h.ui.project_page { id="tasks", title="Local tasks",
+        body=h.services.tasks.list():each(function(task) return h.ui.text(task.title) end) },
+    h.ui.root { id="window", render=function(_, _, body, children)
+        return h.ui.stack({h.ui.text("Local package root"), children.page or body})
+    end },
+})
+"#;
+        let (notice, bytes) =
+            archive(package.as_str(), 1, source, imports, &pins);
+        let Release::Published {
+            digest, services, ..
+        } = &notice.release
+        else {
+            unreachable!()
+        };
+        let installed = InstalledPresentation {
+            archive: Verified::verify(&bytes, digest).unwrap(),
+            byte_len: bytes.len() as u64,
+            pins: services.clone(),
+        };
+        let mut state = workspace(temp.path(), Route::inbox());
+        assert!(state.update_installed_presentations(vec![installed.clone()]));
+        let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
+        let key = "nav-client-page-local-list-page/tasks";
+        assert_eq!(
+            runner
+                .elements()
+                .iter()
+                .filter(|el| el.key.as_deref() == Some(key) && !el.exiting)
+                .count(),
+            1
+        );
+        runner.click(key).unwrap();
+        let (mount, origin, call) =
+            runner.state().active_installed_client_read().unwrap();
+        assert_eq!(origin.package, package);
+        assert_eq!(call.pin.provider, provider);
+        let row = Page::validate(
+            QueryKey {
+                scope: QueryScope {
+                    host: origin.host,
+                    principal: origin.principal,
+                    provider,
+                    service: call.pin.name.clone(),
+                    version: call.pin.version,
+                    query: call.method,
+                    project: call.project,
+                    arguments: call.arguments,
+                },
+                cursor: None,
+            },
+            RawPage {
+                snapshot: Revision::new("r1"),
+                rows: vec![RawRecord {
+                    id: RecordId::new("one"),
+                    revision: Revision::new("r1"),
+                    fields: [(
+                        "title".to_owned(),
+                        serde_json::json!("Authorized local row"),
+                    )]
+                    .into(),
+                }],
+                next: None,
+            },
+            &call.pin.queries["list"],
+            &call.pin.row,
+        )
+        .unwrap();
+        assert!(
+            runner
+                .state()
+                .apply_installed_client_read(mount, &ReadState::Ready(row))
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(see(&runner, "Authorized local row"));
+        assert!(
+            !runner
+                .state_mut()
+                .update_installed_presentations(vec![installed])
+        );
+
+        let identity = Identity::from_notice(
+            &runner.state().desktop_layouts.as_ref().unwrap().local[0].notice,
+        )
+        .unwrap();
+        runner.click("desktop-layout-settings").unwrap();
+        pick(&mut runner, "root", &identity);
+        assert!(see(&runner, "Local package root"));
+        assert!(see(&runner, "Authorized local row"));
+        assert_eq!(
+            runner
+                .elements()
+                .iter()
+                .filter(|el| el.key.as_deref() == Some("client-project-page")
+                    && !el.exiting)
+                .count(),
+            1
+        );
+        assert!(
+            runner
+                .state_mut()
+                .update_installed_presentations(Vec::new())
+        );
+        assert!(
+            !runner
+                .state()
+                .apply_installed_client_read(mount, &ReadState::Denied)
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(!see(&runner, "Authorized local row"));
+        assert_eq!(runner.root(), root::Choice::Bundled);
     }
 
     #[tokio::test]
