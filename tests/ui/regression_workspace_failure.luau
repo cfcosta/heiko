@@ -1,4 +1,5 @@
 local t = require("heiko").test
+local ui = require("ui")
 local cases = {
 	{ "ws-btn-move-to-run", "MoveWorkspaceToRun", "move" },
 	{ "ws-btn-start-new-run", "StartRunFromWorkspace", "extract" },
@@ -22,7 +23,7 @@ for _, case in ipairs(cases) do
 			local events = app:take_events()
 			t.equal(#events, 1)
 			t.equal(events[1][event].project, project)
-			t.equal(pcall(function() app:assert_hittable(button) end), false)
+			ui.assert_not_hittable(app, button)
 			local sent = events[1][event]
 			t.equal(type(sent.request), "string")
 			return sent
@@ -44,7 +45,7 @@ for _, case in ipairs(cases) do
 			} })
 		end
 		local function still_pending()
-			t.equal(pcall(function() app:assert_hittable(button) end), false)
+			ui.assert_not_hittable(app, button)
 			app:take_events()
 			pcall(function() app:click(button) end)
 			t.equal(#app:take_events(), 0)

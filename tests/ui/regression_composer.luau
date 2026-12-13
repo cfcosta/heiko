@@ -1,9 +1,7 @@
 local t = require("heiko").test
+local ui = require("ui")
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function draft(app)
 	for _, el in ipairs(app:elements()) do

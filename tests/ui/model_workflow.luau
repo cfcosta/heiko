@@ -1,12 +1,10 @@
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local models = { "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.1-terra" }
 local efforts = { "low", "medium", "high", "max" }
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function pick(app, kind, choice)
 	click(app, "composer-" .. kind .. "-picker")
@@ -15,10 +13,7 @@ end
 
 local function submit(app, button, model, effort)
 	click(app, button)
-	local sent = {}
-	for _, event in ipairs(app:take_events()) do
-		if event.NewRun then table.insert(sent, event.NewRun) end
-	end
+	local sent = ui.events(app, "NewRun")
 	t.equal(#sent, 1)
 	t.equal(sent[1].prompt, "review")
 	t.equal(sent[1].model.model, model)

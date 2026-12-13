@@ -1,10 +1,8 @@
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function actions(app, plugin, count)
 	local found = {}

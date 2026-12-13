@@ -1,26 +1,8 @@
 -- Plugin directory, settings pages, and fetched views.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_element(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
-
--- The probed elements of `kind` whose text starts with `prefix`.
-local function probed(app, kind, prefix)
-	local found = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == kind and string.sub(el.text, 1, #prefix) == prefix then
-			table.insert(found, el)
-		end
-	end
-	return found
-end
+local ui = require("ui")
+local find_element, probed = ui.find_by_id, ui.probed
 
 local provider_slot = "heiko.provider"
 local chatgpt = "heiko-chatgpt"

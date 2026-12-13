@@ -1,6 +1,7 @@
 -- Model files by identity. Filtered row numbers are transient and may name a
 -- different file on the next click.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local project = "heiko-agent"
 local repos = { "all", project, "heiko-plugins" }
@@ -12,10 +13,7 @@ local files = {
 	{ "heiko-plugins", "plugins/heiko-checks/init.luau", { "mutants-triage" } },
 }
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function start(app, mode)
 	app[mode](app)

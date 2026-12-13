@@ -1,19 +1,6 @@
 local t = require("heiko").test
-
-local function button(app, label)
-	for _, element in app:elements() do
-		if element.kind == "button" and element.text == label then
-			return element.id
-		end
-	end
-	return nil
-end
-
-local function press(app, label)
-	local id = assert(button(app, label), "missing button " .. label)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local ui = require("ui")
+local button, press = ui.button_id, ui.click_button
 
 local function window(app, id)
 	app:agent_form("window", { window = id })

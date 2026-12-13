@@ -1,15 +1,7 @@
 -- Desktop sidebar, project switching, history, and phone navigation.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_by_id(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
+local find_by_id = require("ui").find_by_id
 
 t.screen("desktop sidebar navigates cleanly across every core route", function(app)
 	app:desktop()

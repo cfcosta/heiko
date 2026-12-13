@@ -1,13 +1,11 @@
 -- Model just the user's draft per project. Never derive a destination or
 -- expected prompt from the UI under test.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local projects = { "heiko-agent", "docbert", "homelab" }
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function check(m)
 	m.app:assert_route("NewRun")
@@ -51,10 +49,7 @@ end
 
 local function send(m)
 	click(m.app, "composer-submit")
-	local starts = {}
-	for _, event in ipairs(m.app:take_events()) do
-		if type(event) == "table" and event.NewRun then table.insert(starts, event.NewRun) end
-	end
+	local starts = ui.events(m.app, "NewRun")
 	t.equal(#starts, 1)
 	t.equal(starts[1].project, m.project)
 	t.equal(starts[1].prompt, m.drafts[m.project])

@@ -1,6 +1,7 @@
 -- One model for deterministic transition coverage and longer Hegel walks.
 -- Only transitions in this table may emit a NewRun (submit and retry).
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local edges = {
 	draft = { submit = "pending" },
@@ -84,10 +85,7 @@ local function step(m, action)
 		error("missing driver for " .. action)
 	end
 
-	local starts = {}
-	for _, event in ipairs(app:take_events()) do
-		if type(event) == "table" and event.NewRun then table.insert(starts, event.NewRun) end
-	end
+	local starts = ui.events(app, "NewRun")
 	if action == "submit" then
 		t.equal(#starts, 1)
 		m.ask = starts[1]
@@ -168,10 +166,7 @@ t.screen_machine("launch workflow preserves intent across retries, late replies 
 	invariant = check,
 }, { cases = 12 })
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function submit(app)
 	click(app, "composer-submit")

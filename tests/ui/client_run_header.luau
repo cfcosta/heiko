@@ -1,6 +1,8 @@
 -- Ported run header, status banners, review entry, and unavailable fallback.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
 
 local function setup_catalog(app)
 	app:seed_catalog({
@@ -9,30 +11,6 @@ local function setup_catalog(app)
 			{ id = "proj-b", name = "Beta" },
 		},
 	})
-end
-
-local function click_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			app:click(el.id)
-			return
-		end
-	end
-	error("missing button " .. label)
-end
-
-local function count_text(app, expected, min_x)
-	local count = 0
-	for _, el in ipairs(app:elements()) do
-		if el.text == expected and (min_x == nil or el.x >= min_x) then
-			count = count + 1
-		end
-	end
-	return count
-end
-
-local function has_text(app, expected, min_x)
-	return count_text(app, expected, min_x) > 0
 end
 
 t.screen("client_run_header updates title and review state, activates review, and ignores unrelated runs", function(app)

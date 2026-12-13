@@ -1,18 +1,12 @@
 -- Switch away and back before choosing an account. Only the explicit
 -- plan-use button may grant consent. The host is simulated throughout.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
-local function quiet(app)
-	t.equal(#app:take_events(), 0)
-	t.equal(#app:take_desktop_actions(), 0)
-	t.equal(#app:take_clipboard(), 0)
-end
+local quiet = ui.quiet
 
 local choices = {
 	{ "model", "Continue with ChatGPT →", false },

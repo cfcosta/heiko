@@ -1,10 +1,8 @@
 -- Isolate the fork path from the New Run launch state machine.
 local t = require("heiko").test
+local ui = require("ui")
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function start(app)
 	app:desktop()
@@ -13,10 +11,7 @@ local function start(app)
 	click(app, "composer-input")
 	app:type("inspect index")
 	click(app, "btn-fork")
-	local requests = {}
-	for _, e in ipairs(app:take_events()) do
-		if e.Fork then table.insert(requests, e.Fork) end
-	end
+	local requests = ui.events(app, "Fork")
 	t.equal(#requests, 1)
 	local x = requests[1]
 	t.equal(x.prompt, "inspect index")
@@ -44,10 +39,7 @@ t.screen("#149 pending Fork keeps typing on the parent", function(app)
 	app:take_events()
 	app:type(" here")
 	app:key("enter")
-	local messages = {}
-	for _, e in ipairs(app:take_events()) do
-		if e.Say then table.insert(messages, e.Say) end
-	end
+	local messages = ui.events(app, "Say")
 	t.equal(#messages, 1)
 	t.equal(messages[1].run, "retry-after")
 	t.equal(messages[1].text, "stay here")

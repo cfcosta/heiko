@@ -1,17 +1,9 @@
 local t = require("heiko").test
+local ui = require("ui")
+local click = ui.click
 
 local function owner(app, step)
-	app:assert_route("Pair(" .. step .. ")")
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-end
-
-local function click(app, selector)
-	app:assert_hittable(selector)
-	app:click(selector)
+	ui.assert_default_root(app, "Pair(" .. step .. ")")
 end
 
 local function type_attempt(app, address, code)

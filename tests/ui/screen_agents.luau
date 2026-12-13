@@ -1,17 +1,7 @@
 -- Agent pages and phone layout of agent settings and event logs.
 local heiko = require("heiko")
 local t = heiko.test
-
--- The probed elements of `kind` whose text starts with `prefix`.
-local function probed(app, kind, prefix)
-	local found = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == kind and string.sub(el.text, 1, #prefix) == prefix then
-			table.insert(found, el)
-		end
-	end
-	return found
-end
+local probed = require("ui").probed
 
 t.screen("Agents overview, creation, conversation, and home pages render", function(app)
 	app:desktop()

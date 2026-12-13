@@ -1,39 +1,9 @@
 -- Ported Issues board, list, filters, counts, and contributed view switcher.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			return el
-		end
-	end
-	return nil
-end
-
-local function click_button(app, label, min_x)
-	local el = find_button(app, label, min_x)
-	assert(el ~= nil, "missing button " .. label)
-	app:click(el.id)
-	return el
-end
-
-local function has_text(app, expected, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.text == expected and (min_x == nil or el.x >= min_x) then
-			return true
-		end
-	end
-	return false
-end
-
-local function require_client_root(app)
-	local root = app:root()
-	t.equal(root.kind, "luau", "expected Luau client root")
-	t.equal(root.owner.package, "heiko-default-root", "expected bundled default root owner")
-	t.equal(root.owner.contribution, "window", "expected window contribution")
-	t.equal(root.body_adapter, false, "Issues screen must not fall back to legacy body adapter")
-end
+local ui = require("ui")
+local find_button, click_button, has_text, require_client_root =
+	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(

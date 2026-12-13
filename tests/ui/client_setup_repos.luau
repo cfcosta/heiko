@@ -1,12 +1,9 @@
 local t = require("heiko").test
+local ui = require("ui")
+local click, unavailable = ui.click, ui.assert_not_hittable
 
 local function owner(app)
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-	app:assert_route("Setup(Repos)")
+	ui.assert_default_root(app, "Setup(Repos)")
 end
 
 local function repo(name, description)
@@ -15,15 +12,6 @@ end
 
 local function list(app, rows)
 	app:host_update({Setup = {Repos = array(rows)}})
-end
-
-local function click(app, label)
-	app:assert_hittable(label)
-	app:click(label)
-end
-
-local function unavailable(app, label)
-	t.equal(pcall(function() app:assert_hittable(label) end), false)
 end
 
 local function clear(app, field, text)
@@ -85,11 +73,7 @@ t.screen("client_setup_repos preserves native fields and exact picks through a f
 		app:assert_text(project)
 		app:assert_layout_clean()
 		click(app, "Clone 2 repositories")
-		local clones = {}
-		for _, event in app:take_events() do
-			if event.CloneRepos then table.insert(clones, event.CloneRepos) end
-		end
-		t.equal(clones, {{repos = {"team/beta", "team/alpha"}, into = { New = project }}})
+		t.equal(ui.events(app, "CloneRepos"), {{repos = {"team/beta", "team/alpha"}, into = { New = project }}})
 	end
 end)
 

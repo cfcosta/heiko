@@ -1,6 +1,7 @@
 -- Drive the real chooser callback with synthetic paths. No filesystem
 -- import is made by the scripted host.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local button = "add-local-folder"
 
@@ -8,7 +9,7 @@ local function choose(app)
 	app:assert_hittable(button)
 	app:click(button)
 	t.equal(#app:take_events(), 0)
-	t.equal(pcall(function() app:assert_hittable(button) end), false)
+	ui.assert_not_hittable(app, button)
 end
 
 local function import(app, folder, project)
@@ -21,7 +22,7 @@ local function import(app, folder, project)
 	t.equal(type(ask.request), "string")
 	t.equal(#ask.request > 0, true)
 	app:assert_text("Adding local repository…")
-	t.equal(pcall(function() app:assert_hittable(button) end), false)
+	ui.assert_not_hittable(app, button)
 	return ask.request
 end
 
@@ -99,15 +100,12 @@ local function third_project(app, phone)
 	app:take_events()
 end
 
-local function click(app, text)
-	app:assert_hittable(text)
-	app:click(text)
-end
+local click = ui.click
 
 t.screen("client_repository_add native chooser freezes its third-project destination and correlates retries", function(app)
 	third_project(app, false)
 	if app:root().platform == "phone" then
-		t.equal(pcall(function() app:assert_hittable("Add local folder") end), false)
+		ui.assert_not_hittable(app, "Add local folder")
 		return
 	end
 	click(app, "Add local folder")
@@ -118,7 +116,7 @@ t.screen("client_repository_add native chooser freezes its third-project destina
 	local path = "/tmp/selected private checkout"
 	local function attempt()
 		click(app, "Add local folder")
-		t.equal(pcall(function() app:assert_hittable("Add local folder") end), false)
+		ui.assert_not_hittable(app, "Add local folder")
 		app:resolve_file_dialog(path)
 		local events = app:take_events()
 		t.equal(#events, 1)
@@ -132,7 +130,7 @@ t.screen("client_repository_add native chooser freezes its third-project destina
 	local first = attempt()
 	reply(app, first, {Err = "could not import " .. path})
 	app:assert_text("Could not add local folder.")
-	t.equal(pcall(function() app:assert_text(path) end), false)
+	ui.assert_not_text(app, path)
 	local second = attempt()
 	t.equal(first == second, false)
 	reply(app, first, {Ok = "old attempt"})
@@ -147,7 +145,7 @@ end)
 t.screen("client_repository_add refuses a missing destination and revoked native chooser", function(app)
 	third_project(app, false)
 	if app:root().platform == "phone" then
-		t.equal(pcall(function() app:assert_hittable("Add local folder") end), false)
+		ui.assert_not_hittable(app, "Add local folder")
 		return
 	end
 	click(app, "Add local folder")
@@ -163,13 +161,13 @@ t.screen("client_repository_add refuses a missing destination and revoked native
 	app:resolve_file_dialog("/tmp/revoked")
 	t.equal(#app:take_events(), 0)
 	app:assert_text("Folder access is no longer available.")
-	t.equal(pcall(function() app:assert_hittable("Add local folder") end), false)
+	ui.assert_not_hittable(app, "Add local folder")
 end)
 
 for _, phone in ipairs({false, true}) do
 	t.screen("client_repository_add correlates forge retries and Back at " .. (if phone then "phone" else "desktop") .. " width", function(app)
 		third_project(app, phone)
-		if phone then t.equal(pcall(function() app:assert_hittable("Add local folder") end), false) end
+		if phone then ui.assert_not_hittable(app, "Add local folder") end
 		click(app, "Add a repository")
 		app:assert_route("Setup(Repos)")
 		app:assert_text("Add a repository to Gamma team")
@@ -241,7 +239,7 @@ t.screen("client_repository_add rejects clone completion after the original proj
 	app:assert_route("Setup(Repos)")
 	app:assert_text("The destination project is no longer listed.")
 	t.equal(#app:take_events(), 0)
-	t.equal(pcall(function() app:assert_hittable("Retry team/client-lib") end), false)
+	ui.assert_not_hittable(app, "Retry team/client-lib")
 	click(app, "Back to repositories")
 	app:assert_route("Repositories")
 end)

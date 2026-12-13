@@ -1,16 +1,6 @@
 local t = require("heiko").test
-
-local function element(app, kind, label)
-	for _, item in app:elements() do
-		if item.kind == kind and item.text == label then return item end
-	end
-end
-
-local function click(app, label)
-	local id = assert(element(app, "button", label), "missing " .. label).id
-	app:assert_hittable(id)
-	app:click(id)
-end
+local ui = require("ui")
+local element, click = ui.find_kind, ui.click_button
 
 local function verify_owner(app, package)
 	local root = app:root()

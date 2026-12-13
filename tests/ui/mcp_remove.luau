@@ -1,9 +1,7 @@
 local t = require("heiko").test
+local ui = require("ui")
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function remove_events(app)
 	local removals = {}
@@ -65,7 +63,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request } })
 			end
 			if step ~= "resize" then
-				t.equal(pcall(function() app:assert_hittable("Remove it") end), false)
+				ui.assert_not_hittable(app, "Remove it")
 				click(app, button)
 				t.equal(#remove_events(app), 0)
 			end

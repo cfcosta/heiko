@@ -1,15 +1,7 @@
 -- Search palette routing, keyboard interaction, and plugin results.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_by_id(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
+local find_by_id = require("ui").find_by_id
 
 t.screen("search palette opens, closes on Escape, and navigates on click", function(app)
 	app:desktop()

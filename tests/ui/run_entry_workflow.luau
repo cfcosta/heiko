@@ -1,17 +1,12 @@
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function launch(app, project, prompt)
 	click(app, "composer-submit")
-	local sent = {}
-	for _, e in ipairs(app:take_events()) do
-		if e.NewRun then table.insert(sent, e.NewRun) end
-	end
+	local sent = ui.events(app, "NewRun")
 	t.equal(#sent, 1)
 	t.equal(sent[1].project, project)
 	t.equal(sent[1].prompt, prompt)

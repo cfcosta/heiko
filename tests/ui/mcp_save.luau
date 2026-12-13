@@ -1,11 +1,9 @@
 -- Server entries stay in the editing window until a matching save completes.
 local t = require("heiko").test
+local ui = require("ui")
 local config = '{"url":"https://example.invalid/mcp"}'
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function field(app, kind)
 	local prefix = "plugin-input-heiko-mcp-mcp-" .. kind .. "."
@@ -57,7 +55,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(#app:take_events(), 0, "MCP drafts stay off the shared event queue")
 		local save = submit(app, "Save")
 		app:assert_text("Saving")
-		t.equal(pcall(function() app:assert_hittable("Save") end), false)
+		ui.assert_not_hittable(app, "Save")
 		t.equal(#app:take_events(), 0)
 		finish(app, save, "Could not save settings")
 		app:assert_text("Could not save settings")
@@ -116,7 +114,7 @@ t.screen("#158 MCP save replies are isolated by project", function(app)
 	fill(app, "name", "docbert")
 	finish(app, save, "Could not save settings")
 	t.equal(field(app, "name").text, "docbert")
-	t.equal(pcall(function() app:assert_hittable("Retry save") end), false)
+	ui.assert_not_hittable(app, "Retry save")
 	app:open("new-run")
 	click(app, "project-heiko-agent")
 	app:open("mcp")

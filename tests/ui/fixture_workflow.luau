@@ -1,6 +1,7 @@
 -- Every named starting state must participate, including aliases. Keep the
 -- expected route family independent of the route returned by the driver.
 local t = require("heiko").test
+local ui = require("ui")
 local families = {
 	Inbox = "inbox agents-home inbox-ask inbox-stopped inbox-move inbox-land inbox-pr inbox-issues inbox-server inbox-rule inbox-done",
 	More = "more",
@@ -27,10 +28,7 @@ local families = {
 	Pair = "pair pair-scan pair-address pair-paired pair-unreachable outbox",
 }
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function selection(app)
 	for _, el in ipairs(app:elements()) do

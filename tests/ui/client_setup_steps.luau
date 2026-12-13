@@ -1,27 +1,9 @@
 local t = require("heiko").test
-
-local function owner(app)
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-end
+local ui = require("ui")
+local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
 local function provider(app, package, step)
-	app:assert_route(string.format('Setup(Plugin { plugin: "%s", step: "%s" })', package, step))
-	owner(app)
-end
-
-local function click(app, label)
-	app:assert_hittable(label)
-	app:click(label)
-end
-
-local function quiet(app)
-	t.equal(app:take_events(), {})
-	t.equal(app:take_clipboard(), {})
-	t.equal(app:take_desktop_actions(), {})
+	owner(app, string.format('Setup(Plugin { plugin: "%s", step: "%s" })', package, step))
 end
 
 t.screen("client_setup_steps shares Model progress while switching providers and keeps sign-in native", function(app)

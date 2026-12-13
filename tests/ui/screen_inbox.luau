@@ -1,6 +1,8 @@
 -- Inbox triage, routes, and plugin actions.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+local click = ui.click
 
 t.screen("inbox tabs, Open the run, and New run button all work", function(app)
 	app:desktop()
@@ -117,11 +119,6 @@ local function seed(app, id, title, status, prompt)
 	app:seed_run({id = id, title = title, project = "triage", inbox_status = status, prompt = prompt})
 end
 
-local function click(app, label)
-	app:assert_hittable(label)
-	app:click(label)
-end
-
 local function inbox_row(app, label, desktop)
 	for _, el in ipairs(app:elements()) do
 		if el.kind == "button" and el.text == label and (not desktop or el.x >= 244) then
@@ -148,7 +145,7 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 		app:assert_hittable("Waiting (2)")
 		app:assert_hittable("Done (1)")
 		if width < 720 then
-			t.equal(pcall(function() app:assert_hittable("Open the run") end), false)
+			ui.assert_not_hittable(app, "Open the run")
 			click_row(app, "Waiting alpha", width >= 720)
 			app:assert_route('Run(RunId("waiting-a"))')
 			click(app, "Back")
@@ -165,7 +162,7 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 		if width >= 720 then
 			app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
 			app:assert_text("alpha preview details")
-			t.equal(pcall(function() app:assert_text("earlier offscreen preview payload") end), false)
+			ui.assert_not_text(app, "earlier offscreen preview payload")
 		end
 		t.equal(#app:take_events(), 0)
 		click(app, "Done (1)")
@@ -189,7 +186,7 @@ t.screen("client_inbox_list distinguishes missing data and keeps a removed selec
 	app:open("client-inbox-unloaded")
 	inbox_catalog(app)
 	app:assert_text("Loading Inbox…")
-	t.equal(pcall(function() app:assert_text("All caught up.") end), false)
+	ui.assert_not_text(app, "All caught up.")
 	app:host_update({History = json.decode("[]")})
 	app:assert_text("All caught up.")
 	seed(app, "waiting-a", "Waiting alpha", "waiting", "alpha preview details")
@@ -199,8 +196,8 @@ t.screen("client_inbox_list distinguishes missing data and keeps a removed selec
 	inbox_catalog(app, {"waiting-a"})
 	app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
 	app:assert_text("Select an item to preview.")
-	t.equal(pcall(function() app:assert_hittable("Open the run") end), false)
-	t.equal(pcall(function() app:assert_text("beta preview details") end), false)
+	ui.assert_not_hittable(app, "Open the run")
+	ui.assert_not_text(app, "beta preview details")
 	t.equal(#app:take_events(), 0)
 end)
 
@@ -209,7 +206,7 @@ t.screen("client_inbox_list mounts the native plugin row without answering on re
 	app:open("client-inbox")
 	if app:root().platform == "phone" then
 		app:phone()
-		t.equal(pcall(function() app:assert_hittable("Open the run") end), false)
+		ui.assert_not_hittable(app, "Open the run")
 		return
 	end
 	app:open("inbox-rule")
@@ -227,10 +224,7 @@ t.screen("client_inbox_list mounts the native plugin row without answering on re
 	app:resize(1440, 900)
 	for _, event in ipairs(app:take_events()) do t.equal(event.PluginAct, nil) end
 	click(app, selected.id)
-	local sent = {}
-	for _, event in ipairs(app:take_events()) do
-		if event.PluginAct then table.insert(sent, event.PluginAct) end
-	end
+	local sent = ui.events(app, "PluginAct")
 	t.equal(#sent, 1)
 	t.equal(sent[1].plugin, "heiko-luau-plugins")
 end)
@@ -246,7 +240,7 @@ t.screen("client_inbox_list keeps offscreen preview bodies out of the list", fun
 	app:assert_hittable("Waiting (20)")
 	app:assert_text("preview payload [20]")
 	t.equal(inbox_row(app, "Long inbox item 1", true), nil)
-	t.equal(pcall(function() app:assert_text("preview payload [1]") end), false)
+	ui.assert_not_text(app, "preview payload [1]")
 	t.equal(#app:take_events(), 0)
 end)
 
@@ -382,7 +376,7 @@ t.screen("client_inbox_preview guards removed items, disabled Enter, and preserv
 
 	inbox_catalog(app, {"run-b"})
 	app:assert_text("Select an item to preview.")
-	t.equal(pcall(function() app:assert_hittable("Send") end), false)
+	ui.assert_not_hittable(app, "Send")
 	app:key("enter")
 	local after_remove = app:take_events()
 	t.equal(#say_events(after_remove), 0, "removed B cannot emit Say to A or C")

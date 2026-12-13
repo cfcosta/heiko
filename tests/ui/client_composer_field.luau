@@ -1,6 +1,8 @@
 -- Public replaceable composer field across New run, existing run, and Inbox preview.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+local click_button = ui.click_button
 
 local function setup_catalog(app)
 	app:seed_catalog({
@@ -32,22 +34,7 @@ local function count_composer_inputs(app)
 end
 
 local function composer_text(app)
-	for _, el in ipairs(app:elements()) do
-		if el.id == "composer-input" then
-			return el.text
-		end
-	end
-	error("missing composer-input")
-end
-
-local function click_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			app:click(el.id)
-			return
-		end
-	end
-	error("missing button " .. label)
+	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
 end
 
 local function say_or_new_run(events)

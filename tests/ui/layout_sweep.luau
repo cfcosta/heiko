@@ -1,6 +1,7 @@
 -- Cross-screen rendering and responsive layout laws, including generated click walks.
 local heiko = require("heiko")
 local t = heiko.test
+local find_by_id = require("ui").find_by_id
 
 local g = t.gen
 
@@ -101,15 +102,6 @@ t.screen_property("generated click, Escape, and resize sequences preserve the la
 		app:assert_layout_clean()
 	end
 end, { cases = 20 })
-
-local function find_by_id(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
 
 local function click_center(app, id)
 	local el = find_by_id(app, id)

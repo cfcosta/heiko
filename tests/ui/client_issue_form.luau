@@ -1,16 +1,10 @@
 local t = require("heiko").test
+local ui = require("ui")
+local click = ui.click_button
 
 local function element(app, kind, label)
-	for _, e in app:elements() do
-		if e.kind == kind and e.text == label then return e.id end
-	end
-	return nil
-end
-
-local function click(app, label)
-	local id = assert(element(app, "button", label), "missing issue editor action " .. label)
-	app:assert_hittable(id)
-	app:click(id)
+	local found = ui.find_kind(app, kind, label)
+	return found and found.id or nil
 end
 
 local function go(app, project, issue)

@@ -1,6 +1,7 @@
 -- Contract checks for the screen harness itself.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 t.screen("offscreen controls are present but neither visible nor hittable", function(app)
 	app:resize(390, 240)
@@ -28,10 +29,7 @@ t.screen("reset discards unanswered launches between generated cases", function(
 	app:type("left pending")
 	app:take_events()
 	app:click("composer-submit")
-	local launches = {}
-	for _, event in ipairs(app:take_events()) do
-		if event.NewRun then table.insert(launches, event.NewRun) end
-	end
+	local launches = ui.events(app, "NewRun")
 	t.equal(#launches, 1)
 	local request = launches[1].request
 	app:assert_visible("launch-state-" .. request)

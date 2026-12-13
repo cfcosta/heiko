@@ -1,21 +1,14 @@
 -- Driver-backed counterparts to the Rust reducer properties. Exercise the
 -- actual confirmation buttons and payloads without touching a repository.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local project = "heiko-agent"
 local targets = { "retry-after", "mutants-triage", "rotation-jitter" }
 local title = "Clamp server retry-after to policy bounds"
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
-local function present(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then return true end
-	end
-	return false
-end
+local function present(app, id) return ui.find_by_id(app, id) ~= nil end
 
 local function start(app, phone)
 	if phone then app:phone() else app:desktop() end
@@ -98,7 +91,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:seed_run({ id = "peer", title = title, project = project, request = "foreign" })
 		app:assert_route("Workspace")
 		app:assert_visible("ws-extract-handoff")
-		t.equal(pcall(function() app:assert_hittable("ws-btn-start-new-run") end), false)
+		ui.assert_not_hittable(app, "ws-btn-start-new-run")
 		app:seed_run({ id = "ours", title = title, project = project, request = ask.request })
 		app:assert_route('Run(RunId("ours"))')
 		t.equal(#app:take_events(), 0)

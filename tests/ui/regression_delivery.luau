@@ -1,9 +1,7 @@
 local t = require("heiko").test
+local ui = require("ui")
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function search(app, query)
 	click(app, "btn-search")
@@ -38,7 +36,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(save.action.args.title, title)
 		t.equal(save.action.args.issue, "is-3f2a")
 		t.equal(type(save.request), "string")
-		t.equal(pcall(function() app:assert_hittable("issue-edit-save") end), false)
+		ui.assert_not_hittable(app, "issue-edit-save")
 		app:open("issues-board")
 		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request, error = "offline" } })
 		app:open("issue")

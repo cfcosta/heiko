@@ -1,12 +1,7 @@
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
-
-local function element(app, id)
-	for _, item in ipairs(app:elements()) do
-		if item.id == id then return item end
-	end
-	return nil
-end
+local element = require("ui").find_by_id
 
 local function choose_project(model, project)
 	local app = model.app
@@ -100,10 +95,7 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and pr
 			t.assume(not m.open and m.drafts[m.project] ~= nil)
 			m.app:take_events()
 			m.app:click("composer-submit")
-			local launches = {}
-			for _, event in ipairs(m.app:take_events()) do
-				if type(event) == "table" and event.NewRun then table.insert(launches, event.NewRun) end
-			end
+			local launches = ui.events(m.app, "NewRun")
 			t.equal(#launches, 1)
 			t.equal(launches[1].prompt, m.drafts[m.project])
 			t.equal(launches[1].project, m.project)

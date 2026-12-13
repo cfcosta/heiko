@@ -1,4 +1,6 @@
 local t = require("heiko").test
+local ui = require("ui")
+local click = ui.click
 
 local function start(app, width)
 	app:fresh()
@@ -13,19 +15,9 @@ local function start(app, width)
 			{id = "p-other", name = "other", repos = {"foreign"}},
 		},
 	})
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-	app:assert_route("Setup(Ready)")
+	ui.assert_default_root(app, "Setup(Ready)")
 	app:assert_text("Current stage: Ready")
 	app:take_events()
-end
-
-local function click(app, label)
-	app:assert_hittable(label)
-	app:click(label)
 end
 
 local function clone(app, name, state, id)
@@ -37,11 +29,7 @@ local function cloning(app, name)
 end
 
 local function launches(app)
-	local result = {}
-	for _, event in app:take_events() do
-		if event.NewRun then table.insert(result, event.NewRun) end
-	end
-	return result
+	return ui.events(app, "NewRun")
 end
 
 t.screen("client_setup_ready retries the exact clone and starts the queued task in the intended project once", function(app)
@@ -60,7 +48,7 @@ t.screen("client_setup_ready retries the exact clone and starts the queued task 
 
 		click(app, "Retry clone")
 		t.equal(app:take_events(), {{CloneRepos = {repos = {"team/api"}, into = {New = "fresh"}}}})
-		t.equal(pcall(function() app:assert_hittable("Retry clone") end), false)
+		ui.assert_not_hittable(app, "Retry clone")
 		app:assert_text("Starts once team/api finishes cloning.")
 		clone(app, "team/web", "Ready", "web")
 		clone(app, "team/web", "Ready", "web")

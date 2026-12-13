@@ -1,4 +1,5 @@
 local t = require("heiko").test
+local ui = require("ui")
 local slot = "heiko.provider"
 
 local function publish(app, entries, choices)
@@ -43,12 +44,7 @@ end
 
 local function open(app)
 	app:open("client-plugins-directory")
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-	t.equal(app:route(), "Plugins")
+	ui.assert_default_root(app, "Plugins")
 end
 
 t.screen("client_plugins_directory separates open, enablement and Write a plugin", function(app)

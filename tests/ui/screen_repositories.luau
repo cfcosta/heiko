@@ -1,6 +1,8 @@
 -- Repository rows, routing to setup, and action payloads.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+local click = ui.click
 
 t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and RemoveRepo", function(app)
 	app:desktop()
@@ -217,11 +219,6 @@ local function publish(app, source_owner, reorder, third)
 	app:seed_catalog({ projects = if third then { alpha, beta, gamma } else { alpha, beta } })
 end
 
-local function click(app, label)
-	app:assert_hittable(label)
-	app:click(label)
-end
-
 local function command(app, kind, name, id, owner)
 	local events = app:take_events()
 	t.equal(#events, 1)
@@ -263,7 +260,7 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		local update = command(app, "UpdateRepo", "source-repo", "source-id", "team-gamma")
 		complete(app, moved, "obsoleted move")
 		app:assert_text("Updating…")
-		t.equal(pcall(function() app:assert_text("obsoleted move") end), false)
+		ui.assert_not_text(app, "obsoleted move")
 		complete(app, update)
 		app:assert_layout_clean()
 	end)
@@ -278,7 +275,7 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		click(app, "Back to repositories")
 		click(app, "Update")
 		local first = command(app, "UpdateRepo", "source-repo", "source-id", "team-alpha")
-		t.equal(pcall(function() app:assert_hittable("Update") end), false)
+		ui.assert_not_hittable(app, "Update")
 		t.equal(#app:take_events(), 0)
 		complete(app, first, "Source update failed")
 		app:assert_text("Source update failed")
@@ -301,7 +298,7 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		click(app, "Back to repositories")
 		click(app, "Move to project")
 		publish(app, "team-alpha", true, false)
-		t.equal(pcall(function() app:assert_hittable("Move to Gamma team") end), false)
+		ui.assert_not_hittable(app, "Move to Gamma team")
 		t.equal(#app:take_events(), 0)
 		click(app, "Back to repositories")
 		app:assert_text("Source retry failed")
@@ -323,5 +320,5 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:assert_text("Branch: main")
 	repos[55] = nil
 	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
-	t.equal(pcall(function() app:assert_hittable("Update") end), false)
+	ui.assert_not_hittable(app, "Update")
 end)

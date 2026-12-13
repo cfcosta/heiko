@@ -1,16 +1,11 @@
 local t = require("heiko").test
+local ui = require("ui")
 
 local function ready(app, id)
 	app:host_update({ Setup = { Clone = { name = "cfcosta/" .. id, state = "Ready", id = id } } })
 end
 
-local function launches(app)
-	local result = {}
-	for _, event in ipairs(app:take_events()) do
-		if event.NewRun then table.insert(result, event.NewRun) end
-	end
-	return result
-end
+local function launches(app) return ui.events(app, "NewRun") end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("#159 editing a queued first task on " .. mode, function(app)
@@ -52,7 +47,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			if el.id == "setup-first-task" then revised = el.text end
 		end
 		t.equal(revised ~= "draft", true)
-		t.equal(pcall(function() app:assert_text("Starts once") end), false)
+		ui.assert_not_text(app, "Starts once")
 
 		ready(app, "docbert")
 		t.equal(#launches(app), 0)

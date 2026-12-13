@@ -1,9 +1,7 @@
 local t = require("heiko").test
+local ui = require("ui")
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function search(app, text)
 	click(app, "btn-search")
@@ -11,20 +9,9 @@ local function search(app, text)
 	app:key("enter")
 end
 
-local function element(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then return el end
-	end
-	return nil
-end
+local element = ui.find_by_id
 
-local function commands(app, kind)
-	local found = {}
-	for _, ev in ipairs(app:take_events()) do
-		if type(ev) == "table" and ev[kind] then table.insert(found, ev[kind]) end
-	end
-	return found
-end
+local commands = ui.events
 
 local function both(name, check)
 	for _, mode in ipairs({ "desktop", "phone" }) do

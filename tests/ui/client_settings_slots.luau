@@ -1,12 +1,6 @@
 local t = require("heiko").test
-
-local function owner(app)
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "heiko-default-root")
-	t.equal(root.owner.contribution, "window")
-	t.equal(root.body_adapter, false)
-end
+local ui = require("ui")
+local owner = ui.assert_default_root
 
 local function fetch(app, project)
 	app:assert_text("Drawing…")
@@ -35,9 +29,7 @@ local function reply(app, request, key, label)
 end
 
 local function assert_absent(app, label)
-	for _, element in app:elements() do
-		assert(element.text ~= label, "unexpected " .. label)
-	end
+	assert(not ui.has_text(app, label), "unexpected " .. label)
 end
 
 local function save(app, label, project)

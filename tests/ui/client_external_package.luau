@@ -3,52 +3,27 @@
 -- a custom checklist page through the real approved installer (#397).
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+local find_element, click_button = ui.find_element, ui.click_button
 
 local PROVIDER_PATH = "examples/external-client/provider"
 local CLIENT_PATH = "examples/external-client/client"
 local PROVIDER_NAME = "external-checklist-provider"
 local CLIENT_NAME = "external-workspace-client"
 
-local function find_element(app, predicate)
-	for _, el in ipairs(app:elements()) do
-		if predicate(el) then
-			return el
-		end
-	end
-	return nil
-end
-
-local function click_button(app, label)
-	local btn = find_element(app, function(el)
-		return el.kind == "button" and el.text == label
-	end)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-	app:click(btn.id)
-end
-
 local function composer_text(app)
-	local input = find_element(app, function(el)
-		return el.id == "composer-input"
-	end)
-	assert(input ~= nil, "missing composer-input")
-	return input.text
+	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
 end
 
 local function ensure_layouts_open(app)
-	local toggle = find_element(app, function(el)
-		return el.id == "desktop-layout-settings"
-	end)
-	assert(toggle ~= nil, "missing desktop-layout-settings")
+	local toggle = assert(ui.find_by_id(app, "desktop-layout-settings"), "missing desktop-layout-settings")
 	if toggle.text == "Desktop layouts" then
 		app:click("desktop-layout-settings")
 	end
 end
 
 local function ensure_layouts_closed(app)
-	local toggle = find_element(app, function(el)
-		return el.id == "desktop-layout-settings"
-	end)
+	local toggle = ui.find_by_id(app, "desktop-layout-settings")
 	if toggle ~= nil and toggle.text == "Close layouts" then
 		app:click("desktop-layout-settings")
 	end

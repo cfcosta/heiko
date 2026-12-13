@@ -1,12 +1,10 @@
 local t = require("heiko").test
+local ui = require("ui")
 local plugin = "heiko-agents"
 local prefix = "plugin-input-heiko-agents-new-agent-"
 local name = "daily-review"
 
-local function click(app, id)
-	app:assert_hittable(id)
-	app:click(id)
-end
+local click = ui.click
 
 local function publish(app, explicit, only_catalog)
 	local list = json.decode("[]")

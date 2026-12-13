@@ -1,15 +1,7 @@
 -- Run transcript, streaming, steering, forks, and the run inspector.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_by_id(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
+local find_by_id = require("ui").find_by_id
 
 t.screen("steering and canceling an active run emits Say and Cancel events", function(app)
 	app:desktop()

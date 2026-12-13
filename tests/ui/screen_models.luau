@@ -1,6 +1,7 @@
 -- Model settings, provider labels, and default model selection.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 t.screen("Models shows provider and model labels", function(app)
 	app:desktop()
@@ -56,10 +57,7 @@ local function choose_second(app)
 	app:take_events()
 	app:assert_hittable("Shared label · model-second")
 	app:click("Shared label · model-second")
-	local changes = {}
-	for _, event in ipairs(app:take_events()) do
-		if event.SetDefaultModel then table.insert(changes, event.SetDefaultModel) end
-	end
+	local changes = ui.events(app, "SetDefaultModel")
 	t.equal(#changes, 1)
 	t.equal(changes[1].choice.model, "model-second")
 	t.equal(changes[1].catalog_provider, "Beta")
@@ -79,7 +77,7 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		app:assert_text("Alpha · 200k context · Active model")
 		publish(app, { second, first }, second.id, true)
 		app:assert_text("Beta · 200k context · Active model")
-		t.equal(pcall(function() app:assert_text("Alpha · 200k context · Active model") end), false)
+		ui.assert_not_text(app, "Alpha · 200k context · Active model")
 		app:assert_layout_clean()
 	end)
 
@@ -91,13 +89,13 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		app:host_update({ Alert = { title = "The selected model is no longer available", message = "internal details" } })
 		app:assert_text("The selected model is no longer available")
 		app:assert_text("Alpha · 200k context · Active model")
-		t.equal(pcall(function() app:assert_text("internal details") end), false)
+		ui.assert_not_text(app, "internal details")
 
 		app:take_events()
 		publish(app, { first, second }, first.id, false)
-		t.equal(pcall(function() app:assert_hittable("Shared label · model-second") end), false)
+		ui.assert_not_hittable(app, "Shared label · model-second")
 		publish(app, { first }, first.id, true)
-		t.equal(pcall(function() app:assert_hittable("Shared label · model-second") end), false)
+		ui.assert_not_hittable(app, "Shared label · model-second")
 		for _, event in ipairs(app:take_events()) do t.equal(event.SetDefaultModel, nil) end
 	end)
 end
