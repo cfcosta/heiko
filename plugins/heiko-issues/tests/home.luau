@@ -6,6 +6,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local issues = require("issues")
+local H = require("test_helpers")
 
 t.case("the count beside Issues is the ready ones, and the list of them is the book's", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
@@ -81,22 +82,8 @@ local function demo_run()
 		blocked_by = { "is-ced7" },
 	}, { maker = "agent", made_in = "retry-after" })
 	ship_prs("05:10", "rotation-jitter", {
-		{
-			repo = "heiko/heiko-agent",
-			number = 142,
-			url = "https://github.com/heiko/heiko-agent/pull/142",
-			state = "open",
-			checks = "passed",
-			review = "approved",
-		},
-		{
-			repo = "heiko/heiko-plugins",
-			number = 38,
-			url = "https://github.com/heiko/heiko-plugins/pull/38",
-			state = "open",
-			checks = "passed",
-			review = "approved",
-		},
+		H.make_pr("heiko/heiko-agent", 142, { checks = "passed", review = "approved" }),
+		H.make_pr("heiko/heiko-plugins", 38, { checks = "passed", review = "approved" }),
 	})
 	run:action("link_github", {
 		issue = "is-7a20",
@@ -105,14 +92,7 @@ local function demo_run()
 		title = "Connection storms at top of minute",
 	})
 	ship_prs("05:20", "mutants-triage", {
-		{
-			repo = "heiko/heiko-agent",
-			number = 143,
-			url = "https://github.com/heiko/heiko-agent/pull/143",
-			state = "open",
-			checks = "running",
-			review = "pending",
-		},
+		H.make_pr("heiko/heiko-agent", 143, { checks = "running", review = "pending" }),
 	})
 	run:at("2026-11-05T05:30:00Z")
 	run:landed({ run = "rotation-jitter", repos = { "heiko-agent", "heiko-plugins" } })

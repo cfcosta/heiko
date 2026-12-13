@@ -4,77 +4,20 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
-local beads = require("beads")
 local issues = require("issues")
+local H = require("test_helpers")
 
--- The JSONL a run's store exports.
-local function beads_text(run)
-	local all = {}
-	for key, value in pairs(run.store) do
-		if string.sub(key, 1, 6) == "issue/" then
-			all[value.id] = value
-		end
-	end
-	return beads.export(all)
-end
-
-local function ids(list)
-	local out = {}
-	for _, issue in ipairs(list) do
-		table.insert(out, issue.id)
-	end
-	return out
-end
-
--- The book a run's project gives heiko.
-local function book(run)
-	return run:project_data().issues
-end
-
--- `id` as the book lists it.
-local function listed(run, id)
-	for _, issue in ipairs(book(run).issues) do
-		if issue.id == id then
-			return issue
-		end
-	end
-	error("the book does not list " .. tostring(id), 0)
-end
-
--- The move that waits for `id`, or nil.
-local function move_of(run, id)
-	for _, move in ipairs(book(run).moves) do
-		if move.issue == id then
-			return move
-		end
-	end
-	return nil
-end
-
--- The person confirms the move that waits for `id`.
-local function confirm(run, id)
-	local move = move_of(run, id)
-	t.equal(move ~= nil, true, "a move waits for " .. id)
-	run:action(move.confirm.action, move.confirm.args)
-end
-
-local function refuse(run, id)
-	local move = move_of(run, id)
-	t.equal(move ~= nil, true, "a move waits for " .. id)
-	run:action(move.refuse.action, move.refuse.args)
-end
-
--- The run `id`, in `run`'s project, opens its issue titled `title`: what
--- a run's agent does once its work turns to changing code. Gives its id.
-local function open_in(run, id, title, description)
-	return t.run({ id = id, store = run.store }):tool("issue_open", { title = title, description = description }).issue.id
-end
-
--- `id` goes to Done as it does: a run proposes, the person confirms.
-local function finish(run, id, reason)
-	run:tool("issue_propose", { id = id, to = "done", reason = reason or "done" })
-	confirm(run, id)
-end
+local beads_text = H.beads_text
+local ids = H.ids
+local book = H.book
+local listed = H.listed
+local move_of = H.move_of
+local confirm = H.confirm
+local refuse = H.refuse
+local open_in = H.open_in
+local finish = H.finish
+local save_issue = H.save_issue
+local pair = H.pair
 
 t.case("files issues, and what is ready is in Ready, unblocked and sorted", function()
 	local run = t.run({ id = "r1", now = "2026-11-05T09:00:00Z" })
@@ -124,8 +67,7 @@ end
 
 t.case("the person edits an issue with no run, and no column moves", function()
 	local run = t.run({ id = "person" })
-	run:action("save", { text = "Retry budget\n\nCount retries." })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "Retry budget\n\nCount retries.")
 	t.equal(book(run).edit, "edit", "the book names the edit action")
 	run:action("edit", { issue = id, title = "Retry budget per request", description = "Per request, not per connection.", priority = "P0" })
 	local issue = listed(run, id)
@@ -144,8 +86,7 @@ end)
 
 t.case("the person moves an issue by hand: block, unblock, close and reopen, with no run", function()
 	local run = t.run({ id = "person", now = "2026-11-05T09:00:00Z" })
-	run:action("save", { text = "Draw the board" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "Draw the board")
 	t.equal(offered(run, id), { blocked = "Block", done = "Close" }, "a Ready issue")
 	run:action("triage", { issue = id, to = "blocked", reason = "waits on the vendor" })
 	t.equal(listed(run, id).column, "blocked")
@@ -162,10 +103,8 @@ t.case("the person moves an issue by hand: block, unblock, close and reopen, wit
 end)
 
 t.case("a hand move answers the move a run proposed, and one not offered is refused", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
+	local _, person, run = pair()
 	local id = open_in(person, "r1", "fix it")
-	local run = t.run({ id = "r1", store = store })
 	run:tool("issue_propose", { to = "in_review", reason = "The tests pass." })
 	t.equal(move_of(person, id) ~= nil, true, "a move waits")
 	t.equal(offered(person, id), { ready = "Back to Ready", blocked = "Block", done = "Close" }, "an issue In progress")
@@ -209,8 +148,7 @@ end)
 
 t.case("a run that starts on a Ready issue moves it to In progress at once", function()
 	local run = t.run({ id = "r1" })
-	run:action("save", { text = "fix it" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "fix it")
 	t.equal(run:started({ run = "r2", issue = id, text = "Work on it." }), id)
 	local issue = listed(run, id)
 	t.equal({ issue.column, issue.runs }, { "in_progress", { "r2" } })
@@ -255,10 +193,8 @@ end)
 -- The person's case: a run that only reads makes no issue; once its
 -- work turns to changing code, its agent opens one, and the run is its.
 t.case("a run that only reads makes no issue, then opens one as it turns to editing", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store, now = "2026-11-05T09:00:00Z" })
+	local _, person, r1 = pair("2026-11-05T09:00:00Z", "2026-11-05T09:05:00Z")
 	person:action("save", { text = "Something for later" })
-	local r1 = t.run({ id = "r1", store = store, now = "2026-11-05T09:05:00Z" })
 	t.equal(r1:started({ run = "r1", text = "Why do retries pile up?" }), nil)
 	-- It investigates: reads, searches, lists.
 	t.equal(r1:tool("issue_show", {}).issue, nil)
@@ -291,11 +227,8 @@ t.case("a run that only reads makes no issue, then opens one as it turns to edit
 end)
 
 t.case("a run joins an issue there is with issue_open and its id", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
-	person:action("save", { text = "Honor Retry-After" })
-	local id = book(person).issues[1].id
-	local r1 = t.run({ id = "r1", store = store })
+	local store, person, r1 = pair()
+	local id = save_issue(person, "Honor Retry-After")
 	local said = r1:tool("issue_open", { id = id })
 	t.equal(said.line, "joined " .. id .. ": Honor Retry-After")
 	local issue = listed(person, id)
@@ -323,10 +256,8 @@ t.case("a run joins an issue there is with issue_open and its id", function()
 end)
 
 t.case("a run with no issue has no move of its own to propose", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
+	local _, person, r1 = pair()
 	person:action("save", { text = "a" })
-	local r1 = t.run({ id = "r1", store = store })
 	t.errors(function()
 		r1:tool("issue_propose", { to = "in_review", reason = "it is" })
 	end, "this run works on no issue")
@@ -359,10 +290,8 @@ t.case("a fork works on its parent's issue", function()
 end)
 
 t.case("a run moves no issue: it proposes, and the person confirms", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
+	local store, person, run = pair(nil, "2026-11-05T09:00:00Z")
 	local id = open_in(person, "r1", "fix it")
-	local run = t.run({ id = "r1", store = store, now = "2026-11-05T09:00:00Z" })
 	-- With no id, the issue the run works on.
 	local said = run:tool("issue_propose", { to = "in_review", reason = "The tests pass." })
 	t.equal(said.line, "asked to move " .. id .. " to In review")
@@ -397,10 +326,8 @@ t.case("a run with no issue names the one it proposes for", function()
 end)
 
 t.case("a refused move changes nothing, and the same run does not ask the same again", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
+	local store, person, run = pair()
 	local id = open_in(person, "r1", "fix it")
-	local run = t.run({ id = "r1", store = store })
 	run:tool("issue_propose", { to = "in_review" })
 	local before = book(person).issues
 	refuse(person, id)
@@ -586,10 +513,8 @@ t.case("blocked takes what an issue waits on: an issue, or what outside heiko", 
 end)
 
 t.case("a run that ended by itself proposes In review with its last words, and moves nothing", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
+	local store, person, run = pair()
 	local id = open_in(person, "r1", "fix it")
-	local run = t.run({ id = "r1", store = store })
 	run:run_end({ stop = "Cancelled", text = "half way" })
 	t.equal(#book(person).moves, 0, "a run that was stopped proposes nothing")
 	run:run_end({ stop = "Stop", text = "The hint wins over our backoff now.\nTests pass." })
@@ -727,8 +652,7 @@ t.case("dispatch asks the person, and once allowed starts a run on the issue", f
 			end,
 		},
 	})
-	run:action("save", { text = "fix it" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "fix it")
 	local said = run:tool("issue_dispatch", { id = id })
 	t.equal(#run.allows, 1)
 	t.equal(run.allows[1].title, "Start a run on " .. id)
@@ -746,8 +670,7 @@ end)
 
 t.case("dispatch starts only a ready issue, and nothing the person did not allow", function()
 	local run = t.run({ id = "r1", allow = { allowed = false, reason = "not now" } })
-	run:action("save", { text = "fix it" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "fix it")
 	t.equal(run:tool("issue_dispatch", { id = id }), "The person did not allow it: not now")
 	t.equal(#run.chats, 0)
 	local going = open_in(run, "r1", "busy")
@@ -769,8 +692,7 @@ t.case("a dispatch for an issue started meanwhile starts nothing", function()
 			return { allowed = true, reason = "" }
 		end,
 	})
-	run:action("save", { text = "fix it" })
-	id = book(run).issues[1].id
+	id = save_issue(run, "fix it")
 	local said = run:tool("issue_dispatch", { id = id })
 	t.contains(said, "is in In progress now: nothing was started")
 	t.equal(#run.chats, 0)
@@ -803,8 +725,7 @@ t.case("a start is reserved first, asks for one run, and shows as no run", funct
 			end,
 		},
 	})
-	run:action("save", { text = "build it" })
-	id = book(run).issues[1].id
+	id = save_issue(run, "build it")
 	local said = run:action("start", { issue = id })
 	t.equal(starts, 1, "cmd.chats.start runs once")
 	t.equal(seen, { reserved = true, issue = id })
@@ -822,8 +743,7 @@ t.case("a start that fails says so and reserves nothing; a Done issue is not sta
 			end,
 		},
 	})
-	run:action("save", { text = "build it" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "build it")
 	t.contains(run:action("start", { issue = id }), "was not started: no model is signed in")
 	t.equal(run.store["starting/" .. id], nil)
 	finish(run, id)
@@ -851,22 +771,14 @@ t.case("issue_dispatch never asks the person twice when rev moves", function()
 			end,
 		},
 	})
-	run:action("save", { text = "hand off" })
-	local id = book(run).issues[1].id
+	local id = save_issue(run, "hand off")
 	run:tool("issue_dispatch", { id = id })
 	t.equal(allows, 1, "cmd.allow must not repeat")
 	t.equal(starts, 1, "cmd.chats.start must not repeat")
 end)
 
 t.case("issue_create auto-starts a run for an unblocked issue and reports the started run", function()
-	local run = t.run({
-		id = "r1",
-		chats = {
-			start = function(chat)
-				return { run = "auto-1", repo = chat.repo }
-			end,
-		},
-	})
+	local run = H.auto_start_run("r1", nil, "auto-1")
 	local res = run:tool("issue_create", {
 		title = "Fix retry jitter",
 		description = "Spread retries over the backoff window.",
@@ -888,8 +800,7 @@ end)
 
 t.case("issue_create does not auto-start a blocked issue", function()
 	local run = t.run({ id = "r1" })
-	run:action("save", { text = "Prerequisite work" })
-	local blocker = book(run).issues[1].id
+	local blocker = save_issue(run, "Prerequisite work")
 	local res = run:tool("issue_create", {
 		title = "Follow-up work",
 		blocked_by = { blocker },
@@ -904,15 +815,7 @@ end)
 t.case("issue_create caps auto-start recursion depth across agent-filed chains", function()
 	local store = {}
 	-- Depth 0: user conversation working on an issue opened via issue_open.
-	local r0 = t.run({
-		id = "r0",
-		store = store,
-		chats = {
-			start = function()
-				return { run = "r1" }
-			end,
-		},
-	})
+	local r0 = H.auto_start_run("r0", store, "r1")
 	r0:tool("issue_open", { title = "Root work" })
 	local first = r0:tool("issue_create", { title = "Depth 1 follow-up" })
 	t.equal(first.run, "r1", "depth 0 -> depth 1 auto-starts")
@@ -920,30 +823,14 @@ t.case("issue_create caps auto-start recursion depth across agent-filed chains",
 	r0:started({ run = "r1", issue = first.issue.id, text = r0.chats[1].text })
 
 	-- Depth 1: auto-started run r1 files a follow-up (depth 1 < 2, still allowed).
-	local r1 = t.run({
-		id = "r1",
-		store = store,
-		chats = {
-			start = function()
-				return { run = "r2" }
-			end,
-		},
-	})
+	local r1 = H.auto_start_run("r1", store, "r2")
 	local second = r1:tool("issue_create", { title = "Depth 2 follow-up" })
 	t.equal(second.run, "r2", "depth 1 -> depth 2 auto-starts")
 	t.equal(#r1.chats, 1)
 	r1:started({ run = "r2", issue = second.issue.id, text = r1.chats[1].text })
 
 	-- Depth 2: auto-started run r2 files another follow-up -> blocked by depth cap!
-	local r2 = t.run({
-		id = "r2",
-		store = store,
-		chats = {
-			start = function()
-				return { run = "r3" }
-			end,
-		},
-	})
+	local r2 = H.auto_start_run("r2", store, "r3")
 	local third = r2:tool("issue_create", { title = "Depth 3 follow-up" })
 	t.equal(third.run, nil, "depth 2 -> depth 3 must not auto-start")
 	t.equal(#r2.chats, 0, "no chat started when depth cap is reached")
@@ -981,12 +868,9 @@ t.case("as heiko starts, a start left under way is dropped, and nothing else mov
 end)
 
 t.case("the band shows the issue the run works on; the row its id", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store })
-	person:action("save", { text = "fix it" })
-	local id = book(person).issues[1].id
+	local _, person, run = pair()
+	local id = save_issue(person, "fix it")
 	person:tool("issue_update", { id = id, criteria = { "it works", "it is fast" } })
-	local run = t.run({ id = "r1", store = store })
 	t.equal(run:view().band, nil, "no issue, no band")
 	person:started({ run = "r1", issue = id, text = "Work on it." })
 	-- What a run is told is the same with an issue as with none: its
@@ -1220,7 +1104,7 @@ t.property("the book is the same from any run on the project's store", function(
 	local data = run:project_data()
 	local other = t.run({ id = "another", store = store, now = "2026-11-05T09:00:00Z" })
 	t.equal(other:project_data(), data, "from another run")
-	local copy = json.decode(json.encode({ store = store })).store
+	local copy = H.clone_json({ store = store }).store
 	local restarted = t.run({ id = "restarted", store = copy, now = "2026-11-05T09:00:00Z" })
 	restarted:recover({ runs = {} })
 	t.equal(restarted:project_data(), data, "from the store read back")
@@ -1273,9 +1157,7 @@ t.fixture("book", function()
 end)
 
 t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped, updated, and merged stages", function()
-	local store = {}
-	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
-	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local store, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")
 	local id = run:tool("issue_open", { title = "Ship multi-repo auth" }).issue.id
 	run:tool("issue_update", { id = id, criteria = { "API passes", "UI passes" } })
 
@@ -1292,18 +1174,8 @@ t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped,
 		title = "Show expired session banner",
 	})
 	t.equal(listed(person, id).github_issues, {
-		{
-			repo = "acme/api",
-			number = 12,
-			title = "Token refresh race",
-			url = "https://github.com/acme/api/issues/12",
-		},
-		{
-			repo = "acme/web",
-			number = 77,
-			title = "Show expired session banner",
-			url = "https://github.com/acme/web/issues/77",
-		},
+		H.make_gh("acme/api", 12, "Token refresh race"),
+		H.make_gh("acme/web", 77, "Show expired session banner"),
 	})
 
 	-- Run ends, proposing In review; shipping PRs moves directly to In review
@@ -1315,22 +1187,8 @@ t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped,
 		repos = { "api", "web" },
 		stage = "shipped",
 		prs = {
-			{
-				repo = "acme/api",
-				number = 101,
-				url = "https://github.com/acme/api/pull/101",
-				state = "open",
-				checks = "running",
-				review = "pending",
-			},
-			{
-				repo = "acme/web",
-				number = 202,
-				url = "https://github.com/acme/web/pull/202",
-				state = "open",
-				checks = "running",
-				review = "none",
-			},
+			H.make_pr("acme/api", 101, { checks = "running", review = "pending" }),
+			H.make_pr("acme/web", 202, { checks = "running", review = "none" }),
 		},
 	})
 	t.equal(listed(person, id).column, "in_review")
@@ -1391,9 +1249,7 @@ t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped,
 end)
 
 t.property("run_landed PR upserts never duplicate (repo, number), preserve siblings, and gate Done on criteria", function(draw)
-	local store = {}
-	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
-	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local _, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")
 	local id = run:tool("issue_open", { title = "Multi-repo PR property" }).issue.id
 	local total_criteria = draw(g.integers({ min = 0, max = 2 }))
 	local checked_count = draw(g.integers({ min = 0, max = total_criteria }))
@@ -1426,14 +1282,11 @@ t.property("run_landed PR upserts never duplicate (repo, number), preserve sibli
 			local state = stage == "merged" and "merged" or draw(g.sampled_from({ "open", "draft" }))
 			local checks = draw(g.sampled_from({ "none", "running", "passed", "failed" }))
 			local review = draw(g.sampled_from({ "none", "pending", "approved", "changes_requested" }))
-			table.insert(batch, {
-				repo = pick.repo,
-				number = pick.number,
-				url = "https://github.com/" .. pick.repo .. "/pull/" .. tostring(pick.number),
+			table.insert(batch, H.make_pr(pick.repo, pick.number, {
 				state = state,
 				checks = checks,
 				review = review,
-			})
+			}))
 			expected_keys[pick.repo .. "#" .. tostring(pick.number)] = true
 		end
 		person:landed({
@@ -1468,9 +1321,7 @@ t.property("run_landed PR upserts never duplicate (repo, number), preserve sibli
 end, { cases = 40 })
 
 t.property("issue_link_github and link_github actions maintain a unique (repo, number) set", function(draw)
-	local store = {}
-	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
-	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local _, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")
 	local id = run:tool("issue_open", { title = "Link GitHub issues property" }).issue.id
 	local refs = {
 		{ repo = "acme/api", number = 7 },

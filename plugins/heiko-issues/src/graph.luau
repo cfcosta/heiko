@@ -113,16 +113,8 @@ local function matches(issue, filter)
 	if filter.priority and issue.priority ~= filter.priority then
 		return false
 	end
-	if filter.label then
-		local found = false
-		for _, label in ipairs(issue.labels or {}) do
-			if label == filter.label then
-				found = true
-			end
-		end
-		if not found then
-			return false
-		end
+	if filter.label and table.find(issue.labels or {}, filter.label) == nil then
+		return false
 	end
 	return true
 end
@@ -149,18 +141,23 @@ function graph.blocked(issues, filter)
 	return graph.in_column(issues, "blocked", filter)
 end
 
--- What `id` blocks: the issues with a `blocks` link from it, in order.
-function graph.blocking(issues, id)
+-- The issues that link to `id` with `kind`, in id order.
+function graph.incoming(issues, id, kind)
 	local out = {}
 	for other, issue in pairs(issues) do
-		for _, by in ipairs(graph.links(issue, "blocks")) do
-			if by == id then
+		for _, target in ipairs(graph.links(issue, kind)) do
+			if target == id then
 				table.insert(out, other)
 			end
 		end
 	end
 	table.sort(out)
 	return out
+end
+
+-- What `id` blocks: the issues with a `blocks` link from it, in order.
+function graph.blocking(issues, id)
+	return graph.incoming(issues, id, "blocks")
 end
 
 -- The way from `from` to `to` through `blocks` links, blocker to what
@@ -207,16 +204,7 @@ end
 
 -- An epic's children, in id order.
 function graph.children(issues, epic)
-	local out = {}
-	for id, issue in pairs(issues) do
-		for _, parent in ipairs(graph.links(issue, "parent")) do
-			if parent == epic then
-				table.insert(out, id)
-			end
-		end
-	end
-	table.sort(out)
-	return out
+	return graph.incoming(issues, epic, "parent")
 end
 
 -- An epic's children Done, out of all.

@@ -6,10 +6,12 @@ local t = heiko.test
 local g = t.gen
 local graph = require("graph")
 local beads = require("beads")
+local H = require("test_helpers")
 
 local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
 local KINDS = { "blocks", "parent", "found_while", "related" }
 local TYPES = { "bug", "feature", "task", "epic", "chore" }
+local sorted_ids = graph.ids
 
 -- The reference model, over issues as the plugin keeps them.
 local model = {}
@@ -22,15 +24,6 @@ function model.blocks(issues, blocker, id)
 		end
 	end
 	return false
-end
-
-local function sorted_ids(issues)
-	local ids = {}
-	for id in pairs(issues) do
-		table.insert(ids, id)
-	end
-	table.sort(ids)
-	return ids
 end
 
 -- The issues not Done that block `id`.
@@ -131,22 +124,16 @@ local function issues(most)
 			local column = draw(g.sampled_from(COLUMNS))
 			local priority = draw(g.integers({ min = 0, max = 4 }))
 			local created = draw(g.integers({ min = 0, max = 5 }))
-			local issue = {
+			local issue = H.make_issue({
 				id = id,
 				title = "issue " .. id,
-				description = "",
-				criteria = {},
 				type = kind,
 				priority = priority,
 				column = column,
 				maker = draw(g.sampled_from({ "person", "agent" })),
-				runs = {},
-				labels = {},
-				comments = {},
-				links = {},
 				created = created,
 				updated = created,
-			}
+			})
 			if issue.maker == "agent" and draw(g.booleans()) then
 				issue.made_in = "run-" .. draw(g.integers({ min = 0, max = 3 }))
 			end

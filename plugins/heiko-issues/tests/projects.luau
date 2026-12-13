@@ -5,6 +5,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local graph = require("graph")
+local H = require("test_helpers")
+local sorted_ids = graph.ids
 
 -- Ids where one starts with another, so a prefix is not mistaken for a
 -- project.
@@ -59,18 +62,9 @@ local function others(w, project)
 	local out = {}
 	for _, other in ipairs(PROJECTS) do
 		if other ~= project then
-			out[other] = json.decode(json.encode({ kept = w.stores[other] }))
+			out[other] = H.clone_json({ kept = w.stores[other] })
 		end
 	end
-	return out
-end
-
-local function sorted_ids(map)
-	local out = {}
-	for id in pairs(map) do
-		table.insert(out, id)
-	end
-	table.sort(out)
 	return out
 end
 
@@ -157,38 +151,41 @@ local function changes(change)
 	end
 end
 
+-- Runs `f(w, draw, project, home, id, r)` in a drawn run, verifying
+-- that no other project's store changes.
+local function isolated(f)
+	return function(w, draw)
+		local project, home, id = a_run(draw)
+		local before = others(w, project)
+		f(w, draw, project, home, id, run_in(w, project, home, id))
+		t.equal(others(w, project), before)
+	end
+end
+
 t.machine("what a project files never shows or changes in another", {
 	init = world,
 	steps = 30,
 	rules = {
 		files = {
 			weight = 3,
-			run = function(w, draw)
-				local project, home, id = a_run(draw)
-				local before = others(w, project)
+			run = isolated(function(w, _, project, _, _, r)
 				w.n += 1
 				local title = "Fix tag:" .. project .. ":" .. w.n
-				local r = run_in(w, project, home, id)
 				r:at("2026-01-05T09:00:" .. string.format("%02d", w.n % 60) .. "Z")
 				local filed = r:tool("issue_create", { title = title }).issue
 				t.equal(w.filed[project][filed.id], nil, "a new id in " .. project)
 				w.filed[project][filed.id] = title
-				t.equal(others(w, project), before)
-			end,
+			end),
 		},
-		saves = function(w, draw)
-			local project, home, id = a_run(draw)
-			local before = others(w, project)
+		saves = isolated(function(w, _, project, _, _, r)
 			w.n += 1
 			local title = "Save tag:" .. project .. ":" .. w.n
-			local r = run_in(w, project, home, id)
 			r:at("2026-01-05T10:00:" .. string.format("%02d", w.n % 60) .. "Z")
 			r:action("save", { text = title })
 			for _, issue in ipairs(r:project_data().issues.issues) do
 				w.filed[project][issue.id] = w.filed[project][issue.id] or issue.title
 			end
-			t.equal(others(w, project), before)
-		end,
+		end),
 		-- heiko tells a project of a run on an issue of any: one that is
 		-- not the project's is no issue there, so the run has none.
 		run_starts = function(w, draw)
@@ -211,12 +208,9 @@ t.machine("what a project files never shows or changes in another", {
 			w.started[project][run] = got
 			t.equal(others(w, project), before)
 		end,
-		lands = function(w, draw)
-			local project, home, id = a_run(draw)
-			local before = others(w, project)
-			run_in(w, project, home, id):landed({ run = id .. "-" .. draw(g.integers({ min = 1, max = 3 })), repos = REPOS[project] })
-			t.equal(others(w, project), before)
-		end,
+		lands = isolated(function(_, draw, project, _, id, r)
+			r:landed({ run = id .. "-" .. draw(g.integers({ min = 1, max = 3 })), repos = REPOS[project] })
+		end),
 		shows = changes(function(r, id, w, _, project)
 			t.equal(r:tool("issue_show", { id = id }).issue.title, w.filed[project][id])
 		end),
@@ -228,14 +222,10 @@ t.machine("what a project files never shows or changes in another", {
 		end),
 		-- Moves are numbered in each project from one: a move's id says
 		-- nothing of another project's.
-		answers = function(w, draw)
-			local project, home, id = a_run(draw)
-			local before = others(w, project)
-			local r = run_in(w, project, home, id)
+		answers = isolated(function(_, draw, _, _, _, r)
 			local n = draw(g.integers({ min = 1, max = 4 }))
 			r:action(draw(g.sampled_from({ "confirm", "refuse" })), { move = "mv-" .. n })
-			t.equal(others(w, project), before)
-		end,
+		end),
 		links = function(w, draw)
 			-- From an issue of the run's project to one of any.
 			local project, home, id = a_run(draw)
@@ -253,14 +243,11 @@ t.machine("what a project files never shows or changes in another", {
 			end
 			t.equal(others(w, project), before)
 		end,
-		starts = function(w, draw)
+		starts = isolated(function(w, draw, project, home, _, r)
 			-- The board starts a chat on an issue: in its own project, in
 			-- the home of the run it was asked from.
-			local project, home, id = a_run(draw)
 			local own = sorted_ids(w.filed[project])
 			t.assume(#own > 0)
-			local before = others(w, project)
-			local r = run_in(w, project, home, id)
 			r:action("start", { issue = draw(g.sampled_from(own)) })
 			for _, chat in ipairs(r.chats) do
 				t.equal(w.filed[project][chat.issue] ~= nil, true, "a run on an issue of " .. project)
@@ -268,23 +255,16 @@ t.machine("what a project files never shows or changes in another", {
 				t.equal(chat.repo, REPOS[project][home])
 				t.equal(tagged(chat.text), project)
 			end
-			t.equal(others(w, project), before)
-		end,
-		run_ends = function(w, draw)
-			local project, home, id = a_run(draw)
-			local before = others(w, project)
-			run_in(w, project, home, id):run_end({ stop = "Stop", text = "done" })
-			t.equal(others(w, project), before)
-		end,
-		recovers = function(w, draw)
+		end),
+		run_ends = isolated(function(_, _, _, _, _, r)
+			r:run_end({ stop = "Stop", text = "done" })
+		end),
+		recovers = isolated(function(w, _, project, home)
 			-- As heiko starts, with the runs it found cut off.
-			local project, home = a_run(draw)
-			local before = others(w, project)
 			local own = json.encode(run_in(w, project, home):project_data().issues)
 			run_in(w, project, home):recover({ runs = RUNS })
 			t.equal(json.encode(run_in(w, project, home):project_data().issues), own, "nothing moves in " .. project)
-			t.equal(others(w, project), before)
-		end,
+		end),
 	},
 	invariant = function(w)
 		for _, project in ipairs(PROJECTS) do

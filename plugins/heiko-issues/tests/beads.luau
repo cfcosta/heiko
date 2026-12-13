@@ -2,6 +2,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local beads = require("beads")
 local time = require("time")
+local H = require("test_helpers")
 
 t.case("times read back as they were written", function()
 	for _, unix in ipairs({ 0, 951782400, 1793714400, 4102444799 }) do
@@ -12,7 +13,7 @@ end)
 
 t.case("an export reads back as every field it had, and is the same bytes again", function()
 	local issues = {
-		["is-1"] = {
+		["is-1"] = H.make_issue({
 			id = "is-1",
 			title = "fix the sync",
 			description = "It drops a \"quote\".",
@@ -29,59 +30,25 @@ t.case("an export reads back as every field it had, and is the same bytes again"
 			links = { { id = "is-2", kind = "blocks" }, { id = "is-2", kind = "related" } },
 			created = 1793710000,
 			updated = 1793714400,
-		},
-		["is-2"] = {
+		}),
+		["is-2"] = H.make_issue({
 			id = "is-2",
 			title = "later",
-			description = "",
-			criteria = {},
-			type = "task",
 			priority = 3,
 			column = "done",
-			maker = "person",
-			runs = {},
-			labels = {},
-			comments = {},
-			links = {},
-			created = 1793700000,
 			updated = 1793700500,
 			closed = 1793700500,
 			close_reason = "done",
-		},
-		["is-3"] = {
+		}),
+		["is-3"] = H.make_issue({
 			id = "is-3",
 			title = "waiting for review",
-			description = "",
-			criteria = {},
-			type = "task",
-			priority = 2,
 			column = "in_review",
-			maker = "person",
 			runs = { "r3" },
-			labels = {},
-			comments = {},
-			links = {},
-			prs = {
-				{
-					repo = "heiko/heiko-agent",
-					number = 42,
-					url = "https://github.com/heiko/heiko-agent/pull/42",
-					state = "open",
-					checks = "passed",
-					review = "approved",
-				},
-			},
-			github_issues = {
-				{
-					repo = "heiko/heiko-agent",
-					number = 18,
-					title = "Spread out connection rotations",
-					url = "https://github.com/heiko/heiko-agent/issues/18",
-				},
-			},
-			created = 1793700000,
+			prs = { H.make_pr("heiko/heiko-agent", 42, { checks = "passed", review = "approved" }) },
+			github_issues = { H.make_gh("heiko/heiko-agent", 18, "Spread out connection rotations") },
 			updated = 1793700500,
-		},
+		}),
 	}
 	local text = beads.export(issues)
 	t.equal(beads.import(text), issues)
@@ -93,11 +60,14 @@ end)
 -- `open`. What it has no word for rides in the line's `heiko` key.
 t.case("a column beads has no word for is its nearest status, and kept beside it", function()
 	local text = beads.export({
-		["is-3"] = {
-			id = "is-3", title = "in review", description = "", criteria = {}, type = "task", priority = 2,
-			column = "in_review", maker = "agent", made_in = "r1", runs = { "r1" },
-			labels = {}, comments = {}, links = {}, created = 1793700000, updated = 1793700000,
-		},
+		["is-3"] = H.make_issue({
+			id = "is-3",
+			title = "in review",
+			column = "in_review",
+			maker = "agent",
+			made_in = "r1",
+			runs = { "r1" },
+		}),
 	})
 	t.contains(text, '"status":"in_progress"')
 	t.contains(text, '"heiko":{"column":"in_review","maker":"agent","made_in":"r1","runs":["r1"]}')
@@ -156,22 +126,19 @@ t.property("beads export and import round-trip arbitrary UTF-8 issues determinis
 		local column = draw(g.sampled_from({ "ready", "in_progress", "in_review", "blocked", "done" }))
 		local created = draw(g.integers({ min = 1700000000, max = 1800000000 }))
 		local updated = created + draw(g.integers({ min = 0, max = 10000 }))
-		local issue = {
+		local issue = H.make_issue({
 			id = id,
 			title = draw(g.sampled_from({ "Fix \"quotes\"", "Line\\slash", "Café résumé", "Simple title " .. i })),
 			description = draw(g.sampled_from({ "", "Line 1\nLine 2", "Has \"quotes\" & \ttabs" })),
-			criteria = {},
 			type = draw(g.sampled_from({ "bug", "feature", "task", "epic", "chore" })),
 			priority = draw(g.integers({ min = 0, max = 4 })),
 			column = column,
 			maker = draw(g.sampled_from({ "person", "agent" })),
 			runs = draw(g.lists(g.sampled_from({ "retry-after", "backoff", "r-é", "chat_1" }), { max = 3, unique = true })),
 			labels = draw(g.lists(g.sampled_from({ "ui", "sync", "phone", "v0.1" }), { max = 3 })),
-			comments = {},
-			links = {},
 			created = created,
 			updated = updated,
-		}
+		})
 		if issue.maker == "agent" then
 			issue.made_in = draw(g.sampled_from({ "retry-after", "r \"quoted\"" }))
 		end

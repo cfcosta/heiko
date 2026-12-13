@@ -17,6 +17,7 @@
 -- nothing.
 
 local heiko = require("heiko")
+local graph = require("graph")
 local time = require("time")
 
 local beads = {}
@@ -146,13 +147,8 @@ end
 
 -- `issues`, by id, as beads' JSONL.
 function beads.export(issues)
-	local ids = {}
-	for id in pairs(issues) do
-		table.insert(ids, id)
-	end
-	table.sort(ids)
 	local lines = {}
-	for _, id in ipairs(ids) do
+	for _, id in ipairs(graph.ids(issues)) do
 		table.insert(lines, line(issues[id]))
 	end
 	if #lines == 0 then
@@ -185,8 +181,6 @@ local function read_criteria(text)
 	return out
 end
 
-local TYPES = { bug = true, feature = true, task = true, epic = true, chore = true }
-
 -- beads' JSONL `text` as issues by id; an issue beads tombstoned is left
 -- out. Errors name the line that is wrong.
 function beads.import(text)
@@ -215,7 +209,7 @@ function beads.import(text)
 					column = ours.column
 				end
 				local kind = raw.issue_type or "task"
-				if not TYPES[kind] then
+				if not graph.TYPES[kind] then
 					error(id .. ": no type `" .. tostring(kind) .. "`", 0)
 				end
 				local issue = {

@@ -187,6 +187,16 @@ local function place(issue, column)
 	issue.declined = nil
 end
 
+-- The move that waits for `id`, or nil.
+function issues.move_of(store, id)
+	return store.get(MOVE .. id)
+end
+
+-- Whether `issue` has a `blocks` link from `on`.
+local function waits_on(issue, on)
+	return table.find(graph.links(issue, "blocks"), on) ~= nil
+end
+
 -- Drops each move that has nothing left to ask: its issue is gone or
 -- shows in its column already, or the issue it was to wait on is gone
 -- or Done, or the link it was to take away is.
@@ -197,12 +207,8 @@ function issues.settle(store)
 		local keep = issue ~= nil and graph.shown(all, issue.id) ~= move.to
 		if keep and move.on ~= nil then
 			local on = all[move.on]
-			local linked = false
-			for _, by in ipairs(graph.links(issue, "blocks")) do
-				linked = linked or by == move.on
-			end
 			if move.unlink then
-				keep = linked
+				keep = waits_on(issue, move.on)
 			else
 				keep = on ~= nil and on.column ~= "done"
 			end
@@ -401,16 +407,6 @@ function issues.open(store, now, run, args)
 		column = "in_progress",
 		runs = { run },
 	})
-end
-
--- Whether `issue` has a `blocks` link from `on`.
-local function waits_on(issue, on)
-	for _, by in ipairs(graph.links(issue, "blocks")) do
-		if by == on then
-			return true
-		end
-	end
-	return false
 end
 
 -- A run proposes a move of `ask.issue` to the column `ask.to`: `{ issue,
@@ -750,20 +746,20 @@ function issues.link_github(store, now, args)
 	local all = issues.all(store)
 	local issue = find(all, args.id)
 	local repo, number = parse_github_ref(args)
-	local kept = array({})
-	local found
-	for _, existing in ipairs(issue.github_issues or {}) do
+	local next_list = array({})
+	local found, at
+	for i, existing in ipairs(issue.github_issues or {}) do
 		if existing.repo == repo and existing.number == number then
-			found = existing
+			found, at = existing, i
 		else
-			table.insert(kept, existing)
+			table.insert(next_list, existing)
 		end
 	end
 	if args.remove == true then
 		if not found then
 			fail(issue.id .. " is not linked to " .. repo .. "#" .. number)
 		end
-		issue.github_issues = #kept > 0 and kept or nil
+		issue.github_issues = #next_list > 0 and next_list or nil
 		save(store, issue, now)
 		return issue, repo, number
 	end
@@ -773,18 +769,11 @@ function issues.link_github(store, now, args)
 	local url = (type(raw_url) == "string" and raw_url ~= "") and raw_url
 		or (found and found.url)
 		or ("https://github.com/" .. repo .. "/issues/" .. number)
-	local next_list = array({})
-	local replaced = false
-	for _, existing in ipairs(issue.github_issues or {}) do
-		if existing.repo == repo and existing.number == number then
-			table.insert(next_list, { repo = repo, number = number, title = title, url = url })
-			replaced = true
-		else
-			table.insert(next_list, existing)
-		end
-	end
-	if not replaced then
-		table.insert(next_list, { repo = repo, number = number, title = title, url = url })
+	local entry = { repo = repo, number = number, title = title, url = url }
+	if at then
+		table.insert(next_list, at, entry)
+	else
+		table.insert(next_list, entry)
 	end
 	issue.github_issues = next_list
 	save(store, issue, now)
@@ -831,6 +820,20 @@ local function upsert_prs(issue, prs)
 	return touched
 end
 
+local function propose_done(store, now, id, run, verb, where)
+	local title = where ~= "" and (verb .. " in " .. where) or verb
+	return issues.propose(store, now, {
+		issue = id,
+		to = "done",
+		run = run,
+		title = title,
+		line = verb .. ". Move " .. id .. " to Done?",
+		reason = title,
+		-- A landing/merge is news: it asks even where the person refused before.
+		again = true,
+	})
+end
+
 -- Applies a host `run_landed` event (`{ run, repos, prs?, stage? }`) to
 -- the issue `input.run` works on (ADR 0077). Returns true when store
 -- state changed so callers bump `rev`.
@@ -872,11 +875,10 @@ function issues.landed(store, now, input, listed)
 		if issue.column ~= "done" and graph.may_close(all, id) then
 			local done, total = graph.checked(issue)
 			local where = listed(opt(input.repos) or {})
-			local title = where ~= "" and ("Merged in " .. where) or "Merged"
 			if done == total then
 				place(issue, "done")
 				issue.closed = now
-				issue.close_reason = title
+				issue.close_reason = where ~= "" and ("Merged in " .. where) or "Merged"
 				save(store, issue, now)
 				store.delete(MOVE .. issue.id)
 				issues.settle(store)
@@ -885,15 +887,7 @@ function issues.landed(store, now, input, listed)
 			if changed then
 				save(store, issue, now)
 			end
-			local move = issues.propose(store, now, {
-				issue = id,
-				to = "done",
-				run = input.run,
-				title = title,
-				line = "Merged. Move " .. id .. " to Done?",
-				reason = title,
-				again = true,
-			})
+			local move = propose_done(store, now, id, input.run, "Merged", where)
 			return changed or move ~= nil
 		end
 		if changed then
@@ -907,18 +901,7 @@ function issues.landed(store, now, input, listed)
 	if issue.column == "done" or not graph.may_close(all, id) then
 		return changed
 	end
-	local where = listed(opt(input.repos) or {})
-	local title = where ~= "" and ("Landed in " .. where) or "Landed"
-	local move = issues.propose(store, now, {
-		issue = id,
-		to = "done",
-		run = input.run,
-		title = title,
-		line = "Landed. Move " .. id .. " to Done?",
-		reason = title,
-		-- A landing is news: it asks even where the person refused before.
-		again = true,
-	})
+	local move = propose_done(store, now, id, input.run, "Landed", listed(opt(input.repos) or {}))
 	return changed or move ~= nil
 end
 
@@ -1029,6 +1012,51 @@ local TRIAGE_LABEL = {
 	end,
 }
 
+-- Copies a list (which may carry `array`'s protected metatable) into a fresh array.
+function issues.copy_array(list)
+	local out = array({})
+	for _, item in ipairs(list or {}) do
+		table.insert(out, item)
+	end
+	return out
+end
+
+-- Formats tracked PRs for book/tool projections, or nil when empty.
+function issues.format_prs(list)
+	if #(list or {}) == 0 then
+		return nil
+	end
+	local out = array({})
+	for _, pr in ipairs(list) do
+		table.insert(out, {
+			repo = pr.repo,
+			number = pr.number,
+			url = pr.url or "",
+			state = pr.state or "open",
+			checks = pr.checks or "none",
+			review = pr.review or "none",
+		})
+	end
+	return out
+end
+
+-- Formats linked GitHub issues for book/tool projections, or nil when empty.
+function issues.format_github_issues(list)
+	if #(list or {}) == 0 then
+		return nil
+	end
+	local out = array({})
+	for _, gh in ipairs(list) do
+		table.insert(out, {
+			repo = gh.repo,
+			number = gh.number,
+			title = gh.title or "",
+			url = gh.url or "",
+		})
+	end
+	return out
+end
+
 -- The book (ADR 0075): every issue, by the column it shows in, and the
 -- moves that wait for the person, as data heiko draws the board, the
 -- list, an issue's page and a proposed move from, here and on a phone.
@@ -1047,36 +1075,7 @@ function issues.book(store, now)
 				table.insert(tags, "bugs")
 			end
 			table.insert(tags, "done")
-			local runs = array({})
-			for _, run in ipairs(issue.runs or {}) do
-				table.insert(runs, run)
-			end
-			local prs = nil
-			if #(issue.prs or {}) > 0 then
-				prs = array({})
-				for _, pr in ipairs(issue.prs) do
-					table.insert(prs, {
-						repo = pr.repo,
-						number = pr.number,
-						url = pr.url or "",
-						state = pr.state or "open",
-						checks = pr.checks or "none",
-						review = pr.review or "none",
-					})
-				end
-			end
-			local github_issues = nil
-			if #(issue.github_issues or {}) > 0 then
-				github_issues = array({})
-				for _, gh in ipairs(issue.github_issues) do
-					table.insert(github_issues, {
-						repo = gh.repo,
-						number = gh.number,
-						title = gh.title or "",
-						url = gh.url or "",
-					})
-				end
-			end
+			local runs = issues.copy_array(issue.runs)
 			-- What the person may do with it by hand, with no run.
 			local triage = array({})
 			for _, to in ipairs(issues.triage_moves(all, id)) do
@@ -1100,8 +1099,8 @@ function issues.book(store, now)
 				blocks = named(all, issue.column ~= "done" and graph.blocking(all, id) or {}),
 				blocked = issue.blocked,
 				tags = tags,
-				prs = prs,
-				github_issues = github_issues,
+				prs = issues.format_prs(issue.prs),
+				github_issues = issues.format_github_issues(issue.github_issues),
 				triage = triage,
 				-- A Done issue from before today shows only through "All done".
 				shown_by = (column.id == "done" and (issue.closed or 0) < today) and "done" or nil,

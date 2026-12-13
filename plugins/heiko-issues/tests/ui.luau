@@ -4,6 +4,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local H = require("test_helpers")
 
 -- A project with two epics, children that block each other, and issues
 -- in every column.
@@ -15,13 +16,19 @@ local function world()
 	run:tool("issue_create", { title = "Add tests against the fake server", parent = epic, blocked_by = { parse, cap } })
 	run:tool("issue_create", { title = "A second epic, with a long title that has to wrap on a phone", type = "epic" })
 	run:started({ run = "r1", issue = parse, text = "Work on it." })
-	run:tool("issue_propose", { id = parse, to = "done", reason = "It parses both." })
-	local moves = run:project_data().issues.moves
-	run:action(moves[1].confirm.action, moves[1].confirm.args)
+	H.finish(run, parse, "It parses both.")
 	return run
 end
 
 local SIZES = { "desktop", "phone" }
+
+local function screen_set(app)
+	local has = {}
+	for _, screen in ipairs(app.screens()) do
+		has[type(screen) == "table" and (screen.name or screen.id) or screen] = true
+	end
+	return has
+end
 
 t.screen("the graph and the beads export lay out cleanly on the desktop and a phone", function(app)
 	local run = world()
@@ -58,10 +65,7 @@ end)
 local SCREENS = { "issues-board", "issues-list", "issue", "issue-pr", "issue-empty", "issue-edit", "new-run", "issue-move", "run-investigating" }
 
 t.screen("the demo's screens of issues lay out cleanly on the desktop and a phone", function(app)
-	local has = {}
-	for _, screen in ipairs(app.screens()) do
-		has[type(screen) == "table" and (screen.name or screen.id) or screen] = true
-	end
+	local has = screen_set(app)
 	-- Every screen at both sizes, then what was not clean, all of it.
 	local broken = {}
 	for _, name in ipairs(SCREENS) do
@@ -113,11 +117,7 @@ end, { cases = 20 })
 -- own page, under no issue's head, and nothing on the board or the page
 -- reads Untitled, at the desktop's size and a phone's.
 t.screen("a run with no issue opens as its own page, and nothing reads Untitled", function(app)
-	local has = {}
-	for _, screen in ipairs(app.screens()) do
-		has[type(screen) == "table" and (screen.name or screen.id) or screen] = true
-	end
-	if not has["run-investigating"] then
+	if not screen_set(app)["run-investigating"] then
 		t.note("the demo has no run on no issue yet: skipped")
 		return
 	end

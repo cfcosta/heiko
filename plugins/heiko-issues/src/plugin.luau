@@ -61,38 +61,13 @@ local function brief(all, issue)
 		out.criteria = done .. "/" .. total
 	end
 	if #(issue.runs or {}) > 0 then
-		out.runs = array({})
-		for _, run in ipairs(issue.runs) do
-			table.insert(out.runs, run)
-		end
+		out.runs = issues.copy_array(issue.runs)
 	end
 	if #(issue.labels or {}) > 0 then
 		out.labels = issue.labels
 	end
-	if #(issue.prs or {}) > 0 then
-		out.prs = array({})
-		for _, pr in ipairs(issue.prs) do
-			table.insert(out.prs, {
-				repo = pr.repo,
-				number = pr.number,
-				url = pr.url or "",
-				state = pr.state or "open",
-				checks = pr.checks or "none",
-				review = pr.review or "none",
-			})
-		end
-	end
-	if #(issue.github_issues or {}) > 0 then
-		out.github_issues = array({})
-		for _, gh in ipairs(issue.github_issues) do
-			table.insert(out.github_issues, {
-				repo = gh.repo,
-				number = gh.number,
-				title = gh.title or "",
-				url = gh.url or "",
-			})
-		end
-	end
+	out.prs = issues.format_prs(issue.prs)
+	out.github_issues = issues.format_github_issues(issue.github_issues)
 	return out
 end
 
@@ -387,16 +362,6 @@ end
 -- `names` as a sentence lists them: "a", "a and b", "a, b and c".
 local listed = heiko.text.list
 
--- The move that waits for `id`, or nil.
-local function move_of(store, id)
-	for _, move in ipairs(issues.moves(store)) do
-		if move.issue == id then
-			return move
-		end
-	end
-	return nil
-end
-
 local tools = {
 	issue_ready = {
 		kind = "look",
@@ -477,7 +442,7 @@ local tools = {
 			if id == nil then
 				return { none = "this run works on no issue yet: open one with issue_open once its work turns to changing code" }
 			end
-			return { issue = whole(all, issues.find(all, id), move_of(store, id)) }
+			return { issue = whole(all, issues.find(all, id), issues.move_of(store, id)) }
 		end,
 		step = read_step,
 		subject = "id",
@@ -581,15 +546,7 @@ local tools = {
 		}, { "id" }),
 		call = function(args, model, env, store)
 			local before = snapshot(store, args.id)
-			local issue = issues.update(store, heiko.now(env), {
-				id = args.id,
-				title = args.title,
-				description = args.description,
-				type = args.type,
-				priority = args.priority,
-				labels = args.labels,
-				criteria = args.criteria,
-			})
+			local issue = issues.update(store, heiko.now(env), args)
 			local line = issue.id .. " changed"
 			if before and before.priority ~= issue.priority then
 				line = issue.id .. ": P" .. before.priority .. " to P" .. issue.priority
@@ -618,16 +575,7 @@ local tools = {
 		}),
 		call = function(args, model, env, store)
 			local joins = opt(args.id) ~= nil
-			local issue = issues.open(store, heiko.now(env), env.run.id, {
-				id = args.id,
-				title = args.title,
-				description = args.description,
-				type = args.type,
-				priority = args.priority,
-				labels = args.labels,
-				criteria = args.criteria,
-				parent = args.parent,
-			})
+			local issue = issues.open(store, heiko.now(env), env.run.id, args)
 			store.bump()
 			local line = (joins and "joined " or "opened ") .. issue.id .. ": " .. issue.title
 			return { issue = brief(issues.all(store), issue), line = line }
@@ -942,15 +890,7 @@ local function refresh(model, env)
 		return
 	end
 	local issue = all[id]
-	local found = array({})
-	for other, candidate in pairs(all) do
-		for _, link in ipairs(candidate.links or {}) do
-			if link.kind == "found_while" and link.id == id then
-				table.insert(found, other)
-			end
-		end
-	end
-	table.sort(found)
+	local found = array(graph.incoming(all, id, "found_while"))
 	local ready = graph.ready(all)
 	local next = array({})
 	for n = 1, math.min(3, #ready) do
@@ -998,12 +938,7 @@ local function band(model)
 		return nil, nil
 	end
 	local id = on.id
-	local done, total = 0, #on.criteria
-	for _, criterion in ipairs(on.criteria) do
-		if criterion.done then
-			done += 1
-		end
-	end
+	local done, total = graph.checked(on)
 	local lead = { ui.toned(id, "good", true), ui.text(on.title) }
 	if total > 0 then
 		table.insert(lead, ui.toned(done .. "/" .. total, "neutral", true))

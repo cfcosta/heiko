@@ -18,6 +18,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
+local H = require("test_helpers")
 
 local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
 local TITLE = { ready = "Ready", in_progress = "In progress", in_review = "In review", blocked = "Blocked", done = "Done" }
@@ -242,7 +243,7 @@ end
 
 -- The store, as a value to compare.
 local function kept(w)
-	return json.decode(json.encode({ store = w.store }))
+	return H.clone_json({ store = w.store })
 end
 
 local function an_issue(w, draw)
@@ -636,12 +637,11 @@ rules.link = {
 
 -- The actual move's id for the issue `id`.
 local function move_id(w, id)
-	for _, move in ipairs(book_of(w).issues.moves) do
-		if move.issue == id then
-			return move.id
-		end
+	local move = H.move_of(run_of(w, "reader"), id)
+	if move == nil then
+		error("no move waits for " .. id, 0)
 	end
-	error("no move waits for " .. id, 0)
+	return move.id
 end
 
 local function a_move(w, draw)
@@ -899,17 +899,48 @@ rules.triage = {
 	end,
 }
 
+-- Book invariants shared by the model-checked machine and the concurrent
+-- hooks property: unique listed issues, valid waits_on/blocks references,
+-- consistent ready count, unique run ownership, and valid waiting moves.
+local function check_book(data)
+	local book = data.issues
+	local seen, ready = {}, 0
+	for _, issue in ipairs(book.issues) do
+		t.equal(seen[issue.id], nil, issue.id .. " is listed once")
+		seen[issue.id] = issue
+		if issue.column == "ready" then
+			ready += 1
+		end
+	end
+	for _, issue in ipairs(book.issues) do
+		for _, on in ipairs(issue.waits_on) do
+			t.equal(seen[on.id] ~= nil, true, issue.id .. " waits on a listed issue")
+		end
+		for _, blocked in ipairs(issue.blocks) do
+			t.equal(seen[blocked.id] ~= nil, true, issue.id .. " blocks a listed issue")
+		end
+	end
+	t.equal(data.ready, ready, "project_data().ready")
+	t.equal(data.nav, { detail = tostring(ready) }, "the count beside Issues, and no mark")
+	local waiting = {}
+	for _, move in ipairs(book.moves) do
+		t.equal(waiting[move.issue], nil, "one move waits for " .. move.issue)
+		waiting[move.issue] = move
+		t.equal(seen[move.issue] ~= nil, true, "a move is of a listed issue")
+		t.equal(move.to ~= seen[move.issue].column, true, "no move to the column " .. move.issue .. " is in")
+	end
+	return seen, waiting
+end
+
 -- The plugin against the model, after every step.
 local function invariant(w)
 	local data = book_of(w)
 	local book = data.issues
+	local seen, waiting = check_book(data)
 	-- Every issue once, in its column, with its runs.
-	local seen, at_column, ready = {}, 0, 0
-	local last
+	local at_column, last = 0, nil
 	for _, issue in ipairs(book.issues) do
 		local id = issue.id
-		t.equal(seen[id], nil, id .. " is listed once")
-		seen[id] = issue
 		local model = w.issues[id]
 		t.equal(model ~= nil, true, id .. " is an issue the model has")
 		t.equal(issue.column, shown(w, id), "the column " .. id .. " shows in")
@@ -943,16 +974,12 @@ local function invariant(w)
 			t.equal(sorted, true, last.id .. " comes before " .. id)
 		end
 		last = issue
-		if issue.column == "ready" then
-			ready += 1
-		end
 	end
 	t.equal(#book.issues, #w.ids, "every issue is listed")
 	-- What waits on what, both ways, and only on what is listed.
 	for _, issue in ipairs(book.issues) do
 		local waits = {}
 		for _, on in ipairs(issue.waits_on) do
-			t.equal(seen[on.id] ~= nil, true, issue.id .. " waits on a listed issue")
 			t.equal(on.title, seen[on.id].title)
 			table.insert(waits, on.id)
 			local back = false
@@ -963,13 +990,9 @@ local function invariant(w)
 		end
 		t.equal(waits, open_blockers(w, issue.id), "what " .. issue.id .. " waits on")
 		for _, blocked in ipairs(issue.blocks) do
-			t.equal(seen[blocked.id] ~= nil, true, issue.id .. " blocks a listed issue")
 			t.equal(table.find(open_blockers(w, blocked.id), issue.id) ~= nil, true, blocked.id .. " waits on " .. issue.id)
 		end
 	end
-	-- The count of ready issues, said three ways.
-	t.equal(data.ready, ready, "project_data().ready")
-	t.equal(data.nav, { detail = tostring(ready) }, "the count beside Issues, and no mark")
 	-- Every run that has an issue is one issue's.
 	local of_run = {}
 	for _, issue in ipairs(book.issues) do
@@ -985,16 +1008,12 @@ local function invariant(w)
 	end
 	-- The moves that wait: one an issue at most, the model's, oldest
 	-- first, none to the column its issue shows in.
-	local waiting, order = {}, 0
+	local order = 0
 	for _, move in ipairs(book.moves) do
-		t.equal(waiting[move.issue], nil, "one move waits for " .. move.issue)
-		waiting[move.issue] = move
 		local model = w.moves[move.issue]
 		t.equal(model ~= nil, true, "the model has a move for " .. move.issue)
-		t.equal(seen[move.issue] ~= nil, true, "a move is of a listed issue")
 		t.equal(move.to, model.to, "where " .. move.issue .. " would go")
 		t.equal(move.run, model.run, "the run that proposed it")
-		t.equal(move.to ~= seen[move.issue].column, true, "no move to the column " .. move.issue .. " is in")
 		t.equal(model.n > order, true, "the moves come oldest first")
 		order = model.n
 		t.equal(move.confirm, { label = "Move to " .. TITLE[move.to], action = "confirm", args = { move = move.id } })
@@ -1042,14 +1061,17 @@ end
 
 local started = 0
 
+local function pick_from(list, draw)
+	t.assume(list ~= nil and #list > 0)
+	return list[draw(g.integers({ min = 1, max = #list }))]
+end
+
 local function pick(world, draw)
-	t.assume(world.ids ~= nil and #world.ids > 0)
-	return world.ids[draw(g.integers({ min = 1, max = #world.ids }))]
+	return pick_from(world.ids, draw)
 end
 
 local function a_started(world, draw)
-	t.assume(world.runs ~= nil and #world.runs > 0)
-	return world.runs[draw(g.integers({ min = 1, max = #world.runs }))]
+	return pick_from(world.runs, draw)
 end
 
 -- heiko tells of the run `run` on `issue`.
@@ -1065,6 +1087,24 @@ local function tell(r, world, run, issue, parent)
 	world.ids = world.ids or {}
 	if id and not table.find(world.ids, id) then
 		table.insert(world.ids, id)
+	end
+end
+
+local function start_via(invoke)
+	return function(r, draw, world)
+		local id = pick(world, draw)
+		local run = string.match(tostring(invoke(r, id)), "Started the run (%S+) on")
+		if run then
+			tell(r, world, run, id)
+		end
+	end
+end
+
+local function answer_move(action)
+	return function(r, draw)
+		local moves = r:project_data().issues.moves
+		t.assume(#moves > 0)
+		r:action(action, { move = moves[draw(g.integers({ min = 1, max = #moves }))].id })
 	end
 end
 
@@ -1108,25 +1148,15 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		-- of it once it has.
 		start = {
 			weight = 3,
-			run = function(r, draw, world)
-				local id = pick(world, draw)
-				local said = r:action("start", { issue = id })
-				local run = string.match(tostring(said), "Started the run (%S+) on")
-				if run then
-					tell(r, world, run, id)
-				end
-			end,
+			run = start_via(function(r, id)
+				return r:action("start", { issue = id })
+			end),
 		},
 		dispatch = {
 			weight = 3,
-			run = function(r, draw, world)
-				local id = pick(world, draw)
-				local said = r:tool("issue_dispatch", { id = id })
-				local run = string.match(tostring(said), "Started the run (%S+) on")
-				if run then
-					tell(r, world, run, id)
-				end
-			end,
+			run = start_via(function(r, id)
+				return r:tool("issue_dispatch", { id = id })
+			end),
 		},
 		started = {
 			weight = 2,
@@ -1154,19 +1184,8 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		link = function(r, draw, world)
 			r:tool("issue_link", { id = pick(world, draw), kind = "blocked_by", on = pick(world, draw), remove = draw(g.booleans({ p = 0.2 })) })
 		end,
-		confirm = {
-			weight = 3,
-			run = function(r, draw)
-				local moves = r:project_data().issues.moves
-				t.assume(#moves > 0)
-				r:action("confirm", { move = moves[draw(g.integers({ min = 1, max = #moves }))].id })
-			end,
-		},
-		refuse = function(r, draw)
-			local moves = r:project_data().issues.moves
-			t.assume(#moves > 0)
-			r:action("refuse", { move = moves[draw(g.integers({ min = 1, max = #moves }))].id })
-		end,
+		confirm = { weight = 3, run = answer_move("confirm") },
+		refuse = answer_move("refuse"),
 		landed = function(r, draw, world)
 			r:landed({ run = a_started(world, draw), repos = { "heiko-agent" } })
 		end,
@@ -1220,32 +1239,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		-- The book reads whole: ids once, moves of listed issues, one an
 		-- issue, none to the column its issue shows in, and the ready
 		-- count the same three ways.
-		local data = world.run:project_data()
-		local seen, ready = {}, 0
-		for _, issue in ipairs(data.issues.issues) do
-			t.equal(seen[issue.id], nil, issue.id .. " is listed once")
-			seen[issue.id] = issue
-			if issue.column == "ready" then
-				ready += 1
-			end
-		end
-		for _, issue in ipairs(data.issues.issues) do
-			for _, on in ipairs(issue.waits_on) do
-				t.equal(seen[on.id] ~= nil, true, "waits on a listed issue")
-			end
-			for _, blocked in ipairs(issue.blocks) do
-				t.equal(seen[blocked.id] ~= nil, true, "blocks a listed issue")
-			end
-		end
-		t.equal(data.ready, ready)
-		t.equal(data.nav.detail, tostring(ready))
-		local moved = {}
-		for _, move in ipairs(data.issues.moves) do
-			t.equal(moved[move.issue], nil, "one move an issue")
-			moved[move.issue] = true
-			t.equal(seen[move.issue] ~= nil, true, "a move is of a listed issue")
-			t.equal(move.to ~= seen[move.issue].column, true, "no move to the column its issue is in")
-		end
+		check_book(world.run:project_data())
 		-- A start is reserved only while one is under way.
 		if #world.under_way == 0 then
 			for key in pairs(store) do

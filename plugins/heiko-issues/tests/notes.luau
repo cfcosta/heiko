@@ -3,48 +3,47 @@
 -- and each move the run then proposes for it.
 local heiko = require("heiko")
 local t = heiko.test
+local H = require("test_helpers")
 
 -- A step's receipt, and its undo when it has one.
-local function step(call)
+local function assert_step(call, want_label, want_forget)
 	t.equal(call.line, nil)
 	t.equal(call.body, nil)
 	local undo = call.action
 	if undo == false then
 		undo = nil
 	end
-	return call.receipt[1].text, undo
+	t.equal(call.receipt[1].text, want_label)
+	if want_forget ~= nil then
+		t.equal(undo.label, "undo")
+		t.equal(undo.args, { forget = want_forget })
+	else
+		t.equal(undo, nil)
+	end
 end
 
 t.case("an issue filed and proposed is a step a call with its id, the undo on the last", function()
 	local run = t.run({ id = "r1" })
 	local id = run:tool("issue_create", { title = "Identify startup improvements" }, "c1").issue.id
-	local label, undo = step(run:view().calls.c1)
-	t.equal(label, id)
-	t.equal(undo.label, "undo")
-	t.equal(undo.args, { forget = id })
+	assert_step(run:view().calls.c1, id, id)
 
 	run:tool("issue_propose", { id = id, to = "blocked", reason = "the profiler's report" }, "c2")
 	local calls = run:view().calls
-	label, undo = step(calls.c1)
-	t.equal({ label, undo }, { id, nil })
-	label, undo = step(calls.c2)
-	t.equal(label, id)
-	t.equal(undo.args, { forget = id })
+	assert_step(calls.c1, id)
+	assert_step(calls.c2, id, id)
 end)
 
 t.case("a proposal that made no move is no step of the issue's", function()
 	local run = t.run({ id = "r1" })
 	local id = run:tool("issue_create", { title = "fix it" }, "c1").issue.id
-	local said = run:tool("issue_propose", { id = id, to = "blocked", reason = "the vendor" }, "c2")
-	local moves = run:project_data().issues.moves
-	run:action(moves[1].confirm.action, moves[1].confirm.args)
+	run:tool("issue_propose", { id = id, to = "blocked", reason = "the vendor" }, "c2")
+	H.confirm(run, id)
 	-- In Blocked already: nothing is asked, and the call keeps its line.
-	said = run:tool("issue_propose", { id = id, to = "blocked", reason = "the vendor" }, "c3")
+	local said = run:tool("issue_propose", { id = id, to = "blocked", reason = "the vendor" }, "c3")
 	t.equal(said.move, nil)
 	local calls = run:view().calls
 	t.equal(calls.c3, nil)
-	local label, undo = step(calls.c2)
-	t.equal({ label, undo.args }, { id, { forget = id } })
+	assert_step(calls.c2, id, id)
 end)
 
 t.case("each issue filed has its own id and undo", function()
@@ -53,11 +52,9 @@ t.case("each issue filed has its own id and undo", function()
 	local b = run:tool("issue_create", { title = "b" }, "c2").issue.id
 	run:tool("issue_propose", { id = a, to = "in_review" }, "c3")
 	local calls = run:view().calls
-	t.equal({ step(calls.c1) }, { a })
-	local label, undo = step(calls.c2)
-	t.equal({ label, undo.args }, { b, { forget = b } })
-	label, undo = step(calls.c3)
-	t.equal({ label, undo.args }, { a, { forget = a } })
+	assert_step(calls.c1, a)
+	assert_step(calls.c2, b, b)
+	assert_step(calls.c3, a, a)
 end)
 
 t.case("calls about an issue the run did not file keep their lines", function()
@@ -79,16 +76,14 @@ t.case("reads and other changes of a noted issue keep their own lines", function
 	t.equal(calls.c2, nil)
 	t.equal(calls.c3, nil)
 	t.equal(calls.c4, nil)
-	local label, undo = step(calls.c1)
-	t.equal({ label, undo.args }, { id, { forget = id } })
+	assert_step(calls.c1, id, id)
 end)
 
 t.case("undoing the filing says so on its step, with nothing left to undo", function()
 	local run = t.run({ id = "r1" })
 	local id = run:tool("issue_create", { title = "fix it" }, "c1").issue.id
 	run:action("undo", { forget = id })
-	local label, undo = step(run:view().calls.c1)
-	t.equal({ label, undo }, { id .. " · undone", nil })
+	assert_step(run:view().calls.c1, id .. " · undone")
 	t.equal(#run:tool("issue_list", {}).issues, 0)
 end)
 
