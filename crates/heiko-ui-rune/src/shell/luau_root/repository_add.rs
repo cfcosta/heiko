@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use heiko_ui_client::{
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     repository_add::{
         Action,
         Binding,
@@ -303,21 +303,20 @@ fn capture_progress(
         .map(|clone| digest(&clone.name))
         .collect::<Vec<_>>();
     let revision = digest((project, &ids));
-    let anchor_index = viewport
-        .filter(|view| view.revision != revision)
-        .and_then(|view| view.anchor.as_ref())
-        .and_then(|anchor| ids.iter().position(|id| id == &anchor.0));
-    let range = virtual_range(clones.len(), viewport, anchor_index);
+    let window = virtual_window(clones.len(), viewport, &revision, |anchor| {
+        ids.iter().position(|id| id == anchor)
+    });
     Progress {
         revision,
         count: clones.len(),
-        start: range.start,
-        anchor_index,
+        start: window.start,
+        anchor_index: window.anchor_index,
         destination_available: workspace
             .synced
             .catalog
             .is_listed_project(project),
-        rows: range
+        rows: window
+            .range
             .map(|index| {
                 let clone = &clones[index];
                 let id = &ids[index];
@@ -346,17 +345,7 @@ fn capture_progress(
 }
 
 fn display(text: &str) -> String {
-    let mut text: String =
-        text.chars().filter(|c| !c.is_control()).take(128).collect();
-    text.truncate(text.floor_char_boundary(128));
-    text
+    super::display_capped(text, 128)
 }
 
-fn digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_value(
-            &serde_json::to_value(value).expect("repository add scope"),
-        )
-        .expect("repository add digest"),
-    )
-}
+use super::canonical_digest as digest;

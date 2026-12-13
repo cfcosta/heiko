@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_client::{
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     repository_rows::{Action, Binding, Destinations, Project, Row, View},
 };
 use heiko_ui_plugin::{ProjectId, RepoId};
@@ -13,6 +13,7 @@ use heiko_ui_state::{
     workspace::{RepoOperation, WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
+use super::{canonical_digest as digest, display_capped as capped};
 use crate::RuneShellState;
 
 pub(crate) const LIST: &str = "repository-rows";
@@ -133,12 +134,11 @@ pub(super) fn capture(
     let count = repos.len();
     let revision =
         digest(repos.iter().map(|repo| &repo.id).collect::<Vec<_>>());
-    let anchor_index = locate(
-        viewport,
-        &revision,
-        repos.iter().map(|repo| repo.id.0.as_str()),
-    );
-    let range = virtual_range(count, viewport, anchor_index);
+    let window = virtual_window(count, viewport, &revision, |anchor| {
+        repos.iter().position(|repo| repo.id.0.as_str() == anchor)
+    });
+    let anchor_index = window.anchor_index;
+    let range = window.range;
     let row = |repo: &Repo| Row {
         id: repo.id.0.to_string(),
         revision: row_revision(repo),
@@ -171,18 +171,18 @@ pub(super) fn capture(
                 .collect::<Vec<_>>(),
         ));
         let count = projects.len();
-        let anchor_index = locate(
-            destination_viewport,
-            &revision,
-            projects.iter().map(|project| project.id.as_str()),
-        );
-        let range = virtual_range(count, destination_viewport, anchor_index);
+        let window =
+            virtual_window(count, destination_viewport, &revision, |anchor| {
+                projects
+                    .iter()
+                    .position(|project| project.id.as_str() == anchor)
+            });
         Some(Destinations {
             revision,
             count,
-            start: range.start,
-            anchor_index,
-            projects: projects[range]
+            start: window.start,
+            anchor_index: window.anchor_index,
+            projects: projects[window.range]
                 .iter()
                 .map(|project| Project {
                     id: project.id.to_string(),
@@ -201,19 +201,6 @@ pub(super) fn capture(
         destinations,
         can_move,
     })
-}
-
-fn locate<'a>(
-    viewport: Option<&VirtualViewport>,
-    revision: &str,
-    ids: impl Iterator<Item = &'a str> + 'a,
-) -> Option<usize> {
-    let anchor = viewport
-        .filter(|viewport| viewport.revision != revision)?
-        .anchor
-        .as_ref()?;
-    ids.enumerate()
-        .find_map(|(index, id)| (id == anchor.0).then_some(index))
 }
 
 pub(super) fn resolve(
@@ -338,23 +325,4 @@ impl Operations {
 
 fn row_revision(repo: &Repo) -> String {
     digest((&repo.id, &repo.project, &repo.name))
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_value(
-            &serde_json::to_value(value).expect("repository catalog value"),
-        )
-        .expect("repository catalog digest"),
-    )
-}
-
-fn capped(value: &str, limit: usize) -> String {
-    let mut text: String = value
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(limit)
-        .collect();
-    text.truncate(text.floor_char_boundary(limit));
-    text
 }

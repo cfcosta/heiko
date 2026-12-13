@@ -2,10 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
     phone_navigation::ListKind,
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     route::Route as ClientRoute,
     sidebar::{Action, Binding, Kind, Row, Sidebar},
 };
@@ -15,6 +14,7 @@ use heiko_ui_state::{
     route::{IssuesView, Route},
 };
 
+use super::canonical_digest as digest;
 use crate::{
     RuneShellState,
     plugins::{contributions_by, link_to_route},
@@ -371,19 +371,16 @@ impl Index {
 
     pub(super) fn view(&self, viewport: Option<&VirtualViewport>) -> Sidebar {
         let count = self.rows.len();
-        let anchor_index = viewport
-            .filter(|view| view.revision != self.revision)
-            .and_then(|view| view.anchor.as_ref())
-            .and_then(|anchor| {
-                self.rows.iter().position(|(row, _)| row.id == anchor.0)
+        let window =
+            virtual_window(count, viewport, &self.revision, |anchor| {
+                self.rows.iter().position(|(row, _)| row.id == anchor)
             });
-        let range = virtual_range(count, viewport, anchor_index);
         Sidebar {
             revision: self.revision.clone(),
             count,
-            start: range.start,
-            anchor_index,
-            rows: self.rows[range]
+            start: window.start,
+            anchor_index: window.anchor_index,
+            rows: self.rows[window.range]
                 .iter()
                 .map(|(row, _)| row.clone())
                 .collect(),
@@ -530,8 +527,4 @@ fn count(n: usize) -> Option<String> {
 
 fn address_id(namespace: &str, value: impl serde::Serialize) -> String {
     format!("{namespace}-{}", digest(value))
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    hex_encode(&hash_value(&value).expect("owned sidebar identity"))
 }

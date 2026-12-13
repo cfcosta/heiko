@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::{
     inbox_list::{Action, Binding, Row, View},
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
 };
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::route::Route;
 
+use super::{canonical_digest as digest, display_capped as display};
 use crate::{RuneShellState, ShellAction, ShellRoute};
 
 pub(super) const WAITING: &str = "inbox-waiting";
@@ -98,14 +99,14 @@ impl Page {
         };
         let revision = digest((&controls_revision, &run_ids));
         let count = run_ids.len();
-        let anchor_index = viewport
-            .filter(|viewport| viewport.revision != revision)
-            .and_then(|viewport| viewport.anchor.as_ref())
-            .and_then(|anchor| run_ids.iter().position(|id| id == &anchor.0));
-        let range = virtual_range(count, viewport, anchor_index);
-        let start = range.start;
+        let window = virtual_window(count, viewport, &revision, |anchor| {
+            run_ids.iter().position(|id| id == anchor)
+        });
+        let start = window.start;
+        let anchor_index = window.anchor_index;
         let mut run_rows = BTreeMap::new();
-        let rows = range
+        let rows = window
+            .range
             .map(|index| {
                 let key = &run_ids[index];
                 let (item, run, title, caption) = if done {
@@ -232,23 +233,4 @@ impl Page {
             }
         }
     }
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_value(
-            &serde_json::to_value(value).expect("inbox row"),
-        )
-        .expect("inbox digest"),
-    )
-}
-
-fn display(text: &str, limit: usize) -> String {
-    let mut text: String = text
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(limit)
-        .collect();
-    text.truncate(text.floor_char_boundary(limit));
-    text
 }

@@ -1,8 +1,7 @@
 //! Routes first-task controls through the existing onboarding reducer.
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     setup_ready::{Action, Binding, CloneRow, CloneState, View},
 };
 use heiko_ui_state::{
@@ -12,6 +11,7 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 
+use super::{canonical_digest as digest, display_capped as capped};
 use crate::RuneShellState;
 
 pub(super) const LIST: &str = "setup-clones";
@@ -103,15 +103,15 @@ impl Snapshot {
 
     pub(super) fn view(&self, viewport: Option<&VirtualViewport>) -> View {
         let mut view = self.view.clone();
-        view.anchor_index = viewport
-            .filter(|viewport| viewport.revision != view.clone_revision)
-            .and_then(|viewport| viewport.anchor.as_ref())
-            .and_then(|anchor| {
-                self.clones.iter().position(|row| row.id == anchor.0)
-            });
-        let range = virtual_range(view.count, viewport, view.anchor_index);
-        view.start = range.start;
-        view.clones = self.clones[range].to_vec();
+        let window = virtual_window(
+            view.count,
+            viewport,
+            &view.clone_revision,
+            |anchor| self.clones.iter().position(|row| row.id == anchor),
+        );
+        view.anchor_index = window.anchor_index;
+        view.start = window.start;
+        view.clones = self.clones[window.range].to_vec();
         view
     }
 
@@ -140,19 +140,4 @@ impl Snapshot {
             }
         }
     }
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    hex_encode(
-        &hash_value(&serde_json::to_value(value).expect("setup first task"))
-            .expect("setup first task digest"),
-    )
-}
-
-fn capped(value: &str, limit: usize) -> String {
-    value
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(limit)
-        .collect()
 }

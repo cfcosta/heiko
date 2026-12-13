@@ -2,16 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
     models_page::{Action, Binding, Row, View},
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
 };
 use heiko_ui_state::{
     route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
+use super::{canonical_digest as digest, display_capped as capped};
 use crate::{RuneShellState, screens::format_tokens};
 
 pub(super) const LIST: &str = "models-page";
@@ -108,20 +108,17 @@ impl Index {
         viewport: Option<&VirtualViewport>,
         error: Option<&str>,
     ) -> View {
-        let anchor_index = viewport
-            .filter(|viewport| viewport.revision != self.revision)
-            .and_then(|viewport| viewport.anchor.as_ref())
-            .and_then(|anchor| {
-                self.rows.iter().position(|row| row.id == anchor.0)
-            });
         let count = self.rows.len();
-        let range = virtual_range(count, viewport, anchor_index);
+        let window =
+            virtual_window(count, viewport, &self.revision, |anchor| {
+                self.rows.iter().position(|row| row.id == anchor)
+            });
         View {
             revision: self.revision.clone(),
             count,
-            start: range.start,
-            anchor_index,
-            rows: self.rows[range].to_vec(),
+            start: window.start,
+            anchor_index: window.anchor_index,
+            rows: self.rows[window.range].to_vec(),
             has_accounts: self.accounts,
             error: error.map(str::to_owned),
         }
@@ -148,23 +145,6 @@ impl Index {
                 .push(WorkspaceEvent::RefreshModels),
         }
     }
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    hex_encode(
-        &hash_value(&serde_json::to_value(value).expect("models page state"))
-            .expect("models page digest"),
-    )
-}
-
-fn capped(value: &str, limit: usize) -> String {
-    let mut text: String = value
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(limit)
-        .collect();
-    text.truncate(text.floor_char_boundary(limit));
-    text
 }
 
 pub(super) const FETCH_PREFIX: &str = "heiko-model-accounts/";

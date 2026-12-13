@@ -2,9 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     setup_repos::{Action, Binding, FetchState, Row, View},
 };
 use heiko_ui_state::{
@@ -13,6 +12,7 @@ use heiko_ui_state::{
     workspace::{AddTo, headless::HeadlessWorkspace},
 };
 
+use super::{canonical_digest as digest, display_capped as capped};
 use crate::{RuneShellState, plugins::plugin_setup_meta};
 
 pub(super) const KEY: &str = "setup-repositories";
@@ -189,15 +189,13 @@ impl Index {
 
     pub(super) fn view(&self, viewport: Option<&VirtualViewport>) -> View {
         let mut view = self.view.clone();
-        view.anchor_index = viewport
-            .filter(|viewport| viewport.revision != view.revision)
-            .and_then(|viewport| viewport.anchor.as_ref())
-            .and_then(|anchor| {
-                self.rows.iter().position(|row| row.id == anchor.0)
+        let window =
+            virtual_window(view.count, viewport, &view.revision, |anchor| {
+                self.rows.iter().position(|row| row.id == anchor)
             });
-        let range = virtual_range(view.count, viewport, view.anchor_index);
-        view.start = range.start;
-        view.rows = self.rows[range].to_vec();
+        view.anchor_index = window.anchor_index;
+        view.start = window.start;
+        view.rows = self.rows[window.range].to_vec();
         view
     }
 
@@ -249,21 +247,4 @@ impl Index {
 
 fn identity(repo: &RepoChoice) -> String {
     digest(repo.identity())
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    hex_encode(
-        &hash_value(&serde_json::to_value(value).expect("setup picker state"))
-            .expect("setup picker digest"),
-    )
-}
-
-fn capped(value: &str, limit: usize) -> String {
-    let mut text: String = value
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(limit)
-        .collect();
-    text.truncate(text.floor_char_boundary(limit));
-    text
 }

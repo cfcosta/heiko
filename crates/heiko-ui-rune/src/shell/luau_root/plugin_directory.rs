@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
-    plan::{VirtualViewport, virtual_range},
+    plan::{VirtualViewport, virtual_window},
     plugin_directory::{Action, Binding, Item, Row, View},
 };
 use heiko_ui_plugin::title::TitlePolicyChoice;
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 
+use super::canonical_digest as digest;
 use crate::{
     RuneShellState,
     ShellAction,
@@ -154,19 +154,16 @@ impl Index {
 
     pub(super) fn view(&self, viewport: Option<&VirtualViewport>) -> View {
         let count = self.rows.len();
-        let anchor_index = viewport
-            .filter(|view| view.revision != self.revision)
-            .and_then(|view| view.anchor.as_ref())
-            .and_then(|anchor| {
-                self.rows.iter().position(|row| row.id == anchor.0)
+        let window =
+            virtual_window(count, viewport, &self.revision, |anchor| {
+                self.rows.iter().position(|row| row.id == anchor)
             });
-        let range = virtual_range(count, viewport, anchor_index);
         View {
             revision: self.revision.clone(),
             count,
-            start: range.start,
-            anchor_index,
-            rows: self.rows[range].to_vec(),
+            start: window.start,
+            anchor_index: window.anchor_index,
+            rows: self.rows[window.range].to_vec(),
             can_write: self.can_write,
         }
     }
@@ -283,8 +280,4 @@ fn title(state: &mut RuneShellState, choice: TitlePolicyChoice) {
         choose_luau_title_policy(workspace, &choice)
     });
     state.pending_workspace_events.extend(effect);
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    hex_encode(&hash_value(&value).expect("owned plugin directory identity"))
 }

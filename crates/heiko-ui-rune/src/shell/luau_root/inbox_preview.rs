@@ -6,7 +6,13 @@ use heiko_ui_client::inbox_preview::{Action, Answer, Binding, View};
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::{plugins::Origin, route::Route};
 
-use super::{ActiveRoot, ContentFrame, scoped_plugin};
+use super::{
+    ActiveRoot,
+    ContentFrame,
+    canonical_digest as digest,
+    display_capped as display,
+    scoped_plugin,
+};
 use crate::{
     RuneShellState,
     ShellAction,
@@ -261,23 +267,4 @@ impl Preview {
                 })
         }))
     }
-}
-
-fn digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_value(
-            &serde_json::to_value(value).expect("preview authority value"),
-        )
-        .expect("preview authority digest"),
-    )
-}
-
-fn display(text: &str, limit: usize) -> String {
-    let mut text: String = text
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(limit)
-        .collect();
-    text.truncate(text.floor_char_boundary(limit));
-    text
 }

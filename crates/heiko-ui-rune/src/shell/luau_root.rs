@@ -50,6 +50,25 @@ use crate::RuneShellState;
 
 mod inbox_list;
 mod inbox_preview;
+
+fn canonical_digest(value: impl serde::Serialize) -> String {
+    heiko_crdt::canonical::hex_encode(
+        &heiko_crdt::canonical::hash_value(
+            &serde_json::to_value(value).expect("client snapshot value"),
+        )
+        .expect("client snapshot digest"),
+    )
+}
+
+fn display_capped(text: &str, limit: usize) -> String {
+    let mut text: String = text
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(limit)
+        .collect();
+    text.truncate(text.floor_char_boundary(limit));
+    text
+}
 mod models_page;
 mod native_diff;
 mod overlays;
@@ -1207,77 +1226,55 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
-        if frame.body.is_some()
-            && frame.children.values().any(|mount| {
-                *mount == self.native_mounts.inbox_preview_body
-                    || *mount == self.native_mounts.inbox_preview_reply
-                    || *mount == self.native_mounts.inbox_plugins
-            })
-        {
-            return Err(format!(
-                "{} · the legacy body already owns the Inbox",
-                self.root.validation_summary()
-            ));
-        }
-        if frame.body.is_some()
-            && frame
-                .children
-                .values()
-                .any(|mount| *mount == self.native_mounts.models)
-        {
-            return Err(format!(
-                "{} · the legacy body already owns the model account panels",
-                self.root.validation_summary()
-            ));
-        }
-        if frame.body.is_some()
-            && frame.children.values().any(|mount| {
-                [
-                    self.native_mounts.setup,
-                    self.native_mounts.setup_name,
-                    self.native_mounts.setup_filter,
-                    self.native_mounts.setup_task,
-                    self.native_mounts.pairing,
-                ]
-                .contains(mount)
-            })
-        {
-            return Err(format!(
-                "{} · the legacy body already owns these native controls",
-                self.root.validation_summary()
-            ));
-        }
-        if frame.body.is_some()
-            && frame
-                .children
-                .values()
-                .any(|mount| *mount == self.native_mounts.settings)
-        {
-            return Err(format!(
-                "{} · the legacy body already owns this settings page",
-                self.root.validation_summary()
-            ));
-        }
-        if frame.body.is_some()
-            && frame
-                .children
-                .values()
-                .any(|mount| *mount == self.native_mounts.client_releases)
-        {
-            return Err(format!(
-                "{} · the legacy Plugins page already owns client releases",
-                self.root.validation_summary()
-            ));
-        }
-        if frame.body.is_some()
-            && self.native_diff.as_ref().is_some_and(|native| {
+        if frame.body.is_some() {
+            let owned_by_legacy: &[(&[MountId], &str)] = &[
+                (
+                    &[
+                        self.native_mounts.inbox_preview_body,
+                        self.native_mounts.inbox_preview_reply,
+                        self.native_mounts.inbox_plugins,
+                    ],
+                    "the legacy body already owns the Inbox",
+                ),
+                (
+                    &[self.native_mounts.models],
+                    "the legacy body already owns the model account panels",
+                ),
+                (
+                    &[
+                        self.native_mounts.setup,
+                        self.native_mounts.setup_name,
+                        self.native_mounts.setup_filter,
+                        self.native_mounts.setup_task,
+                        self.native_mounts.pairing,
+                    ],
+                    "the legacy body already owns these native controls",
+                ),
+                (
+                    &[self.native_mounts.settings],
+                    "the legacy body already owns this settings page",
+                ),
+                (
+                    &[self.native_mounts.client_releases],
+                    "the legacy Plugins page already owns client releases",
+                ),
+            ];
+            for (mounts, message) in owned_by_legacy {
+                if frame.children.values().any(|mount| mounts.contains(mount)) {
+                    return Err(format!(
+                        "{} · {message}",
+                        self.root.validation_summary()
+                    ));
+                }
+            }
+            if self.native_diff.as_ref().is_some_and(|native| {
                 frame.children.values().any(|mount| *mount == native.id)
-            })
-        {
-            return Err(format!(
-                "{} · the legacy workspace body already owns its diff",
-                self.root.validation_summary()
-            ));
+            }) {
+                return Err(format!(
+                    "{} · the legacy workspace body already owns its diff",
+                    self.root.validation_summary()
+                ));
+            }
         }
         let public_children = input
             .public_slots
@@ -2204,21 +2201,41 @@ impl Live {
         }
     }
 
-    fn submit_project_picker(&mut self, state: &mut RuneShellState) {
-        let Some(current) = &self.rendered else {
+    fn submit_unique_exposed(
+        &mut self,
+        state: &mut RuneShellState,
+        expected_owner: Option<MountId>,
+        matches_effect: impl Fn(&Effect) -> bool,
+    ) {
+        let Some(current) = self.rendered.as_ref().filter(|current| {
+            expected_owner.is_none_or(|owner| current.mount == owner)
+        }) else {
             return;
         };
         let exposed = current.overlays.exposed(&current.frame);
-        let mut controls = exposed.iter().filter(|control| matches!(
-            current.frame.targets.get(*control),
-            Some(Effect::ProjectPicker(binding)) if binding.action == PickerAction::Submit
-        ));
+        let mut controls = exposed.iter().filter(|control| {
+            current
+                .frame
+                .targets
+                .get(*control)
+                .is_some_and(&matches_effect)
+        });
         if let Some(control) = controls.next()
             && controls.next().is_none()
             && let Some(handle) = self.registry.handle(current.mount, control)
         {
             self.activate(state, handle, Source::Keyboard);
         }
+    }
+
+    fn submit_project_picker(&mut self, state: &mut RuneShellState) {
+        self.submit_unique_exposed(state, None, |effect| {
+            matches!(
+                effect,
+                Effect::ProjectPicker(binding)
+                    if binding.action == PickerAction::Submit
+            )
+        });
     }
 
     fn submit_agent_editor(&mut self, state: &mut RuneShellState) {
@@ -2240,25 +2257,33 @@ impl Live {
         state: &mut RuneShellState,
         owner: MountId,
     ) {
-        let Some(current) = self
-            .rendered
-            .as_ref()
-            .filter(|current| current.mount == owner)
-        else {
-            return;
-        };
-        let mut starts = current.overlays.exposed(&current.frame).iter().filter(|control| {
-            matches!(current.frame.targets.get(*control), Some(Effect::SetupReady(binding))
-                if matches!(binding.action, heiko_ui_client::setup_ready::Action::Start {}))
+        self.submit_unique_exposed(state, Some(owner), |effect| {
+            matches!(
+                effect,
+                Effect::SetupReady(binding)
+                    if matches!(
+                        binding.action,
+                        heiko_ui_client::setup_ready::Action::Start {}
+                    )
+            )
         });
-        let Some(control) = starts.next() else {
-            return;
-        };
-        if starts.next().is_none()
-            && let Some(handle) = self.registry.handle(owner, control)
-        {
-            self.activate(state, handle, Source::Keyboard);
-        }
+    }
+
+    fn activate_direct(
+        &mut self,
+        owner: &Owner,
+        event: &Event,
+        expected: &Effect,
+    ) -> bool {
+        self.dispatcher
+            .activate(
+                &self.registry,
+                owner,
+                event,
+                |candidate| candidate == expected,
+                |_| unreachable!("client control uses direct bindings"),
+            )
+            .is_ok()
     }
 
     fn activate(
@@ -2296,464 +2321,283 @@ impl Live {
         else {
             return;
         };
-        if let Effect::PluginDirectory(binding) = effect {
-            let index = state.with_workspace(|workspace| {
-                plugin_directory::Index::capture(state, workspace)
-            });
-            if let Some(index) = index
-                && index
-                    .view(
-                        self.viewports
-                            .get(&NodeKey(plugin_directory::KEY.into())),
-                    )
-                    .bind(binding.action.clone())
-                    .as_ref()
-                    == Some(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!(
-                                "plugin directory uses direct bindings"
-                            )
-                        },
-                    )
-                    .is_ok()
-            {
-                index.apply(state, binding.clone());
-            }
-            return;
-        }
-        if let Effect::ProjectPicker(binding) = effect {
-            let valid = self
-                .overlays
-                .top()
-                .is_some_and(|id| id.0 == project_picker::OVERLAY)
-                && state.project_picker_view(self.installation).admits(binding);
-            if valid
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!("project picker uses a direct binding")
-                        },
-                    )
-                    .is_ok()
-            {
-                match binding.action {
-                    PickerAction::Cancel => self.close_top(state),
-                    PickerAction::Submit => {
-                        state.apply_project_picker(self.installation, binding)
-                    }
-                }
-            }
-            return;
-        }
-        if let Effect::PhoneNavigation(binding) = effect {
-            if phone_layout(state)
-                && phone_navigation::capture(state)
-                    .bind(binding.action)
-                    .as_ref()
-                    == Some(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!(
-                                "phone navigation uses a direct binding"
-                            )
-                        },
-                    )
-                    .is_ok()
-            {
-                phone_navigation::apply(state, binding.action);
-            }
-            return;
-        }
-        if let Effect::Sidebar(binding) | Effect::PhoneList(binding) = effect {
-            let compact = phone_layout(state);
-            let (project, route) = state.with_workspace(|workspace| {
-                (
-                    workspace.active_project_id(),
-                    heiko_ui_client::route::Route::from(workspace.route()),
-                )
-            });
-            let project = project.as_ref().map(|project| project.as_str());
-            let pages = state.client_page_entries();
-            let index = if matches!(effect, Effect::PhoneList(_)) {
-                let Some(kind) = ListKind::for_route(&route)
-                    .filter(|_| compact && current.overlays.top().is_none())
-                else {
-                    return;
-                };
-                sidebar::Index::phone_body(state, kind, project, &pages)
-            } else {
-                let was_compact = self
-                    .input
-                    .as_ref()
-                    .is_some_and(|input| input.phone_drawer.is_some());
-                if compact != was_compact
-                    || (compact
-                        && !current
-                            .overlays
-                            .top()
-                            .is_some_and(|id| id.0 == DRAWER))
-                {
-                    return;
-                }
-                sidebar::Index::capture(state, project, &pages, compact)
-            };
-            if let Some((target, toggle)) = index.resolve(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("sidebar uses a direct binding"),
-                    )
-                    .is_ok()
-            {
-                target.apply(state, toggle);
-            }
-            return;
-        }
-        if let Effect::RepositoryAdd(binding) = effect {
-            let entry = state.with_workspace(|workspace| {
-                repository_add::Entry::capture(
-                    state,
-                    workspace,
-                    self.viewports
-                        .get(&NodeKey(repository_add::PROGRESS.into())),
-                )
-            });
-            if let Some(entry) = entry
-                && entry.admits(binding)
-                && (tx.is_some()
-                    || !matches!(
-                        binding.action,
-                        heiko_ui_client::repository_add::Action::ChooseFolder {}
-                    ))
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("repository add uses direct bindings"),
-                    )
-                    .is_ok()
-            {
-                entry.apply(state, tx, binding.action.clone());
-            }
-            return;
-        }
-        if let Effect::RepositoryRows(binding) = effect {
-            if let Some(target) = repository_rows::resolve(state, binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("repository rows use direct bindings"),
-                    )
-                    .is_ok()
-            {
-                repository_rows::apply(state, binding, target);
-            }
-            return;
-        }
-        if let Effect::InboxList(binding) = effect {
-            let inbox =
-                inbox_list::Page::capture(state, state.is_compact(), |key| {
-                    self.viewports.get(&NodeKey(key.to_owned()))
+        let effect = effect.clone();
+        let owner = current.owner.clone();
+        match &effect {
+            Effect::PluginDirectory(binding) => {
+                let index = state.with_workspace(|workspace| {
+                    plugin_directory::Index::capture(state, workspace)
                 });
-            if let Some(inbox) = inbox
-                && inbox.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("Inbox uses direct bindings"),
-                    )
-                    .is_ok()
-            {
-                inbox.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::InboxPreview(binding) = effect {
-            let preview =
-                inbox_preview::Preview::capture(state, state.is_compact());
-            if let Some(preview) = preview
-                && preview.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("Inbox preview uses direct bindings"),
-                    )
-                    .is_ok()
-            {
-                preview.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::ModelsPage(binding) = effect {
-            let active = state.with_workspace(|workspace| {
-                models_page::Index::capture(workspace, false)
-            });
-            if let Some(index) = active
-                && index.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!(
-                                "the Models page uses a direct binding"
-                            )
-                        },
-                    )
-                    .is_ok()
-            {
-                index.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::PairFlow(binding) = effect {
-            if pair_flow::capture(state)
-                .is_some_and(|view| view.admits(binding))
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("pairing uses a direct binding"),
-                    )
-                    .is_ok()
-            {
-                pair_flow::apply(state, binding.action);
-            }
-            return;
-        }
-        if let Effect::SetupReady(binding) = effect {
-            let model = state.active_model_choice();
-            let active = state.with_workspace(|workspace| {
-                setup_ready::Snapshot::capture(state, workspace, &model)
-            });
-            if let Some(snapshot) = active
-                && snapshot.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!("the first task uses a direct binding")
-                        },
-                    )
-                    .is_ok()
-            {
-                snapshot.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::SetupRepos(binding) = effect {
-            let active = state.with_workspace(|workspace| {
-                setup_repos::Index::capture(state, workspace)
-            });
-            if let Some(index) = active
-                && index.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!(
-                                "setup repositories use a direct binding"
-                            )
-                        },
-                    )
-                    .is_ok()
-            {
-                index.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::Setup(binding) = effect {
-            if let Some(setup) = setup::Snapshot::capture_current(state)
-                && setup.view.admits(binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("setup uses a direct binding"),
-                    )
-                    .is_ok()
-            {
-                setup.apply(state, binding);
-            }
-            return;
-        }
-        if let Effect::AgentForm(binding) = effect {
-            let valid = state
-                .agent_form_view(&current.owner.package)
-                .is_some_and(|view| view.admits(binding));
-            if valid
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("Agent form uses a direct binding"),
-                    )
-                    .is_ok()
-            {
-                state.apply_agent_form(binding.clone());
-            }
-            return;
-        }
-        if let Effect::IssueForm(binding) = effect {
-            let valid = state
-                .issue_form_view(&current.owner.package)
-                .is_some_and(|view| view.admits(binding));
-            if valid
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| unreachable!("issue editor uses a direct binding"),
-                    )
-                    .is_ok()
-            {
-                state.apply_issue_form(binding.clone());
-            }
-            return;
-        }
-        if let Effect::SecretEntry(binding) = effect {
-            if state.allows_secret_entry(*binding)
-                && self
-                    .dispatcher
-                    .activate(
-                        &self.registry,
-                        &current.owner,
-                        &event,
-                        |candidate| candidate == effect,
-                        |_| {
-                            unreachable!(
-                                "credential prompts use direct bindings"
-                            )
-                        },
-                    )
-                    .is_ok()
-            {
-                state.apply_secret_entry(*binding);
-            }
-            return;
-        }
-        let opened_from = match effect {
-            Effect::OpenOverlay(id) => current
-                .frame
-                .overlays
-                .get(id)
-                .and_then(|overlay| {
-                    overlay.anchors().find(|anchor| {
-                        self.registry.handle(current.mount, anchor)
-                            == Some(handle)
-                            && current.overlays.can_open_from(
-                                &current.frame,
-                                id,
-                                anchor,
-                            )
-                    })
-                })
-                .cloned(),
-            _ => None,
-        };
-        let overlay_effect = match effect {
-            Effect::OpenOverlay(_) => Some(opened_from.is_some()),
-            Effect::DismissOverlay(id) => Some(
-                current.overlays.top() == Some(id)
-                    && self.project_picker_can_close(state, id),
-            ),
-            _ => None,
-        };
-        if let Some(valid) = overlay_effect {
-            if !valid {
+                if let Some(index) = index
+                    && index
+                        .view(
+                            self.viewports
+                                .get(&NodeKey(plugin_directory::KEY.into())),
+                        )
+                        .bind(binding.action.clone())
+                        .as_ref()
+                        == Some(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    index.apply(state, binding.clone());
+                }
                 return;
             }
-            let accepted = self.dispatcher.activate(
-                &self.registry,
-                &current.owner,
-                &event,
-                |candidate| candidate == effect,
-                |_| unreachable!("root navigation uses direct bindings"),
-            );
-            if let Ok(accepted) = accepted {
-                match accepted.effect {
-                    Effect::OpenOverlay(id) => {
-                        if id.0 == project_picker::OVERLAY {
-                            state.begin_project_picker(self.installation);
-                        }
-                        let restore_field =
-                            state.client_editors.suspend_preedit();
-                        let overlay = &current.frame.overlays[&id];
-                        self.overlays.open(
-                            id,
-                            overlay,
-                            opened_from.expect("validated overlay anchor"),
-                            restore_field,
-                        );
-                        self.overlay_changed = true;
+            Effect::ProjectPicker(binding) => {
+                let valid = self
+                    .overlays
+                    .top()
+                    .is_some_and(|id| id.0 == project_picker::OVERLAY)
+                    && state
+                        .project_picker_view(self.installation)
+                        .admits(binding);
+                if valid && self.activate_direct(&owner, &event, &effect) {
+                    match binding.action {
+                        PickerAction::Cancel => self.close_top(state),
+                        PickerAction::Submit => state
+                            .apply_project_picker(self.installation, binding),
                     }
-                    Effect::DismissOverlay(_) => self.close_top(state),
-                    _ => unreachable!(
-                        "the dispatcher resolved the same overlay effect"
-                    ),
                 }
+                return;
             }
-            return;
+            Effect::PhoneNavigation(binding) => {
+                if phone_layout(state)
+                    && phone_navigation::capture(state)
+                        .bind(binding.action)
+                        .as_ref()
+                        == Some(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    phone_navigation::apply(state, binding.action);
+                }
+                return;
+            }
+            Effect::Sidebar(binding) | Effect::PhoneList(binding) => {
+                let compact = phone_layout(state);
+                let (project, route) = state.with_workspace(|workspace| {
+                    (
+                        workspace.active_project_id(),
+                        heiko_ui_client::route::Route::from(workspace.route()),
+                    )
+                });
+                let project = project.as_ref().map(|project| project.as_str());
+                let pages = state.client_page_entries();
+                let index = if matches!(effect, Effect::PhoneList(_)) {
+                    let Some(kind) = ListKind::for_route(&route).filter(|_| {
+                        compact && current.overlays.top().is_none()
+                    }) else {
+                        return;
+                    };
+                    sidebar::Index::phone_body(state, kind, project, &pages)
+                } else {
+                    let was_compact = self
+                        .input
+                        .as_ref()
+                        .is_some_and(|input| input.phone_drawer.is_some());
+                    if compact != was_compact
+                        || (compact
+                            && !current
+                                .overlays
+                                .top()
+                                .is_some_and(|id| id.0 == DRAWER))
+                    {
+                        return;
+                    }
+                    sidebar::Index::capture(state, project, &pages, compact)
+                };
+                if let Some((target, toggle)) = index.resolve(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    target.apply(state, toggle);
+                }
+                return;
+            }
+            Effect::RepositoryAdd(binding) => {
+                let entry = state.with_workspace(|workspace| {
+                    repository_add::Entry::capture(
+                        state,
+                        workspace,
+                        self.viewports
+                            .get(&NodeKey(repository_add::PROGRESS.into())),
+                    )
+                });
+                if let Some(entry) = entry
+                    && entry.admits(binding)
+                    && (tx.is_some()
+                        || !matches!(
+                            binding.action,
+                            heiko_ui_client::repository_add::Action::ChooseFolder {}
+                        ))
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    entry.apply(state, tx, binding.action.clone());
+                }
+                return;
+            }
+            Effect::RepositoryRows(binding) => {
+                if let Some(target) = repository_rows::resolve(state, binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    repository_rows::apply(state, binding, target);
+                }
+                return;
+            }
+            Effect::InboxList(binding) => {
+                let inbox = inbox_list::Page::capture(
+                    state,
+                    state.is_compact(),
+                    |key| self.viewports.get(&NodeKey(key.to_owned())),
+                );
+                if let Some(inbox) = inbox
+                    && inbox.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    inbox.apply(state, binding);
+                }
+                return;
+            }
+            Effect::InboxPreview(binding) => {
+                let preview =
+                    inbox_preview::Preview::capture(state, state.is_compact());
+                if let Some(preview) = preview
+                    && preview.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    preview.apply(state, binding);
+                }
+                return;
+            }
+            Effect::ModelsPage(binding) => {
+                let active = state.with_workspace(|workspace| {
+                    models_page::Index::capture(workspace, false)
+                });
+                if let Some(index) = active
+                    && index.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    index.apply(state, binding);
+                }
+                return;
+            }
+            Effect::PairFlow(binding) => {
+                if pair_flow::capture(state)
+                    .is_some_and(|view| view.admits(binding))
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    pair_flow::apply(state, binding.action);
+                }
+                return;
+            }
+            Effect::SetupReady(binding) => {
+                let model = state.active_model_choice();
+                let active = state.with_workspace(|workspace| {
+                    setup_ready::Snapshot::capture(state, workspace, &model)
+                });
+                if let Some(snapshot) = active
+                    && snapshot.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    snapshot.apply(state, binding);
+                }
+                return;
+            }
+            Effect::SetupRepos(binding) => {
+                let active = state.with_workspace(|workspace| {
+                    setup_repos::Index::capture(state, workspace)
+                });
+                if let Some(index) = active
+                    && index.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    index.apply(state, binding);
+                }
+                return;
+            }
+            Effect::Setup(binding) => {
+                if let Some(setup) = setup::Snapshot::capture_current(state)
+                    && setup.view.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    setup.apply(state, binding);
+                }
+                return;
+            }
+            Effect::AgentForm(binding) => {
+                let valid = state
+                    .agent_form_view(&owner.package)
+                    .is_some_and(|view| view.admits(binding));
+                if valid && self.activate_direct(&owner, &event, &effect) {
+                    state.apply_agent_form(binding.clone());
+                }
+                return;
+            }
+            Effect::IssueForm(binding) => {
+                let valid = state
+                    .issue_form_view(&owner.package)
+                    .is_some_and(|view| view.admits(binding));
+                if valid && self.activate_direct(&owner, &event, &effect) {
+                    state.apply_issue_form(binding.clone());
+                }
+                return;
+            }
+            Effect::SecretEntry(binding) => {
+                if state.allows_secret_entry(*binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    state.apply_secret_entry(*binding);
+                }
+                return;
+            }
+            Effect::OpenOverlay(id) => {
+                let opened_from = current
+                    .frame
+                    .overlays
+                    .get(id)
+                    .and_then(|overlay| {
+                        overlay.anchors().find(|anchor| {
+                            self.registry.handle(current.mount, anchor)
+                                == Some(handle)
+                                && current.overlays.can_open_from(
+                                    &current.frame,
+                                    id,
+                                    anchor,
+                                )
+                        })
+                    })
+                    .cloned();
+                if let Some(anchor) = opened_from
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    if id.0 == project_picker::OVERLAY {
+                        state.begin_project_picker(self.installation);
+                    }
+                    let restore_field = state.client_editors.suspend_preedit();
+                    let overlay = &self
+                        .rendered
+                        .as_ref()
+                        .expect("rendered frame")
+                        .frame
+                        .overlays[id];
+                    self.overlays.open(
+                        id.clone(),
+                        overlay,
+                        anchor,
+                        restore_field,
+                    );
+                    self.overlay_changed = true;
+                }
+                return;
+            }
+            Effect::DismissOverlay(id) => {
+                if current.overlays.top() == Some(id)
+                    && self.project_picker_can_close(state, id)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    self.close_top(state);
+                }
+                return;
+            }
+            _ => {}
         }
         if self.input.as_ref().is_some_and(|input| {
             input.setup.is_some() || input.pair_flow.is_some()
