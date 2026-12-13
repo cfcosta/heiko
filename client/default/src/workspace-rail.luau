@@ -2,6 +2,9 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local workspace_conflicts = require("workspace-conflicts")
+local workspace_diff = require("workspace-diff")
+local workspace_move = require("workspace-move")
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
 	local rows: { heiko.Piece } = {}
@@ -488,7 +491,16 @@ local function render(
 	end
 
 	local banners = render_banners(rail, nav)
-	local surface = if rail.has_surface then children["native/workspace-surface"] else nil
+	local surface: heiko.Piece? = nil
+	if rail.surface == "combined_diff" and window.workspace_diff then
+		surface = workspace_diff.render(window.workspace_diff, window, nav, children)
+	elseif rail.surface == "conflicts" and window.workspace_conflicts then
+		surface = workspace_conflicts.render(window.workspace_conflicts, window, nav)
+	elseif rail.surface == "your_changes" and window.workspace_move then
+		surface = workspace_move.render(window.workspace_move, window, nav, children)
+	elseif rail.has_surface then
+		surface = children["native/workspace-surface"]
+	end
 	local main_anchor = render_main_anchor(rail.origin_sync)
 
 	if compact then

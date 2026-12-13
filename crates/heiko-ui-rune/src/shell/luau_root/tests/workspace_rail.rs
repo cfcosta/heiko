@@ -35,6 +35,27 @@ fn install_workspace_rail_root(state: &mut RuneShellState) {
                     )
                     .into(),
                 ),
+                (
+                    "workspace-diff".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-diff.luau"
+                    )
+                    .into(),
+                ),
+                (
+                    "workspace-conflicts".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-conflicts.luau"
+                    )
+                    .into(),
+                ),
+                (
+                    "workspace-move".into(),
+                    include_str!(
+                        "../../../../../../client/default/src/workspace-move.luau"
+                    )
+                    .into(),
+                ),
             ]
             .into(),
         ),

@@ -231,6 +231,42 @@ define_client_slice!(
     luau_types: crate::review_merge::LUAU_TYPES,
 );
 
+define_client_slice!(
+    WorkspaceDiff,
+    mod: workspace_diff,
+    effect: WorkspaceDiff,
+    prop: "workspace_diff",
+    key_prefix: "workspace-diff",
+    view_type: "WorkspaceDiff",
+    action_type: "WorkspaceDiffAction",
+    unavailable: "this Workspace combined diff action is unavailable",
+    luau_types: crate::workspace_diff::LUAU_TYPES,
+);
+
+define_client_slice!(
+    WorkspaceConflicts,
+    mod: workspace_conflicts,
+    effect: WorkspaceConflicts,
+    prop: "workspace_conflicts",
+    key_prefix: "workspace-conflicts",
+    view_type: "WorkspaceConflicts",
+    action_type: "WorkspaceConflictsAction",
+    unavailable: "this Workspace conflicts action is unavailable",
+    luau_types: crate::workspace_conflicts::LUAU_TYPES,
+);
+
+define_client_slice!(
+    WorkspaceMove,
+    mod: workspace_move,
+    effect: WorkspaceMove,
+    prop: "workspace_move",
+    key_prefix: "workspace-move",
+    view_type: "WorkspaceMove",
+    action_type: "WorkspaceMoveAction",
+    unavailable: "this Workspace move action is unavailable",
+    luau_types: crate::workspace_move::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -241,6 +277,9 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::PairFlow);
         $cb!($crate::slice::IssuesBoard);
         $cb!($crate::slice::WorkspaceRail);
+        $cb!($crate::slice::WorkspaceDiff);
+        $cb!($crate::slice::WorkspaceConflicts);
+        $cb!($crate::slice::WorkspaceMove);
         $cb!($crate::slice::ReviewStatus);
         $cb!($crate::slice::IssueDetail);
         $cb!($crate::slice::PlanScreen);

@@ -49,7 +49,10 @@ pub mod sidebar;
 pub mod slice;
 pub mod transcript_page;
 pub mod type_names;
+pub mod workspace_conflicts;
+pub mod workspace_diff;
 pub mod workspace_filter;
+pub mod workspace_move;
 pub mod workspace_rail;
 pub mod workspace_terminal;
 

@@ -56,6 +56,9 @@ mod issues_board;
 mod plan_screen;
 mod review_draft;
 mod review_merge;
+mod workspace_conflicts;
+mod workspace_diff;
+mod workspace_move;
 mod workspace_rail;
 
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
@@ -426,6 +429,9 @@ struct Input {
     transcript_page: Option<transcript_page::TranscriptPage>,
     inspector: Option<inspector::Inspector>,
     workspace_rail: Option<workspace_rail::WorkspaceRail>,
+    workspace_diff: Option<workspace_diff::WorkspaceDiff>,
+    workspace_conflicts: Option<workspace_conflicts::WorkspaceConflicts>,
+    workspace_move: Option<workspace_move::WorkspaceMove>,
     review_status: Option<review_status::ReviewStatus>,
     review_draft: Option<review_draft::ReviewDraft>,
     review_merge: Option<review_merge::ReviewMerge>,
@@ -718,6 +724,11 @@ impl Input {
             plan_screen::PlanScreen::capture(state, approved_plans);
         let workspace_rail =
             workspace_rail::WorkspaceRail::capture(state, compact);
+        let workspace_diff = workspace_diff::WorkspaceDiff::capture(state);
+        let workspace_conflicts =
+            workspace_conflicts::WorkspaceConflicts::capture(state, compact);
+        let workspace_move =
+            workspace_move::WorkspaceMove::capture(state, compact);
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -836,6 +847,9 @@ impl Input {
                 transcript_page,
                 inspector,
                 workspace_rail,
+                workspace_diff,
+                workspace_conflicts,
+                workspace_move,
                 review_status,
                 review_draft,
                 review_merge,
@@ -995,6 +1009,9 @@ impl Input {
         {
             mount(workspace_rail::SURFACE_SLOT);
         }
+        if self.workspace_move.is_some() {
+            mount(workspace_move::COMMIT_TITLE_SLOT);
+        }
         if self
             .review_status
             .as_ref()
@@ -1053,6 +1070,21 @@ impl Input {
             &mut props,
             "workspace_rail",
             self.workspace_rail.as_ref().map(|r| &r.view),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_diff",
+            self.workspace_diff.as_ref().map(|d| &d.view),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_conflicts",
+            self.workspace_conflicts.as_ref().map(|c| &c.view),
+        );
+        insert_prop(
+            &mut props,
+            "workspace_move",
+            self.workspace_move.as_ref().map(|m| &m.view),
         );
         insert_prop(
             &mut props,
@@ -2160,6 +2192,12 @@ impl Live {
                                 .workspace_rail
                                 .as_ref()?
                                 .draw_surface(state, frame.layout, frame.theme),
+                            workspace_move::COMMIT_TITLE_SLOT => Some(
+                                workspace_move::draw_commit_title(
+                                    state,
+                                    frame.theme,
+                                ),
+                            ),
                             review_status::CONTROLS_SLOT => self
                                 .input
                                 .as_ref()?
@@ -3037,6 +3075,49 @@ impl Live {
                     rail,
                     |r| r.admits(binding),
                     |_, r| r.apply(state, binding),
+                );
+                return;
+            }
+            Effect::WorkspaceDiff(binding) => {
+                let diff = workspace_diff::WorkspaceDiff::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    diff,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
+                );
+                return;
+            }
+            Effect::WorkspaceConflicts(binding) => {
+                let conflicts =
+                    workspace_conflicts::WorkspaceConflicts::capture(
+                        state,
+                        state.is_compact(),
+                    );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    conflicts,
+                    |c| c.admits(binding),
+                    |_, c| c.apply(state, binding),
+                );
+                return;
+            }
+            Effect::WorkspaceMove(binding) => {
+                let move_slice = workspace_move::WorkspaceMove::capture(
+                    state,
+                    state.is_compact(),
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    move_slice,
+                    |m| m.admits(binding),
+                    |_, m| m.apply(state, binding),
                 );
                 return;
             }
@@ -4812,6 +4893,9 @@ end}
     mod theme_tokens;
     mod transcript_page;
     mod virtual_rows;
+    mod workspace_conflicts;
+    mod workspace_diff;
+    mod workspace_move;
     mod workspace_rail;
     mod workspace_repositories;
     mod workspace_terminal;
