@@ -19,7 +19,7 @@ t.screen("models screen activates a model and emits SetDefaultModel", function(a
 
 	local target = nil
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.find(el.text, "gpt-", 1, true) then
+		if el.kind == "button" and (string.find(el.id, "model-gpt-", 1, true) or string.find(string.lower(el.text), "gpt-", 1, true)) then
 			target = el
 			break
 		end

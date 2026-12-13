@@ -285,11 +285,31 @@ local function sidebar_buttons(app, label)
 	return result
 end
 
+local function desktop_sidebar_buttons(app, label)
+	local has_rail = false
+	for _, el in app:elements() do
+		if el.id == "client-list-desktop-sidebar" then
+			has_rail = true
+			break
+		end
+	end
+	if not has_rail then
+		return {}
+	end
+	local result = {}
+	for _, el in app:elements() do
+		if el.kind == "button" and el.text == label and string.sub(el.id, 1, 7) == "client-" and el.x < 244 then
+			table.insert(result, el.id)
+		end
+	end
+	return result
+end
+
 t.screen("client_sidebar keeps exact run IDs and the contributed project route", function(app)
 	app:resize(1440, 1500)
 	app:open("client-sidebar-ready")
 	app:take_events()
-	local duplicates = sidebar_buttons(app, "Duplicate sidebar title")
+	local duplicates = desktop_sidebar_buttons(app, "Duplicate sidebar title")
 	t.equal(#duplicates, 2)
 	assert(duplicates[1] ~= duplicates[2])
 	local routes = {}
@@ -300,7 +320,7 @@ t.screen("client_sidebar keeps exact run IDs and the contributed project route",
 	t.equal(routes['Run(RunId("sidebar-topic-a"))'], true)
 	t.equal(routes['Run(RunId("sidebar-topic-b"))'], true)
 	local latest = app:route()
-	local contributed = sidebar_buttons(app, "MCP servers")
+	local contributed = desktop_sidebar_buttons(app, "MCP servers")
 	t.equal(#contributed, 1)
 	app:click(contributed[1])
 	t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "heiko-agent"} }')
@@ -314,22 +334,22 @@ end)
 t.screen("client_sidebar keeps collapsed groups across the desktop breakpoint", function(app)
 	app:resize(720, 1500)
 	app:open("client-sidebar-ready")
-	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 2)
-	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 1)
+	t.equal(#desktop_sidebar_buttons(app, "Duplicate sidebar title"), 2)
+	t.equal(#desktop_sidebar_buttons(app, "Nested sidebar run"), 1)
 	app:assert_visible("docbert")
-	local collapse = sidebar_buttons(app, "Collapse runs under Duplicate sidebar title")
+	local collapse = desktop_sidebar_buttons(app, "Collapse runs under Duplicate sidebar title")
 	t.equal(#collapse, 1)
 	app:click(collapse[1])
-	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 0)
+	t.equal(#desktop_sidebar_buttons(app, "Nested sidebar run"), 0)
 	app:resize(719, 1500)
-	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 0)
+	t.equal(#desktop_sidebar_buttons(app, "Duplicate sidebar title"), 0)
 	app:resize(720, 1500)
-	t.equal(#sidebar_buttons(app, "Duplicate sidebar title"), 2)
-	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 0)
-	local expand = sidebar_buttons(app, "Expand runs under Duplicate sidebar title")
+	t.equal(#desktop_sidebar_buttons(app, "Duplicate sidebar title"), 2)
+	t.equal(#desktop_sidebar_buttons(app, "Nested sidebar run"), 0)
+	local expand = desktop_sidebar_buttons(app, "Expand runs under Duplicate sidebar title")
 	t.equal(#expand, 1)
 	app:click(expand[1])
-	t.equal(#sidebar_buttons(app, "Nested sidebar run"), 1)
+	t.equal(#desktop_sidebar_buttons(app, "Nested sidebar run"), 1)
 	t.equal(#app:take_events(), 0)
 end)
 

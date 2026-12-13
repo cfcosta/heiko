@@ -10,7 +10,8 @@ end
 
 local function render(window: heiko.Window, nav: heiko.Navigation, name_field: heiko.Piece, create_only: boolean?): (heiko.Piece, heiko.Overlay)
 	local picker = assert(window.project_picker)
-	local projects: {heiko.Piece} = {}
+	local selected_btn: heiko.Piece? = nil
+	local others: {heiko.Piece} = {}
 	if not create_only then
 		local active = window.navigation.project
 		for _, project in window.navigation.projects do
@@ -21,15 +22,23 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 				selected = selected,
 			})
 			if selected then
-				table.insert(projects, 1, target)
+				selected_btn = target
 			else
-				table.insert(projects, target)
+				table.insert(others, target)
 			end
 		end
 	end
-	table.insert(projects, ui.style(ui.button("+", nav.open_overlay("project-create"), "project-create-open"), {
+	local add_btn = ui.style(ui.button("+", nav.open_overlay("project-create"), "project-create-open"), {
 		accessible_name = "Add project",
-	}))
+	})
+	local header_row: {heiko.Piece} = {}
+	if selected_btn then
+		table.insert(header_row, selected_btn)
+	end
+	table.insert(header_row, add_btn)
+	local trigger: heiko.Piece = if #others > 0
+		then ui.style(ui.stack({ui.row(header_row), ui.row(others)}), {spacing = "small"})
+		else ui.row(header_row)
 
 	local content: {heiko.Piece} = {
 		ui.style(ui.text("New project"), {text = "heading"}),
@@ -50,7 +59,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 			disabled = not picker.valid_name or picker.phase == "saving" or picker.phase == "offline",
 		}),
 	}))
-	return ui.row(projects), ui.overlay({
+	return trigger, ui.overlay({
 		id = "project-create",
 		anchor = "project-create-open",
 		label = "New project",
