@@ -108,6 +108,13 @@ pub struct ClientContribution {
     pub contribution: ContributionId,
 }
 
+/// A client action bound to the exact snapshot revision that offered it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevisionBinding<A> {
+    pub action: A,
+    pub revision: String,
+}
+
 /// The exact reference for a row, including the revision the client saw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

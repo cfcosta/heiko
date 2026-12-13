@@ -30,11 +30,7 @@ pub enum Action {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Binding {
-    pub revision: String,
-    pub action: Action,
-}
+pub type Binding = crate::RevisionBinding<Action>;
 
 impl View {
     pub fn contains(&self, id: &str) -> bool {

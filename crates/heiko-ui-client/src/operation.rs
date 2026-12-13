@@ -130,13 +130,7 @@ impl Frozen {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ContractError> {
-        if bytes.len() > MAX_BYTES {
-            return Err(error(".", "operation exceeds the payload limit"));
-        }
-        let json = std::str::from_utf8(bytes)
-            .map_err(|_| error(".", "invalid UTF-8"))?;
-        decode_json::<UniqueKeys>(json)?;
-        Self::encode(decode_json(json)?)
+        Self::encode(decode_checked(bytes)?)
     }
 
     pub fn request(&self) -> &Request {
@@ -187,18 +181,37 @@ impl Frozen {
             check_identity("submitted revision", revision.as_str())?;
         }
         method.validate_arguments(&request.arguments)?;
-        let bytes = serde_json::to_vec(&request)
-            .map_err(|why| error(".", &why.to_string()))?;
-        if bytes.len() > MAX_BYTES {
-            return Err(error(".", "operation exceeds the payload limit"));
-        }
-        let hash = Sha256::digest(&bytes).into();
+        let (bytes, hash) = encode_checked(&request)?;
         Ok(Self {
             request,
             bytes,
             hash,
         })
     }
+}
+
+pub(crate) fn decode_checked<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, ContractError> {
+    if bytes.len() > MAX_BYTES {
+        return Err(error(".", "operation exceeds the payload limit"));
+    }
+    let json =
+        std::str::from_utf8(bytes).map_err(|_| error(".", "invalid UTF-8"))?;
+    decode_json::<UniqueKeys>(json)?;
+    decode_json(json)
+}
+
+pub(crate) fn encode_checked<T: Serialize>(
+    request: &T,
+) -> Result<(Vec<u8>, [u8; 32]), ContractError> {
+    let bytes = serde_json::to_vec(request)
+        .map_err(|why| error(".", &why.to_string()))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(error(".", "operation exceeds the payload limit"));
+    }
+    let hash = Sha256::digest(&bytes).into();
+    Ok((bytes, hash))
 }
 
 /// Stable resource address carried by a terminal answer.

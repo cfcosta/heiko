@@ -30,11 +30,7 @@ pub enum Action {
     Submit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Binding {
-    pub revision: String,
-    pub action: Action,
-}
+pub type Binding = crate::RevisionBinding<Action>;
 
 impl View {
     /// Invalid or disabled actions can be drawn, but activation still checks

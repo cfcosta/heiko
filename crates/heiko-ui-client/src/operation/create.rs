@@ -6,20 +6,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
-use super::{
-    MAX_BYTES,
-    OperationId,
-    SubmittedFields,
-    UniqueKeys,
-    check_identity,
-    error,
-};
+use super::{OperationId, SubmittedFields, check_identity, error};
+#[cfg(test)]
+use crate::decode_json;
 use crate::{
     ContractError,
     contract::{CommandTarget, Scope, is_identifier, unique_names},
-    decode_json,
     resolve::PublicPin,
 };
 
@@ -61,13 +54,7 @@ impl Frozen {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ContractError> {
-        if bytes.len() > MAX_BYTES {
-            return Err(error(".", "operation exceeds the payload limit"));
-        }
-        let json = std::str::from_utf8(bytes)
-            .map_err(|_| error(".", "invalid UTF-8"))?;
-        decode_json::<UniqueKeys>(json)?;
-        Self::encode(decode_json(json)?)
+        Self::encode(super::decode_checked(bytes)?)
     }
 
     pub fn decode_for(
@@ -137,12 +124,7 @@ impl Frozen {
             }
         }
 
-        let bytes = serde_json::to_vec(&request)
-            .map_err(|why| error(".", &why.to_string()))?;
-        if bytes.len() > MAX_BYTES {
-            return Err(error(".", "operation exceeds the payload limit"));
-        }
-        let hash = Sha256::digest(&bytes).into();
+        let (bytes, hash) = super::encode_checked(&request)?;
         Ok(Self {
             request,
             bytes,

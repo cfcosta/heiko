@@ -31,11 +31,7 @@ pub enum Action {
     Answer { id: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
-    pub action: Action,
-    pub revision: String,
-}
+pub type Binding = crate::RevisionBinding<Action>;
 
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {

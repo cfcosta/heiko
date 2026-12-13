@@ -165,6 +165,35 @@ pub fn virtual_range(
     start..start + length
 }
 
+/// The resolved virtual-list slice and optional re-anchored index for one
+/// collection revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualWindow {
+    pub start: usize,
+    pub anchor_index: Option<usize>,
+    pub range: Range<usize>,
+}
+
+/// Resolve the visible row anchor on revision changes and return the bounded
+/// virtual-list window for the current revision.
+pub fn virtual_window(
+    count: usize,
+    viewport: Option<&VirtualViewport>,
+    revision: &str,
+    locate_anchor: impl FnOnce(&str) -> Option<usize>,
+) -> VirtualWindow {
+    let anchor_index = viewport
+        .filter(|view| view.revision != revision)
+        .and_then(|view| view.anchor.as_ref())
+        .and_then(|anchor| locate_anchor(&anchor.0));
+    let range = virtual_range(count, viewport, anchor_index);
+    VirtualWindow {
+        start: range.start,
+        anchor_index,
+        range,
+    }
+}
+
 /// A contiguous slice of one collection revision. Only these rows carry UI
 /// nodes and bindings. `count` includes the rows outside the slice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
