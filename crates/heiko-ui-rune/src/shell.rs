@@ -55,7 +55,10 @@ pub(crate) mod desktop_layout;
 mod frame;
 pub mod legacy_child;
 mod luau_root;
-pub(crate) use luau_root::repository_rows::Operations as RepositoryOperations;
+pub(crate) use luau_root::{
+    repository_add as repository_folder,
+    repository_rows::Operations as RepositoryOperations,
+};
 mod mcp_summary;
 pub mod navigation;
 pub mod packaged_root;
@@ -97,6 +100,7 @@ fn uses_native_route(state: &RuneShellState) -> bool {
         Route::Setup(step) => {
             matches!(step, heiko_ui_state::setup::SetupStep::Repos)
                 && !ws.project_add_clones.is_empty()
+                && !ws.scoped_project_clones()
                 || !matches!(
                     &state.window_root,
                     root::ActiveRoot::Installed {

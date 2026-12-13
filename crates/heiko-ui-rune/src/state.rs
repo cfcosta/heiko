@@ -414,15 +414,6 @@ pub struct PluginEntry {
     pub status_note: Option<String>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) enum LocalRepoAdd {
-    #[default]
-    Idle,
-    Choosing,
-    Adding(String),
-    Finished(Result<String, String>),
-}
-
 /// Repository entry shown on the Repositories screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoEntry {
@@ -793,7 +784,7 @@ pub struct RuneShellState {
     pub(crate) repository_operations: crate::shell::RepositoryOperations,
     /// The desktop host can open a repository folder picker.
     pub local_repo_folders_available: bool,
-    pub(crate) local_repo_add: LocalRepoAdd,
+    pub(crate) local_repo_add: crate::shell::repository_folder::Flow,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
@@ -962,7 +953,7 @@ impl RuneShellState {
             repository_focus: None,
             repository_operations: Default::default(),
             local_repo_folders_available: true,
-            local_repo_add: LocalRepoAdd::default(),
+            local_repo_add: Default::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             slash_suggestions_dismissed: false,
@@ -1129,9 +1120,8 @@ impl RuneShellState {
                 result,
             },
         ) = update
-            && matches!(&self.local_repo_add, LocalRepoAdd::Adding(pending) if pending == request)
         {
-            self.local_repo_add = LocalRepoAdd::Finished(result.clone());
+            crate::shell::repository_folder::finish(self, request, result);
         }
         if let HostUpdate::Picture { picture, data, .. } = update
             && let Some(preview) =

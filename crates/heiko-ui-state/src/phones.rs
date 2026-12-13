@@ -512,6 +512,7 @@ mod tests {
                 E::CloneRepos {
                     repos: vec!["owner/name".into()],
                     into: crate::workspace::AddTo::Own,
+                    request: None,
                 },
                 true,
             ),

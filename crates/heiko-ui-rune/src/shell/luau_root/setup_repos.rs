@@ -60,14 +60,28 @@ impl Index {
             && unavailable_selected == 0
             && (!selected.is_empty() || show_project_name);
         let can_skip = !matches!(workspace.adding_to, AddTo::Project(_));
-        let title = match workspace.adding_to {
-            AddTo::New(_) => "New project",
-            AddTo::Project(_) => "Add a repository",
-            AddTo::Own => "Pick repositories",
+        let title = match &workspace.adding_to {
+            AddTo::New(_) => "New project".to_owned(),
+            AddTo::Project(project) if workspace.scoped_project_clones() => {
+                let catalog = &workspace.synced.catalog;
+                match catalog
+                    .project(project)
+                    .filter(|_| catalog.is_listed_project(project))
+                {
+                    Some(project) => format!(
+                        "Add a repository to {}",
+                        capped(&project.name, 100)
+                    ),
+                    None => "The destination project is no longer listed."
+                        .to_owned(),
+                }
+            }
+            AddTo::Project(_) => "Add a repository".to_owned(),
+            AddTo::Own => "Pick repositories".to_owned(),
         };
-        let submit = match (title, selected.len()) {
-            ("New project", 0) => "Create project".into(),
-            ("Add a repository", 0) => "Add repositories".into(),
+        let submit = match (&workspace.adding_to, selected.len()) {
+            (AddTo::New(_), 0) => "Create project".into(),
+            (AddTo::Project(_), 0) => "Add repositories".into(),
             (_, 0) => "Clone repositories".into(),
             (_, 1) => "Clone 1 repository".into(),
             (_, count) => format!("Clone {count} repositories"),
@@ -160,7 +174,7 @@ impl Index {
                 total_repositories: total,
                 selected: selected.len(),
                 unavailable_selected,
-                title: title.into(),
+                title,
                 show_project_name,
                 state: fetch_state,
                 more,

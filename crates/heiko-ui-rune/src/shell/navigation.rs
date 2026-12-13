@@ -242,6 +242,7 @@ fn destination(
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::ModelsPage(_)
         | Effect::RepositoryRows(_)
+        | Effect::RepositoryAdd(_)
         | Effect::PairFlow(_)
         | Effect::Setup(_)
         | Effect::SetupRepos(_)

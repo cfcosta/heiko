@@ -110,6 +110,19 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type RepositoryAddAction = { read kind: "clone" | "choose_folder" } | { read kind: "retry_clone", read row: string }
+export type RepositoryCloneProgress = {
+    read revision: string, read count: number, read start: number, read anchor_index: number?,
+    read destination_available: boolean, read rows: { read [number]: {
+        read id: string, read revision: string, read name: string, read percent: number,
+        read state: "cloning" | "ready" | "failed",
+    } },
+}
+export type RepositoryAdd = {
+    read revision: string, read project: string?, read can_choose_folder: boolean,
+    read status: ("choosing" | "adding" | "added" | "destination_gone" | "access_revoked" | "chooser_failed" | "import_failed")?,
+    read clones: RepositoryCloneProgress?,
+}
 export type RepositoryRowsAction =
     | { read kind: "toggle" | "update" | "open_picker" | "close_picker" | "remove", read repository: string }
     | { read kind: "move", read repository: string, read project: string }
@@ -328,6 +341,7 @@ export type Window = {
     read agent_form: AgentForm?,
     read models_page: ModelsPage?,
     read repository_rows: RepositoryRows?,
+    read repository_add: RepositoryAdd?,
     read pair_flow: PairFlow?,
     read setup: SetupView?,
     read setup_repos: SetupRepositories?,
@@ -362,6 +376,7 @@ export type Navigation = {
     read agent_form: (AgentFormAction) -> Action,
     read models_page: (ModelsPageAction) -> Action,
     read repository_rows: (RepositoryRowsAction) -> Action,
+    read repository_add: (RepositoryAddAction) -> Action,
     read pair_flow: (PairAction) -> Action,
     read setup: (SetupAction) -> Action,
     read setup_repos: (SetupReposAction) -> Action,

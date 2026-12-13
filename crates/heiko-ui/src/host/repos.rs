@@ -385,8 +385,9 @@ pub(super) fn clone_into_heiko(
     name: &str,
     into: &AddTo,
     existing_project: Option<ProjectId>,
+    request: Option<uuid::Uuid>,
     out: &super::driver::OutTx,
-) {
+) -> tokio::task::JoinHandle<()> {
     let report = {
         let name = name.to_owned();
         move |state, id| {
@@ -399,6 +400,7 @@ pub(super) fn clone_into_heiko(
                 Some(project) => SetupUpdate::CloneForProject {
                     project: project.clone(),
                     clone,
+                    request,
                 },
                 None => SetupUpdate::Clone(clone),
             }
@@ -445,7 +447,7 @@ pub(super) fn clone_into_heiko(
         };
         let update = report(state, id);
         super::driver::send_update(&out, HostUpdate::Setup(update));
-    });
+    })
 }
 
 impl Host {

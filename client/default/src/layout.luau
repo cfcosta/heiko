@@ -12,6 +12,7 @@ local plugin_directory = require("plugin-directory")
 local setup = require("setup")
 local models_page = require("models-page")
 local repository_rows = require("repository-rows")
+local repository_add = require("repository-add")
 local pair_flow = require("pair-flow")
 
 local layout = {}
@@ -81,6 +82,10 @@ end
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	if window.pair_flow then
 		return pair_flow.render(window.pair_flow, navigation, children)
+	end
+	local adding = window.repository_add
+	if adding and adding.clones then
+		return repository_add.render_progress(adding, adding.clones, window, navigation)
 	end
 	if window.setup then
 		return setup.render(window, window.setup, navigation, children)

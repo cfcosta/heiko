@@ -1351,6 +1351,7 @@ mod tests {
         let scoped = HostUpdate::Setup(SetupUpdate::CloneForProject {
             project: "project-7".into(),
             clone,
+            request: Some(uuid::Uuid::new_v4()),
         });
         assert!(!transient(&scoped));
         let delivered = decode_down(Down::Message {

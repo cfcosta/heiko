@@ -159,7 +159,7 @@ fn exercise(roots: &Catalog, root: &Choice, width: f32) {
     let clones = outbound
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::CloneRepos { repos, into } => {
+            WorkspaceEvent::CloneRepos { repos, into, .. } => {
                 Some((repos.clone(), into.clone()))
             }
             _ => None,

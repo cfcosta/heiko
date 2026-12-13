@@ -1,5 +1,6 @@
 local heiko = require("heiko")
 local ui = heiko.ui
+local repository_add = require("repository-add")
 
 local function caption(text: string): heiko.Piece
 	return ui.style(ui.text(text), {text = "caption"})
@@ -59,7 +60,8 @@ end
 
 local function render(page: heiko.RepositoryRows, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local title = ui.style(ui.text("Repositories"), {text = "heading"})
-	local add = children["native/repository-add"]
+	local destination = window.repository_add
+	local add = if destination then repository_add.render(destination, nav) else children["native/repository-add"]
 	local head = if add then ui.stack({title, add}) else title
 	local repo = page.selected
 	local destinations = page.destinations

@@ -13,7 +13,7 @@ use heiko_ui_state::{
     route::Route,
     workspace::WorkspaceEvent,
 };
-use rune::{Cursor, El, FileDialogOptions, col, row, text};
+use rune::{Cursor, El, col, row, text};
 
 use crate::{
     bridge::{
@@ -24,13 +24,8 @@ use crate::{
     },
     plugins::plugin_setup_meta,
     screens::page_shell,
-    state::{
-        LocalRepoAdd,
-        PluginEntry,
-        RuneShellState,
-        ShellAction,
-        ShellLayout,
-    },
+    shell::repository_folder::{self, Flow as LocalRepoAdd},
+    state::{PluginEntry, RuneShellState, ShellAction, ShellLayout},
 };
 
 pub(crate) fn plugin_directory_route(plugin: &PluginEntry) -> Option<Route> {
@@ -328,10 +323,7 @@ pub(crate) fn plugins_screen(
 }
 
 fn add_local_folder(s: &RuneShellState, project: ProjectId, t: &Theme) -> El {
-    let pending = matches!(
-        s.local_repo_add,
-        LocalRepoAdd::Choosing | LocalRepoAdd::Adding(_)
-    );
+    let pending = repository_folder::pending(s);
     pieces::btn_with(
         None,
         "Add local folder",
@@ -343,48 +335,7 @@ fn add_local_folder(s: &RuneShellState, project: ProjectId, t: &Theme) -> El {
     )
     .key("add-local-folder")
     .on_press_tx(move |state: &mut RuneShellState, tx| {
-        if matches!(
-            state.local_repo_add,
-            LocalRepoAdd::Choosing | LocalRepoAdd::Adding(_)
-        ) {
-            return;
-        }
-        state.local_repo_add = LocalRepoAdd::Choosing;
-        let project = project.clone();
-        tx.open_folder(
-            FileDialogOptions {
-                title: "Choose a Git or Jujutsu repository".to_owned(),
-                ..Default::default()
-            },
-            move |state: &mut RuneShellState, answer, _| {
-                state.local_repo_add = match answer {
-                    Ok(Some(folder)) => {
-                        if state.with_workspace(|ws| {
-                            ws.synced.catalog.is_listed_project(&project)
-                        }) {
-                            let request = uuid::Uuid::new_v4().to_string();
-                            state.pending_workspace_events.push(
-                                WorkspaceEvent::AddLocalRepo {
-                                    request: request.clone(),
-                                    folder,
-                                    project,
-                                },
-                            );
-                            LocalRepoAdd::Adding(request)
-                        } else {
-                            LocalRepoAdd::Finished(Err(
-                                "The destination project is no longer listed."
-                                    .into(),
-                            ))
-                        }
-                    }
-                    Ok(None) => LocalRepoAdd::Idle,
-                    Err(error) => {
-                        LocalRepoAdd::Finished(Err(error.to_string()))
-                    }
-                };
-            },
-        );
+        repository_folder::choose_folder(state, tx, project.clone());
     })
 }
 
@@ -401,7 +352,7 @@ pub(crate) fn repository_add_actions(
                 state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
             });
     let mut actions = row().w_full().justify_end().gap(sp(2.0));
-    if s.local_repo_folders_available
+    if repository_folder::supports_folder(s)
         && !layout.is_phone()
         && let Some(project) = &s.selected_project
     {
@@ -411,13 +362,13 @@ pub(crate) fn repository_add_actions(
             t,
         ));
         let (message, color) = match &s.local_repo_add {
-            LocalRepoAdd::Idle | LocalRepoAdd::Choosing => (
+            LocalRepoAdd::Idle | LocalRepoAdd::Choosing(_) => (
                 "Add an existing Git or Jujutsu checkout in place. A Git folder gets a colocated .jj directory.".to_owned(),
                 t.muted,
             ),
             LocalRepoAdd::Adding(_) => ("Adding local repository…".to_owned(), t.muted),
-            LocalRepoAdd::Finished(Ok(name)) => (format!("Added {name}"), t.green),
-            LocalRepoAdd::Finished(Err(error)) => (format!("Could not add local folder: {error}"), t.red),
+            LocalRepoAdd::Finished { result: Ok(name), .. } => (format!("Added {name}"), t.green),
+            LocalRepoAdd::Finished { result: Err(error), .. } => (format!("Could not add local folder: {error}"), t.red),
         };
         col()
             .w_full()

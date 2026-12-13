@@ -54,6 +54,7 @@ mod overlays;
 mod pair_flow;
 mod phone_navigation;
 mod plugin_directory;
+pub(crate) mod repository_add;
 pub(crate) mod repository_rows;
 mod scoped_plugin;
 mod settings;
@@ -347,6 +348,7 @@ struct Input {
     models_page: Option<heiko_ui_client::models_page::View>,
     model_accounts: Option<models_page::Accounts>,
     repository_rows: Option<heiko_ui_client::repository_rows::View>,
+    repository_add: Option<heiko_ui_client::repository_add::View>,
     pair_flow: Option<heiko_ui_client::pair_flow::View>,
     setup: Option<setup::Snapshot>,
     setup_repos: Option<heiko_ui_client::setup_repos::View>,
@@ -552,6 +554,14 @@ impl Input {
             &public_slots,
             crate::ShellLayout::from_width(viewport.0),
         );
+        let repository_add = state.with_workspace(|workspace| {
+            repository_add::Entry::capture(
+                state,
+                workspace,
+                viewport_for(repository_add::PROGRESS),
+            )
+            .map(|entry| entry.into_view())
+        });
         let repository_rows = state.with_workspace(|workspace| {
             repository_rows::capture(
                 state,
@@ -608,6 +618,7 @@ impl Input {
                 models_page,
                 model_accounts,
                 repository_rows,
+                repository_add,
                 pair_flow: pair_flow::capture(state),
                 setup,
                 setup_repos,
@@ -737,6 +748,10 @@ impl Input {
         if let Some(search) = &self.search {
             props["search"] = serde_json::to_value(&search.view)
                 .expect("bounded search results");
+        }
+        if let Some(add) = &self.repository_add {
+            props["repository_add"] =
+                serde_json::to_value(add).expect("repository add serializes");
         }
         if let Some(repositories) = &self.repository_rows {
             props["repository_rows"] = serde_json::to_value(repositories)
@@ -1462,7 +1477,7 @@ impl Live {
                             tx,
                         );
                     } else {
-                        live.press(state, handle);
+                        live.press_with_tx(state, handle, tx);
                     }
                 }
             }),
@@ -1844,7 +1859,7 @@ impl Live {
         &mut self,
         state: &mut RuneShellState,
         event: &rune::KeyEvent,
-        tx: &rune::Tx,
+        tx: &mut Tx,
     ) -> bool {
         let matches = |chord: &rune::Chord| chord.matches_tx(event, tx);
         if self
@@ -1868,7 +1883,12 @@ impl Live {
                     .find(|binding| matches(&binding.chord))
                     .map(|binding| binding.handle)
             {
-                self.activate(state, handle, Source::Keyboard);
+                self.activate_control(
+                    state,
+                    handle,
+                    Source::Keyboard,
+                    Some(tx),
+                );
             }
             true
         } else {
@@ -1876,8 +1896,18 @@ impl Live {
         }
     }
 
+    #[cfg(test)]
     fn press(&mut self, state: &mut RuneShellState, handle: Handle) {
         self.activate(state, handle, Source::Pointer);
+    }
+
+    fn press_with_tx(
+        &mut self,
+        state: &mut RuneShellState,
+        handle: Handle,
+        tx: &mut Tx,
+    ) {
+        self.activate_control(state, handle, Source::Pointer, Some(tx));
     }
 
     fn search_control(&self, id: &str) -> Option<&LocalControl> {
@@ -2090,6 +2120,16 @@ impl Live {
         handle: Handle,
         source: Source,
     ) {
+        self.activate_control(state, handle, source, None);
+    }
+
+    fn activate_control(
+        &mut self,
+        state: &mut RuneShellState,
+        handle: Handle,
+        source: Source,
+        tx: Option<&mut Tx>,
+    ) {
         if !self.activation_allowed(state) {
             return;
         }
@@ -2241,6 +2281,37 @@ impl Live {
                     .is_ok()
             {
                 target.apply(state, toggle);
+            }
+            return;
+        }
+        if let Effect::RepositoryAdd(binding) = effect {
+            let entry = state.with_workspace(|workspace| {
+                repository_add::Entry::capture(
+                    state,
+                    workspace,
+                    self.viewports
+                        .get(&NodeKey(repository_add::PROGRESS.into())),
+                )
+            });
+            if let Some(entry) = entry
+                && entry.admits(binding)
+                && (tx.is_some()
+                    || !matches!(
+                        binding.action,
+                        heiko_ui_client::repository_add::Action::ChooseFolder {}
+                    ))
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("repository add uses direct bindings"),
+                    )
+                    .is_ok()
+            {
+                entry.apply(state, tx, binding.action.clone());
             }
             return;
         }

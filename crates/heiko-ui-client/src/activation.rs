@@ -77,6 +77,7 @@ pub enum Effect {
     AgentForm(crate::agent_form::Binding),
     ModelsPage(crate::models_page::Binding),
     RepositoryRows(crate::repository_rows::Binding),
+    RepositoryAdd(crate::repository_add::Binding),
     PairFlow(crate::pair_flow::Binding),
     Setup(crate::setup::Binding),
     SetupRepos(crate::setup_repos::Binding),

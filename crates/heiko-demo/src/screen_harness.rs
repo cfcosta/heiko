@@ -914,9 +914,22 @@ impl RuneSession {
                             })
                         }),
                     }
-                } else if screen == "client-repositories" {
+                } else if screen == "client-repository-add-revoke" {
+                    self.runner.state_mut().local_repo_folders_available =
+                        false;
+                    true
+                } else if matches!(
+                    screen,
+                    "client-repositories" | "client-repository-add-third"
+                ) {
                     self.ensure_packaged_fixture_root()?;
-                    self.runner.state_mut().navigate_workspace(
+                    let state = self.runner.state_mut();
+                    if screen == "client-repository-add-third" {
+                        state.update_workspace(|ws| {
+                            ((), ws.select_project(&"team-gamma".into()))
+                        });
+                    }
+                    state.navigate_workspace(
                         heiko_ui_state::route::Route::Repositories,
                     );
                     true

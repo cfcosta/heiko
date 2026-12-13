@@ -320,6 +320,8 @@ pub enum WorkspaceEvent {
     CloneRepos {
         repos: Vec<String>,
         into: AddTo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<uuid::Uuid>,
     },
     /// The person reached the end of first-run setup, with these
     /// repositories picked: plugins' host halves hear it

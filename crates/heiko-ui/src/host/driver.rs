@@ -1347,7 +1347,19 @@ fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::CloneRepos { repos, into } => {
+        WorkspaceEvent::CloneRepos {
+            repos,
+            into,
+            request,
+        } => {
+            let request = *request;
+            if request.is_some_and(|request| {
+                !matches!(into, AddTo::Project(_))
+                    || !handler.claim_request(&request.to_string())
+            }) {
+                return;
+            }
+            let commit = request.and_then(|_| commit.take());
             let (repos, into) = (repos.clone(), into.clone());
             let (host, out) = (handler.clone(), out.clone());
             handler.runtime.spawn(async move {
@@ -1374,14 +1386,24 @@ fn handle_workspace_event(
                     AddTo::Project(project) => Some(project),
                     _ => None,
                 };
-                for name in &repos {
-                    clone_into_heiko(
-                        &host,
-                        name,
-                        &target,
-                        existing_project.clone(),
-                        &out,
-                    );
+                let jobs = repos
+                    .iter()
+                    .map(|name| {
+                        clone_into_heiko(
+                            &host,
+                            name,
+                            &target,
+                            existing_project.clone(),
+                            request,
+                            &out,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(commit) = commit {
+                    let results = futures_util::future::join_all(jobs).await;
+                    if results.into_iter().all(|result| result.is_ok()) {
+                        commit.confirm();
+                    }
                 }
             });
         }
@@ -3274,6 +3296,80 @@ mod tests {
             config,
         );
         (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn client_repository_add_host_replies_for_one_clone_attempt() {
+        let (_dir, host) = test_host();
+        let project = ProjectId::from("third-project");
+        host.catalog_state().list.projects.push(
+            crate::host::config::ListedProject {
+                id: project.clone(),
+                name: "Third project".into(),
+                repos: Vec::new(),
+                hidden: false,
+            },
+        );
+        let request = uuid::Uuid::new_v4();
+        let event = WorkspaceEvent::CloneRepos {
+            repos: vec!["team/library".into()],
+            into: AddTo::Project(project.clone()),
+            request: Some(request),
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let (ack, delivered) = tokio::sync::oneshot::channel();
+        handle_workspace_event(
+            &host,
+            event.clone(),
+            &out,
+            Some(Commit::new(move |settled| {
+                let _ = ack.send(settled);
+            })),
+        );
+        handle_workspace_event(&host, event, &out, None);
+        let (started, finished, delivered) = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                (
+                    rx.recv().await.unwrap().0,
+                    rx.recv().await.unwrap().0,
+                    delivered.await.unwrap(),
+                )
+            })
+            .await
+            .unwrap()
+        });
+        for (event, pending) in [(started, true), (finished, false)] {
+            let HostOut::Update(HostUpdate::Setup(
+                SetupUpdate::CloneForProject {
+                    project: target,
+                    clone,
+                    request: Some(id),
+                },
+            )) = event
+            else {
+                panic!("expected a scoped clone reply");
+            };
+            assert_eq!(target, project);
+            assert_eq!(id, request);
+            assert_eq!(clone.name, "team/library");
+            if pending {
+                assert!(matches!(
+                    clone.state,
+                    heiko_ui_state::setup::CloneState::Cloning { .. }
+                ));
+            } else {
+                assert!(matches!(
+                    clone.state,
+                    heiko_ui_state::setup::CloneState::Failed(_)
+                ));
+            }
+        }
+        assert!(delivered);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

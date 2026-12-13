@@ -610,6 +610,7 @@ pub struct HeadlessWorkspace {
     pub adding_to: AddTo,
     /// Progress of the current add-to-existing-project batch.
     pub project_add_clones: Vec<RepoClone>,
+    project_clone_requests: Option<BTreeMap<String, uuid::Uuid>>,
     pub pairing: Pairing,
     /// Each run's device-local presentation: here, the replies seen.
     run_ui: RunUiTable,
@@ -693,6 +694,7 @@ impl HeadlessWorkspace {
             setup_goal: None,
             adding_to: AddTo::New(String::new()),
             project_add_clones: Vec::new(),
+            project_clone_requests: None,
             pairing: Pairing::default(),
             run_ui: RunUiTable::default(),
             open_projects: HashSet::new(),
@@ -1351,12 +1353,34 @@ impl HeadlessWorkspace {
             HostUpdate::Setup(SetupUpdate::CloneForProject {
                 project,
                 clone,
+                request,
             }) => {
-                if self.adding_to == AddTo::Project(project.clone())
-                    && let Some(active) = self
-                        .project_add_clones
-                        .iter_mut()
-                        .find(|entry| entry.name == clone.name)
+                let expected = self.project_clone_request(&clone.name);
+                let request_matches = if self.scoped_project_clones() {
+                    expected.is_some() && expected == *request
+                } else {
+                    request.is_none()
+                };
+                let ready_in_project = !self.scoped_project_clones()
+                    || clone.state != CloneState::Ready
+                    || clone.id.as_ref().is_some_and(|id| {
+                        self.synced.catalog.repo_by_id(id).is_some_and(|repo| {
+                            !repo.hidden && repo.project == *project
+                        })
+                    });
+                if self.route == Route::Setup(SetupStep::Repos)
+                    && self.adding_to == AddTo::Project(project.clone())
+                    && self.synced.catalog.is_listed_project(project)
+                    && request_matches
+                    && ready_in_project
+                    && let Some(active) =
+                        self.project_add_clones.iter_mut().find(|entry| {
+                            entry.name == clone.name
+                                && matches!(
+                                    entry.state,
+                                    CloneState::Cloning { .. }
+                                )
+                        })
                 {
                     *active = clone.clone();
                     if self
@@ -2035,6 +2059,7 @@ impl HeadlessWorkspace {
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
             self.project_add_clones.clear();
+            self.project_clone_requests = None;
         } else if self.route == Route::Setup(SetupStep::Repos)
             && self.setup_goal == Some(SetupGoal::Repos)
             && matches!(self.adding_to, AddTo::Project(_))
@@ -2540,6 +2565,7 @@ impl HeadlessWorkspace {
     ) -> Vec<WorkspaceEvent> {
         self.adding_to = into;
         self.project_add_clones.clear();
+        self.project_clone_requests = None;
         if matches!(self.adding_to, AddTo::Project(_)) {
             for repo in &mut self.setup.repos {
                 repo.selected = false;
@@ -2558,6 +2584,29 @@ impl HeadlessWorkspace {
         };
         self.setup_goal = Some(SetupGoal::Repos);
         self.navigate(Route::Setup(step))
+    }
+
+    /// Starts the repository picker from a client layout with per-attempt replies.
+    pub fn pick_project_repos_scoped(
+        &mut self,
+        project: ProjectId,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        if !self.synced.catalog.is_listed_project(&project) {
+            return Vec::new();
+        }
+        let events =
+            self.pick_repos_into(AddTo::Project(project), plugin_steps);
+        self.project_clone_requests = Some(BTreeMap::new());
+        events
+    }
+
+    pub fn scoped_project_clones(&self) -> bool {
+        self.project_clone_requests.is_some()
+    }
+
+    pub fn project_clone_request(&self, name: &str) -> Option<uuid::Uuid> {
+        self.project_clone_requests.as_ref()?.get(name).copied()
     }
 
     /// The project the repositories being added go into, once named:
@@ -2613,9 +2662,15 @@ impl HeadlessWorkspace {
         } else {
             self.setup.update(SetupUpdate::Clone(retrying));
         }
+        let request = self.project_clone_requests.as_mut().map(|requests| {
+            let request = uuid::Uuid::new_v4();
+            requests.insert(name.to_owned(), request);
+            request
+        });
         Some(WorkspaceEvent::CloneRepos {
             repos: vec![name.to_owned()],
             into,
+            request,
         })
     }
 
@@ -2658,7 +2713,19 @@ impl HeadlessWorkspace {
                     id: None,
                 })
                 .collect();
-            return vec![WorkspaceEvent::CloneRepos { repos, into }];
+            let request =
+                self.project_clone_requests.as_mut().map(|requests| {
+                    let request = uuid::Uuid::new_v4();
+                    requests.extend(
+                        repos.iter().map(|name| (name.clone(), request)),
+                    );
+                    request
+                });
+            return vec![WorkspaceEvent::CloneRepos {
+                repos,
+                into,
+                request,
+            }];
         }
         for name in &repos {
             if !self.setup.clones.iter().any(|clone| &clone.name == name) {
@@ -2682,7 +2749,11 @@ impl HeadlessWorkspace {
                 request: None,
             }
         } else {
-            WorkspaceEvent::CloneRepos { repos, into }
+            WorkspaceEvent::CloneRepos {
+                repos,
+                into,
+                request: None,
+            }
         }];
         if self.setup_goal == Some(SetupGoal::Repos) {
             for repo in &mut self.setup.repos {

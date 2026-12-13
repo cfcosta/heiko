@@ -248,6 +248,8 @@ pub enum SetupUpdate {
     CloneForProject {
         project: heiko_ui_plugin::ProjectId,
         clone: RepoClone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<uuid::Uuid>,
     },
     /// Result of adding a folder on the host computer.
     LocalRepoAdded {
@@ -510,6 +512,7 @@ mod tests {
             [WorkspaceEvent::CloneRepos {
                 repos: vec!["team/lib".into()],
                 into: AddTo::Project("project-7".into()),
+                request: None,
             }]
         );
     }

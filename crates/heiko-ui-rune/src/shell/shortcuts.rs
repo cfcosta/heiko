@@ -101,7 +101,7 @@ impl Specification {
 pub(super) fn activate_client(
     state: &mut RuneShellState,
     event: &KeyEvent,
-    tx: &Tx,
+    tx: &mut Tx,
 ) -> bool {
     if has_overlay(state)
         || tx.text_focused()

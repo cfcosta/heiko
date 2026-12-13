@@ -1076,6 +1076,7 @@ fn onboarding_gates_provider_forge_project_name_and_ready_in_order() {
         vec![WorkspaceEvent::CloneRepos {
             repos: vec!["org/service".into()],
             into: AddTo::New("Service".into()),
+            request: None,
         }]
     );
     assert_eq!(ws.route(), &Route::Setup(after_a));
