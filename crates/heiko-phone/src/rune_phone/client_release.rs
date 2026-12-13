@@ -4,10 +4,15 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 
 use heiko_remote::outbox::ClientScope;
-use heiko_ui_client::release::{Notice, NoticeHistory};
+use heiko_ui_client::release::{
+    Notice,
+    NoticeHistory,
+    chunks::{ChunkAnswer, ChunkReply, ChunkRequest},
+};
 use heiko_ui_rune::{
     RuneShellState,
     client_consent::Approval,
@@ -15,34 +20,45 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     client_release_activation::{Candidate, Epoch, Store, Ticket},
+    client_release_cache::Cache,
     client_release_selection::{
         Choice,
         Component,
         Consent,
+        Effect,
         Identity,
         Inspection,
         Install,
         Preference,
         Selection,
     },
+    remote::{ReleaseChunkError, RemoteEventsTx},
 };
 use rune::Waker;
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, task::AbortHandle};
 
 #[derive(PartialEq, Eq)]
 struct Input {
     scope: Option<ClientScope>,
     history: NoticeHistory,
+    connection: Option<u64>,
     offer_approval: Option<Approval>,
     active_approval: Option<Approval>,
 }
 
 impl Input {
-    fn capture(shell: &RuneShellState, active: Option<&Notice>) -> Self {
+    fn capture(
+        shell: &RuneShellState,
+        active: Option<&Notice>,
+        connection: Option<&(u64, ClientScope)>,
+    ) -> Self {
         let history =
             shell.with_workspace(|ws| ws.client_release_history().clone());
         Self {
             scope: shell.client_scope.clone(),
+            connection: connection
+                .filter(|(_, peer)| shell.client_scope.as_ref() == Some(peer))
+                .map(|(id, _)| *id),
             offer_approval: history
                 .latest()
                 .map(|notice| shell.client_release_approval_for(notice)),
@@ -65,12 +81,14 @@ struct Loaded {
     selection: Selection,
     previous: io::Result<Option<Candidate>>,
     next: io::Result<Option<Candidate>>,
+    fetch: Option<Notice>,
 }
 
 enum Update {
     Loaded(Box<io::Result<Loaded>>),
     Committed(io::Result<bool>),
     Recovered(io::Result<bool>),
+    Downloaded(Notice, io::Result<()>),
 }
 
 pub(super) struct Activation {
@@ -78,6 +96,10 @@ pub(super) struct Activation {
     store: Store,
     runtime: Handle,
     waker: Arc<Mutex<Option<Waker>>>,
+    events: RemoteEventsTx,
+    connection: Option<(u64, ClientScope)>,
+    downloading: Option<AbortHandle>,
+    downloaded: Option<Notice>,
     tx: mpsc::Sender<(Ticket, Update)>,
     rx: mpsc::Receiver<(Ticket, Update)>,
     epoch: Epoch,
@@ -92,6 +114,7 @@ impl Activation {
         dir: &Path,
         runtime: Handle,
         waker: Arc<Mutex<Option<Waker>>>,
+        events: RemoteEventsTx,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
@@ -99,6 +122,10 @@ impl Activation {
             store: Store::at(dir),
             runtime,
             waker,
+            events,
+            connection: None,
+            downloading: None,
+            downloaded: None,
             tx,
             rx,
             epoch: Epoch::default(),
@@ -114,11 +141,36 @@ impl Activation {
         self.staged.is_some()
     }
 
+    pub(super) fn set_connection(
+        &mut self,
+        connection: Option<(u64, ClientScope)>,
+    ) {
+        self.connection = connection;
+    }
+
+    fn cancel_download(&mut self) {
+        if let Some(job) = self.downloading.take() {
+            job.abort();
+        }
+        self.downloaded = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_release_connection(&self) -> bool {
+        self.connection.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn downloaded(&self) -> Option<&Notice> {
+        self.downloaded.as_ref()
+    }
+
     // Invalidate before handling completions, including when multiple remote
     // changes arrive in a single UI tick.
     pub(super) fn observe(&mut self, shell: &mut RuneShellState) -> bool {
         if shell.take_phone_native_request() {
             self.native_requested = true;
+            self.cancel_download();
             self.active = None;
             self.staged = None;
             let ticket = self.epoch.advance();
@@ -138,10 +190,15 @@ impl Activation {
             });
             return true;
         }
-        let mut input = Input::capture(shell, self.active.as_ref());
+        let mut input = Input::capture(
+            shell,
+            self.active.as_ref(),
+            self.connection.as_ref(),
+        );
         if self.native_requested || self.input.as_ref() == Some(&input) {
             return false;
         }
+        self.cancel_download();
         let lost_active = self
             .active
             .as_ref()
@@ -158,11 +215,15 @@ impl Activation {
             let scope = scope.clone();
             let offer = input.history.latest().cloned();
             let approval = input.offer_approval;
+            let connected = input.connection.is_some();
             let store = self.store.clone();
             let dir = self.dir.clone();
             self.spawn(ticket, async move {
                 Update::Loaded(Box::new(
-                    load(&dir, store, scope, offer, approval, restore).await,
+                    load(
+                        &dir, store, scope, offer, approval, restore, connected,
+                    )
+                    .await,
                 ))
             });
         }
@@ -192,6 +253,19 @@ impl Activation {
                         }
                         Ok(_) => {}
                         Err(error) => changed |= self.failed(shell, &error),
+                    }
+                }
+                Update::Downloaded(notice, result) => {
+                    self.downloading = None;
+                    match result {
+                        Ok(()) if self.permits(shell, &notice) => {
+                            self.downloaded = Some(notice);
+                            changed = true;
+                        }
+                        Err(error) => eprintln!(
+                            "heiko-phone: could not download client archive: {error}"
+                        ),
+                        _ => {}
                     }
                 }
                 Update::Recovered(Err(error)) => {
@@ -235,6 +309,23 @@ impl Activation {
             }
             Ok(None) => {}
             Err(error) => changed |= self.failed(shell, &error),
+        }
+        if let Some(notice) = loaded.fetch
+            && self.permits(shell, &notice)
+            && let Some(scope) = self
+                .input
+                .as_ref()
+                .filter(|input| input.connection.is_some())
+                .and_then(|input| input.scope.clone())
+        {
+            let cache = Cache::at(&self.dir);
+            let events = self.events.clone();
+            let fence = ticket.clone();
+            self.downloading = Some(self.spawn(ticket.clone(), async move {
+                let result =
+                    download(&cache, &events, &scope, &notice, &fence).await;
+                Update::Downloaded(notice, result)
+            }));
         }
         let next = match loaded.next {
             Ok(Some(next))
@@ -297,23 +388,26 @@ impl Activation {
         &self,
         ticket: Ticket,
         job: impl Future<Output = Update> + Send + 'static,
-    ) {
+    ) -> AbortHandle {
         let tx = self.tx.clone();
         let waker = Arc::clone(&self.waker);
-        self.runtime.spawn(async move {
-            let update = job.await;
-            if tx.send((ticket, update)).is_ok()
-                && let Ok(slot) = waker.lock()
-                && let Some(wake) = slot.as_ref()
-            {
-                wake();
-            }
-        });
+        self.runtime
+            .spawn(async move {
+                let update = job.await;
+                if tx.send((ticket, update)).is_ok()
+                    && let Ok(slot) = waker.lock()
+                    && let Some(wake) = slot.as_ref()
+                {
+                    wake();
+                }
+            })
+            .abort_handle()
     }
 }
 
 impl Drop for Activation {
     fn drop(&mut self) {
+        self.cancel_download();
         self.epoch.advance();
     }
 }
@@ -325,11 +419,13 @@ async fn load(
     offer: Option<Notice>,
     approval: Option<Approval>,
     restore: bool,
+    connected: bool,
 ) -> io::Result<Loaded> {
     let host = scope.host.to_string();
     let preference = Preference::load(dir).await?;
     let mut selection = Selection::new(preference);
     let mut next = Ok(None);
+    let mut fetch = None;
     if let Some(offer) = offer {
         let current = selection
             .observe(&host, offer.clone())
@@ -343,9 +439,29 @@ async fn load(
                 Choice::Follow { host: followed } => host == *followed,
             };
         if selected && approval.is_some_and(authorized) {
-            next = match store.candidate(&host, offer).await {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    Ok(None)
+            next = match store.candidate(&host, offer.clone()).await {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    let decision =
+                        selection.decide(Some(&host), connected, None, |_| {
+                            Inspection {
+                                installed: Install::Missing,
+                                ..approved_archive()
+                            }
+                        });
+                    if matches!(decision, Effect::Fetch { release } if Identity::from_notice(&offer).as_ref() == Some(&release))
+                    {
+                        fetch = Some(offer);
+                        Ok(None)
+                    } else if error.kind() == io::ErrorKind::InvalidData {
+                        Err(error)
+                    } else {
+                        Ok(None)
+                    }
                 }
                 other => other.map(Some),
             };
@@ -361,7 +477,119 @@ async fn load(
         selection,
         previous,
         next,
+        fetch,
     })
+}
+
+fn current(ticket: &Ticket) -> io::Result<()> {
+    if ticket.is_current() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "the release changed",
+        ))
+    }
+}
+
+async fn download(
+    cache: &Cache,
+    events: &RemoteEventsTx,
+    scope: &ClientScope,
+    notice: &Notice,
+    ticket: &Ticket,
+) -> io::Result<()> {
+    current(ticket)?;
+    let host = scope.host.to_string();
+    let key = cache.begin(host.clone(), notice.clone()).await?;
+    // Retry one damaged assembly. A disconnected transfer keeps its
+    // verified-sized staged ranges for the next matching connection.
+    for attempt in 0..2 {
+        current(ticket)?;
+        let pending = cache.pending(key.clone()).await?;
+        for request in pending {
+            let reply =
+                receive_range(events, scope, notice, request, ticket).await?;
+            current(ticket)?;
+            match cache.accept(key.clone(), host.clone(), reply).await {
+                Ok(Some(_)) => return current(ticket),
+                Ok(None) => {}
+                Err(error)
+                    if attempt == 0
+                        && error.kind() == io::ErrorKind::InvalidData =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if cache.ready(key.clone()).await?.is_some() {
+            return current(ticket);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the archive did not verify",
+    ))
+}
+
+async fn receive_range(
+    events: &RemoteEventsTx,
+    scope: &ClientScope,
+    notice: &Notice,
+    request: ChunkRequest,
+    ticket: &Ticket,
+) -> io::Result<ChunkReply> {
+    for delay in [
+        Duration::ZERO,
+        Duration::from_millis(60),
+        Duration::from_millis(200),
+    ] {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        current(ticket)?;
+        match events
+            .release_chunk(scope.clone(), notice.clone(), request.clone())
+            .await
+        {
+            Ok(reply) => match reply.answer {
+                ChunkAnswer::Ready { .. } => return Ok(reply),
+                ChunkAnswer::Denied => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "the host denied this release range",
+                    ));
+                }
+                ChunkAnswer::Invalid => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the host rejected this release range",
+                    ));
+                }
+                ChunkAnswer::Unavailable => {}
+            },
+            Err(ReleaseChunkError::Invalid) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the release range reply is invalid",
+                ));
+            }
+            Err(
+                ReleaseChunkError::Cancelled | ReleaseChunkError::Disconnected,
+            ) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "the release connection ended",
+                ));
+            }
+            Err(ReleaseChunkError::Busy | ReleaseChunkError::TimedOut) => {}
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the release range could not be downloaded",
+    ))
 }
 
 fn authorized(approval: Approval) -> bool {

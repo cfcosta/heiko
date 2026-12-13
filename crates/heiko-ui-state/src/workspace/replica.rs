@@ -174,6 +174,7 @@ impl HeadlessWorkspace {
             | RemoteOut::StartPairing(_)
             | RemoteOut::NavigateBack
             | RemoteOut::ClientOperation { .. }
+            | RemoteOut::ClientReleaseConnection(_)
             | RemoteOut::LegacyPageReply { .. }
             | RemoteOut::LegacyPageDisconnected
             | RemoteOut::ClientRead { .. }

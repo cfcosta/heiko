@@ -515,6 +515,7 @@ pub enum RemoteOut {
         saved: SavedForm,
     },
     ClientScopeChanged(Option<ClientScope>),
+    ClientReleaseConnection(Option<(u64, ClientScope)>),
     LegacyPageReply {
         correlation: u64,
         reply: Box<legacy_page::Reply>,
@@ -1623,6 +1624,7 @@ pub struct RemoteMachine {
     lookup: Lookups,
     reads: Reads,
     release_chunks: super::client_chunk::Transfers,
+    release_connection: Option<(u64, ClientScope)>,
     operations: Operations,
     operations_scope: Option<ClientScope>,
 }
@@ -1667,6 +1669,7 @@ impl RemoteMachine {
             lookup: Lookups::default(),
             reads: Reads::default(),
             release_chunks: Default::default(),
+            release_connection: None,
             operations: Operations::default(),
             operations_scope: None,
         }
@@ -2224,6 +2227,13 @@ impl RemoteMachine {
             self.operations_scope.as_ref(),
             &mut step,
         );
+        let release_peer =
+            release_connection.zip(self.operations_scope.clone());
+        if self.release_connection != release_peer {
+            step.outs
+                .push(RemoteOut::ClientReleaseConnection(release_peer.clone()));
+            self.release_connection = release_peer;
+        }
         self.reads.connect(connection, &mut step);
         self.reads.flush(&mut step);
         step

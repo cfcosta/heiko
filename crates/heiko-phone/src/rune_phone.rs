@@ -204,6 +204,7 @@ impl PhoneRuneState {
                 &dir,
                 runtime,
                 Arc::clone(&waker_slot),
+                events_tx.clone(),
             ));
         }
         self.remote = Some(PhoneRemote {
@@ -424,6 +425,11 @@ impl PhoneRuneState {
             }
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
+            }
+            RemoteOut::ClientReleaseConnection(connection) => {
+                if let Some(activation) = &mut self.client_release {
+                    activation.set_connection(connection);
+                }
             }
             RemoteOut::ClientScopeChanged(scope) => {
                 if self.shell.client_scope != scope {

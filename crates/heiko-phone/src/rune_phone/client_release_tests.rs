@@ -1171,3 +1171,249 @@ return ui.contributions({
     assert_eq!(restarted.shell.composer_text(), "Keep the native draft");
     restarted.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_release_download_resumes_only_missing_ranges_on_the_real_wire()
+{
+    use heiko_crdt::{canonical, dot::ReplicaId};
+    use heiko_remote::{
+        Address,
+        ClientReplyTarget,
+        Payload,
+        Server,
+        ServerConfig,
+        ServerEvent,
+        ServerHandle,
+        SystemClock,
+        client as sockets,
+    };
+    use heiko_ui_client::{
+        release::chunks::{ChunkRequest, MAX_CHUNK_BYTES},
+        remote::ClientRequest,
+    };
+
+    async fn fetch(
+        phone: &mut PhoneRuneState,
+        server: &ServerHandle,
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
+        catalog: &Catalog,
+    ) -> (ClientReplyTarget, u64, ChunkRequest) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                phone.poll();
+                match events.try_recv() {
+                    Ok(ServerEvent::NeedSnapshot { conn, .. }) => {
+                        let update = HostUpdate::catalog(catalog.clone());
+                        server.snapshot(
+                            conn,
+                            vec![Payload::new(
+                                canonical::encode(&update).unwrap(),
+                            )],
+                        );
+                    }
+                    Ok(ServerEvent::Up {
+                        dot: None,
+                        body,
+                        client: Some(target),
+                        ..
+                    }) => {
+                        if let Ok(ClientRequest::ReleaseChunk {
+                            correlation,
+                            request,
+                        }) = body.decode()
+                        {
+                            return (target, correlation, request);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                        tokio::time::sleep(Duration::from_millis(2)).await;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+            }
+        })
+        .await
+        .expect("the authorized phone requested a range")
+    }
+
+    async fn reply(
+        server: &ServerHandle,
+        frame: (ClientReplyTarget, u64, ChunkRequest),
+        bytes: &[u8],
+    ) {
+        let (target, correlation, request) = frame;
+        let total = bytes.len() as u64;
+        let range = request.checked_range(total).unwrap();
+        let body = ChunkReply {
+            answer: ChunkAnswer::Ready {
+                chunk: Chunk {
+                    total,
+                    offset: request.offset,
+                    bytes: bytes[range].to_vec(),
+                },
+            },
+            request,
+        };
+        server
+            .send_client_reply(
+                target,
+                correlation,
+                Payload::encode_wire(&body).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("phone");
+    let (server, mut events) = Server::start(ServerConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        dir: directory.path().join("wire"),
+        host: "Fixture computer".into(),
+        clock: Arc::new(SystemClock),
+    })
+    .await
+    .unwrap();
+    let address = Address {
+        host: "127.0.0.1".into(),
+        port: server.local_addr().port(),
+    };
+    let code = server.pairing_code(address.clone());
+    let replica = ReplicaId::random();
+    let (raw, credentials) = sockets::pair(
+        &address,
+        code.fingerprint,
+        &code.secret,
+        "Phone fixture",
+        replica,
+    )
+    .await
+    .unwrap();
+    while let Some(event) = events.recv().await {
+        if let ServerEvent::NeedSnapshot { conn, .. } = event {
+            server.snapshot(conn, Vec::new());
+            break;
+        }
+    }
+    drop(raw);
+
+    let host = credentials.host_id.to_string();
+    let scope = ClientScope::from(&credentials);
+    let mut outbox = Outbox::with_replica(replica);
+    outbox.bind_host(credentials.host_id);
+    outbox.bind_client_scope(&scope);
+    outbox.store(&path).unwrap();
+    follow(&path, &host).await;
+    let helper =
+        format!("--[=[{}]=]\nreturn 'Downloaded root'", "x".repeat(140_000));
+    let (bytes, digest) = archive(1, &helper);
+    assert!(bytes.len() > 2 * MAX_CHUNK_BYTES as usize);
+    assert!(bytes.len() < 3 * MAX_CHUNK_BYTES as usize);
+    let notice = Notice {
+        format: FORMAT,
+        host: host.clone(),
+        generation: 2.try_into().unwrap(),
+        package: PackageId::new("heiko-default-root"),
+        publisher: "layout-owner".into(),
+        release: Release::Published {
+            digest,
+            bytes: bytes.len() as u64,
+            api: ApiVersion::V1,
+            grants: Vec::new(),
+            services: BTreeMap::new(),
+        },
+    };
+    let mut catalog = Catalog::default();
+    catalog.set_client_release(&host, Some(notice.clone()));
+    let cache = Cache::at(&path);
+    assert!(cache.installed_notices(&host).unwrap().is_empty());
+
+    let mut phone = open(&path, &credentials);
+    announce(&mut phone, notice.clone());
+    assert!(!shown(&phone, "Downloaded root"));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            phone.poll();
+            while let Ok(event) = events.try_recv() {
+                match event {
+                    ServerEvent::NeedSnapshot { conn, .. } => {
+                        let update = HostUpdate::catalog(catalog.clone());
+                        server.snapshot(
+                            conn,
+                            vec![Payload::new(
+                                canonical::encode(&update).unwrap(),
+                            )],
+                        );
+                    }
+                    ServerEvent::Up { body, .. } => assert!(
+                        !matches!(
+                            body.decode::<ClientRequest>(),
+                            Ok(ClientRequest::ReleaseChunk { .. })
+                        ),
+                        "an unapproved release requested bytes"
+                    ),
+                    _ => {}
+                }
+            }
+            if phone
+                .client_release
+                .as_ref()
+                .unwrap()
+                .has_release_connection()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the phone negotiated release delivery");
+    assert!(cache.installed_notices(&host).unwrap().is_empty());
+    click(&mut phone, "client-consent-follow");
+    let first = fetch(&mut phone, &server, &mut events, &catalog).await;
+    assert_eq!(first.2.offset, 0);
+    assert_eq!(first.2.length, MAX_CHUNK_BYTES);
+    assert_eq!(first.2.generation, notice.generation);
+    reply(&server, first, &bytes).await;
+    let second = fetch(&mut phone, &server, &mut events, &catalog).await;
+    assert_eq!(second.2.offset, u64::from(MAX_CHUNK_BYTES));
+    assert!(!shown(&phone, "Downloaded root"));
+    assert!(cache.installed_notices(&host).unwrap().is_empty());
+    checkpoint(&phone, &path);
+    phone.stop();
+
+    let mut restarted = open(&path, &credentials);
+    let resume = fetch(&mut restarted, &server, &mut events, &catalog).await;
+    assert_eq!(resume.2, second.2);
+    assert_ne!(resume.0, second.0);
+    reply(&server, resume, &bytes).await;
+    let last = fetch(&mut restarted, &server, &mut events, &catalog).await;
+    assert_eq!(last.2.offset, 2 * u64::from(MAX_CHUNK_BYTES));
+    assert_ne!(last.2.length, MAX_CHUNK_BYTES);
+    reply(&server, last, &bytes).await;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            restarted.poll();
+            if restarted.client_release.as_ref().unwrap().downloaded()
+                == Some(&notice)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("verified completion went to the activation owner");
+    assert_eq!(
+        cache
+            .installed_archive(&host, &notice)
+            .unwrap()
+            .unwrap()
+            .as_bytes(),
+        bytes
+    );
+    assert!(Outbox::load(&path).is_empty());
+    restarted.stop();
+}
