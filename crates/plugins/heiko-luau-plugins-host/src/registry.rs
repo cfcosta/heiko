@@ -16,7 +16,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
     time::Duration,
 };
 
@@ -41,6 +41,7 @@ use crate::{
     runtime::{Files, Loaded, load},
 };
 
+pub mod agent_effects;
 pub mod client_authority;
 pub mod client_edit_base;
 pub mod client_graph;
@@ -101,7 +102,9 @@ struct Shared {
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
     client_service_policy: RwLock<client_authority::Policy>,
-    external_effects: Option<external_effects::Effects>,
+    agent_creation_revision:
+        RwLock<heiko_ui_client::operation::create::confirmation::GrantRevision>,
+    external_effects: OnceLock<external_effects::Effects>,
     shared_client_graphs: RwLock<BTreeMap<String, client_graph::SharedEntry>>,
     client_archive: std::sync::Mutex<Option<heiko_ui_client::bundle::Verified>>,
     title_policy: RwLock<Option<String>>,
@@ -411,7 +414,8 @@ impl Registry {
             idle: Default::default(),
             state: RwLock::default(),
             client_service_policy: RwLock::default(),
-            external_effects: None,
+            agent_creation_revision: RwLock::default(),
+            external_effects: OnceLock::new(),
             shared_client_graphs: RwLock::default(),
             client_archive: std::sync::Mutex::default(),
             title_policy: RwLock::default(),
@@ -686,8 +690,22 @@ impl Registry {
         let shared = Arc::into_inner(self.0)
             .expect("the external effect handler is given before the registry is shared");
         Self(Arc::new(Shared {
-            external_effects: Some(external_effects::Effects::new(handler)),
+            external_effects: OnceLock::from(external_effects::Effects::new(
+                handler,
+            )),
             ..shared
+        }))
+    }
+
+    fn external_effects(&self) -> Option<&external_effects::Effects> {
+        if let Some(effects) = self.0.external_effects.get() {
+            return Some(effects);
+        }
+        self.0.agents.get()?;
+        Some(self.0.external_effects.get_or_init(|| {
+            external_effects::Effects::new(Arc::new(
+                agent_effects::AgentEffects(Arc::downgrade(&self.0)),
+            ))
         }))
     }
 
@@ -695,7 +713,7 @@ impl Registry {
         &self,
         host: &str,
     ) -> Result<(), heiko_ui_plugin::client_services::Error> {
-        if let Some(effects) = &self.0.external_effects {
+        if let Some(effects) = self.external_effects() {
             effects.recover_host(self, host).await?;
         }
         Ok(())

@@ -3,9 +3,25 @@
 //! schedules, hop checks, and UI actions) to Luau plugins with `uses.agents`
 //! while keeping OS sandboxing, streams, polls, and secrets in Rust.
 
+use std::sync::Arc;
+
+use heiko_ui_client::operation::create::Frozen;
 use serde_json::Value;
 
-use crate::registry::HostFuture;
+use crate::{
+    RepoId,
+    client_services::{Error, Origin},
+    registry::HostFuture,
+};
+
+/// Rechecks the live native grant at a non-repeatable handoff.
+pub type CreationGuard = Arc<dyn Fn() -> bool + Send + Sync>;
+
+pub enum CreationEvidence {
+    NotStarted,
+    Complete(RepoId),
+    Uncertain,
+}
 
 /// Host control bridge for autonomous agents (`heiko.agents`).
 pub trait AgentsControl: Send + Sync {
@@ -70,6 +86,29 @@ pub trait AgentsControl: Send + Sync {
         agent: &'a str,
         name: &'a str,
     ) -> HostFuture<'a, bool>;
+
+    /// Checks the native argument constraints before requesting confirmation.
+    fn validate_creation(&self, _request: &Frozen) -> Result<(), Error> {
+        Err(Error::Unavailable)
+    }
+
+    fn create_confirmed<'a>(
+        &'a self,
+        _origin: &'a Origin,
+        _request: &'a Frozen,
+        _guard: CreationGuard,
+    ) -> HostFuture<'a, Result<RepoId, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn reconcile_confirmed_creation<'a>(
+        &'a self,
+        _origin: &'a Origin,
+        _request: &'a Frozen,
+        _guard: CreationGuard,
+    ) -> HostFuture<'a, Result<CreationEvidence, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
 
     /// Carry out a UI/control action (`heiko_agents::Act` JSON).
     fn act<'a>(

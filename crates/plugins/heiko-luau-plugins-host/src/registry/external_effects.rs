@@ -5,10 +5,12 @@ use std::{collections::BTreeSet, sync::Arc, time::Instant};
 use heiko_ui_client::operation::create::{
     Frozen,
     Outcome,
-    RepositoryRef,
+    Receipt,
+    Status,
     confirmation::Approved,
 };
 use heiko_ui_plugin::{
+    agents::CreationGuard,
     client_services::{EffectAuthority, Error},
     registry::HostFuture,
 };
@@ -38,13 +40,15 @@ pub trait Handler: Send + Sync {
         &'a self,
         caller: &'a Caller,
         request: &'a Frozen,
+        current: CreationGuard,
     ) -> HostFuture<'a, Resolution>;
 
     fn reconcile<'a>(
         &'a self,
         caller: &'a Caller,
         request: &'a Frozen,
-    ) -> HostFuture<'a, Option<RepositoryRef>>;
+        current: CreationGuard,
+    ) -> HostFuture<'a, Resolution>;
 }
 
 pub(super) struct Effects {
@@ -84,6 +88,7 @@ impl Effects {
         registry: &Registry,
         approved: Approved,
     ) -> Result<Outcome, Error> {
+        let approved = Arc::new(approved);
         let context = approved.context();
         let request = approved.request();
         let caller = Caller {
@@ -139,14 +144,74 @@ impl Effects {
             };
         };
         let result = if still_authorized() {
-            self.handler.invoke(&caller, request).await
+            let current = self.guard(&caller, request, &initial);
+            let approval = Arc::clone(&approved);
+            let current = Arc::new(move || {
+                approval.is_current(Instant::now()) && current()
+            });
+            self.handler.invoke(&caller, request, current).await
         } else {
             Resolution::Rejected
         };
         if !ledger.finish(started, &result).await.map_err(storage)? {
             return Err(Error::Storage);
         }
+        if !still_authorized() {
+            return Err(Error::Denied);
+        }
         Ok(outcome(result))
+    }
+
+    fn guard(
+        &self,
+        caller: &Caller,
+        request: &Frozen,
+        grant: &Grant,
+    ) -> CreationGuard {
+        let handler = self.handler.clone();
+        let caller = caller.clone();
+        let request = request.clone();
+        let revision = grant.authority.revision;
+        let provider = grant.provider_revision.clone();
+        Arc::new(move || {
+            handler.authorize(&caller, &request).is_ok_and(|latest| {
+                latest.authority.revision == revision
+                    && latest.authority.pin == request.request().pin
+                    && latest.provider_revision == provider
+            })
+        })
+    }
+
+    pub(super) async fn status(
+        &self,
+        registry: &Registry,
+        caller: &Caller,
+        request: &Frozen,
+    ) -> Result<Status, Error> {
+        let grant = self.grant(caller, request)?;
+        let ledger = open(registry).await?;
+        self.recover(&caller.host, &ledger).await?;
+        let id = request.request().id;
+        let receipt = ledger.read(caller, id).await.map_err(storage)?;
+        if !self.guard(caller, request, &grant)() {
+            return Err(Error::Denied);
+        }
+        let Some(receipt) = receipt else {
+            return Ok(Status::Unknown);
+        };
+        if receipt.operation.bytes() != request.bytes() {
+            return Err(Error::ChangedPayload);
+        }
+        if receipt.provider_revision != grant.provider_revision {
+            return Err(Error::Unavailable);
+        }
+        Ok(match receipt.state {
+            State::Reserved | State::Started => Status::Pending,
+            State::Finished(result) => Status::Finished(Receipt {
+                id,
+                outcome: outcome(result),
+            }),
+        })
     }
 
     pub(super) async fn recover_host(
@@ -175,12 +240,11 @@ impl Effects {
                             if grant.provider_revision
                                 == receipt.provider_revision =>
                         {
+                            let current =
+                                self.guard(&caller, &receipt.operation, &grant);
                             self.handler
-                                .reconcile(&caller, &receipt.operation)
+                                .reconcile(&caller, &receipt.operation, current)
                                 .await
-                                .map_or(Resolution::NeedsReview, |repository| {
-                                    Resolution::Applied { repository }
-                                })
                         }
                         _ => Resolution::NeedsReview,
                     };

@@ -178,6 +178,15 @@ pub trait ClientServices: Send + Sync {
         Box::pin(async { Err(Error::Unavailable) })
     }
 
+    fn effect_status(
+        &self,
+        _origin: Origin,
+        _request: heiko_ui_client::operation::create::Frozen,
+    ) -> HostFuture<'_, Result<heiko_ui_client::operation::create::Status, Error>>
+    {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
     fn installed_presentations(&self) -> Vec<InstalledPresentation> {
         Vec::new()
     }

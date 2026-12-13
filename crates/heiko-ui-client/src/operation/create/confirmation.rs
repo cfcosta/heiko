@@ -250,6 +250,10 @@ impl Gate {
     }
 
     /// Runs on disconnect and mount retirement, including a host switch.
+    pub fn is_connected(&self) -> bool {
+        !self.disconnected.load(Ordering::Acquire)
+    }
+
     pub fn disconnect(&mut self) {
         self.disconnected.store(true, Ordering::Release);
         for slot in self.reviewed.values_mut() {

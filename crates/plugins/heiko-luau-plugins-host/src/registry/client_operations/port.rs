@@ -49,9 +49,7 @@ impl ClientServices for Provider {
     ) -> Result<EffectAuthority, Error> {
         let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
         registry
-            .0
-            .external_effects
-            .as_ref()
+            .external_effects()
             .ok_or(Error::Unavailable)?
             .authority(origin, request)
     }
@@ -63,11 +61,24 @@ impl ClientServices for Provider {
         Box::pin(async move {
             let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
             registry
-                .0
-                .external_effects
-                .as_ref()
+                .external_effects()
                 .ok_or(Error::Unavailable)?
                 .execute(&registry, approved)
+                .await
+        })
+    }
+
+    fn effect_status(
+        &self,
+        origin: Origin,
+        request: create::Frozen,
+    ) -> HostFuture<'_, Result<create::Status, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .external_effects()
+                .ok_or(Error::Unavailable)?
+                .status(&registry, &origin, &request)
                 .await
         })
     }

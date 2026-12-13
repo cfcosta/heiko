@@ -185,6 +185,21 @@ pub enum Outcome {
     NeedsReview,
 }
 
+/// The exact operation and its terminal native result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub id: OperationId,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Unknown,
+    Pending,
+    Finished(Receipt),
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

@@ -1486,6 +1486,19 @@ impl Agents {
             .await
     }
 
+    pub(crate) fn validate_creation(
+        &self,
+        request: &Frozen,
+    ) -> anyhow::Result<()> {
+        let input = CreationArguments::decode(request)?;
+        let _ = input.plan()?;
+        anyhow::ensure!(
+            self.0.env.conversations().is_some(),
+            "This host makes no agents"
+        );
+        Ok(())
+    }
+
     /// Runs an approved creation once and records each confirmed native identity.
     pub async fn create_tracked(
         &self,
@@ -1495,14 +1508,7 @@ impl Agents {
     ) -> anyhow::Result<Created> {
         check_creation_access(&authorized)?;
         let input = CreationArguments::decode(request)?;
-        let (settings, text) = create_plan(
-            &input.name,
-            &input.purpose,
-            input.model,
-            parse_creation_limit(input.daily_cap)?,
-            parse_creation_limit(input.window_secs)?,
-            &input.servers,
-        )?;
+        let (settings, text) = input.plan()?;
         let conversations = self
             .0
             .env
@@ -1576,6 +1582,17 @@ struct CreationArguments {
 }
 
 impl CreationArguments {
+    fn plan(&self) -> anyhow::Result<(Settings, String)> {
+        create_plan(
+            &self.name,
+            &self.purpose,
+            self.model.clone(),
+            parse_creation_limit(self.daily_cap.as_deref())?,
+            parse_creation_limit(self.window_secs.as_deref())?,
+            &self.servers,
+        )
+    }
+
     fn decode(request: &Frozen) -> anyhow::Result<Self> {
         anyhow::ensure!(
             request.request().method == "create",
@@ -1587,9 +1604,8 @@ impl CreationArguments {
     }
 }
 
-fn parse_creation_limit(value: Option<String>) -> anyhow::Result<Option<u64>> {
+fn parse_creation_limit(value: Option<&str>) -> anyhow::Result<Option<u64>> {
     value
-        .as_deref()
         .map(str::parse)
         .transpose()
         .map_err(|_| anyhow::anyhow!("Invalid agent creation limit"))

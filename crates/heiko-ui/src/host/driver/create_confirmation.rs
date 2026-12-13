@@ -10,6 +10,8 @@ use heiko_ui_client::{
     operation::create::{
         Frozen,
         Outcome,
+        Receipt,
+        Status,
         confirmation::{Context, Gate, GrantRevision, Refusal, Review, Ticket},
     },
 };
@@ -65,6 +67,17 @@ impl LocalEffectSession {
         ticket: Ticket,
         request: Frozen,
     ) -> Result<Outcome, Error> {
+        self.confirm_correlated(ticket, request)
+            .await
+            .map(|receipt| receipt.outcome)
+    }
+
+    pub async fn confirm_correlated(
+        &self,
+        ticket: Ticket,
+        request: Frozen,
+    ) -> Result<Receipt, Error> {
+        let id = request.request().id;
         let (host, service) = self.current_port()?;
         let _active = host.job();
         let EffectAuthority { pin, revision, .. } =
@@ -84,7 +97,18 @@ impl LocalEffectSession {
         if !approved.is_current(Instant::now()) {
             return Err(Error::Denied);
         }
-        service.create_approved(approved).await
+        let outcome = service.create_approved(approved).await?;
+        Ok(Receipt { id, outcome })
+    }
+
+    pub async fn status(&self, request: Frozen) -> Result<Status, Error> {
+        self.require_connected()?;
+        let (host, service) = self.current_port()?;
+        let _active = host.job();
+        let outcome =
+            service.effect_status(self.origin.clone(), request).await?;
+        self.require_connected()?;
+        Ok(outcome)
     }
 
     pub fn cancel(
@@ -120,6 +144,15 @@ impl LocalEffectSession {
         }
         let service = port(&host)?;
         Ok((host, service))
+    }
+
+    fn require_connected(&self) -> Result<(), Error> {
+        self.gate
+            .lock()
+            .expect("confirmation gate not poisoned")
+            .is_connected()
+            .then_some(())
+            .ok_or(Error::Unavailable)
     }
 
     fn context(&self, grant_revision: GrantRevision) -> Context {

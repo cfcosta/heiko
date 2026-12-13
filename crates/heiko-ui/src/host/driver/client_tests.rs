@@ -39,6 +39,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{Admission, Host, HostEventsTx, LocalClient, tests::test_host};
 
+mod client_agent_adapter;
 mod create_confirmation;
 
 fn fixture() -> (Origin, PublicPin) {

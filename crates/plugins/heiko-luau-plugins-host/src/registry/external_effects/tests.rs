@@ -16,7 +16,10 @@ use heiko_ui_client::{
     imports::ServiceImport,
     operation::{
         OperationId,
-        create::confirmation::{Context, Gate, GrantRevision, Summary},
+        create::{
+            RepositoryRef,
+            confirmation::{Context, Gate, GrantRevision, Summary},
+        },
     },
     resolve::{
         PublicPin,
@@ -162,8 +165,12 @@ impl Handler for Resource {
         &'a self,
         _: &'a Caller,
         request: &'a Frozen,
+        current: CreationGuard,
     ) -> HostFuture<'a, Resolution> {
         Box::pin(async move {
+            if !current() {
+                return Resolution::Rejected;
+            }
             self.invocations.fetch_add(1, Ordering::SeqCst);
             let repository = self.repository(request);
             std::fs::write(self.file(request), repository.as_str()).unwrap();
@@ -179,15 +186,20 @@ impl Handler for Resource {
         &'a self,
         _: &'a Caller,
         request: &'a Frozen,
-    ) -> HostFuture<'a, Option<RepositoryRef>> {
+        current: CreationGuard,
+    ) -> HostFuture<'a, Resolution> {
         Box::pin(async move {
             self.lookups.fetch_add(1, Ordering::SeqCst);
-            if !self.can_reconcile {
-                return None;
-            }
             let repository = self.repository(request);
-            let actual = std::fs::read_to_string(self.file(request)).ok()?;
-            (actual == repository.as_str()).then_some(repository)
+            if current()
+                && self.can_reconcile
+                && std::fs::read_to_string(self.file(request))
+                    .is_ok_and(|actual| actual == repository.as_str())
+            {
+                Resolution::Applied { repository }
+            } else {
+                Resolution::NeedsReview
+            }
         })
     }
 }

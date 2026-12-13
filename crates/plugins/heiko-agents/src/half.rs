@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use heiko_agent::{launch::Launcher, plugin::Plugin};
+use heiko_ui_client::operation::create::Frozen;
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
     CatalogEntry,
@@ -12,7 +13,11 @@ use heiko_ui_plugin::{
     Note,
     PluginInfo,
     RepoCtx,
+    RepoId,
     RunCtx,
+    agents::{CreationEvidence, CreationGuard},
+    client_services::{Error as ClientError, Origin},
+    registry::HostFuture,
 };
 use serde_json::Value;
 
@@ -151,6 +156,54 @@ impl HostHalf for AgentsHost {
 }
 
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
+    fn validate_creation(&self, request: &Frozen) -> Result<(), ClientError> {
+        self.upgrade()
+            .ok_or(ClientError::Unavailable)?
+            .validate_creation(request)
+            .map_err(|_| ClientError::Invalid)
+    }
+
+    fn create_confirmed<'a>(
+        &'a self,
+        origin: &'a Origin,
+        request: &'a Frozen,
+        guard: CreationGuard,
+    ) -> HostFuture<'a, Result<RepoId, ClientError>> {
+        Box::pin(async move {
+            let agents = self.upgrade().ok_or(ClientError::Unavailable)?;
+            agents
+                .create_tracked(origin, request, move || guard())
+                .await
+                .map(|created| created.repository.id)
+                .map_err(|_| ClientError::Unavailable)
+        })
+    }
+
+    fn reconcile_confirmed_creation<'a>(
+        &'a self,
+        origin: &'a Origin,
+        request: &'a Frozen,
+        guard: CreationGuard,
+    ) -> HostFuture<'a, Result<CreationEvidence, ClientError>> {
+        Box::pin(async move {
+            use crate::creation::Recovery;
+            let agents = self.upgrade().ok_or(ClientError::Unavailable)?;
+            let outcome = agents
+                .reconcile_creation(origin, request, move || guard())
+                .await
+                .map_err(|_| ClientError::Unavailable)?;
+            Ok(match outcome {
+                Recovery::NotStarted => CreationEvidence::NotStarted,
+                Recovery::Complete(created) => {
+                    CreationEvidence::Complete(created.repository.id)
+                }
+                Recovery::Unknown | Recovery::Partial { .. } => {
+                    CreationEvidence::Uncertain
+                }
+            })
+        })
+    }
+
     fn overview<'a>(
         &'a self,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Value> {
