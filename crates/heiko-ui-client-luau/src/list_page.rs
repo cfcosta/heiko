@@ -6,8 +6,17 @@ use heiko_ui_client::{
     ClientContribution,
     RecordId,
     binding::{LocalControl, MountId},
-    contract::{Command, MAX_COMMAND_ARGUMENT_BYTES, QueryResult},
+    contract::{
+        ArgumentType,
+        Command,
+        CommandTarget,
+        MAX_COMMAND_ARGUMENT_BYTES,
+        MAX_SERVER_NAME_BYTES,
+        MAX_SERVER_NAMES,
+        QueryResult,
+    },
     diagnostic::SourceSpan,
+    operation::{OperationId, SubmittedFields, create},
     plan::{BindingRef, Limits, MountToken, Node, NodeKey, Plan},
     points::Point,
     read::{FieldValue, QueryKey, QueryScope, ReadState},
@@ -74,6 +83,31 @@ pub(crate) struct List {
 }
 
 impl UserData for List {}
+
+/// The package can construct a draft. Native activation owns the operation ID.
+pub struct CreateDraft {
+    pin: PublicPin,
+    method: String,
+    arguments: BTreeMap<String, serde_json::Value>,
+}
+
+impl UserData for CreateDraft {}
+
+impl CreateDraft {
+    pub fn freeze(
+        &self,
+        id: OperationId,
+        submitted: &SubmittedFields,
+    ) -> Result<create::Frozen, heiko_ui_client::ContractError> {
+        create::Frozen::submit(
+            id,
+            &self.pin,
+            &self.method,
+            &self.arguments,
+            submitted,
+        )
+    }
+}
 
 struct FrameBinding {
     frame: Arc<()>,
@@ -399,9 +433,16 @@ pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
             service.raw_set(
                 method.as_str(),
                 lua.create_function(move |lua, mut values: MultiValue| {
+                    let descriptor = &pin.commands[&command];
+                    if descriptor.target == CommandTarget::Create {
+                        return lua.create_userdata(CreateDraft {
+                            arguments: command_arguments(descriptor, values)?,
+                            method: command.clone(),
+                            pin: pin.clone(),
+                        });
+                    }
                     let subject = values.pop_front();
-                    let arguments =
-                        command_arguments(&pin.commands[&command], values)?;
+                    let arguments = command_arguments(descriptor, values)?;
                     let row = match subject {
                         Some(Value::Table(row)) => row,
                         Some(Value::UserData(edit)) => {
@@ -469,10 +510,14 @@ fn command_arguments(
                 ));
             };
             let name = name.to_str()?;
-            if !command.arguments.contains_key(name.as_ref()) {
-                return Err(Error::runtime("unexpected command argument"));
-            }
+            let kind = command
+                .arguments
+                .get(name.as_ref())
+                .ok_or_else(|| Error::runtime("unexpected command argument"))?;
             let value = match value {
+                Value::Table(list) if *kind == ArgumentType::ServerNames => {
+                    Json::Array(server_names(&list)?)
+                }
                 Value::Boolean(value) => Json::Bool(value),
                 Value::String(value)
                     if value.as_bytes().len() <= MAX_COMMAND_ARGUMENT_BYTES =>
@@ -500,6 +545,27 @@ fn command_arguments(
         .validate_arguments(&arguments)
         .map_err(Error::external)?;
     Ok(arguments)
+}
+
+fn server_names(list: &Table) -> mlua::Result<Vec<serde_json::Value>> {
+    let count = list.raw_len();
+    if count > MAX_SERVER_NAMES {
+        return Err(Error::runtime("too many server names"));
+    }
+    let mut values = Vec::with_capacity(count);
+    for index in 1..=count {
+        let Value::String(name) = list.raw_get::<Value>(index)? else {
+            return Err(Error::runtime("server name must be a string"));
+        };
+        if name.as_bytes().len() > MAX_SERVER_NAME_BYTES {
+            return Err(Error::runtime("invalid server name"));
+        }
+        values.push(serde_json::Value::String(name.to_str()?.to_owned()));
+    }
+    if list.clone().pairs::<Value, Value>().take(count + 1).count() != count {
+        return Err(Error::runtime("server names must be a dense list"));
+    }
+    Ok(values)
 }
 
 pub(crate) fn declaration(
@@ -600,6 +666,79 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn client_effect_shape_constructs_only_typed_luau_create_drafts() {
+        let contract = ServiceContract::parse_json(r#"{
+            "new": {"version":1,"scope":"host","row":{},"commands":{
+                "create":{"target":"create","returns":"repository","handler":"effect",
+                    "arguments":{"name":"nonempty_string","servers":"server_names","cap":"optional_decimal"}}
+            }}
+        }"#).unwrap();
+        let schema = &contract.0["new"];
+        let published = PublishedService {
+            provider: PackageId::new("agents-provider"),
+            name: "agents.new".into(),
+            schema: schema.clone(),
+        };
+        let import = ServiceImport {
+            service: published.name.clone(),
+            version: schema.version,
+            queries: Default::default(),
+            commands: ["create".into()].into(),
+            optional: false,
+        };
+        let pins = resolve(
+            &PackageId::new("layout"),
+            &[],
+            &[published],
+            &BTreeMap::new(),
+            [("agents".to_owned(), import)],
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let Resolution::Available(pin) = &pins["agents"] else {
+            panic!("expected an available host service");
+        };
+        let lua = Lua::new();
+        install_pins(&lua, [("agents".to_owned(), pin.public.clone())].into());
+        lua.globals()
+            .set("services", services(&lua).unwrap())
+            .unwrap();
+        let draft: AnyUserData = lua
+            .load(
+                r#"return services.agents.create {
+            name = "new-agent", servers = {"notes"}, cap = "9007199254740993",
+        }"#,
+            )
+            .eval()
+            .unwrap();
+        let draft = draft.borrow::<CreateDraft>().unwrap();
+        let id = OperationId::new();
+        let frozen = draft.freeze(id, &SubmittedFields::new()).unwrap();
+        assert_eq!(frozen.request().id, id);
+        assert_eq!(
+            frozen.request().arguments["cap"],
+            json!("9007199254740993")
+        );
+        assert_eq!(frozen.request().arguments["servers"], json!(["notes"]));
+        for input in [
+            "{name='new-agent', servers={9007}}",
+            "{name='new-agent', servers={[2]='notes'}}",
+            "{name='new-agent', servers={'notes', token='canary'}}",
+            "{name='new-agent', servers={{token='canary'}}}",
+            "{name='new-agent', servers={}, cap=9007}",
+            "{name='new-agent', servers={}, operation_id='spoof'}",
+            "{name='new-agent', servers={}, target='row'}",
+        ] {
+            assert!(
+                lua.load(format!("return services.agents.create {input}"))
+                    .eval::<AnyUserData>()
+                    .is_err(),
+                "{input}"
+            );
+        }
+    }
 
     const CHECKLIST: &str = r#"
 local h = require("heiko")

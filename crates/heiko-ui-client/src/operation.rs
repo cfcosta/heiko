@@ -16,10 +16,12 @@ use crate::{
     RecordRef,
     Revision,
     activation::Proposal,
-    contract::{Scope, is_identifier, unique_names},
+    contract::{CommandTarget, Scope, is_identifier, unique_names},
     decode_json,
     resolve::PublicPin,
 };
+
+pub mod create;
 
 const MAX_BYTES: usize = 64 * 1024;
 
@@ -172,10 +174,14 @@ impl Frozen {
         let method = pin
             .commands
             .get(&request.method)
-            .filter(|_| is_identifier(&request.method))
+            .filter(|command| {
+                command.target == CommandTarget::Row
+                    && is_identifier(&request.method)
+            })
             .ok_or_else(|| {
                 error("method", "command is absent from the resolved contract")
             })?;
+        method.validate_method(Scope::Project, "method")?;
         for (field, revision) in &request.submitted {
             check_identity("submitted field", field)?;
             check_identity("submitted revision", revision.as_str())?;

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use heiko_ui_client::contract::{
     CommandHandler,
     QueryResult,
+    Scope,
     Service,
     ServiceContract,
 };
@@ -41,7 +42,12 @@ impl Description {
         contract: &ServiceContract,
     ) -> Result<Registered, String> {
         compare("services", &contract.0, &self.services)?;
-        if !self.services.is_empty() && !self.store {
+        if !self.store
+            && contract
+                .0
+                .values()
+                .any(|service| service.scope == Scope::Project)
+        {
             return Err(
                 "uses.store: a records service requires true".to_owned()
             );
@@ -50,8 +56,12 @@ impl Description {
         self.services.iter().map(|(name, observed)| {
             let schema = &contract.0[name];
             let root = format!("services.{name}");
-            let prefix = observed.prefix.as_deref().filter(|value| valid_prefix(value))
-                .ok_or_else(|| format!("{root}.records.prefix: expected a nonempty store key prefix ending in /"))?;
+            let prefix = match schema.scope {
+                Scope::Project => observed.prefix.as_deref().filter(|value| valid_prefix(value))
+                    .ok_or_else(|| format!("{root}.records.prefix: expected a nonempty store key prefix ending in /"))?,
+                Scope::Host if observed.prefix.is_none() => "",
+                Scope::Host => return Err(format!("{root}.records: host-scoped effects do not have a store prefix")),
+            };
             compare(&format!("{root}.queries"), &schema.queries, &observed.queries)?;
             compare(&format!("{root}.commands"), &schema.commands, &observed.commands)?;
             for (handler, kind) in &observed.queries {
@@ -72,7 +82,11 @@ impl Description {
                     transaction_modules.insert(handler.clone(), module.to_owned());
                     continue;
                 }
-                require_handler(&root, "commands", handler, kind, "function", "a declared row handler")?;
+                let expected = match schema.commands[handler].handler {
+                    CommandHandler::Effect => "a declared effect handler",
+                    _ => "a declared row handler",
+                };
+                require_handler(&root, "commands", handler, kind, "function", expected)?;
             }
             Ok((name.clone(), RegisteredService { schema: schema.clone(), prefix: prefix.to_owned(), transaction_modules }))
         }).collect()
@@ -180,6 +194,52 @@ return {
             ("src/plugin.luau".to_owned(), host.as_bytes().to_vec()),
             ("src/contract.luau".to_owned(), CONTRACT.as_bytes().to_vec()),
         ], PLUGIN).unwrap()
+    }
+
+    #[tokio::test]
+    async fn client_effect_shape_registers_a_host_effect_without_running_it() {
+        let host = r#"
+local h = require("heiko")
+return h.plugin { services = { manage = { commands = {
+    create = function(args) error("registration ran the create handler") end,
+} } } }
+"#;
+        let contract = r#"
+return { manage = {
+    version = 1, scope = "host", row = {},
+    commands = { create = {
+        target = "create", returns = "repository", handler = "effect",
+        arguments = { name = "nonempty_string", servers = "server_names" },
+    } },
+} }
+"#;
+        let candidate = |host: &str| {
+            let mut fixture = files(host).to_paths();
+            let (_, source) = fixture
+                .iter_mut()
+                .find(|(name, _)| name == "src/contract.luau")
+                .unwrap();
+            *source = contract.as_bytes().to_vec();
+            Files::from_paths(&fixture, PLUGIN).unwrap()
+        };
+        let loaded = load("checklist", candidate(host)).await.unwrap();
+        let service = &loaded.services["manage"];
+        assert!(service.prefix.is_empty());
+        assert!(service.schema.row.is_empty());
+        assert_eq!(service.schema.scope, super::Scope::Host);
+        assert_eq!(
+            service.schema.commands["create"].handler,
+            super::CommandHandler::Effect
+        );
+        let with_records = host.replace(
+            "manage = { commands",
+            "manage = { records = { prefix = 'task/' }, commands",
+        );
+        let error = load("checklist", candidate(&with_records))
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains("manage.records"), "{error}");
     }
 
     #[tokio::test]

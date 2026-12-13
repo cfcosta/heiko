@@ -72,13 +72,15 @@ for _, name in ipairs(names(services, "services")) do
 		end
 	end
 	local records = rawget(spec, "records")
-	for _, key in ipairs(names(records, path .. ".records")) do
-		if key ~= "prefix" then
-			error(path .. ".records." .. key .. ": only prefix is supported", 0)
+	if records ~= nil then
+		for _, key in ipairs(names(records, path .. ".records")) do
+			if key ~= "prefix" then
+				error(path .. ".records." .. key .. ": only prefix is supported", 0)
+			end
 		end
 	end
 	declared[name] = {
-		prefix = rawget(records, "prefix"),
+		prefix = if records == nil then nil else rawget(records, "prefix"),
 		queries = kinds(rawget(spec, "queries"), path .. ".queries"),
 		commands = kinds(rawget(spec, "commands"), path .. ".commands"),
 	}

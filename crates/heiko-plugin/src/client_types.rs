@@ -4,12 +4,15 @@ use std::fmt::Write;
 
 use heiko_ui_client::{
     contract::{
+        ArgumentType,
         Command,
         CommandHandler,
+        CommandTarget,
         FieldType,
         GraphShape,
         QueryResult,
         RowRevision,
+        Scope,
         ServiceContract,
     },
     resolve::{PublicPin, Resolution, Resolutions},
@@ -84,6 +87,7 @@ export type StatusLine = { read text: string, read detail: string? }
 type StatusContribution = { read point: "run_status", read id: string, read render: (RunStatusProps) -> StatusLine? }
 type List = { read __heiko_list: "native" }
 type QuerySource = { read __heiko_query: "native" }
+export type CreateDraft = { read __heiko_create: "native" }
 export type RowEditor = { read point: "row_editor", read id: string }
 type Page = { read point: "project_page", read id: string, read title: string, read body: List, read editors: { read [number]: RowEditor }? }
 type GraphNode = {
@@ -277,12 +281,12 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         let row = type_symbol("client-row", alias);
         let query_type = type_symbol("client-query", alias);
         let api = type_symbol("client-service", alias);
-        if service.queries.is_empty()
-            || !service.commands.is_empty()
-            || service
-                .queries
-                .values()
-                .any(|query| !matches!(query.returns, QueryResult::Graph(_)))
+        if service.scope == Scope::Project
+            && (service.queries.is_empty()
+                || !service.commands.is_empty()
+                || service.queries.values().any(|query| {
+                    !matches!(query.returns, QueryResult::Graph(_))
+                }))
         {
             write_row(&mut source, &row, &identity, &service.row);
             writeln!(rows, "    read {}: {row},", table_key(alias)).unwrap();
@@ -336,6 +340,24 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
         write!(source, "type {api} = {{\n{methods}").unwrap();
         for (name, command) in &service.commands {
             let arguments = command_arguments(command);
+            if command.target == CommandTarget::Create {
+                let (parameters, generics) = match arguments.strip_prefix(", ")
+                {
+                    Some(shape) => (
+                        format!(
+                            "Arguments & {shape} & ExactClientArguments<Arguments, {shape}>"
+                        ),
+                        "<Arguments>",
+                    ),
+                    None => (String::new(), ""),
+                };
+                writeln!(
+                    source,
+                    "    read {}: {generics}({parameters}) -> CreateDraft, -- services.{alias}.commands.{name}",
+                    table_key(name),
+                ).unwrap();
+                continue;
+            }
             let (generics, arguments) = match arguments.strip_prefix(", ") {
                 Some(shape) => (
                     "<Arguments>",
@@ -433,8 +455,15 @@ fn command_arguments(command: &Command) -> String {
     }
     let mut source = String::from(", {");
     for (name, field) in &command.arguments {
-        write!(source, " read {}: {},", table_key(name), field_type(*field))
-            .unwrap();
+        let kind = match field {
+            ArgumentType::Boolean => "boolean",
+            ArgumentType::String | ArgumentType::NonemptyString => "string",
+            ArgumentType::OptionalString | ArgumentType::OptionalDecimal => {
+                "string?"
+            }
+            ArgumentType::ServerNames => "{ read [number]: string }",
+        };
+        write!(source, " read {}: {kind},", table_key(name)).unwrap();
     }
     source.push_str(" }");
     source
@@ -462,7 +491,9 @@ fn provider(contract: &ServiceContract) -> String {
         let row = type_symbol("provider-row", name);
         let patch = type_symbol("provider-patch", name);
         let registration = type_symbol("provider-service", name);
-        write_row(&mut source, &row, name, &service.row);
+        if service.scope == Scope::Project {
+            write_row(&mut source, &row, name, &service.row);
+        }
         for mode in [RowRevision::Record, RowRevision::Project] {
             if service.commands.values().any(|command| {
                 command.handler == CommandHandler::Transaction
@@ -471,18 +502,23 @@ fn provider(contract: &ServiceContract) -> String {
                 write_transaction(&mut source, name, mode, &service.row);
             }
         }
-        writeln!(source, "export type {patch} = {{").unwrap();
-        for (field, kind) in &service.row {
-            writeln!(
-                source,
-                "    {}: {}?,",
-                table_key(field),
-                field_type(*kind)
-            )
-            .unwrap();
+        if service.scope == Scope::Project {
+            writeln!(source, "export type {patch} = {{").unwrap();
+            for (field, kind) in &service.row {
+                writeln!(
+                    source,
+                    "    {}: {}?,",
+                    table_key(field),
+                    field_type(*kind)
+                )
+                .unwrap();
+            }
+            writeln!(source, "}}").unwrap();
         }
-        writeln!(source, "}}\ntype {registration} = {{").unwrap();
-        source.push_str("    records: { prefix: string },\n");
+        writeln!(source, "type {registration} = {{").unwrap();
+        if service.scope == Scope::Project {
+            source.push_str("    records: { prefix: string },\n");
+        }
         if !service.queries.is_empty() {
             source.push_str("    queries: {\n");
             for query in service.queries.keys() {
@@ -499,6 +535,10 @@ fn provider(contract: &ServiceContract) -> String {
                     CommandHandler::Patch => {
                         (format!("{row}{arguments}"), patch.clone())
                     }
+                    CommandHandler::Effect => (
+                        arguments.strip_prefix(", ").unwrap_or("").to_owned(),
+                        "{ repository: string }".to_owned(),
+                    ),
                     CommandHandler::Transaction => {
                         let arguments = if arguments.is_empty() {
                             ", {}"
@@ -610,6 +650,7 @@ fn return_module(source: &mut String, result: &str) {
 
 #[cfg(test)]
 mod tests {
+    mod create_tests;
     use std::{
         collections::BTreeMap,
         fs,

@@ -11,6 +11,10 @@ use serde_json::Value;
 
 use crate::{ContractError, RecordId, decode_json, read::FieldValue};
 
+mod arguments;
+
+pub use arguments::{ArgumentType, MAX_SERVER_NAME_BYTES, MAX_SERVER_NAMES};
+
 pub const MAX_QUERY_LIMIT: u32 = 1000;
 const MAX_QUERY_FILTER_BYTES: usize = 16 * 1024;
 const MAX_COMMAND_ARGUMENTS: usize = 8;
@@ -42,6 +46,7 @@ pub struct Service {
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     Project,
+    Host,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,9 +206,8 @@ impl From<QueryLimit> for u32 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// Row commands always require a record ID and expected revision.
-    pub target: Row,
-    pub returns: Row,
+    pub target: CommandTarget,
+    pub returns: CommandResult,
     #[serde(default)]
     pub offline: OfflinePolicy,
     #[serde(
@@ -211,7 +215,7 @@ pub struct Command {
         deserialize_with = "unique_names",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub arguments: BTreeMap<String, FieldType>,
+    pub arguments: BTreeMap<String, ArgumentType>,
     #[serde(default, skip_serializing_if = "CommandHandler::is_patch")]
     pub handler: CommandHandler,
     #[serde(default, skip_serializing_if = "RowRevision::is_record")]
@@ -226,6 +230,7 @@ pub enum CommandHandler {
     #[default]
     Patch,
     Transaction,
+    Effect,
 }
 
 impl CommandHandler {
@@ -273,6 +278,59 @@ impl Command {
         Ok(())
     }
 
+    pub(crate) fn validate_method(
+        &self,
+        scope: Scope,
+        path: &str,
+    ) -> Result<(), ContractError> {
+        let message = match (self.target, self.returns, scope, self.handler) {
+            (
+                CommandTarget::Row,
+                CommandResult::Row,
+                Scope::Project,
+                CommandHandler::Patch | CommandHandler::Transaction,
+            ) if self
+                .arguments
+                .values()
+                .all(|argument| argument.valid_for_row()) =>
+            {
+                None
+            }
+            (
+                CommandTarget::Create,
+                CommandResult::Repository,
+                Scope::Host,
+                CommandHandler::Effect,
+            ) if self.offline == OfflinePolicy::OnlineOnly
+                && self.row_revision == RowRevision::Record =>
+            {
+                None
+            }
+            (CommandTarget::Create, _, _, _) => Some(
+                "create requires a host-scoped online effect returning a repository",
+            ),
+            _ => Some(
+                "row commands require a project-scoped row handler and row result",
+            ),
+        };
+        if let Some(message) = message {
+            return Err(ContractError {
+                path: path.to_owned(),
+                message: message.to_owned(),
+            });
+        }
+        if self.row_revision == RowRevision::Project
+            && self.handler != CommandHandler::Transaction
+        {
+            return Err(ContractError {
+                path: format!("{path}.row_revision"),
+                message: "a project revision requires a transaction handler"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     /// Validate exact author-supplied values against this command's public pin.
     pub fn validate_arguments(
         &self,
@@ -286,32 +344,9 @@ impl Command {
         }
         let mut total = 0;
         for (name, field) in &self.arguments {
-            let value = values
-                .get(name)
-                .ok_or_else(|| argument_error(name, "missing argument"))?;
-            match (field, value) {
-                (FieldType::Boolean, Value::Bool(_)) => {}
-                (FieldType::String, Value::String(value))
-                    if value.len() <= MAX_COMMAND_ARGUMENT_BYTES =>
-                {
-                    total += value.len();
-                }
-                (FieldType::String, Value::String(_)) => {
-                    return Err(argument_error(
-                        name,
-                        "string exceeds the argument byte limit",
-                    ));
-                }
-                (FieldType::Boolean, _) => {
-                    return Err(argument_error(name, "expected a boolean"));
-                }
-                (FieldType::String, _) => {
-                    return Err(argument_error(
-                        name,
-                        "expected a UTF-8 string",
-                    ));
-                }
-            }
+            total += field
+                .validate(values.get(name))
+                .map_err(|message| argument_error(name, message))?;
         }
         if total > MAX_COMMAND_ARGUMENT_TOTAL_BYTES {
             return Err(ContractError {
@@ -371,8 +406,16 @@ fn reserved_argument(name: &str) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Row {
+pub enum CommandTarget {
     Row,
+    Create,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandResult {
+    Row,
+    Repository,
 }
 
 #[derive(
@@ -414,6 +457,14 @@ impl ServiceContract {
                         message: "record metadata is implicit".to_owned(),
                     });
                 }
+            }
+            if service.scope == Scope::Host
+                && (!service.row.is_empty() || !service.queries.is_empty())
+            {
+                return Err(ContractError {
+                    path: name.clone(),
+                    message: "host-scoped create services have no existing rows or queries".to_owned(),
+                });
             }
             for query in service.queries.keys() {
                 check_identifier(query, &format!("{name}.queries.{query}"))?;
@@ -483,16 +534,7 @@ impl ServiceContract {
                 let path = format!("{name}.commands.{command}");
                 check_identifier(command, &path)?;
                 descriptor.validate_schema(&format!("{path}.arguments"))?;
-                if descriptor.row_revision == RowRevision::Project
-                    && descriptor.handler != CommandHandler::Transaction
-                {
-                    return Err(ContractError {
-                        path: format!("{path}.row_revision"),
-                        message:
-                            "a project revision requires a transaction handler"
-                                .to_owned(),
-                    });
-                }
+                descriptor.validate_method(service.scope, &path)?;
                 if service.queries.contains_key(command) {
                     return Err(ContractError {
                         path,
@@ -664,7 +706,7 @@ mod tests {
             );
         }
         let excessive = (0..9)
-            .map(|n| (format!("a{n}"), FieldType::String))
+            .map(|n| (format!("a{n}"), ArgumentType::String))
             .collect::<BTreeMap<_, _>>();
         assert_eq!(
             ServiceContract::parse_json(&schema(json!(excessive)))

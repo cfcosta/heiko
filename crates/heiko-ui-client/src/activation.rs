@@ -225,7 +225,13 @@ mod tests {
         ContributionId,
         Revision,
         binding::LocalControl,
-        contract::{Command, OfflinePolicy, Row, Scope},
+        contract::{
+            Command,
+            CommandResult,
+            CommandTarget,
+            OfflinePolicy,
+            Scope,
+        },
         plan::NodeKey,
     };
 
@@ -267,8 +273,8 @@ mod tests {
             commands: BTreeMap::from([(
                 "finish".to_owned(),
                 Command {
-                    target: Row::Row,
-                    returns: Row::Row,
+                    target: CommandTarget::Row,
+                    returns: CommandResult::Row,
                     offline: OfflinePolicy::Queue,
                     arguments: BTreeMap::new(),
                     handler: Default::default(),
