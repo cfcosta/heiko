@@ -29,6 +29,8 @@ local history = require("history")
 local compare_forks = require("compare-forks")
 local phones_management = require("phones-management")
 local decide_settings = require("decide-settings")
+local new_run = require("new-run")
+local run_steer = require("run-steer")
 
 local layout = {}
 
@@ -127,10 +129,19 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 		end
 		return content
 	end
+	if window.new_run then
+		return new_run.render(window.new_run, window, navigation, children)
+	end
 	if window.run_chrome then
 		local run_body = if window.transcript_page and window.run_chrome.available
 			then transcript_page.render(window.transcript_page, window, navigation, children)
 			else body
+		if window.run_steer then
+			local steer_ui = run_steer.render(window.run_steer, navigation)
+			if steer_ui ~= nil then
+				run_body = heiko.ui.with_footer(run_body, steer_ui)
+			end
+		end
 		local insp = window.inspector
 		local details_toggle = if insp and window.phone_navigation == nil
 			then inspector.render_toggle(insp, navigation)

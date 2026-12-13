@@ -836,9 +836,28 @@ impl RuneShellState {
                 key: NodeKey("composer-input".to_owned()),
             },
         };
+        let media = super::luau_root::composer_media::ComposerMedia::capture(
+            self,
+            &self.draft_media,
+        )
+        .map(|captured| captured.view);
+        let model = Some(
+            super::luau_root::composer_model::ComposerModel::capture(self).view,
+        );
+        let context = Some(
+            super::luau_root::composer_context::ComposerContext::capture(
+                self, mode,
+            )
+            .view,
+        );
+        let compact = layout.is_phone();
         let props = FieldProps {
-            compact: layout.is_phone(),
+            compact,
             mode,
+            media,
+            model,
+            slash: None,
+            context,
         };
         let wrapped = wrapper
             .compose(props, &base, &[], &Cancellation::default())
@@ -857,7 +876,7 @@ impl RuneShellState {
                 wrapped.mounted.filter(|(known, _)| token == *known)?;
                 native()
             },
-            compact: props.compact,
+            compact,
             width,
         }
         .render(&wrapped.plan)

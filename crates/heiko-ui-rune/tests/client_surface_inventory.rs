@@ -323,8 +323,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::new_run",
-        compat("new-run composer rendered through legacy-root-body adapter"),
-        compat("new-run composer rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
     add(

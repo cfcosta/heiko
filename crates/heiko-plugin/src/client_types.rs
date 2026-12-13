@@ -78,7 +78,14 @@ export type ComponentEvent =
     | { read kind: "service_outcome", read request: string, read outcome: ClientOutcome }
 export type Piece = { read piece: string }
 export type ComposerMode = "new_run" | "run" | "preview"
-export type ComposerProps = { read compact: boolean, read mode: ComposerMode }
+export type ComposerProps = {
+    read compact: boolean,
+    read mode: ComposerMode,
+    read media: ComposerMediaView?,
+    read model: ComposerModelView?,
+    read slash: ComposerSlashView?,
+    read context: ComposerContext?,
+}
 export type ComposerBase = { read __heiko_composer_base: "native" }
 type ComposerView = Piece | ComposerBase
 type ComposerContribution = { read point: "composer", read id: string, read wraps: string?, read render: (ComposerProps, ComposerBase) -> ComposerView }
@@ -579,6 +586,10 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     source.push_str(heiko_ui_client::run_header::LUAU_TYPES);
     source.push_str(heiko_ui_client::transcript_page::LUAU_TYPES);
     source.push_str(heiko_ui_client::inspector::LUAU_TYPES);
+    source.push_str(heiko_ui_client::composer_media::LUAU_TYPES);
+    source.push_str(heiko_ui_client::composer_model::LUAU_TYPES);
+    source.push_str(heiko_ui_client::composer_slash::LUAU_TYPES);
+    source.push_str(heiko_ui_client::composer_context::LUAU_TYPES);
     source.push_str(&slice_types);
     if pins.values().any(|pin| {
         pin.commands

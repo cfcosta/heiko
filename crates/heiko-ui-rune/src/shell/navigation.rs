@@ -284,6 +284,13 @@ fn destination(
         | Effect::GoogleAccount(_)
         | Effect::ChatGptAccount(_)
         | Effect::DecideSettings(_)
+        | Effect::ComposerMedia(_)
+        | Effect::ComposerModel(_)
+        | Effect::ComposerSlash(_)
+        | Effect::ComposerContext(_)
+        | Effect::ComposerSubmit(_)
+        | Effect::NewRun(_)
+        | Effect::RunSteer(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

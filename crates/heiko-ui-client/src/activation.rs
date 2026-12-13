@@ -118,6 +118,13 @@ pub enum Effect {
     GoogleAccount(crate::google_account::Binding),
     ChatGptAccount(crate::chatgpt_account::Binding),
     DecideSettings(crate::decide_settings::Binding),
+    ComposerMedia(crate::composer_media::Binding),
+    ComposerModel(crate::composer_model::Binding),
+    ComposerSlash(crate::composer_slash::Binding),
+    ComposerContext(crate::composer_context::Binding),
+    ComposerSubmit(crate::composer_submit::Binding),
+    NewRun(crate::new_run::Binding),
+    RunSteer(crate::run_steer::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1950,6 +1950,12 @@ local function make_app()
 		return call("seed_run", { spec = spec })
 	end
 
+	function app:composer_media(action, options)
+		local args = table.clone(options or {})
+		args.action = tostring(action)
+		return call("composer_media", args)
+	end
+
 	function app:agent_form(action, options)
 		local args = table.clone(options or {})
 		args.action = tostring(action)

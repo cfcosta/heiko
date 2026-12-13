@@ -1731,6 +1731,12 @@ fn draw_composer_field(
                 && state.attach_clipboard_content(content)
         })
         .on_submit(move |state: &mut RuneShellState, _tx| {
+            if state.composer.is_composing()
+                || state.composer_popover.is_open()
+                || !state.slash_suggestions().is_empty()
+            {
+                return;
+            }
             if may_enter.as_ref().is_none_or(|allows| allows(state)) {
                 if let Some(submit) = &submit {
                     submit(state);
@@ -2210,7 +2216,65 @@ fn draw_composer(
         )
     };
 
-    let input_area = if s.composer_images.is_empty() {
+    let draft_key = s.with_workspace(|ws| ws.composer_draft_key());
+    let draft_attachments = draft_key
+        .as_deref()
+        .map(|key| s.draft_media.attachments_for(key))
+        .unwrap_or(&[]);
+    let input_area = if !draft_attachments.is_empty() {
+        let mut chips = row()
+            .key("composer-attachments")
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .gap(sp(1.5))
+            .mb(sp(2.0));
+        let owner_key = draft_key.clone().unwrap_or_default();
+        for item in draft_attachments {
+            let meta = item.image.size_label();
+            let att_id = item.id.clone();
+            let remove_key = owner_key.clone();
+            let chip = row()
+                .key(format!("composer-attachment-{}", item.id))
+                .min_w(0.0)
+                .center_y()
+                .gap(sp(1.5))
+                .py(sp(1.0))
+                .pl(sp(2.0))
+                .pr(sp(1.5))
+                .fill(t.panel)
+                .border(size::LINE, t.border)
+                .radius(radius::CONTROL)
+                .child(
+                    text(&item.image.label)
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text)
+                        .max_w(180.0)
+                        .truncate(),
+                )
+                .child(text(meta).font(text_style(Type::SMALL)).color(t.dim))
+                .child(
+                    el().key(format!("composer-attachment-remove-{}", item.id))
+                        .role("button")
+                        .label(format!("Remove {}", item.image.label))
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .px(sp(1.0))
+                        .radius(radius::CONTROL)
+                        .hover_fill(t.card)
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.draft_media.remove(&remove_key, &att_id);
+                        })
+                        .child(
+                            text("×")
+                                .font(text_style(Type::CONTROL))
+                                .color(t.muted),
+                        ),
+                );
+            chips = chips.child(chip);
+        }
+        col().w_full().min_w(0.0).child(chips).child(field)
+    } else if s.composer_images.is_empty() {
         field
     } else {
         let mut chips = row()

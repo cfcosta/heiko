@@ -641,6 +641,7 @@ export type ScreenApp = {
 	answer_pairing: (self: ScreenApp) -> (),
 	seed_catalog: (self: ScreenApp, spec: { [string]: any }) -> (),
 	seed_run: (self: ScreenApp, spec: { [string]: any }) -> (),
+	composer_media: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
 	agent_form: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
 	external_package: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,
 	issue_form: (self: ScreenApp, action: string, options: { [string]: any }?) -> any,

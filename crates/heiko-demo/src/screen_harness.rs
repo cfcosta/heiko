@@ -956,6 +956,12 @@ impl RuneSession {
                         heiko_ui_state::route::Route::Models,
                     );
                     true
+                } else if screen == "client-new-run" {
+                    self.ensure_packaged_fixture_root()?;
+                    self.runner.state_mut().navigate_workspace(
+                        heiko_ui_state::route::Route::NewRun,
+                    );
+                    true
                 } else if screen == "client-settings-bottom" {
                     self.runner.scroll_to_y("plugin-settings-child", 100_000.);
                     true
@@ -1305,17 +1311,30 @@ impl RuneSession {
                             .to_owned();
                         let name = m["name"].as_str().map(str::to_owned);
                         let context = m["context"].as_u64().unwrap_or(200_000);
+                        let efforts: Vec<
+                            heiko_ai::responses::request::ReasoningEffort,
+                        > = if m["efforts"].is_array() {
+                            serde_json::from_value(m["efforts"].clone())
+                                .unwrap_or_default()
+                        } else {
+                            vec![
+                                heiko_ai::responses::request::ReasoningEffort::Low,
+                                heiko_ai::responses::request::ReasoningEffort::Medium,
+                                heiko_ai::responses::request::ReasoningEffort::High,
+                                heiko_ai::responses::request::ReasoningEffort::Max,
+                            ]
+                        };
                         catalog.models.options.push(
                             heiko_ui_state::models::ModelOption {
                                 id,
                                 name,
                                 context,
-                                reasoning: false,
+                                reasoning: !efforts.is_empty(),
                                 speeds: serde_json::from_value(
                                     m["speeds"].clone(),
                                 )
                                 .unwrap_or_default(),
-                                efforts: Vec::new(),
+                                efforts,
                                 provider: provider.clone(),
                                 provider_label: provider,
                                 tier: None,
@@ -1425,6 +1444,13 @@ impl RuneSession {
                 }
                 // The launch request the run answers (issue #102).
                 view.fork_request = spec["request"].as_str().map(str::to_owned);
+                if !spec["ending"].is_null() {
+                    view.ending =
+                        serde_json::from_value(spec["ending"].clone())
+                            .map_err(|err| {
+                                format!("invalid seed_run ending: {err}")
+                            })?;
+                }
                 if let Some(prompt) = spec["prompt"].as_str() {
                     view.items.push(heiko_ui_state::view::Item::User(
                         prompt.to_owned(),
@@ -1435,6 +1461,98 @@ impl RuneSession {
                     .apply_host_update(&HostUpdate::Run(Box::new(view)), 0);
                 self.settle();
                 Ok(Value::Null)
+            }
+            "composer_media" => {
+                let action = args["action"].as_str().unwrap_or_default();
+                let result = match action {
+                    "paste_png" => {
+                        let label = args["label"].as_str();
+                        match self
+                            .runner
+                            .state_mut()
+                            .composer_media_paste_png(label)
+                        {
+                            Ok(ids) => json!({ "ok": true, "ids": ids }),
+                            Err(reason) => {
+                                json!({ "ok": false, "reason": reason })
+                            }
+                        }
+                    }
+                    "paste_oversized" => {
+                        match self
+                            .runner
+                            .state_mut()
+                            .composer_media_paste_oversized()
+                        {
+                            Ok(ids) => json!({ "ok": true, "ids": ids }),
+                            Err(reason) => {
+                                json!({ "ok": false, "reason": reason })
+                            }
+                        }
+                    }
+                    "capture_target" => {
+                        match self
+                            .runner
+                            .state()
+                            .composer_media_capture_target()
+                        {
+                            Some((draft_key, project, editor_epoch)) => json!({
+                                "draft_key": draft_key,
+                                "project": project,
+                                "editor_epoch": editor_epoch,
+                            }),
+                            None => Value::Null,
+                        }
+                    }
+                    "complete_paste" => {
+                        let target = &args["target"];
+                        let draft_key = target["draft_key"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        let project =
+                            target["project"].as_str().map(str::to_owned);
+                        let editor_epoch =
+                            target["editor_epoch"].as_u64().unwrap_or(0);
+                        let label = args["label"].as_str();
+                        match self
+                            .runner
+                            .state_mut()
+                            .composer_media_complete_paste(
+                                draft_key,
+                                project,
+                                editor_epoch,
+                                label,
+                            ) {
+                            Ok(ids) => json!({ "ok": true, "ids": ids }),
+                            Err(reason) => {
+                                json!({ "ok": false, "reason": reason })
+                            }
+                        }
+                    }
+                    "bump_editor_epoch" => {
+                        let epoch = self
+                            .runner
+                            .state_mut()
+                            .composer_media_bump_editor_epoch();
+                        json!({ "editor_epoch": epoch })
+                    }
+                    "set_supported" => {
+                        let supported =
+                            args["supported"].as_bool().unwrap_or(true);
+                        self.runner
+                            .state_mut()
+                            .composer_media_set_supported(supported);
+                        json!({ "supported": supported })
+                    }
+                    other => {
+                        return Err(format!(
+                            "unknown composer_media action `{other}`"
+                        ));
+                    }
+                };
+                self.settle();
+                Ok(result)
             }
             "elements" => {
                 let list: Vec<Value> = self

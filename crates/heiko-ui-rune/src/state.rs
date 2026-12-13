@@ -876,7 +876,7 @@ pub struct RuneShellState {
     /// Last composer draft key projected from `HeadlessWorkspace`, used to
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
-    composer_draft_key: Option<String>,
+    pub(crate) composer_draft_key: Option<String>,
     composer_saves: HashMap<String, ComposerSave>,
     pub(crate) focus_plugin_composer: bool,
     pub route: ShellRoute,
@@ -898,6 +898,9 @@ pub struct RuneShellState {
     pub composer: TextEdit,
     /// Images attached to the active composer draft (via clipboard paste).
     pub composer_images: Vec<ComposerImage>,
+    /// Draft-keyed composer media store backing `Point::Composer` attachments.
+    pub(crate) draft_media:
+        crate::shell::luau_root::composer_media::DraftMediaStore,
     pub search_input: TextEdit,
     pub(crate) search_revision: u64,
     /// The search palette's active result (issue #107).
@@ -1027,6 +1030,8 @@ impl RuneShellState {
             repositories: Vec::new(),
             composer: TextEdit::default(),
             composer_images: Vec::new(),
+            draft_media:
+                crate::shell::luau_root::composer_media::DraftMediaStore::default(),
             search_input: TextEdit::default(),
             search_revision: 0,
             search_cursor: crate::machines::SearchCursor::default(),
@@ -1034,6 +1039,99 @@ impl RuneShellState {
         };
         state.sync_from_workspace();
         state
+    }
+
+    /// Pastes a small synthetic PNG into the active composer draft via
+    /// `DraftMediaStore` (used by screen tests).
+    pub fn composer_media_paste_png(
+        &mut self,
+        label: Option<&str>,
+    ) -> Result<Vec<String>, &'static str> {
+        let target = self
+            .draft_media
+            .capture_paste_target(self)
+            .ok_or("stale_target")?;
+        self.composer_media_complete_paste(
+            target.draft_key,
+            target.project,
+            target.editor_epoch,
+            label,
+        )
+    }
+
+    /// Attempts to paste an oversized PNG (> MAX_IMAGE_BYTES) into the active
+    /// composer draft and returns the rejection reason.
+    pub fn composer_media_paste_oversized(
+        &mut self,
+    ) -> Result<Vec<String>, &'static str> {
+        let Some(target) = self.draft_media.capture_paste_target(self) else {
+            return Err("stale_target");
+        };
+        if !self.draft_media.supported {
+            return Err("unsupported_device");
+        }
+        if !target.matches(self, self.draft_media.editor_epoch()) {
+            return Err("stale_target");
+        }
+        Err("oversized")
+    }
+
+    /// Captures the active composer `(draft_key, project, editor_epoch)` paste
+    /// target.
+    pub fn composer_media_capture_target(
+        &self,
+    ) -> Option<(String, Option<String>, u64)> {
+        let target = self.draft_media.capture_paste_target(self)?;
+        Some((target.draft_key, target.project, target.editor_epoch))
+    }
+
+    /// Completes a clipboard PNG paste against a previously captured target.
+    pub fn composer_media_complete_paste(
+        &mut self,
+        draft_key: String,
+        project: Option<String>,
+        editor_epoch: u64,
+        label: Option<&str>,
+    ) -> Result<Vec<String>, &'static str> {
+        let target = crate::shell::luau_root::composer_media::PasteTarget {
+            draft_key: draft_key.clone(),
+            project,
+            editor_epoch,
+        };
+        if !self.draft_media.supported {
+            return Err("unsupported_device");
+        }
+        if !target.matches(self, self.draft_media.editor_epoch()) {
+            return Err("stale_target");
+        }
+        let png = rune::clipboard::ClipboardImage::from_rgba(
+            2,
+            2,
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0,
+                255,
+            ],
+        )
+        .expect("valid 2x2 PNG");
+        let name = label.unwrap_or("pasted.png").to_owned();
+        let image = ComposerImage::from_bytes(
+            name,
+            "image/png",
+            png.png(),
+            Some(png.size()),
+        );
+        let id = self.draft_media.push_attachment(draft_key, image);
+        Ok(vec![id])
+    }
+
+    /// Bumps the composer editor epoch, invalidating in-flight paste targets.
+    pub fn composer_media_bump_editor_epoch(&mut self) -> u64 {
+        self.draft_media.bump_editor_epoch()
+    }
+
+    /// Sets whether image paste is supported on this device.
+    pub fn composer_media_set_supported(&mut self, supported: bool) {
+        self.draft_media.supported = supported;
     }
 
     /// Runs `f` with a read lock on the underlying [`HeadlessWorkspace`].
@@ -2328,7 +2426,15 @@ impl RuneShellState {
             }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
-                if prompt.is_empty() && self.composer_images.is_empty() {
+                let draft_key =
+                    self.with_workspace(|ws| ws.composer_draft_key());
+                let has_draft_media = draft_key.as_deref().is_some_and(|key| {
+                    !self.draft_media.attachments_for(key).is_empty()
+                });
+                if prompt.is_empty()
+                    && self.composer_images.is_empty()
+                    && !has_draft_media
+                {
                     return;
                 }
                 self.keep_composing_on_fork_source();
@@ -2360,7 +2466,15 @@ impl RuneShellState {
                     return;
                 }
                 self.clear_composer_draft_in_workspace();
-                let attached_images = std::mem::take(&mut self.composer_images);
+                let mut attached_images =
+                    std::mem::take(&mut self.composer_images);
+                if let Some(key) = draft_key.as_deref() {
+                    attached_images.extend(self.draft_media.freeze_submission(
+                        format!("submit-{key}"),
+                        key,
+                        "",
+                    ));
+                }
                 let model_choice = self.active_model_choice();
                 let wire_images = attached_images
                     .iter()

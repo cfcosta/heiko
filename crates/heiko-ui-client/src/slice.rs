@@ -399,6 +399,42 @@ define_client_slice!(
     luau_types: crate::decide_settings::LUAU_TYPES,
 );
 
+define_client_slice!(
+    ComposerSubmit,
+    mod: composer_submit,
+    effect: ComposerSubmit,
+    prop: "composer_submit",
+    key_prefix: "composer-submit",
+    view_type: "ComposerSubmit",
+    action_type: "ComposerSubmitAction",
+    unavailable: "this Composer submit action is unavailable",
+    luau_types: crate::composer_submit::LUAU_TYPES,
+);
+
+define_client_slice!(
+    NewRun,
+    mod: new_run,
+    effect: NewRun,
+    prop: "new_run",
+    key_prefix: "new-run",
+    view_type: "NewRun",
+    action_type: "NewRunAction",
+    unavailable: "this New run action is unavailable",
+    luau_types: crate::new_run::LUAU_TYPES,
+);
+
+define_client_slice!(
+    RunSteer,
+    mod: run_steer,
+    effect: RunSteer,
+    prop: "run_steer",
+    key_prefix: "run-steer",
+    view_type: "RunSteer",
+    action_type: "RunSteerAction",
+    unavailable: "this Run steering action is unavailable",
+    luau_types: crate::run_steer::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -428,5 +464,8 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::GoogleAccount);
         $cb!($crate::slice::ChatGptAccount);
         $cb!($crate::slice::DecideSettings);
+        $cb!($crate::slice::ComposerSubmit);
+        $cb!($crate::slice::NewRun);
+        $cb!($crate::slice::RunSteer);
     };
 }

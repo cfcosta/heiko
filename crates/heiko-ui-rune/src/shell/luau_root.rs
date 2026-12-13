@@ -51,6 +51,11 @@ use crate::RuneShellState;
 mod beads_page;
 mod chatgpt_account;
 mod compare_forks;
+pub(crate) mod composer_context;
+pub(crate) mod composer_media;
+pub(crate) mod composer_model;
+mod composer_slash;
+mod composer_submit;
 mod decide_settings;
 mod google_account;
 mod inbox_list;
@@ -130,6 +135,7 @@ mod active_work;
 pub(crate) mod history;
 mod models_page;
 mod native_diff;
+mod new_run;
 mod overlays;
 mod pair_flow;
 mod phone_navigation;
@@ -138,6 +144,7 @@ pub(crate) mod repository_add;
 pub(crate) mod repository_rows;
 mod review_status;
 mod run_header;
+mod run_steer;
 mod scoped_plugin;
 mod settings;
 mod setup;
@@ -206,6 +213,8 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         && !key.starts_with(models_page::FETCH_PREFIX)
         && !key.starts_with(inbox_preview::FETCH_PREFIX)
         && !key.starts_with(inspector::FETCH_PREFIX)
+        && !key.starts_with(composer_slash::FETCH_PREFIX)
+        && !key.starts_with(composer_context::FETCH_PREFIX)
     {
         return true;
     }
@@ -470,6 +479,9 @@ struct Input {
     google_account: Option<google_account::Index>,
     chatgpt_account: Option<chatgpt_account::Index>,
     decide_settings: Option<heiko_ui_client::decide_settings::View>,
+    composer_submit: Option<composer_submit::ComposerSubmit>,
+    new_run: Option<new_run::NewRun>,
+    run_steer: Option<run_steer::RunSteer>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -823,6 +835,13 @@ impl Input {
             decide_settings::Index::capture(state, workspace, decide_key_entry)
                 .map(|index| index.view())
         });
+        let composer_submit =
+            composer_submit::ComposerSubmit::capture(state, compact);
+        let new_run = new_run::NewRun::capture(state);
+        let run_steer = state.with_workspace(|workspace| {
+            let selected = workspace.selected_client_run();
+            run_steer::RunSteer::capture(state, workspace, &selected)
+        });
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -958,6 +977,9 @@ impl Input {
                 google_account,
                 chatgpt_account,
                 decide_settings,
+                composer_submit,
+                new_run,
+                run_steer,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1113,8 +1135,20 @@ impl Input {
         if self.model_accounts.is_some() {
             mount(models_page::ACCOUNTS);
         }
-        if self.transcript_page.is_some() {
+        if self.transcript_page.is_some()
+            && self
+                .run_steer
+                .as_ref()
+                .is_none_or(|steer| steer.view.ended.is_none())
+        {
             mount(transcript_page::FOOTER);
+        }
+        if self
+            .new_run
+            .as_ref()
+            .is_some_and(|new_run| new_run.view.has_composer_slot)
+        {
+            mount(new_run::COMPOSER_SLOT);
         }
         if self
             .inspector
@@ -1325,6 +1359,21 @@ impl Input {
             &mut props,
             "decide_settings",
             self.decide_settings.as_ref(),
+        );
+        insert_prop(
+            &mut props,
+            "composer_submit",
+            self.composer_submit.as_ref().map(|c| &c.view),
+        );
+        insert_prop(
+            &mut props,
+            "new_run",
+            self.new_run.as_ref().map(|n| &n.view),
+        );
+        insert_prop(
+            &mut props,
+            "run_steer",
+            self.run_steer.as_ref().map(|r| &r.view),
         );
         insert_prop(
             &mut props,
@@ -2537,6 +2586,17 @@ impl Live {
                                 &child_frame,
                                 &self.decide_key_entry,
                             ),
+                            new_run::COMPOSER_SLOT => self
+                                .input
+                                .as_ref()?
+                                .new_run
+                                .as_ref()?
+                                .draw_composer(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
+                                    self.installation,
+                                ),
                             review_status::CONTROLS_SLOT => self
                                 .input
                                 .as_ref()?
@@ -3725,6 +3785,56 @@ impl Live {
                     |d| d.admits(binding),
                     |live, d| d.apply(state, binding, &live.decide_key_entry),
                 );
+                return;
+            }
+            Effect::ComposerSubmit(binding) => {
+                let submit = composer_submit::ComposerSubmit::capture(
+                    state,
+                    phone_layout(state),
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    submit,
+                    |s| s.admits(binding),
+                    |_, s| {
+                        let _ = s.apply(state, binding);
+                    },
+                );
+                return;
+            }
+            Effect::NewRun(binding) => {
+                let nr = new_run::NewRun::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    nr,
+                    |n| n.admits(binding),
+                    |_, n| n.apply(state, binding),
+                );
+                return;
+            }
+            Effect::RunSteer(binding) => {
+                let steer = state.with_workspace(|workspace| {
+                    let selected = workspace.selected_client_run();
+                    run_steer::RunSteer::capture(state, workspace, &selected)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    steer,
+                    |s| s.admits(binding),
+                    |_, s| s.apply(state, binding),
+                );
+                return;
+            }
+            Effect::ComposerMedia(_)
+            | Effect::ComposerModel(_)
+            | Effect::ComposerSlash(_)
+            | Effect::ComposerContext(_) => {
                 return;
             }
             Effect::ActiveWork(binding) => {
@@ -5435,6 +5545,11 @@ end}
     mod beads_page;
     mod chatgpt_account;
     mod compare_forks;
+    mod composer_context;
+    mod composer_media;
+    mod composer_model;
+    mod composer_slash;
+    mod composer_submit;
     mod decide_settings;
     mod google_account;
     mod history;
@@ -5446,6 +5561,7 @@ end}
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
+    mod new_run;
     mod openrouter_account;
     mod overlay_focus;
     mod phone_navigation;
@@ -5459,6 +5575,7 @@ end}
     mod review_ownership;
     mod review_status;
     mod run_header;
+    mod run_steer;
     mod setup_ownership;
     mod shared_fields;
     mod sidebar;

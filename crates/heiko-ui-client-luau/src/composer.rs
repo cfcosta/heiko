@@ -36,6 +36,10 @@ impl From<Props> for FieldProps {
         Self {
             compact: props.compact,
             mode: Mode::Run,
+            media: None,
+            model: None,
+            slash: None,
+            context: None,
         }
     }
 }
@@ -766,7 +770,19 @@ return ui.stack({ui.text("mode:" .. props.mode .. ":" .. tostring(props.compact)
         ] {
             for compact in [false, true] {
                 let frame = wrapper
-                    .compose(FieldProps { compact, mode }, &base, &[], &cancel)
+                    .compose(
+                        FieldProps {
+                            compact,
+                            mode,
+                            media: None,
+                            model: None,
+                            slash: None,
+                            context: None,
+                        },
+                        &base,
+                        &[],
+                        &cancel,
+                    )
                     .unwrap();
                 let (token, mounted) = frame.mounted.unwrap();
                 assert!(std::ptr::eq(mounted, &base));
