@@ -201,6 +201,7 @@ fn skip_dir(name: &str) -> bool {
             "target"
                 | "node_modules"
                 | "fixtures"
+                | "helpers"
                 | "dist"
                 | "build"
                 | "result"
@@ -824,10 +825,19 @@ mod tests {
         .unwrap();
         std::fs::write(agent.join("src/agent.luau"), "return {}\n").unwrap();
 
-        // A standalone Luau test suite under tests/ui/.
+        // A standalone Luau test suite under tests/ui/ with a shared helper.
         let ui = p.join("tests/ui");
-        std::fs::create_dir_all(&ui).unwrap();
-        std::fs::write(ui.join("smoke.luau"), "-- test\n").unwrap();
+        std::fs::create_dir_all(ui.join("helpers")).unwrap();
+        std::fs::write(
+            ui.join("helpers/shared.luau"),
+            "return { answer = function() return 42 end }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("smoke.luau"),
+            "local t = require(\"heiko\").test\nlocal shared = require(\"shared\")\nt.case(\"uses helper\", function() t.equal(shared.answer(), 42) end)\n",
+        )
+        .unwrap();
 
         // A non-test runtime .luau under crates/ should NOT be picked up.
         let runtime_dir = p.join("crates/foo/src");
@@ -840,6 +850,27 @@ mod tests {
             .map(|pkg| pkg.files.manifest.name.as_str())
             .collect();
         assert_eq!(names, vec!["my-plug", "ui"]);
+        let ui_pkg = found
+            .iter()
+            .find(|pkg| pkg.files.manifest.name == "ui")
+            .unwrap();
+        assert!(ui_pkg.files.libs.contains_key("shared"));
+        assert!(!ui_pkg.files.tests.keys().any(|k| k.contains("shared")));
+
+        // Run the suite to confirm require("shared") resolves in the VM.
+        let modules = std::sync::Arc::new(ui_pkg.files.modules().unwrap());
+        let results = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::runtime::run_tests(
+                "ui",
+                modules,
+                &ui_pkg.files,
+                tokio_util::sync::CancellationToken::new(),
+            ));
+        assert_eq!(results.len(), 1);
+        assert!(results[0].passed, "{:?}", results[0].error);
 
         // `chosen` (used by `check`) only picks up plugin packages.
         let checked = chosen(&[], p).unwrap();

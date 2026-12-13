@@ -113,8 +113,35 @@ impl Files {
         if tests.is_empty() {
             return Ok(None);
         }
+        let mut libs = BTreeMap::new();
+        let helpers_dir = folder.join("helpers");
+        if helpers_dir.is_dir() {
+            let helper_entries =
+                std::fs::read_dir(&helpers_dir).map_err(|error| {
+                    format!("cannot read {}: {error}", helpers_dir.display())
+                })?;
+            for entry in helper_entries {
+                let entry = entry.map_err(|error| error.to_string())?;
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("luau")
+                    && path.is_file()
+                {
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let source =
+                        std::fs::read_to_string(&path).map_err(|error| {
+                            format!("cannot read {}: {error}", path.display())
+                        })?;
+                    libs.insert(stem, source);
+                }
+            }
+        }
         let mut files = Self::named(name.rsplit('/').next().unwrap_or(name));
         files.source = "return {}".to_owned();
+        files.libs = libs;
         files.tests = tests;
         Ok(Some(files))
     }
