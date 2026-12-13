@@ -773,7 +773,7 @@ impl crate::RuneShellState {
         std::mem::take(&mut self.agent_form.submitted)
     }
 
-    pub fn agent_form_is_mounted(&self, mount: MountId) -> bool {
+    fn agent_form_is_mounted(&self, mount: MountId) -> bool {
         self.agent_form
             .mounted
             .as_ref()

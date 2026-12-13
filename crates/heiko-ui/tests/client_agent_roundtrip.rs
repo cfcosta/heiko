@@ -401,9 +401,21 @@ fn client_agent_roundtrip_recovers_the_exact_trusted_submission_after_a_host_reo
         let old_replica = host.replica_id();
         let connection = AgentFormConnection { origin, pin };
         let mut screen = form(&archive, connection.clone());
-        let mut other = form(&archive, connection);
+        let mut other = form(&archive, connection.clone());
         let other_route = other.state().route_debug();
         let submitted = submit(&mut screen);
+        assert!(screen.state().agent_form_has_connection(&submitted));
+        assert!(!other.state().agent_form_has_connection(&submitted));
+        let mut wrong_origin = submitted.clone();
+        wrong_origin.origin.principal.push_str("-other");
+        assert!(!screen.state().agent_form_has_connection(&wrong_origin));
+        let mut wrong_pin = connection.clone();
+        wrong_pin.pin.provider =
+            heiko_ui_client::PackageId::new("unrelated-provider");
+        screen.state_mut().connect_agent_form(Some(wrong_pin));
+        assert!(!screen.state().agent_form_has_connection(&submitted));
+        screen.state_mut().connect_agent_form(Some(connection));
+        assert!(screen.state().agent_form_has_connection(&submitted));
         let id = submitted.request.request().id;
         let flow = session(&channels, &submitted);
         let review = flow.review(submitted.request.clone()).unwrap();

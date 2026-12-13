@@ -358,6 +358,16 @@ mod tests {
             Frozen::submit(id, &current, "create", &minimal, &submitted)
                 .is_ok()
         );
+        for required in ["name", "purpose", "servers"] {
+            let mut incomplete = minimal.clone();
+            incomplete.remove(required);
+            assert_eq!(
+                Frozen::submit(id, &current, "create", &incomplete, &submitted)
+                    .unwrap_err()
+                    .path,
+                format!("arguments.{required}")
+            );
+        }
 
         let repository =
             RepositoryRef::try_from("9007199254740993".to_owned()).unwrap();

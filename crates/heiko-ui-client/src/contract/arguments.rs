@@ -32,7 +32,7 @@ impl ArgumentType {
         matches!(self, Self::String | Self::Boolean)
     }
 
-    pub fn optional(self) -> bool {
+    fn optional(self) -> bool {
         matches!(self, Self::OptionalString | Self::OptionalDecimal)
     }
 
