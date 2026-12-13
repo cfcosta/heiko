@@ -106,8 +106,7 @@ impl RuneShellState {
         revision: Revision,
         view: Result<Node, ()>,
     ) -> Result<MountId, String> {
-        if !self.workspace_backed
-            || matches!(slot, "base" | "composer" | "page")
+        if matches!(slot, "base" | "composer" | "page")
             || slot.starts_with("status/")
             || !valid(slot, 128)
             || !valid(scope.project.as_str(), 1024)

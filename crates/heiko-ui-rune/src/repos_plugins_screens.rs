@@ -33,12 +33,7 @@ use crate::{
     },
 };
 
-fn plugin_card(
-    plugin: &PluginEntry,
-    workspace_backed: bool,
-    p: &Palette,
-    t: &Theme,
-) -> El {
+fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
     let accent = p
         .roles
         .plugin_with(&plugin.name, plugin.accent)
@@ -68,9 +63,7 @@ fn plugin_card(
                 .wrap(),
         );
 
-    let page = if !workspace_backed {
-        None
-    } else if plugin.is_luau {
+    let page = if plugin.is_luau {
         Some(Route::Plugin {
             plugin: "heiko-luau-plugins".to_owned(),
             page: "luau-plugins".to_owned(),
@@ -309,7 +302,7 @@ pub(crate) fn plugins_screen(
     if has_rust && has_luau {
         rows = rows.child(pieces::sub_heading("Built-in", t));
         for plugin in s.plugins.iter().filter(|plugin| !plugin.is_luau) {
-            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
+            rows = rows.child(plugin_card(plugin, &p, t));
         }
         rows = rows.child(
             row()
@@ -318,11 +311,11 @@ pub(crate) fn plugins_screen(
                 .child(pieces::sub_heading("Luau plugins", t)),
         );
         for plugin in s.plugins.iter().filter(|plugin| plugin.is_luau) {
-            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
+            rows = rows.child(plugin_card(plugin, &p, t));
         }
     } else {
         for plugin in &s.plugins {
-            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
+            rows = rows.child(plugin_card(plugin, &p, t));
         }
     }
 
@@ -404,8 +397,7 @@ pub(crate) fn repositories_screen(
                 state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
             });
     let mut actions = row().w_full().justify_end().gap(sp(2.0));
-    if s.workspace_backed
-        && s.local_repo_folders_available
+    if s.local_repo_folders_available
         && !layout.is_phone()
         && let Some(project) = &s.selected_project
     {
@@ -529,7 +521,7 @@ pub(crate) fn repositories_screen(
                     ),
                 );
 
-            let owner = if s.workspace_backed {
+            let owner = {
                 s.with_workspace(|ws| {
                     ws.synced
                         .catalog
@@ -537,8 +529,6 @@ pub(crate) fn repositories_screen(
                         .find(|entry| entry.id == repo.id)
                         .map(|entry| entry.project.0.clone())
                 })
-            } else {
-                s.selected_project.clone()
             };
             if let Some(owner) = owner {
                 for project in

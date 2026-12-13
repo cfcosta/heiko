@@ -1,6 +1,6 @@
 //! Flat-printed ADR 0057 / ADR 0075 screen views for Heiko's Rune shell.
 
-use std::{borrow::Cow, rc::Rc};
+use std::rc::Rc;
 
 use heiko_ui_data::theme::control;
 use heiko_ui_kit_rune::{
@@ -24,7 +24,6 @@ use heiko_ui_plugin::{
     tree::{Node, StepState, Tone as TreeTone, open_key},
 };
 use heiko_ui_state::{
-    pairing::PairStep,
     plugins::{Origin, registry},
     route::Route,
     view::{
@@ -39,7 +38,6 @@ use heiko_ui_state::{
 use rune::{
     Cursor,
     El,
-    GrowthSpec,
     ScrollSpec,
     col,
     edit_access,
@@ -148,142 +146,58 @@ pub fn render_screen(
     mount_modal: &dyn Fn(El),
 ) -> El {
     let t = Theme::heiko();
-    if s.workspace_backed {
-        let route = s.with_workspace(|ws| ws.route().clone());
-        return match route {
-            Route::Inbox { .. } => inbox_screen(s, layout, &t),
-            Route::NewRun => new_run_screen(s, layout, &t),
-            Route::Run(run_id) => workspace_run_screen(s, &run_id, layout, &t),
-            Route::Runs => runs_phone_screen(s, layout, &t),
-            Route::More => more_phone_screen(s, layout, &t),
-            Route::History => history_screen(s, layout, &t),
-            Route::Models => models_screen(s, layout, &t),
-            Route::Plugins => {
-                crate::repos_plugins_screens::plugins_screen(s, layout, &t)
-            }
-            Route::Repositories => {
-                crate::repos_plugins_screens::repositories_screen(s, layout, &t)
-            }
-            Route::Workspace => {
-                crate::workspace_screen::workspace_screen(s, layout, &t)
-            }
-            Route::Active => crate::active_screen::active_screen(s, layout, &t),
-            Route::Setup(step) => {
-                render_setup_shell(s, step, layout.is_phone(), 0.0, &t)
-            }
-            Route::Pair(step) => {
-                crate::pairing_screen::pairing_screen(s, step, layout, &t)
-            }
-            Route::Compare { main, fork } => {
-                crate::review_screens::compare_screen(
-                    s, &main, &fork, layout, &t,
-                )
-            }
-            Route::Plan(run_id) => {
-                crate::review_screens::plan_screen(s, &run_id, layout, &t)
-            }
-            Route::PullRequest(run_id) => {
-                crate::review_screens::pull_request_screen(
-                    s, &run_id, layout, &t,
-                )
-            }
-            Route::Issues { view, .. } => {
-                crate::issues_screen::issues_screen(s, view, layout, &t)
-            }
-            Route::Issue { issue } => {
-                crate::issues_screen::issue_screen(s, &issue, layout, &t)
-            }
-            Route::Plugin {
-                plugin,
-                page,
-                params,
-            } => plugin_page_screen(
-                s,
-                &plugin,
-                &page,
-                &params,
-                layout,
-                &t,
-                mount_modal,
-            ),
-        };
-    }
-    match &s.route {
-        ShellRoute::Inbox => inbox_screen(s, layout, &t),
-        ShellRoute::Issues => crate::issues_screen::issues_screen(
-            s,
-            heiko_ui_state::route::IssuesView::Board,
-            layout,
-            &t,
-        ),
-        ShellRoute::Issue(issue) => {
-            crate::issues_screen::issue_screen(s, issue, layout, &t)
-        }
-        ShellRoute::Runs => runs_phone_screen(s, layout, &t),
-        ShellRoute::More => more_phone_screen(s, layout, &t),
-        ShellRoute::NewRun => new_run_screen(s, layout, &t),
-        ShellRoute::Run(run_id) => run_screen(s, run_id, layout, &t),
-        ShellRoute::Plan(run_id) => crate::review_screens::plan_screen(
-            s,
-            &heiko_agent::tool::RunId(run_id.as_str().into()),
-            layout,
-            &t,
-        ),
-        ShellRoute::PullRequest(run_id) => {
-            crate::review_screens::pull_request_screen(
-                s,
-                &heiko_agent::tool::RunId(run_id.as_str().into()),
-                layout,
-                &t,
-            )
-        }
-        ShellRoute::Compare { main, fork } => {
-            crate::review_screens::compare_screen(
-                s,
-                &heiko_agent::tool::RunId(main.as_str().into()),
-                &heiko_agent::tool::RunId(fork.as_str().into()),
-                layout,
-                &t,
-            )
-        }
-        ShellRoute::Plugin { plugin, page } => {
-            let empty_params = std::collections::BTreeMap::new();
-            plugin_page_screen(
-                s,
-                plugin,
-                page,
-                &empty_params,
-                layout,
-                &t,
-                mount_modal,
-            )
-        }
-        ShellRoute::History => history_screen(s, layout, &t),
-        ShellRoute::Models => models_screen(s, layout, &t),
-        ShellRoute::Plugins => {
+    let route = s.with_workspace(|ws| ws.route().clone());
+    match route {
+        Route::Inbox { .. } => inbox_screen(s, layout, &t),
+        Route::NewRun => new_run_screen(s, layout, &t),
+        Route::Run(run_id) => workspace_run_screen(s, &run_id, layout, &t),
+        Route::Runs => runs_phone_screen(s, layout, &t),
+        Route::More => more_phone_screen(s, layout, &t),
+        Route::History => history_screen(s, layout, &t),
+        Route::Models => models_screen(s, layout, &t),
+        Route::Plugins => {
             crate::repos_plugins_screens::plugins_screen(s, layout, &t)
         }
-        ShellRoute::Repositories => {
+        Route::Repositories => {
             crate::repos_plugins_screens::repositories_screen(s, layout, &t)
         }
-        ShellRoute::Workspace => {
+        Route::Workspace => {
             crate::workspace_screen::workspace_screen(s, layout, &t)
         }
-        ShellRoute::Active => {
-            crate::active_screen::active_screen(s, layout, &t)
+        Route::Active => crate::active_screen::active_screen(s, layout, &t),
+        Route::Setup(step) => {
+            render_setup_shell(s, step, layout.is_phone(), 0.0, &t)
         }
-        ShellRoute::Setup => render_setup_shell(
+        Route::Pair(step) => {
+            crate::pairing_screen::pairing_screen(s, step, layout, &t)
+        }
+        Route::Compare { main, fork } => {
+            crate::review_screens::compare_screen(s, &main, &fork, layout, &t)
+        }
+        Route::Plan(run_id) => {
+            crate::review_screens::plan_screen(s, &run_id, layout, &t)
+        }
+        Route::PullRequest(run_id) => {
+            crate::review_screens::pull_request_screen(s, &run_id, layout, &t)
+        }
+        Route::Issues { view, .. } => {
+            crate::issues_screen::issues_screen(s, view, layout, &t)
+        }
+        Route::Issue { issue } => {
+            crate::issues_screen::issue_screen(s, &issue, layout, &t)
+        }
+        Route::Plugin {
+            plugin,
+            page,
+            params,
+        } => plugin_page_screen(
             s,
-            heiko_ui_state::setup::SetupStep::Welcome,
-            layout.is_phone(),
-            0.0,
-            &t,
-        ),
-        ShellRoute::Pairing => crate::pairing_screen::pairing_screen(
-            s,
-            PairStep::Welcome,
+            &plugin,
+            &page,
+            &params,
             layout,
             &t,
+            mount_modal,
         ),
     }
 }
@@ -1294,125 +1208,6 @@ fn launch_rows(s: &RuneShellState, t: &Theme) -> Option<El> {
         rows = rows.child(r);
     }
     Some(rows)
-}
-
-// ── Run screen with continuous hairline transcript spine ──────────────────────
-
-fn run_screen(
-    s: &RuneShellState,
-    run_id: &str,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let Some(run) = s.runs.iter().find(|r| r.id == run_id) else {
-        return page_shell(
-            layout,
-            "Run not found",
-            text("Select a run from the sidebar or start a new run.")
-                .font(text_style(Type::BODY))
-                .color(t.muted),
-            t,
-        );
-    };
-
-    let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
-    let is_phone = layout.is_phone();
-    let target_id = run.id.clone();
-    let target_id_for_build = run.id.clone();
-    let row_count = run.transcript.len();
-
-    let run_head = col()
-        .w_full()
-        .min_w(0.0)
-        .items_start()
-        .gap(sp(2.5))
-        .pb(sp(3.5))
-        .child(pieces::name_tag(&run.branch, t))
-        .child(pieces::page_title(&run.title, is_phone, t));
-
-    let feed = col()
-        .key("run-transcript-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .items_center()
-        .px(pad_x)
-        .pt(sp(5.0))
-        .pb(sp(2.0))
-        .scroll(ScrollSpec { stick_bottom: true })
-        .child(
-            col()
-                .w_full()
-                .max_w(size::THREAD)
-                .min_w(0.0)
-                .child(run_head)
-                .child(
-                    col()
-                        .key("run-transcript-rows")
-                        .w_full()
-                        .min_w(0.0)
-                        .growth(GrowthSpec::default())
-                        .virtual_rows(
-                            row_count,
-                            44.0,
-                            move |state: &RuneShellState, idx| {
-                                state
-                                    .runs
-                                    .iter()
-                                    .find(|r| r.id == target_id)
-                                    .and_then(|r| r.transcript.get(idx))
-                                    .map(|item| Cow::Borrowed(item.id()))
-                                    .unwrap_or_else(|| {
-                                        Cow::Owned(format!("row-{idx}"))
-                                    })
-                            },
-                            move |state: &RuneShellState, idx| {
-                                let theme = Theme::heiko();
-                                state
-                                    .runs
-                                    .iter()
-                                    .find(|r| r.id == target_id_for_build)
-                                    .and_then(|r| r.transcript.get(idx))
-                                    .map(|item| {
-                                        render_transcript_item(
-                                            item, is_phone, &theme,
-                                        )
-                                    })
-                                    .unwrap_or_else(el)
-                            },
-                        ),
-                ),
-        );
-
-    let composer_wrap = col()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .px(pad_x)
-        .pb(sp(4.0))
-        .child(col().w_full().max_w(size::THREAD).min_w(0.0).child(
-            composer_bar(
-                s,
-                layout,
-                "Send",
-                "Steer the run",
-                if is_phone {
-                    ComposerLook::Phone
-                } else {
-                    ComposerLook::Run
-                },
-                t,
-            ),
-        ));
-
-    col()
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(feed)
-        .child(composer_wrap)
 }
 
 fn transcript_user_row() -> El {
@@ -2536,7 +2331,14 @@ fn workspace_run_screen(
         ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
     });
     let Some(run) = run_opt else {
-        return run_screen(s, run_id.0.as_ref(), layout, t);
+        return page_shell(
+            layout,
+            "Run not found",
+            text("Select a run from the sidebar or start a new run.")
+                .font(text_style(Type::BODY))
+                .color(t.muted),
+            t,
+        );
     };
 
     let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
@@ -3988,11 +3790,9 @@ fn render_transcript_anchor(
 fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let mut rows = col().w_full().min_w(0.0).gap(sp(3.0));
 
-    if s.workspace_backed {
-        let width = content_width(s, layout);
-        for panel in drawn_point(s, points::MODELS, &AtApp, width) {
-            rows = rows.child(panel);
-        }
+    let width = content_width(s, layout);
+    for panel in drawn_point(s, points::MODELS, &AtApp, width) {
+        rows = rows.child(panel);
     }
 
     for model in &s.models {
@@ -4073,11 +3873,9 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .border(size::LINE, t.border)
         .cursor(Cursor::Pointer)
         .on_press(|state: &mut RuneShellState| {
-            if state.workspace_backed {
-                state
-                    .pending_workspace_events
-                    .push(heiko_ui_state::WorkspaceEvent::RefreshModels);
-            }
+            state
+                .pending_workspace_events
+                .push(heiko_ui_state::WorkspaceEvent::RefreshModels);
         })
         .child(text("Refresh").font(text_style(Type::LABEL)).color(t.text));
 
@@ -4295,15 +4093,9 @@ fn runs_phone_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .border(size::LINE, t.border)
                 .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
-                    if state.workspace_backed {
-                        state.navigate_workspace(Route::Run(
-                            heiko_agent::tool::RunId(run_id.as_str().into()),
-                        ));
-                    } else {
-                        state.apply(ShellAction::Navigate(ShellRoute::Run(
-                            run_id.clone(),
-                        )));
-                    }
+                    state.navigate_workspace(Route::Run(
+                        heiko_agent::tool::RunId(run_id.as_str().into()),
+                    ));
                 })
                 .child(pieces::status_icon(st, t))
                 .child(
@@ -4324,46 +4116,16 @@ fn more_phone_screen(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let nav_items: [(&str, &str, Route, ShellRoute); 6] = [
-        (
-            "more-active",
-            "Active work",
-            Route::Active,
-            ShellRoute::Active,
-        ),
-        (
-            "more-workspace",
-            "Workspace",
-            Route::Workspace,
-            ShellRoute::Workspace,
-        ),
-        (
-            "more-repos",
-            "Repositories",
-            Route::Repositories,
-            ShellRoute::Repositories,
-        ),
-        (
-            "more-plugins",
-            "Plugins",
-            Route::Plugins,
-            ShellRoute::Plugins,
-        ),
-        (
-            "more-history",
-            "History",
-            Route::History,
-            ShellRoute::History,
-        ),
-        (
-            "more-models",
-            "Models and accounts",
-            Route::Models,
-            ShellRoute::Models,
-        ),
+    let nav_items: [(&str, &str, Route); 6] = [
+        ("more-active", "Active work", Route::Active),
+        ("more-workspace", "Workspace", Route::Workspace),
+        ("more-repos", "Repositories", Route::Repositories),
+        ("more-plugins", "Plugins", Route::Plugins),
+        ("more-history", "History", Route::History),
+        ("more-models", "Models and accounts", Route::Models),
     ];
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
-    for (key, label, target, shell_target) in nav_items {
+    for (key, label, target) in nav_items {
         rows = rows.child(
             row()
                 .key(key)
@@ -4382,12 +4144,7 @@ fn more_phone_screen(
                 .border(size::LINE, t.border)
                 .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
-                    if state.workspace_backed {
-                        state.navigate_workspace(target.clone());
-                    } else {
-                        state
-                            .apply(ShellAction::Navigate(shell_target.clone()));
-                    }
+                    state.navigate_workspace(target.clone());
                 })
                 .child(text(label).font(text_style(Type::ENTRY)).color(t.text))
                 .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
@@ -4418,18 +4175,13 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
             .iter()
             .filter(|i| matches!(i, TranscriptItem::Assistant { .. }))
             .count();
-        let live_run = s
-            .workspace_backed
-            .then(|| {
-                s.with_workspace(|ws| {
-                    ws.synced
-                        .runs
-                        .iter()
-                        .find(|r| r.id.0.as_ref() == run.id)
-                        .cloned()
-                })
-            })
-            .flatten();
+        let live_run = s.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .find(|r| r.id.0.as_ref() == run.id)
+                .cloned()
+        });
         let agent_name = live_run
             .as_ref()
             .map(|r| r.agent.as_str())

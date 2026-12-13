@@ -42,8 +42,7 @@ impl RuneShellState {
             &LocalEvent,
         ) -> Result<Option<Effect>, activation::Refusal>,
     ) -> Result<NavigationSnapshot, Error> {
-        if !self.workspace_backed
-            || !matches!(self.root(), Choice::Installed(ref id)
+        if !matches!(self.root(), Choice::Installed(ref id)
                 if id.package == owner.package && id.contribution == owner.contribution)
         {
             return Err(Error::InactiveRoot);

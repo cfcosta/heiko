@@ -1025,7 +1025,6 @@ mod tests {
     fn sample_workspace_phone_spec_uses_the_seeded_catalog() {
         let spec = phone_app_spec();
         let shell = (spec.init)();
-        assert!(shell.workspace_backed);
         assert_eq!(shell.layout, ShellLayout::Phone);
         assert!(shell.with_workspace(|ws| {
             ws.synced
@@ -1081,7 +1080,6 @@ mod tests {
         let mut phone =
             PhoneRuneState::connect(platform).expect("connect remote driver");
         assert!(phone.is_connected());
-        assert!(phone.shell.workspace_backed);
         assert_eq!(phone.layout(), ShellLayout::Phone);
         assert_eq!(phone.phone_name, "Pixel 9");
         assert_eq!(phone.shell.route, ShellRoute::Pairing);
@@ -1108,7 +1106,6 @@ mod tests {
         let (luma, width, height) = render_qr_luma(SAMPLE_PAIRING_CODE, 8);
         let frame = Frame::new(&luma, width, height, width).expect("frame");
         let mut phone = PhoneRuneState::new("Pixel 9");
-        assert!(phone.shell.workspace_backed);
         let decoded = phone.scan_frame(frame);
         assert_eq!(decoded.as_deref(), Some(SAMPLE_PAIRING_CODE));
         assert_eq!(
@@ -1119,9 +1116,8 @@ mod tests {
     }
 
     #[test]
-    fn projects_host_catalog_and_alerts_onto_workspace_backed_phone_shell() {
+    fn projects_host_catalog_and_alerts_onto_phone_workspace() {
         let mut phone = PhoneRuneState::new("Pixel 9");
-        assert!(phone.shell.workspace_backed);
         let mut catalog = Catalog::default();
         catalog.projects.push(heiko_ui_state::catalog::Project::new(
             "heiko",

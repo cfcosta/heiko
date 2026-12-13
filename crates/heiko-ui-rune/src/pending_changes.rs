@@ -31,7 +31,6 @@ fn status(state: &State) -> Option<&'static str> {
 
 pub(super) fn entry(state: &RuneShellState, theme: &Theme) -> Option<El> {
     if state.client_scope.is_none()
-        || !state.workspace_backed
         || state.with_workspace(|ws| {
             matches!(ws.route(), Route::Pair(_) | Route::Setup(_))
         })

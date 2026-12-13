@@ -43,9 +43,6 @@ pub(super) fn prepare(
     root: Root,
     installation: u64,
 ) -> Result<Prepared, String> {
-    if !state.workspace_backed {
-        return Err("a client root requires a workspace".to_owned());
-    }
     let mut live = Live::new(root, installation);
     let input = Input::capture(
         state,
@@ -84,9 +81,6 @@ pub(super) fn prepare_release(
     approval: &heiko_ui_client_luau::bundle::Approval<'_>,
     installation: u64,
 ) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
-    if !state.workspace_backed {
-        return Err("a client root requires a workspace".to_owned());
-    }
     let input = Input::capture(
         state,
         state.window_size,

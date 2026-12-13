@@ -188,12 +188,8 @@ impl RuneShellState {
         verified: &Verified,
         approval: &Approval<'_>,
     ) -> Result<(), String> {
-        if !self.workspace_backed
-            || approval.package == &native_composer().package
-        {
-            return Err(
-                "client child contributions require a workspace".to_owned()
-            );
+        if approval.package == &native_composer().package {
+            return Err("the native package owns the base composer".to_owned());
         }
         let package =
             Package::load(verified, approval, self.client_scope.clone())?;
@@ -562,9 +558,8 @@ impl RuneShellState {
         layout: ShellLayout,
         native: impl Fn(Option<ComposerAuthority>) -> El,
     ) -> El {
-        if !self.workspace_backed
-            || self.public_children.packages.is_empty()
-                && self.public_children.composer_override.is_none()
+        if self.public_children.packages.is_empty()
+            && self.public_children.composer_override.is_none()
         {
             return native(None);
         }

@@ -168,7 +168,6 @@ pub(crate) fn pairing_screen(
             let scan_btn = pieces::btn("Scan QR code", BtnKind::Primary, sz, t)
                 .key("pair-scan-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    state.workspace_backed = true;
                     state.update_workspace(|ws| {
                         ws.pairing.update(PairingUpdate::Progress(
                             Progress::Scanning,
@@ -307,7 +306,6 @@ pub(crate) fn pairing_screen(
                     pieces::btn("Trust and pair", BtnKind::Primary, sz, t)
                         .key("pair-trust-btn")
                         .on_press(move |state: &mut RuneShellState| {
-                            state.workspace_backed = true;
                             state.update_workspace(|ws| {
                                 ws.pairing.update(PairingUpdate::Progress(
                                     Progress::Pairing {
@@ -327,7 +325,6 @@ pub(crate) fn pairing_screen(
                     pieces::btn("Cancel", BtnKind::Secondary, sz, t)
                         .key("pair-cancel-btn")
                         .on_press(|state: &mut RuneShellState| {
-                            state.workspace_backed = true;
                             state.update_workspace(|ws| {
                                 let should_cancel = ws.pairing.leave();
                                 let events = if should_cancel {
@@ -354,7 +351,6 @@ pub(crate) fn pairing_screen(
                     pieces::btn("Cancel", BtnKind::Secondary, sz, t)
                         .key("pair-cancel-btn")
                         .on_press(|state: &mut RuneShellState| {
-                            state.workspace_backed = true;
                             state.update_workspace(|ws| {
                                 let should_cancel = ws.pairing.leave();
                                 let events = if should_cancel {
@@ -387,7 +383,6 @@ pub(crate) fn pairing_screen(
                     pieces::btn("Cancel", BtnKind::Secondary, sz, t)
                         .key("pair-cancel-btn")
                         .on_press(|state: &mut RuneShellState| {
-                            state.workspace_backed = true;
                             state.update_workspace(|ws| {
                                 let should_cancel = ws.pairing.leave();
                                 let events = if should_cancel {
@@ -451,7 +446,6 @@ pub(crate) fn pairing_screen(
                             let address =
                                 state.pair_address.text().trim().to_owned();
                             let code = state.pair_code.text().trim().to_owned();
-                            state.workspace_backed = true;
                             match PairRequest::parse_typed(&address, &code) {
                                 Err(err) => {
                                     state.update_workspace(|ws| {
@@ -541,7 +535,6 @@ pub(crate) fn pairing_screen(
             let unpair_btn = pieces::btn("Unpair", BtnKind::Danger, sz, t)
                 .key("pair-unpair-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    state.workspace_backed = true;
                     state.update_workspace(|ws| {
                         ws.pairing.computer = None;
                         ws.pairing.tries = 0;
@@ -620,7 +613,6 @@ pub(crate) fn pairing_screen(
             let retry_btn = pieces::btn("Try again", BtnKind::Primary, sz, t)
                 .key("pair-retry-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    state.workspace_backed = true;
                     let has_computer =
                         state.with_workspace(|ws| ws.pairing.computer.clone());
                     if let Some(comp) = has_computer {
@@ -696,7 +688,6 @@ fn outbox_section(
             .key("outbox-send-now")
             .focusable(true)
             .on_press(|state: &mut RuneShellState| {
-                state.workspace_backed = true;
                 state.update_workspace(|_| {
                     ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
                 });
@@ -744,7 +735,6 @@ fn outbox_section(
             .key(format!("outbox-discard-{id}"))
             .focusable(true)
             .on_press(move |state: &mut RuneShellState| {
-                state.workspace_backed = true;
                 state.update_workspace(|_| {
                     ((), vec![WorkspaceEvent::Pair(PairRequest::Discard(id))])
                 });

@@ -72,14 +72,13 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
 }
 
 fn uses_native_route(state: &RuneShellState) -> bool {
-    state.workspace_backed
-        && state.with_workspace(|ws| match ws.route() {
-            Route::Setup(_) => true,
-            Route::Pair(_) => {
-                state.client_scope.is_some() || state.phone_client_opt_in
-            }
-            _ => false,
-        })
+    state.with_workspace(|ws| match ws.route() {
+        Route::Setup(_) => true,
+        Route::Pair(_) => {
+            state.client_scope.is_some() || state.phone_client_opt_in
+        }
+        _ => false,
+    })
 }
 
 fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
@@ -90,11 +89,9 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
         mount_modal,
         ..
     } = frame;
-    let ws_route = s
-        .workspace_backed
-        .then(|| s.with_workspace(|ws| ws.route().clone()));
+    let ws_route = s.with_workspace(|ws| ws.route().clone());
 
-    if let Some(Route::Setup(step)) = ws_route {
+    if let Route::Setup(step) = ws_route {
         render_setup_shell(s, step, layout.is_phone(), titlebar_inset, theme)
     } else if layout.is_phone() {
         phone_shell(s, layout, titlebar_inset, theme, mount_modal)
@@ -118,16 +115,12 @@ fn desktop_shell(
     t: &Theme,
     mount_modal: &dyn Fn(El),
 ) -> El {
-    let is_inbox = if s.workspace_backed {
-        s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }))
-    } else {
-        s.route == ShellRoute::Inbox
-    };
-    let is_run_route = if s.workspace_backed {
-        s.with_workspace(|ws| matches!(ws.route(), Route::Run(_)))
-    } else {
-        matches!(s.route, ShellRoute::Run(_))
-    };
+    let (is_inbox, is_run_route) = s.with_workspace(|ws| {
+        (
+            matches!(ws.route(), Route::Inbox { .. }),
+            matches!(ws.route(), Route::Run(_)),
+        )
+    });
     let content_inner = if is_inbox {
         el().w_full()
             .grow(1.0)
@@ -144,15 +137,7 @@ fn desktop_shell(
                     .child(render_screen(s, layout, mount_modal)),
             );
 
-        if layout.allows_inspector()
-            && s.inspector_open
-            && ((!s.workspace_backed
-                && !matches!(
-                    s.route,
-                    ShellRoute::NewRun | ShellRoute::Workspace
-                ))
-                || is_run_route)
-        {
+        if layout.allows_inspector() && s.inspector_open && is_run_route {
             body_row = body_row.child(
                 inspector_panel(s)
                     .motion(tok::motion::SNAPPY)
@@ -227,46 +212,30 @@ fn format_plugin_route_title(plugin: &str, page: &str) -> String {
 }
 
 fn active_route_title(s: &RuneShellState) -> String {
-    if s.workspace_backed {
-        s.with_workspace(|ws| match ws.route() {
-            Route::Run(id) => s
-                .runs
-                .iter()
-                .find(|r| r.id == id.0.as_ref())
-                .map(|r| r.title.clone())
-                .unwrap_or_else(|| id.0.to_string()),
-            Route::Issues { .. } => "Issues".to_owned(),
-            Route::Issue { issue } => format!("Issues / {issue}"),
-            Route::Plan(_) => "Plan".to_owned(),
-            Route::PullRequest(_) => "Review & ship".to_owned(),
-            Route::Compare { .. } => "Compare forks".to_owned(),
-            Route::Plugin { plugin, page, .. } => {
-                format_plugin_route_title(plugin, page)
-            }
-            other => {
-                let title = other.title();
-                if title.is_empty() {
-                    s.route.title().to_owned()
-                } else {
-                    title.to_owned()
-                }
-            }
-        })
-    } else {
-        match &s.route {
-            ShellRoute::Run(id) => s
-                .runs
-                .iter()
-                .find(|r| &r.id == id)
-                .map(|r| r.title.clone())
-                .unwrap_or_else(|| id.clone()),
-            ShellRoute::Issue(issue) => format!("Issues / {issue}"),
-            ShellRoute::Plugin { plugin, page } => {
-                format_plugin_route_title(plugin, page)
-            }
-            other => other.title().to_owned(),
+    s.with_workspace(|ws| match ws.route() {
+        Route::Run(id) => s
+            .runs
+            .iter()
+            .find(|r| r.id == id.0.as_ref())
+            .map(|r| r.title.clone())
+            .unwrap_or_else(|| id.0.to_string()),
+        Route::Issues { .. } => "Issues".to_owned(),
+        Route::Issue { issue } => format!("Issues / {issue}"),
+        Route::Plan(_) => "Plan".to_owned(),
+        Route::PullRequest(_) => "Review & ship".to_owned(),
+        Route::Compare { .. } => "Compare forks".to_owned(),
+        Route::Plugin { plugin, page, .. } => {
+            format_plugin_route_title(plugin, page)
         }
-    }
+        other => {
+            let title = other.title();
+            if title.is_empty() {
+                s.route.title().to_owned()
+            } else {
+                title.to_owned()
+            }
+        }
+    })
 }
 
 fn breadcrumb_bar(s: &RuneShellState, t: &Theme) -> El {
@@ -274,23 +243,16 @@ fn breadcrumb_bar(s: &RuneShellState, t: &Theme) -> El {
         .selected_project
         .as_deref()
         .and_then(|id| s.projects.iter().find(|p| p.id == id))
-        .map(|p| p.name.clone())
-        .or_else(|| s.selected_project.clone())
-        .unwrap_or_else(|| "heiko".to_owned());
-
-    let route_label = active_route_title(s);
+        .map(|p| p.name.clone());
+    let crumbs = project_label
+        .into_iter()
+        .chain([active_route_title(s)])
+        .collect::<Vec<_>>();
 
     let mut actions: Vec<El> = Vec::new();
-    let is_run = if s.workspace_backed {
-        s.with_workspace(|ws| matches!(ws.route(), Route::Run(_)))
-    } else {
-        matches!(s.route, ShellRoute::Run(_))
-    };
-    let can_show_inspector = (!s.workspace_backed
-        && !matches!(s.route, ShellRoute::NewRun | ShellRoute::Workspace))
-        || is_run;
+    let is_run = s.with_workspace(|ws| matches!(ws.route(), Route::Run(_)));
 
-    if can_show_inspector {
+    if is_run {
         let open = s.inspector_visible();
         actions.push(
             top_bar_action(
@@ -353,7 +315,7 @@ fn breadcrumb_bar(s: &RuneShellState, t: &Theme) -> El {
         .min_w(0.0)
         .justify_between()
         .window_drag()
-        .child(pieces::crumbs(None, &[project_label, route_label], t));
+        .child(pieces::crumbs(None, &crumbs, t));
 
     if !actions.is_empty() {
         bar = bar.child(pieces::bar_actions(actions));
@@ -523,16 +485,11 @@ fn sidebar(
             .cursor(Cursor::Pointer)
             .motion(tok::motion::SNAPPY)
             .on_press(|state: &mut RuneShellState| {
-                if state.workspace_backed {
-                    let meta = plugin_setup_meta(state);
-                    state.update_workspace(|ws| {
-                        let events = ws.new_project(&meta);
-                        ((), events)
-                    });
-                } else {
-                    state
-                        .apply(ShellAction::Navigate(ShellRoute::Repositories));
-                }
+                let meta = plugin_setup_meta(state);
+                state.update_workspace(|ws| {
+                    let events = ws.new_project(&meta);
+                    ((), events)
+                });
             })
             .child(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
     );
@@ -598,7 +555,7 @@ fn sidebar(
     // Active work (ADR 0080): every project's open runs. Its count is
     // what needs the person across them, in the action color; with
     // none, how many are open.
-    let quick_rows = if s.workspace_backed {
+    let quick_rows = {
         let (needs_you, open) = s.with_workspace(|ws| {
             let work = ws.active_work();
             (work.needs_you(), work.len())
@@ -625,8 +582,6 @@ fn sidebar(
                 state.apply(ShellAction::Navigate(ShellRoute::Active));
             }),
         )
-    } else {
-        quick_rows
     };
 
     // 4. `Runs` rail-and-tree section with colored SVG status marks.
@@ -641,7 +596,7 @@ fn sidebar(
                 pieces::status_dot(t.accent_text, t)
             }
         });
-    let project_section = if s.workspace_backed {
+    let project_section = {
         let mut sec = col().w_full().min_w(0.0);
         if let Some(proj_id) = s.selected_project.clone() {
             let ws_route = s.with_workspace(|ws| ws.route().clone());
@@ -738,60 +693,6 @@ fn sidebar(
             );
         }
         sec
-    } else {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .child(pieces::side_section("Project", t))
-            .child(sidebar_nav_item(
-                format!("{key_prefix}nav-workspace"),
-                "Workspace",
-                workspace_trailing,
-                s.route == ShellRoute::Workspace,
-                ShellRoute::Workspace,
-                t,
-            ))
-            .child(sidebar_nav_item(
-                format!("{key_prefix}nav-repositories"),
-                "Repositories",
-                (repo_count > 0)
-                    .then(|| pieces::row_meta(repo_count.to_string(), t)),
-                s.route == ShellRoute::Repositories,
-                ShellRoute::Repositories,
-                t,
-            ))
-            .child(sidebar_nav_item(
-                format!("{key_prefix}nav-issues"),
-                "Issues",
-                Some(pieces::row_meta("3", t)),
-                matches!(s.route, ShellRoute::Issues | ShellRoute::Issue(_)),
-                ShellRoute::Issues,
-                t,
-            ))
-            .child(sidebar_static_item(
-                format!("{key_prefix}nav-suggestions"),
-                "Suggestions",
-                Some(pieces::row_meta("2", t)),
-                t,
-            ))
-            .child(sidebar_static_item(
-                format!("{key_prefix}nav-constitution"),
-                "Constitution",
-                None,
-                t,
-            ))
-            .child(sidebar_static_item(
-                format!("{key_prefix}nav-memory"),
-                "Memory",
-                Some(pieces::row_meta("8", t)),
-                t,
-            ))
-            .child(sidebar_static_item(
-                format!("{key_prefix}nav-mcp"),
-                "MCP servers",
-                None,
-                t,
-            ))
     };
 
     // 6. Bottom footer nav: Plugins, History, Phones, Models and accounts (+ plugin EVERYWHERE entries).
@@ -817,7 +718,6 @@ fn sidebar(
         ))
         .child({
             let phones_plugin = if !in_drawer
-                && s.workspace_backed
                 && let Some(erased) =
                     heiko_ui_state::plugins::registry().get("heiko-phones")
                 && let Some(first_page) = erased.pages().first()
@@ -865,34 +765,32 @@ fn sidebar(
             ShellRoute::Models,
             t,
         ));
-    if s.workspace_backed {
-        let ws_route = s.with_workspace(|ws| ws.route().clone());
-        for (idx, (plugin, entry)) in
-            contributions_by(s, points::EVERYWHERE, &AtApp)
-                .into_iter()
-                .enumerate()
-        {
-            if entry.label.eq_ignore_ascii_case("Phones") {
-                continue;
-            }
-            let link = entry.to.clone();
-            let target_route = link_to_route(s, plugin, link.clone());
-            let is_active = ws_route == target_route;
-            let label = entry.label.clone();
-            let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
-            bottom_nav = bottom_nav.child(
-                pieces::side_row(None, &label, trailing, is_active, t)
-                    .key(format!("{key_prefix}nav-app-{plugin}-{idx}"))
-                    .role("button")
-                    .label(label)
-                    .focusable(true)
-                    .motion(tok::motion::SNAPPY)
-                    .on_press(move |state: &mut RuneShellState| {
-                        let target = link_to_route(state, plugin, link.clone());
-                        state.navigate_workspace(target);
-                    }),
-            );
+    let ws_route = s.with_workspace(|ws| ws.route().clone());
+    for (idx, (plugin, entry)) in
+        contributions_by(s, points::EVERYWHERE, &AtApp)
+            .into_iter()
+            .enumerate()
+    {
+        if entry.label.eq_ignore_ascii_case("Phones") {
+            continue;
         }
+        let link = entry.to.clone();
+        let target_route = link_to_route(s, plugin, link.clone());
+        let is_active = ws_route == target_route;
+        let label = entry.label.clone();
+        let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
+        bottom_nav = bottom_nav.child(
+            pieces::side_row(None, &label, trailing, is_active, t)
+                .key(format!("{key_prefix}nav-app-{plugin}-{idx}"))
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .motion(tok::motion::SNAPPY)
+                .on_press(move |state: &mut RuneShellState| {
+                    let target = link_to_route(state, plugin, link.clone());
+                    state.navigate_workspace(target);
+                }),
+        );
     }
 
     let mut panel = pieces::sidebar(t)
@@ -996,16 +894,6 @@ fn render_runs_tree(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         }
     }
 
-    if !s.workspace_backed {
-        section = section.child(
-            row().w_full().mt(sp(1.0)).px(sp(2.0)).child(
-                text("1 older run")
-                    .font(text_style(Type::CAPTION))
-                    .color(t.dim),
-            ),
-        );
-    }
-
     section
 }
 
@@ -1046,28 +934,9 @@ fn sidebar_nav_item(
         .focusable(true)
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
-            if state.workspace_backed {
-                let ws_target =
-                    crate::bridge::shell_route_to_workspace(&target);
-                state.navigate_workspace(ws_target);
-            } else {
-                state.apply(ShellAction::Navigate(target.clone()));
-            }
+            let ws_target = crate::bridge::shell_route_to_workspace(&target);
+            state.navigate_workspace(ws_target);
         })
-}
-
-fn sidebar_static_item(
-    key: String,
-    label: &'static str,
-    trailing: Option<El>,
-    t: &Theme,
-) -> El {
-    pieces::side_row(None, label, trailing, false, t)
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .motion(tok::motion::SNAPPY)
 }
 
 fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
@@ -1076,10 +945,9 @@ fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
         .selected_project
         .as_deref()
         .and_then(|id| s.projects.iter().find(|p| p.id == id))
-        .map(|p| p.name.clone())
-        .or_else(|| s.selected_project.clone())
-        .unwrap_or_else(|| "heiko".to_owned());
-    let initials = project_initials(&project_name, &[]);
+        .map(|p| p.name.as_str())
+        .unwrap_or("Projects");
+    let initials = project_initials(project_name, &[]);
 
     let left = if has_back {
         row()
@@ -1169,7 +1037,7 @@ fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
     }
     // What waits for the computer (ADR 0081): opens the outbox.
     let unsent = s.with_workspace(|ws| ws.pairing.unsent.len());
-    if s.workspace_backed && unsent > 0 {
+    if unsent > 0 {
         let label = format!("{unsent} unsent");
         right = right.child(
             row()
@@ -1376,7 +1244,6 @@ fn inspector_drawer_overlay(
 #[derive(Clone)]
 enum PhoneTabTarget {
     Shell(ShellAction),
-    ShellTab(ShellRoute),
     WorkspaceTab(heiko_ui_state::route::Tab),
 }
 
@@ -1384,10 +1251,6 @@ impl PhoneTabTarget {
     fn activate(self, state: &mut RuneShellState) {
         match self {
             Self::Shell(action) => state.apply(action),
-            Self::ShellTab(route) => {
-                state.apply(ShellAction::Navigate(route));
-                state.back_stack.clear();
-            }
             Self::WorkspaceTab(tab) => state.switch_workspace_tab(tab),
         }
     }
@@ -1401,7 +1264,7 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
         (issues_active, issues_target),
         (runs_active, runs_target),
         (more_active, more_target),
-    ) = if s.workspace_backed {
+    ) = {
         let active_tab = s.with_workspace(|ws| ws.route().tab());
         (
             (
@@ -1420,48 +1283,6 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
             ),
             (
                 drawer || active_tab == heiko_ui_state::route::Tab::More,
-                PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
-            ),
-        )
-    } else {
-        (
-            (
-                !drawer && s.route == ShellRoute::Inbox,
-                PhoneTabTarget::ShellTab(ShellRoute::Inbox),
-            ),
-            (
-                !drawer
-                    && matches!(
-                        s.route,
-                        ShellRoute::Issues | ShellRoute::Issue(_)
-                    ),
-                PhoneTabTarget::ShellTab(ShellRoute::Issues),
-            ),
-            (
-                !drawer
-                    && matches!(
-                        s.route,
-                        ShellRoute::Runs
-                            | ShellRoute::Run(_)
-                            | ShellRoute::NewRun
-                            | ShellRoute::Plan(_)
-                            | ShellRoute::PullRequest(_)
-                            | ShellRoute::Compare { .. }
-                    ),
-                PhoneTabTarget::ShellTab(ShellRoute::Runs),
-            ),
-            (
-                drawer
-                    || matches!(
-                        s.route,
-                        ShellRoute::More
-                            | ShellRoute::History
-                            | ShellRoute::Plugins
-                            | ShellRoute::Models
-                            | ShellRoute::Repositories
-                            | ShellRoute::Workspace
-                            | ShellRoute::Active
-                    ),
                 PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
             ),
         )
@@ -1638,8 +1459,8 @@ impl SearchTarget {
     }
 }
 
-fn desktop_phones_route(s: &RuneShellState, is_phone: bool) -> Option<Route> {
-    if is_phone || !s.workspace_backed {
+fn desktop_phones_route(is_phone: bool) -> Option<Route> {
+    if is_phone {
         return None;
     }
     let erased = heiko_ui_state::plugins::registry().get("heiko-phones")?;
@@ -1680,7 +1501,7 @@ fn search_palette_overlay(
     };
 
     // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
-    let phones_target = desktop_phones_route(s, layout.is_phone())
+    let phones_target = desktop_phones_route(layout.is_phone())
         .map(SearchTarget::Workspace)
         .unwrap_or(SearchTarget::Shell(ShellRoute::Pairing));
     let mut routes: Vec<(&str, &str, SearchTarget)> = vec![
@@ -1722,7 +1543,7 @@ fn search_palette_overlay(
         ),
         ("Phones", "pairing", phones_target),
     ];
-    if s.workspace_backed && s.selected_project.is_some() {
+    if s.selected_project.is_some() {
         routes.insert(
             2,
             (
@@ -1750,9 +1571,7 @@ fn search_palette_overlay(
     }
 
     // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
-    if s.workspace_backed
-        && let Some(proj_id) = s.selected_project.clone()
-    {
+    if let Some(proj_id) = s.selected_project.clone() {
         let at = AtProject {
             project: proj_id.into(),
         };
@@ -1803,9 +1622,7 @@ fn search_palette_overlay(
     }
 
     // 4. Project issues (match by title or id).
-    if s.workspace_backed
-        && let Some(proj_id) = s.selected_project.clone()
-    {
+    if let Some(proj_id) = s.selected_project.clone() {
         let at = AtProject {
             project: proj_id.into(),
         };
@@ -1825,21 +1642,18 @@ fn search_palette_overlay(
     }
 
     // 5. App-level plugin search contributions.
-    if s.workspace_backed {
-        for (idx, (plugin, entry)) in
-            contributions_by(s, points::SEARCH, &AtApp)
-                .into_iter()
-                .enumerate()
-        {
-            if matches(&entry.label) || matches(plugin) {
-                push_result(
-                    format!("search-plugin-{plugin}-{idx}"),
-                    Some(icon(entry.icon, IconSize::BASE, t.muted)),
-                    entry.label.clone(),
-                    plugin,
-                    SearchTarget::PluginLink(plugin, entry.to),
-                );
-            }
+    for (idx, (plugin, entry)) in contributions_by(s, points::SEARCH, &AtApp)
+        .into_iter()
+        .enumerate()
+    {
+        if matches(&entry.label) || matches(plugin) {
+            push_result(
+                format!("search-plugin-{plugin}-{idx}"),
+                Some(icon(entry.icon, IconSize::BASE, t.muted)),
+                entry.label.clone(),
+                plugin,
+                SearchTarget::PluginLink(plugin, entry.to),
+            );
         }
     }
 

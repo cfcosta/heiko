@@ -769,9 +769,6 @@ impl RuneShellState {
         &self,
         project: Option<&str>,
     ) -> Vec<PageEntry> {
-        if !self.workspace_backed {
-            return Vec::new();
-        }
         self.client_pages
             .values()
             .filter(|mounted| self.page_eligible(mounted, project))
@@ -816,7 +813,7 @@ impl RuneShellState {
         {
             return Err(OpenError::WrongProject);
         }
-        if !self.workspace_backed || !self.page_eligible(mounted, project) {
+        if !self.page_eligible(mounted, project) {
             return Err(OpenError::Unavailable);
         }
         let project = project.ok_or(OpenError::WrongProject)?;

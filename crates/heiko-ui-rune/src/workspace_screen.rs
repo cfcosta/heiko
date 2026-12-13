@@ -36,7 +36,6 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     project_workspace::{
         CombinedDiffLoadState,
@@ -45,9 +44,7 @@ use heiko_ui_state::{
         ProjectWorkspaceDirtyFile,
         ProjectWorkspaceIntent,
         ProjectWorkspaceOmittedFile,
-        ProjectWorkspaceRun,
         ProjectWorkspaceRunRow,
-        ProjectWorkspaceSnapshot,
         ProjectWorkspaceSurface,
         ProjectWorkspaceViewModel,
         ProjectWorkspaceViewState,
@@ -75,14 +72,7 @@ use rune::{
     tok,
 };
 
-use crate::state::{
-    RunStatus,
-    RuneShellState,
-    ShellAction,
-    ShellLayout,
-    ShellRoute,
-    resolve_workspace_project_id,
-};
+use crate::state::{RuneShellState, ShellLayout, resolve_workspace_project_id};
 
 /// Renders the project's **Workspace** screen for desktop, narrow, and phone
 /// viewports.
@@ -297,93 +287,37 @@ pub(crate) fn workspace_screen(
 }
 
 fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
-    if s.workspace_backed {
-        return s.with_workspace(|ws| {
-            let Some(proj_id) = resolve_workspace_project_id(ws) else {
-                return ProjectWorkspaceViewState::default().view_model(None);
-            };
-            if let Some(snap) = ws.project_workspace(&proj_id) {
-                match ws.project_workspace_view(&proj_id) {
-                    Some(view) => view.view_model(Some(snap)),
-                    None => ProjectWorkspaceViewState::default()
-                        .view_model(Some(snap)),
-                }
-            } else {
-                // Before the first backend snapshot arrives, derive repo names
-                // from the project catalog so the screen never flashes empty
-                // when repositories are already listed.
-                let repo_names: Vec<String> = ws
-                    .synced
-                    .catalog
-                    .repos_of(&proj_id)
-                    .into_iter()
-                    .map(|r| r.name.clone())
-                    .collect();
-                if repo_names.is_empty() {
-                    ProjectWorkspaceViewState::default().view_model(None)
-                } else {
-                    ProjectWorkspaceViewState::loading_view_model(
-                        proj_id, repo_names,
-                    )
+    s.with_workspace(|ws| {
+        let Some(proj_id) = resolve_workspace_project_id(ws) else {
+            return ProjectWorkspaceViewState::default().view_model(None);
+        };
+        if let Some(snap) = ws.project_workspace(&proj_id) {
+            match ws.project_workspace_view(&proj_id) {
+                Some(view) => view.view_model(Some(snap)),
+                None => {
+                    ProjectWorkspaceViewState::default().view_model(Some(snap))
                 }
             }
-        });
-    }
-
-    // Standalone sample preview (`RuneShellState::sample()`).
-    let project_id = s
-        .selected_project
-        .clone()
-        .or_else(|| s.projects.first().map(|p| p.id.clone()))
-        .unwrap_or_else(|| "heiko".to_owned());
-    let repo_names: Vec<String> = s
-        .repositories
-        .iter()
-        .map(|repo| repo.name.clone())
-        .collect();
-    let runs: Vec<ProjectWorkspaceRun> = s
-        .runs
-        .iter()
-        .filter(|run| {
-            run.parent_id.is_none()
-                && (run.project_id == project_id || run.project_id.is_empty())
-        })
-        .map(|run| ProjectWorkspaceRun {
-            run: RunId(run.id.as_str().into()),
-            title: run.title.clone(),
-            status: WorkspaceRunStatus::InProgress,
-            running: run.status == RunStatus::Running,
-            excluded: false,
-            touched_repos: vec![run.repository.clone()],
-            conflicted: false,
-        })
-        .collect();
-    let first_repo = repo_names
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "heiko".to_owned());
-    let first_run = runs.first().map(|r| r.run.clone());
-    let combined_files = if repo_names.is_empty() {
-        Vec::new()
-    } else {
-        vec![ProjectWorkspaceCombinedFile {
-            repo: first_repo,
-            path: "crates/heiko-ui-rune/src/shell.rs".to_owned(),
-            kind: ChangeKind::Modified,
-            added: 24,
-            removed: 4,
-            touched_by: first_run.into_iter().collect(),
-        }]
-    };
-    let snap = ProjectWorkspaceSnapshot {
-        project: ProjectId::from(project_id),
-        revision: 1,
-        repo_names,
-        runs,
-        combined_files,
-        ..Default::default()
-    };
-    ProjectWorkspaceViewState::default().view_model(Some(&snap))
+        } else {
+            // Before the first backend snapshot arrives, derive repo names
+            // from the project catalog so the screen never flashes empty
+            // when repositories are already listed.
+            let repo_names: Vec<String> = ws
+                .synced
+                .catalog
+                .repos_of(&proj_id)
+                .into_iter()
+                .map(|r| r.name.clone())
+                .collect();
+            if repo_names.is_empty() {
+                ProjectWorkspaceViewState::default().view_model(None)
+            } else {
+                ProjectWorkspaceViewState::loading_view_model(
+                    proj_id, repo_names,
+                )
+            }
+        }
+    })
 }
 
 fn truncate_label(raw: &str, max_chars: usize) -> String {
@@ -891,15 +825,9 @@ fn render_move_feedback_strip(
                             .label("Open run")
                             .focusable(true)
                             .on_press(move |state: &mut RuneShellState| {
-                                if state.workspace_backed {
-                                    state.navigate_workspace(Route::Run(
-                                        open_id.clone(),
-                                    ));
-                                } else {
-                                    state.apply(ShellAction::Navigate(
-                                        ShellRoute::Run(open_id.0.to_string()),
-                                    ));
-                                }
+                                state.navigate_workspace(Route::Run(
+                                    open_id.clone(),
+                                ));
                             }),
                     ),
                 t,
@@ -978,15 +906,9 @@ fn render_extract_outcome_strip(
                             .label("Open run")
                             .focusable(true)
                             .on_press(move |state: &mut RuneShellState| {
-                                if state.workspace_backed {
-                                    state.navigate_workspace(Route::Run(
-                                        open_id.clone(),
-                                    ));
-                                } else {
-                                    state.apply(ShellAction::Navigate(
-                                        ShellRoute::Run(open_id.0.to_string()),
-                                    ));
-                                }
+                                state.navigate_workspace(Route::Run(
+                                    open_id.clone(),
+                                ));
                             }),
                     ),
                 t,
@@ -1046,12 +968,7 @@ fn render_empty_no_repos(
             .key("ws-empty-add-repos")
             .focusable(true)
             .on_press(|state: &mut RuneShellState| {
-                if state.workspace_backed {
-                    state.navigate_workspace(Route::Repositories);
-                } else {
-                    state
-                        .apply(ShellAction::Navigate(ShellRoute::Repositories));
-                }
+                state.navigate_workspace(Route::Repositories);
             }),
         )
 }
@@ -1198,13 +1115,7 @@ fn render_run_rail_row(
         .center_y()
         .cursor(Cursor::Pointer)
         .on_press(move |state: &mut RuneShellState| {
-            if state.workspace_backed {
-                state.navigate_workspace(Route::Run(open_run_id.clone()));
-            } else {
-                state.apply(ShellAction::Navigate(ShellRoute::Run(
-                    open_run_id.0.to_string(),
-                )));
-            }
+            state.navigate_workspace(Route::Run(open_run_id.clone()));
         })
         .child(
             text(&row_vm.title)

@@ -774,7 +774,6 @@ pub struct RuneShellState {
     pub(crate) phone_client_opt_in: bool,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
-    pub workspace_backed: bool,
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
@@ -945,7 +944,6 @@ impl RuneShellState {
             phone_native_requested: false,
             phone_client_opt_in: false,
             workspace: Arc::new(Mutex::new(workspace)),
-            workspace_backed: true,
             pending_workspace_events: Vec::new(),
             remote_legacy_pages: None,
             client_pages: BTreeMap::new(),
