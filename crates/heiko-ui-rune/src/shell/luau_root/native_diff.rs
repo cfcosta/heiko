@@ -162,6 +162,10 @@ pub(super) fn placement(frame: &Frame, id: MountId) -> Option<Vec<usize>> {
             | Node::Header {
                 header: rail,
                 content,
+            }
+            | Node::Footer {
+                footer: rail,
+                content,
             } => {
                 indexes.push(0);
                 if find(rail, token, indexes) {

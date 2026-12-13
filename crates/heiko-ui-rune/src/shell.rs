@@ -133,6 +133,26 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)
 }
 
+/// Delivers phone Back to the top layer before changing the route history.
+pub(crate) fn phone_back(s: &mut RuneShellState) -> bool {
+    if !s.phone_preview && !ShellLayout::from_width(s.window_size.0).is_phone()
+    {
+        return false;
+    }
+    if s.client_consent.offer.is_some() || s.effect_confirmations.is_active() {
+        return true;
+    }
+    if s.secret_entry_active() {
+        s.cancel_secret_entry();
+        return true;
+    }
+    if s.overlay != crate::ShellOverlay::None {
+        s.apply(ShellAction::DismissTopOverlay);
+        return true;
+    }
+    luau_root::dismiss_phone_back(s)
+}
+
 fn desktop_shell(
     s: &RuneShellState,
     layout: ShellLayout,

@@ -12,6 +12,7 @@ use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, MountId, Owner, Registry},
+    phone_navigation::DRAWER,
     plan::{NodeKey, VirtualList, VirtualViewport},
     points::Point,
     project_picker::{Action as PickerAction, Phase as PickerPhase},
@@ -46,7 +47,33 @@ use crate::RuneShellState;
 
 mod native_diff;
 mod overlays;
+mod phone_navigation;
 mod sidebar;
+
+fn phone_layout(state: &RuneShellState) -> bool {
+    state.phone_preview
+        || crate::ShellLayout::from_width(state.window_size.0).is_phone()
+}
+
+pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    else {
+        return false;
+    };
+    let live = Arc::clone(live);
+    let mut live = live.lock().expect("client root");
+    let Some(top) = live.overlays.top().cloned() else {
+        return false;
+    };
+    if live.activation_allowed(state)
+        && live.project_picker_can_close(state, &top)
+    {
+        live.close_top(state);
+    }
+    true
+}
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
     if let ActiveRoot::Installed {
@@ -201,6 +228,9 @@ struct Input {
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
+    phone_drawer: Option<heiko_ui_client::sidebar::Sidebar>,
+    phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
+
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
@@ -343,21 +373,21 @@ impl Input {
         } else {
             viewport
         };
-        let sidebar = crate::ShellLayout::from_width(viewport.0)
-            .has_sidebar()
-            .then(|| {
-                sidebar::Index::capture(
-                    state,
-                    navigation.project.as_deref(),
-                    &project_pages,
-                )
-                .view(sidebar_viewport.and_then(
-                    |(project, view)| {
-                        (project == navigation.project.as_deref())
-                            .then_some(view)
-                    },
-                ))
-            });
+        let compact = crate::ShellLayout::from_width(viewport.0).is_phone();
+        let rows = sidebar::Index::capture(
+            state,
+            navigation.project.as_deref(),
+            &project_pages,
+            compact,
+        )
+        .view(sidebar_viewport.and_then(|(project, viewport)| {
+            (project == navigation.project.as_deref()).then_some(viewport)
+        }));
+        let (sidebar, phone_drawer) = if compact {
+            (None, Some(rows))
+        } else {
+            (Some(rows), None)
+        };
         (
             Self {
                 navigation,
@@ -367,6 +397,8 @@ impl Input {
                 workspace_terminal,
                 mcp_summary,
                 sidebar,
+                phone_drawer,
+                phone_navigation: compact.then(|| phone_navigation::capture(state)),
                 project_picker: state.project_picker_view(mounting.map_or(0, |(_, installation)| installation)),
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
@@ -437,6 +469,14 @@ impl Input {
             props["mcp_summary"] =
                 serde_json::to_value(summary).expect("native MCP summary");
         }
+        if let Some(drawer) = &self.phone_drawer {
+            props["phone_drawer"] =
+                serde_json::to_value(drawer).expect("owned phone drawer");
+        }
+        if let Some(phone) = &self.phone_navigation {
+            props["phone_navigation"] =
+                serde_json::to_value(phone).expect("owned phone navigation");
+        }
         if let Some(sidebar) = &self.sidebar {
             props["sidebar"] =
                 serde_json::to_value(sidebar).expect("owned sidebar");
@@ -468,6 +508,7 @@ pub(crate) struct Live {
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
     sidebar_scroll: Arc<Mutex<f32>>,
+    drawer_scroll: Arc<Mutex<f32>>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -506,6 +547,7 @@ impl Live {
             native_diff: None,
             native_mounts: NativeMounts::new(),
             sidebar_scroll: Arc::new(Mutex::new(0.0)),
+            drawer_scroll: Arc::new(Mutex::new(0.0)),
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -542,7 +584,14 @@ impl Live {
                 current.input.as_ref().and_then(|input| {
                     current
                         .viewports
-                        .get(&NodeKey(sidebar::KEY.into()))
+                        .get(&NodeKey(
+                            if frame.layout.is_phone() {
+                                sidebar::DRAWER_KEY
+                            } else {
+                                sidebar::KEY
+                            }
+                            .into(),
+                        ))
                         .map(|view| (input.navigation.project.as_deref(), view))
                 }),
             );
@@ -565,11 +614,17 @@ impl Live {
                 || previous.navigation.route != input.navigation.route
             {
                 self.suspend_overlays();
-                self.viewports
-                    .retain(|key, _| !changed_project && key.0 == sidebar::KEY);
+                self.viewports.retain(|key, _| {
+                    !changed_project
+                        && matches!(
+                            key.0.as_str(),
+                            sidebar::KEY | sidebar::DRAWER_KEY
+                        )
+                });
             }
             if changed_project {
                 self.sidebar_scroll = Arc::new(Mutex::new(0.0));
+                self.drawer_scroll = Arc::new(Mutex::new(0.0));
             }
         }
         if self
@@ -633,10 +688,15 @@ impl Live {
             .native_diff
             .as_ref()
             .and_then(|view| native_diff::Mounted::select(view, previous));
+        let mut props = input.props();
+        if input.phone_navigation.is_some() {
+            props["phone_navigation"]["drawer_open"] =
+                serde_json::Value::Bool(self.overlays.contains(DRAWER));
+        }
         let frame = self
             .root
             .render_window(
-                &input.props(),
+                &props,
                 &input.mounts(self.native_diff.as_ref(), &self.native_mounts),
                 &self.viewports,
                 input.secret_entry.as_ref(),
@@ -711,7 +771,7 @@ impl Live {
             .paint(
                 input.fields.clone(),
                 std::iter::once(frame.plan.root()).chain(
-                    visible.clone().map(|(_, overlay)| overlay.plan.root()),
+                    visible.clone().map(|(_, overlay, _)| overlay.plan.root()),
                 ),
             )
             .map_err(|_| self.root.validation_summary())?;
@@ -730,7 +790,7 @@ impl Live {
         let controls = frame
             .base_controls
             .iter()
-            .chain(visible.flat_map(|(_, overlay)| &overlay.controls));
+            .chain(visible.flat_map(|(_, overlay, _)| &overlay.controls));
         self.registry
             .paint_at_revision(
                 mount,
@@ -770,11 +830,16 @@ impl Live {
             })
             .collect();
         self.status_cache.retain(&public_children);
-        let lists = frame.plan.virtual_lists();
+        let mut lists = frame.plan.virtual_lists();
+        for overlay in frame.overlays.values() {
+            lists.extend(overlay.plan.virtual_lists());
+        }
         // The sidebar's viewport also supplies its anchor after compact mode
         // removes the list from the plan.
-        self.viewports
-            .retain(|key, _| key.0 == sidebar::KEY || lists.contains(key));
+        self.viewports.retain(|key, _| {
+            matches!(key.0.as_str(), sidebar::KEY | sidebar::DRAWER_KEY)
+                || lists.contains(key)
+        });
         self.rendered = Some(Rendered {
             owner,
             mount,
@@ -808,20 +873,29 @@ impl Live {
         let editing = state.client_editors.has_focused_editor();
         let remember_sidebar_scroll =
             |key: &NodeKey, list: &VirtualList, view: El| {
-                if key.0 != sidebar::KEY {
-                    return view;
-                }
+                let (drawer, scroll) = match key.0.as_str() {
+                    sidebar::KEY => (false, Arc::clone(&self.sidebar_scroll)),
+                    sidebar::DRAWER_KEY => {
+                        (true, Arc::clone(&self.drawer_scroll))
+                    }
+                    _ => return view,
+                };
                 let first = self
                     .input
                     .as_ref()
-                    .and_then(|input| input.sidebar.as_ref())
+                    .and_then(|input| {
+                        if drawer {
+                            input.phone_drawer.as_ref()
+                        } else {
+                            input.sidebar.as_ref()
+                        }
+                    })
                     .and_then(|sidebar| sidebar.anchor_index)
                     .or_else(|| {
                         self.viewports.get(key).map(|viewport| viewport.start)
                     })
                     .unwrap_or_default();
                 let height = f32::from(list.row_height);
-                let scroll = Arc::clone(&self.sidebar_scroll);
                 let offset = *scroll.lock().expect("sidebar scroll");
                 let restore = first as f32 * height + offset.rem_euclid(height);
                 let scroller = format!("client-list-{}", key.0);
@@ -971,10 +1045,12 @@ impl Live {
             let base =
                 draw.render_with_shortcuts(&current.frame.plan, &input, &hint)?;
             let mut rendered_overlays = Vec::new();
-            for (id, overlay) in current.overlays.visible(&current.frame) {
+            for (id, overlay, opened_from) in
+                current.overlays.visible(&current.frame)
+            {
                 let anchor = self
                     .registry
-                    .control_key(current.mount, &overlay.anchor)
+                    .control_key(current.mount, opened_from)
                     .map(|key| heiko_ui_tree_rune::client::control_id(&key))
                     .ok_or("missing client overlay anchor")?;
                 let contents =
@@ -1257,10 +1333,40 @@ impl Live {
             }
             return;
         }
+        if let Effect::PhoneNavigation(binding) = effect {
+            if phone_layout(state)
+                && phone_navigation::capture(state)
+                    .bind(binding.action)
+                    .as_ref()
+                    == Some(binding)
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| {
+                            unreachable!(
+                                "phone navigation uses a direct binding"
+                            )
+                        },
+                    )
+                    .is_ok()
+            {
+                phone_navigation::apply(state, binding.action);
+            }
+            return;
+        }
         if let Effect::Sidebar(binding) = effect {
-            if state.phone_preview
-                || !crate::ShellLayout::from_width(state.window_size.0)
-                    .has_sidebar()
+            let compact = phone_layout(state);
+            let was_compact = self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.phone_drawer.is_some());
+            if compact != was_compact
+                || (compact
+                    && !current.overlays.top().is_some_and(|id| id.0 == DRAWER))
             {
                 return;
             }
@@ -1270,6 +1376,7 @@ impl Live {
                 state,
                 project.as_ref().map(|project| project.as_str()),
                 &state.client_page_entries(),
+                compact,
             );
             if let Some((target, toggle)) = index.resolve(binding)
                 && self
@@ -1348,14 +1455,27 @@ impl Live {
             }
             return;
         }
+        let opened_from = match effect {
+            Effect::OpenOverlay(id) => current
+                .frame
+                .overlays
+                .get(id)
+                .and_then(|overlay| {
+                    overlay.anchors().find(|anchor| {
+                        self.registry.handle(current.mount, anchor)
+                            == Some(handle)
+                            && current.overlays.can_open_from(
+                                &current.frame,
+                                id,
+                                anchor,
+                            )
+                    })
+                })
+                .cloned(),
+            _ => None,
+        };
         let overlay_effect = match effect {
-            Effect::OpenOverlay(id) => Some(
-                current.overlays.can_open(&current.frame, id)
-                    && self.registry.handle(
-                        current.mount,
-                        &current.frame.overlays[id].anchor,
-                    ) == Some(handle),
-            ),
+            Effect::OpenOverlay(_) => Some(opened_from.is_some()),
             Effect::DismissOverlay(id) => Some(
                 current.overlays.top() == Some(id)
                     && self.project_picker_can_close(state, id),
@@ -1382,7 +1502,12 @@ impl Live {
                         let restore_field =
                             state.client_editors.suspend_preedit();
                         let overlay = &current.frame.overlays[&id];
-                        self.overlays.open(id, overlay, restore_field);
+                        self.overlays.open(
+                            id,
+                            overlay,
+                            opened_from.expect("validated overlay anchor"),
+                            restore_field,
+                        );
                         self.overlay_changed = true;
                     }
                     Effect::DismissOverlay(_) => self.close_top(state),
@@ -2495,6 +2620,7 @@ end}
     mod mcp_summary;
     mod native_surfaces;
     mod overlay_focus;
+    mod phone_navigation;
     mod project_picker;
     mod shared_fields;
     mod sidebar;

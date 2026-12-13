@@ -76,6 +76,10 @@ function heiko.ui.with_header(header, content)
 	return { piece = "header", header = header, content = content }
 end
 
+function heiko.ui.with_footer(content, footer)
+	return { piece = "footer", content = content, footer = footer }
+end
+
 function heiko.ui.split(rail, content, width)
 	return { piece = "split", width = width or 244, rail = rail, content = content }
 end

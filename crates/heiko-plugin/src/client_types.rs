@@ -170,6 +170,12 @@ export type Window = {
     read secret_entry: SecretEntry?,
     read mcp_summary: McpSummary?,
     read sidebar: Sidebar?,
+    read phone_drawer: Sidebar?,
+    read phone_navigation: {
+        read revision: string, read tab: Tab, read title: string, read project: string?, read back: boolean,
+        read drawer_open: boolean, read attention: number, read unsent: number,
+        read details: boolean, read cancellation: ("available" | "pending")?,
+    }?,
     read project_picker: {
         read revision: string, read open: boolean, read valid_name: boolean,
         read phase: "editing" | "saving" | "rejected" | "offline",
@@ -213,11 +219,12 @@ export type Navigation = {
     read issue_form: (IssueFormAction) -> Action,
     read secret_entry: ("request" | "cancel") -> Action,
     read sidebar: (SidebarAction) -> Action,
+    read phone: ("search" | "details" | "cancel_run" | "outbox") -> Action,
     read project_picker: ("submit" | "cancel") -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {
-    id: string, anchor: string, label: string, kind: "popover" | "sheet", content: Piece,
+    id: string, anchor: string, alternate_anchor: string?, label: string, kind: "popover" | "sheet" | "drawer", content: Piece,
 }
 export type WindowLayout = { read piece: "window", read body: Piece, read overlays: { read [number]: Overlay } }
 type RootRender = (Window, Navigation, Piece, RootChildren) -> Piece | WindowLayout
@@ -279,6 +286,7 @@ type UI = {
     read stack: ({ read [number]: Child }) -> Piece,
     read split: (Child, Child, number?) -> Piece,
     read with_header: (Child, Child) -> Piece,
+    read with_footer: (Child, Child) -> Piece,
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
     read style: (Piece, Style) -> Piece,

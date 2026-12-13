@@ -5,6 +5,7 @@ local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
 local sidebar = require("sidebar")
 local project_picker = require("project-picker")
+local phone_navigation = require("phone-navigation")
 
 local layout = {}
 
@@ -52,17 +53,23 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 	local content = main(window, navigation, body)
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil
-	local overlay: heiko.Overlay? = nil
+	local overlays: {heiko.Overlay} = {}
 	if name_field and window.project_picker then
-		picker, overlay = project_picker.render(window, navigation, name_field)
+		local project_overlay: heiko.Overlay
+		picker, project_overlay = project_picker.render(window, navigation, name_field, window.phone_navigation ~= nil)
+		table.insert(overlays, project_overlay)
 	end
 	if window.sidebar then
 		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker), content)
+	elseif window.phone_navigation and window.phone_drawer then
+		local drawer: heiko.Overlay
+		content, drawer = phone_navigation.render(window, navigation, content, picker)
+		table.insert(overlays, drawer)
 	elseif picker then
 		content = heiko.ui.with_header(picker, content)
 	end
-	if overlay then
-		return heiko.ui.window(content, {overlay})
+	if #overlays > 0 then
+		return heiko.ui.window(content, overlays)
 	end
 	return content
 end

@@ -101,7 +101,7 @@ impl RuneShellState {
             .ok_or(Error::ChangedScope)?;
         match navigation {
             Navigation::Route(route) => self.navigate_workspace(route),
-            Navigation::Back => self.apply(ShellAction::GoBack),
+            Navigation::Back => self.workspace_back(),
             Navigation::Project(project) => {
                 self.apply(ShellAction::SelectProject(project))
             }
@@ -245,6 +245,7 @@ fn destination(
         | Effect::SecretEntry(_)
         | Effect::Sidebar(_)
         | Effect::ProjectPicker(_)
+        | Effect::PhoneNavigation(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

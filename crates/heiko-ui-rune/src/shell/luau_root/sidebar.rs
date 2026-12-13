@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub(super) const KEY: &str = "desktop-sidebar";
+pub(super) const DRAWER_KEY: &str = "phone-sidebar";
 pub(super) const BRAND: &str = "native/sidebar-brand";
 pub(super) const PICKER: &str = "native/project-picker";
 
@@ -31,6 +32,7 @@ pub(super) enum Target {
     Listed(PageEntry),
     Run { id: String, grouped: bool },
     Search,
+    Project(String),
 }
 
 impl Target {
@@ -48,6 +50,7 @@ impl Target {
                 state.apply(ShellAction::Navigate(ShellRoute::Run(id)));
             }
             Self::Search => state.apply(ShellAction::OpenSearch),
+            Self::Project(id) => state.apply(ShellAction::SelectProject(id)),
         }
     }
 }
@@ -63,12 +66,25 @@ impl Index {
         state: &RuneShellState,
         project: Option<&str>,
         pages: &[PageEntry],
+        compact: bool,
     ) -> Self {
         let mut index = Self {
             rows: Vec::new(),
             ids: HashSet::new(),
             revision: String::new(),
         };
+        if compact && !state.projects.is_empty() {
+            index.heading("heading-projects", "Projects");
+            for entry in &state.projects {
+                index.link(
+                    &address_id("nav-project", &entry.id),
+                    &entry.name,
+                    None,
+                    project == Some(entry.id.as_str()),
+                    Target::Project(entry.id.clone()),
+                );
+            }
+        }
         let (route, work) = state.with_workspace(|ws| {
             let work = ws.active_work();
             (
@@ -186,11 +202,12 @@ impl Index {
 
         index.shell(state, "nav-plugins", "Plugins", None, ShellRoute::Plugins);
         index.shell(state, "nav-history", "History", None, ShellRoute::History);
-        if let Some(page) = heiko_ui_state::plugins::registry()
-            .get("heiko-phones")
-            .and_then(|plugin| {
-                plugin.pages().first().map(|page| page.name.to_owned())
-            })
+        if !compact
+            && let Some(page) = heiko_ui_state::plugins::registry()
+                .get("heiko-phones")
+                .and_then(|plugin| {
+                    plugin.pages().first().map(|page| page.name.to_owned())
+                })
         {
             index.link("nav-pairing", "Phones", None, matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones"), Target::Workspace(Route::Plugin {
                 plugin: "heiko-phones".into(),

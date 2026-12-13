@@ -79,6 +79,7 @@ pub enum Effect {
     SecretEntry(crate::secret_entry::Binding),
     Sidebar(crate::sidebar::Binding),
     ProjectPicker(crate::project_picker::Binding),
+    PhoneNavigation(crate::phone_navigation::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

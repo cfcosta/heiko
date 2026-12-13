@@ -17,6 +17,17 @@ local function press(app, label)
 	app:click(ids[1])
 end
 
+local function ensure_picker(app)
+	if #choices(app, "Add project") == 0 then
+		press(app, "More")
+	end
+end
+
+local function add_project(app)
+	ensure_picker(app)
+	press(app, "Add project")
+end
+
 local function creates(app)
 	local result = {}
 	for _, event in app:events() do
@@ -29,6 +40,7 @@ end
 
 t.screen("client_project_picker switches exact equal names and correlates rejection and retry", function(app)
 	app:open("client-project-picker-ready")
+	ensure_picker(app)
 	local same_names = choices(app, "Shared project")
 	t.equal(#same_names, 2)
 	assert(same_names[1] ~= same_names[2])
@@ -39,7 +51,7 @@ t.screen("client_project_picker switches exact equal names and correlates reject
 	assert(table.find(switch_events[1].OpenProjects, "picker-two"))
 	local route = app:route()
 
-	press(app, "Add project")
+	add_project(app)
 	app:assert_visible("client-project-create-name")
 	app:click("client-project-create-name")
 	app:type("  Work notes")
@@ -73,12 +85,12 @@ end)
 t.screen("client_project_picker preserves the draft on cancel and refuses offline submission", function(app)
 	app:open("client-project-picker-ready")
 	app:take_events()
-	press(app, "Add project")
+	add_project(app)
 	app:click("client-project-create-name")
 	app:type("Keep this draft")
 	press(app, "Cancel")
 	t.equal(#creates(app), 0)
-	press(app, "Add project")
+	add_project(app)
 	app:open("client-project-picker-offline")
 	app:assert_visible("Connect to your computer to create a project.")
 	press(app, "Create project")
@@ -93,7 +105,7 @@ end)
 t.screen("client_project_picker rejects the old request after the active project disappears", function(app)
 	app:open("client-project-picker-ready")
 	app:take_events()
-	press(app, "Add project")
+	add_project(app)
 	app:click("client-project-create-name")
 	app:type("First project draft")
 	app:key("Enter")
@@ -101,7 +113,7 @@ t.screen("client_project_picker rejects the old request after the active project
 
 	app:open("client-project-picker-remove-active")
 	t.equal(#choices(app, "Create project"), 0)
-	press(app, "Add project")
+	add_project(app)
 	app:click("client-project-create-name")
 	app:type("Second project draft")
 	app:open("client-project-picker-old-reply")

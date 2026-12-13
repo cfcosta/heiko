@@ -157,6 +157,10 @@ fn replace_mount(
             style,
             content: Box::new(replace_mount(*content, token, child)),
         },
+        Node::Footer { footer, content } => Node::Footer {
+            footer: Box::new(replace_mount(*footer, token, child)),
+            content: Box::new(replace_mount(*content, token, child)),
+        },
         Node::Header { header, content } => Node::Header {
             header: Box::new(replace_mount(*header, token, child)),
             content: Box::new(replace_mount(*content, token, child)),

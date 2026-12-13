@@ -157,16 +157,35 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Node::Stack { children, .. } => {
                 self.layout(col(), style, children, controls, input, shortcuts)?
             }
-            Node::Header { header, content } => {
-                let header = self.node(header, controls, input, shortcuts)?;
-                let content = self.node(content, controls, input, shortcuts)?;
+            Node::Header {
+                header: bar,
+                content,
+            }
+            | Node::Footer {
+                footer: bar,
+                content,
+            } => {
+                let bar = self
+                    .node(bar, controls, input, shortcuts)?
+                    .w_full()
+                    .shrink_by(0.);
+                let content = self
+                    .node(content, controls, input, shortcuts)?
+                    .w_full()
+                    .h(0.)
+                    .min_h(0.)
+                    .grow(1.);
+                let children = if matches!(node, Node::Footer { .. }) {
+                    [content, bar]
+                } else {
+                    [bar, content]
+                };
                 col()
                     .w_full()
                     .h_full()
                     .min_w(0.)
                     .min_h(0.)
-                    .child(header.w_full().shrink_by(0.))
-                    .child(content.w_full().h(0.).min_h(0.).grow(1.))
+                    .children(children)
             }
             Node::Split {
                 width,

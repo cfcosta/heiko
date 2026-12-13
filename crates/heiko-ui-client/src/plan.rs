@@ -63,6 +63,10 @@ pub enum Node {
         header: Box<Node>,
         content: Box<Node>,
     },
+    Footer {
+        footer: Box<Node>,
+        content: Box<Node>,
+    },
     Split {
         width: u16,
         rail: Box<Node>,
@@ -110,7 +114,9 @@ impl Node {
     pub fn key(&self) -> Option<&NodeKey> {
         match self {
             Self::Styled { content, .. } => content.key(),
-            Self::Split { .. } | Self::Header { .. } => None,
+            Self::Split { .. } | Self::Header { .. } | Self::Footer { .. } => {
+                None
+            }
             Self::Text { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
@@ -279,6 +285,10 @@ impl Plan {
                 | Node::Header {
                     header: rail,
                     content,
+                }
+                | Node::Footer {
+                    footer: rail,
+                    content,
                 } => {
                     collect(rail, lists);
                     collect(content, lists);
@@ -324,6 +334,10 @@ impl Plan {
                 Node::Split { rail, content, .. }
                 | Node::Header {
                     header: rail,
+                    content,
+                }
+                | Node::Footer {
+                    footer: rail,
                     content,
                 } => {
                     collect(rail, disabled);
@@ -442,6 +456,15 @@ impl Budget {
                 ..
             } => {
                 self.graph(*height, nodes, edges, path)?;
+            }
+            Node::Footer { footer, content } => {
+                self.check(
+                    content,
+                    depth + 1,
+                    &format!("{path}.content"),
+                    None,
+                )?;
+                self.check(footer, depth + 1, &format!("{path}.footer"), None)?;
             }
             Node::Header { header, content } => {
                 self.check(header, depth + 1, &format!("{path}.header"), None)?;

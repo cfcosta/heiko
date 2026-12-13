@@ -69,26 +69,36 @@ const MAX_DECLARED_OVERLAYS: usize = 8;
 pub enum OverlayKind {
     Popover,
     Sheet,
+    Drawer,
 }
 
 pub struct Overlay {
     pub anchor: LocalControl,
+    pub alternate_anchor: Option<LocalControl>,
     pub label: String,
     pub kind: OverlayKind,
     pub plan: Plan,
     pub controls: BTreeSet<LocalControl>,
 }
 
+impl Overlay {
+    pub fn anchors(&self) -> impl Iterator<Item = &LocalControl> {
+        std::iter::once(&self.anchor).chain(self.alternate_anchor.as_ref())
+    }
+}
+
 impl Frame {
-    /// An overlay may open only from its live anchor in the current layer.
-    pub fn can_open(
+    /// An overlay may open only from the action bound to its live anchor.
+    pub fn can_open_from(
         &self,
         id: &NodeKey,
         current: &BTreeSet<LocalControl>,
+        anchor: &LocalControl,
     ) -> bool {
         self.overlays.get(id).is_some_and(|overlay| {
-            current.contains(&overlay.anchor)
-                && self.targets.get(&overlay.anchor)
+            current.contains(anchor)
+                && overlay.anchors().any(|candidate| candidate == anchor)
+                && self.targets.get(anchor)
                     == Some(&Effect::OpenOverlay(id.clone()))
         })
     }
@@ -268,6 +278,7 @@ impl Root {
                 .map_err(Error::external)?;
             let sidebar = view
                 .get("sidebar")
+                .or_else(|| view.get("phone_drawer"))
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
@@ -276,6 +287,9 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let phone_navigation = view.get("phone_navigation")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -303,6 +317,7 @@ impl Root {
                     secret.cloned(),
                     sidebar,
                     project_picker,
+                    phone_navigation,
                 )?,
                 sealed,
                 slots,
@@ -394,6 +409,7 @@ impl Root {
                 ));
             }
             let mut overlays = BTreeMap::new();
+            let mut list_keys: BTreeSet<_> = plan.virtual_lists().into_iter().cloned().collect();
             for definition in definitions {
                 let spec = parse_overlay(lua, &definition)?;
                 let content = definition.raw_get("content")?;
@@ -409,10 +425,14 @@ impl Root {
                 if create {
                     lower.record_editor(&overlay_lower, editor);
                 }
-                if !overlay_plan.virtual_lists().is_empty() {
+                let lists = overlay_plan.virtual_lists();
+                if !lists.is_empty() && spec.kind != OverlayKind::Drawer {
                     return Err(Error::runtime(
-                        "virtual lists require a window body viewport",
+                        "virtual lists require a window body or drawer viewport",
                     ));
+                }
+                if lists.into_iter().any(|key| !list_keys.insert(key.clone())) {
+                    return Err(Error::runtime("window repeats a virtual list key"));
                 }
                 let old = overlays.insert(
                     spec.id,
@@ -421,6 +441,7 @@ impl Root {
                             key: spec.anchor,
                             entity: None,
                         },
+                        alternate_anchor: spec.alternate_anchor.map(|key| LocalControl { key, entity: None }),
                         label: spec.label,
                         kind: spec.kind,
                         controls: BTreeSet::new(),
@@ -501,6 +522,7 @@ fn window(value: Value) -> mlua::Result<(Value, Vec<Table>)> {
 struct OverlaySpec {
     id: NodeKey,
     anchor: NodeKey,
+    alternate_anchor: Option<NodeKey>,
     label: String,
     kind: OverlayKind,
 }
@@ -516,7 +538,10 @@ fn parse_overlay(lua: &Lua, table: &Table) -> mlua::Result<OverlaySpec> {
     let spec: OverlaySpec =
         serde_json::from_value(output(lua, Value::Table(fields))?)
             .map_err(Error::external)?;
-    for value in [&spec.id.0, &spec.anchor.0, &spec.label] {
+    for value in [&spec.id.0, &spec.anchor.0, &spec.label]
+        .into_iter()
+        .chain(spec.alternate_anchor.as_ref().map(|key| &key.0))
+    {
         if value.trim().is_empty()
             || value.len() > 256
             || value.chars().any(char::is_control)
@@ -525,6 +550,9 @@ fn parse_overlay(lua: &Lua, table: &Table) -> mlua::Result<OverlaySpec> {
                 "invalid overlay ID, anchor or accessible label",
             ));
         }
+    }
+    if spec.alternate_anchor.as_ref() == Some(&spec.anchor) {
+        return Err(Error::runtime("overlay repeats its anchor"));
     }
     Ok(spec)
 }
@@ -545,6 +573,10 @@ fn collect_controls(
             Node::Split { rail, content, .. }
             | Node::Header {
                 header: rail,
+                content,
+            }
+            | Node::Footer {
+                footer: rail,
                 content,
             } => {
                 collect(rail, revision, found);
@@ -650,6 +682,7 @@ fn navigation(
     secret: Option<secret_entry::Offer>,
     sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
     project_picker: Option<heiko_ui_client::project_picker::View>,
+    phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -892,6 +925,27 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("project-picker:{action:?}"),
                 effect: Effect::ProjectPicker(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "phone",
+        lua.create_function(move |lua, action: Value| {
+            let action = serde_json::from_value(output(lua, action)?)
+                .map_err(Error::external)?;
+            let binding = phone_navigation
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime(
+                        "this phone navigation action is unavailable",
+                    )
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("phone:{action:?}"),
+                effect: Effect::PhoneNavigation(binding),
             })
         })?,
     )?;

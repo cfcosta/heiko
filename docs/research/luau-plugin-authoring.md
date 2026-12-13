@@ -283,6 +283,15 @@ from 128 to 480 pixels and the renderer caps the rail at 45% of the
 viewport width. Use `ui.with_header(header, content)` for a compact header
 above a body that fills the remaining height.
 
+In compact windows, `window.phone_navigation` describes the header
+actions and selected tab. The bundled shell places the header with
+`ui.with_header` and the tab bar with `ui.with_footer(content, footer)`.
+Its drawer reads `window.phone_drawer` with the viewport key
+`"phone-sidebar"`. A drawer overlay can name an `alternate_anchor` in
+addition to its primary `anchor`, and Rune restores focus to the control
+that opened it. The native frame applies safe insets and handles platform
+Back before changing route history.
+
 For large collections in a window body, use
 `ui.virtual_list(source, window.virtual_lists[source.key])`. Give the list a
 stable window-local `key`, its total `count`, a collection `revision`, and

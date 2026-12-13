@@ -456,6 +456,10 @@ fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
         .review(context.clone(), pin, b.clone(), summary("Agent B"), now)
         .unwrap();
     let (mut runner, live, _) = fixture(390.0);
+    runner.state_mut().navigate_workspace(Route::Runs);
+    runner.state_mut().navigate_workspace(Route::inbox());
+    runner.invalidate();
+    runner.settle();
     click(&mut runner, "Open options");
     click(&mut runner, "Review draft");
     let imitation = handle(&live, "overlay-route");
@@ -481,6 +485,20 @@ fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
             assert!(!text.contains(CANARY));
         }
     }
+    let depth = runner
+        .state()
+        .with_workspace(|workspace| workspace.back_stack().len());
+    assert!(depth > 0);
+    runner.state_mut().apply(ShellAction::GoBack);
+    runner.invalidate();
+    runner.settle();
+    assert!(find(&runner, "effect-confirmation-dialog").is_some());
+    assert_eq!(
+        runner
+            .state()
+            .with_workspace(|workspace| workspace.back_stack().len()),
+        depth
+    );
     replay(&mut runner, &live, imitation);
     assert!(runner.state_mut().take_effect_decisions().is_empty());
     assert_eq!(route(runner.state()), Route::inbox());

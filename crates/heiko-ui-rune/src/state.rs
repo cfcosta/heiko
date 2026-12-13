@@ -1086,6 +1086,17 @@ impl RuneShellState {
         self.overlay.dismiss();
     }
 
+    pub(crate) fn workspace_back(&mut self) {
+        self.composer_popover.close();
+        let from = self.route.clone();
+        self.update_workspace(|ws| ((), ws.go_back()));
+        let to = self.route.clone();
+        if from != to {
+            self.observation
+                .record(|| ShellEvent::Navigated { from, to });
+        }
+    }
+
     /// Applies one [`HostUpdate`] to the underlying [`HeadlessWorkspace`],
     /// returning what applying it derived for phones
     /// (`Applied::mirror_updates`).
@@ -2044,16 +2055,8 @@ impl RuneShellState {
                 }
             }
             ShellAction::GoBack => {
-                self.composer_popover.close();
-                let from = self.route.clone();
-                self.update_workspace(|ws| {
-                    let events = ws.go_back();
-                    ((), events)
-                });
-                let to = self.route.clone();
-                if from != to {
-                    self.observation
-                        .record(|| ShellEvent::Navigated { from, to });
+                if !crate::shell::phone_back(self) {
+                    self.workspace_back();
                 }
             }
             ShellAction::Resize(width) => {

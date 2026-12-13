@@ -644,6 +644,10 @@ fn names<'a>(
         | Node::Header {
             header: rail,
             content,
+        }
+        | Node::Footer {
+            footer: rail,
+            content,
         } => {
             names(rail, fields)?;
             names(content, fields)?;

@@ -32,9 +32,8 @@ impl Stack {
                 let Some(overlay) = frame.overlays.get(&open.id) else {
                     return false;
                 };
-                if overlay.anchor != open.anchor
-                    || overlay.kind != open.kind
-                    || !frame.can_open(&open.id, active)
+                if overlay.kind != open.kind
+                    || !frame.can_open_from(&open.id, active, &open.anchor)
                 {
                     return false;
                 }
@@ -48,10 +47,12 @@ impl Stack {
     pub(super) fn visible<'a>(
         &'a self,
         frame: &'a Frame,
-    ) -> impl Iterator<Item = (&'a NodeKey, &'a Overlay)> + Clone + 'a {
+    ) -> impl Iterator<Item = (&'a NodeKey, &'a Overlay, &'a LocalControl)>
+    + Clone
+    + 'a {
         self.0
             .iter()
-            .map(|open| (&open.id, &frame.overlays[&open.id]))
+            .map(|open| (&open.id, &frame.overlays[&open.id], &open.anchor))
     }
 
     pub(super) fn exposed<'a>(
@@ -62,24 +63,34 @@ impl Stack {
             .map_or(&frame.base_controls, |id| &frame.overlays[id].controls)
     }
 
-    pub(super) fn can_open(&self, frame: &Frame, id: &NodeKey) -> bool {
+    pub(super) fn can_open_from(
+        &self,
+        frame: &Frame,
+        id: &NodeKey,
+        anchor: &LocalControl,
+    ) -> bool {
         self.0.len() < MAX_OPEN_OVERLAYS
             && self.0.iter().all(|open| &open.id != id)
-            && frame.can_open(id, self.exposed(frame))
+            && frame.can_open_from(id, self.exposed(frame), anchor)
     }
 
     pub(super) fn open(
         &mut self,
         id: NodeKey,
         overlay: &Overlay,
+        anchor: LocalControl,
         restore_field: Option<FieldHandle>,
     ) {
         self.0.push(Open {
             id,
-            anchor: overlay.anchor.clone(),
+            anchor,
             kind: overlay.kind,
             restore_field,
         });
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|open| open.id.0 == id)
     }
 
     pub(super) fn top(&self) -> Option<&NodeKey> {
@@ -106,6 +117,15 @@ pub(super) fn surface(
 ) -> El {
     let (width, height) = viewport;
     let inset = sp(3.0);
+    let scrolling = overlay.kind != OverlayKind::Drawer;
+    let content = if scrolling {
+        el().w_full()
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .child(content)
+    } else {
+        content.w_full().h_full().min_h(0.)
+    };
     let panel = col()
         .key(format!("client-overlay-{}", id.0))
         .min_w(0.0)
@@ -118,18 +138,22 @@ pub(super) fn surface(
         .role("dialog")
         .label(&overlay.label)
         .focus_return(anchor)
-        .child(
-            el().w_full()
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(content),
-        );
+        .child(content);
     match overlay.kind {
         OverlayKind::Popover => panel
             .w((width - 2.0 * inset).clamp(0.0, sp(80.0)))
             .anchored_fit(anchor, Side::Bottom, Align::Start, sp(1.0))
             .anchored_in(boundary)
             .anchored_margin(inset),
+        OverlayKind::Drawer => {
+            let drawer = (width * 0.82).clamp(200., 280.).min(width);
+            panel.w(drawer).h_full().max_h(height).pin(
+                Some(0.),
+                Some(0.),
+                None,
+                Some(0.),
+            )
+        }
         OverlayKind::Sheet => {
             let left = ((width - sp(136.0)) * 0.5).max(inset);
             panel.pin(Some(left), None, Some(left), Some(inset))

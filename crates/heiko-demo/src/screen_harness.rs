@@ -55,6 +55,7 @@ use serde_json::{Value, json};
 mod agent_form;
 mod issue_form;
 mod mcp_summary;
+mod phone_navigation;
 mod project_picker;
 mod sidebar;
 
@@ -811,6 +812,12 @@ impl RuneSession {
                         self.runner.state_mut(),
                         self.profile.platform == ScreenPlatform::Phone,
                     );
+                    true
+                } else if let Some(scenario) =
+                    phone_navigation::Scenario::parse(screen)
+                {
+                    self.ensure_packaged_fixture_root()?;
+                    scenario.open(self.runner.state_mut());
                     true
                 } else if let Some(scenario) =
                     project_picker::Scenario::parse(screen)

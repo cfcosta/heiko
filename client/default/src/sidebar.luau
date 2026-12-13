@@ -30,9 +30,9 @@ local function row_piece(entry: heiko.SidebarRow, navigation: heiko.Navigation):
 	return ui.style(ui.row(pieces), {spacing = "small"})
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?): heiko.Piece
+local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, key: string): heiko.Piece
 	local source: heiko.VirtualSource = {
-		key = "desktop-sidebar",
+		key = key,
 		count = sidebar.count,
 		revision = sidebar.revision,
 		row_height = 36,
@@ -48,6 +48,10 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 			return {revision = sidebar.revision, rows = rows}
 		end,
 	}
+	return ui.virtual_list(source, viewport)
+end
+
+local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then
@@ -57,8 +61,8 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if project_picker then
 		table.insert(pieces, project_picker)
 	end
-	table.insert(pieces, ui.virtual_list(source, viewport))
+	table.insert(pieces, rows(sidebar, viewport, navigation, "desktop-sidebar"))
 	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 
-return table.freeze({render = render})
+return table.freeze({render = render, rows = rows})
