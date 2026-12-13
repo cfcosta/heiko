@@ -710,7 +710,7 @@ fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
     out
 }
 
-fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
+pub(crate) fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
     let kind = ToolKind::of(&card.tool).unwrap_or(ToolKind::Run);
     let (receipt, state) = match &card.state {
         ToolState::Running => (String::new(), SpineStepState::Running),

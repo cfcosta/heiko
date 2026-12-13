@@ -2856,6 +2856,44 @@ fn workspace_run_screen(
         .scroll(ScrollSpec { stick_bottom: true })
         .child(thread.children(feed_items));
 
+    let composer_wrap =
+        workspace_run_footer_for(s, &run, layout, pad_x, thread_w, t);
+
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(feed)
+        .child(composer_wrap)
+}
+
+pub(crate) fn workspace_run_footer(
+    s: &RuneShellState,
+    run_id: &heiko_agent::tool::RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> Option<El> {
+    let run = s.with_workspace(|ws| {
+        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
+    })?;
+    let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
+    let thread_w = size::THREAD.min(content_width(s, layout));
+    Some(workspace_run_footer_for(
+        s, &run, layout, pad_x, thread_w, t,
+    ))
+}
+
+fn workspace_run_footer_for(
+    s: &RuneShellState,
+    run: &heiko_ui_state::view::RunView,
+    layout: ShellLayout,
+    pad_x: f32,
+    thread_w: f32,
+    t: &Theme,
+) -> El {
+    let is_phone = layout.is_phone();
+    let at_run = AtRun { run: run.info() };
     let composer_bands =
         drawn_point(s, points::COMPOSER_BAND, &at_run, thread_w);
     let answer_placeholder =
@@ -2892,21 +2930,13 @@ fn workspace_run_screen(
     }
     composer_stack = composer_stack.child(composer_inner);
 
-    let composer_wrap = col()
+    col()
         .w_full()
         .min_w(0.0)
         .items_center()
         .px(pad_x)
         .pb(sp(4.0))
-        .child(composer_stack);
-
-    col()
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(feed)
-        .child(composer_wrap)
+        .child(composer_stack)
 }
 
 /// A finished turn as one spine row (ADR 0074: every row the same): the

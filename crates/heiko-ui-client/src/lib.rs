@@ -38,6 +38,7 @@ pub mod setup;
 pub mod setup_ready;
 pub mod setup_repos;
 pub mod sidebar;
+pub mod transcript_page;
 pub mod type_names;
 pub mod workspace_filter;
 pub mod workspace_terminal;

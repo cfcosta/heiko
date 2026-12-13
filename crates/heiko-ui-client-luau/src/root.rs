@@ -342,6 +342,9 @@ impl Root {
             let run_chrome = view.get("run_chrome")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
+            let transcript_page = view.get("transcript_page")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(Error::external)?;
             let issues_board = view.get("issues_board")
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose().map_err(Error::external)?;
@@ -386,6 +389,7 @@ impl Root {
                     search_view.clone(),
                     plugin_directory,
                     run_chrome,
+                    transcript_page,
                     issues_board,
                 )?,
                 sealed,
@@ -814,6 +818,7 @@ fn navigation(
     search: Option<search::View>,
     plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
     run_chrome: Option<heiko_ui_client::run_header::Chrome>,
+    transcript_page: Option<heiko_ui_client::transcript_page::Page>,
     issues_board: Option<heiko_ui_client::issues_board::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
@@ -1048,6 +1053,25 @@ fn navigation(
                 frame: current.clone(),
                 key: format!("run-header:{:?}", binding.action),
                 effect: Effect::RunHeader(binding),
+            })
+        })?,
+    )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "transcript_page",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = transcript_page
+                .as_ref()
+                .and_then(|page| page.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this transcript page action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("transcript-page:{:?}", binding.action),
+                effect: Effect::TranscriptPage(binding),
             })
         })?,
     )?;

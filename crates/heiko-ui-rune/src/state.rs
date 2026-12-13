@@ -808,6 +808,10 @@ pub struct RuneShellState {
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a refused fork checkpoint, a message that could not be sent).
     pub run_alert: Option<RunAlert>,
+    /// Optional partial Class B Merkle replica snapshot pinned to a confirmed
+    /// generation; cleared automatically once a newer generation publishes.
+    pub(crate) transcript_merkle:
+        Option<(u64, heiko_ui_state::class_b::ClassBMerkle)>,
     pub(crate) models_page_error: Option<&'static str>,
     /// Safe status from the current phone pairing, independent of its layout.
     pub client_operations: BTreeMap<
@@ -969,6 +973,7 @@ impl RuneShellState {
             next_steer_id: 1,
             settled_steers: HashMap::new(),
             run_alert: None,
+            transcript_merkle: None,
             models_page_error: None,
             client_operations: BTreeMap::new(),
             project_picker: Default::default(),

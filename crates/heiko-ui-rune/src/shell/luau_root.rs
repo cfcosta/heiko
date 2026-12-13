@@ -121,6 +121,7 @@ mod setup;
 mod setup_ready;
 mod setup_repos;
 mod sidebar;
+mod transcript_page;
 
 const NAVIGATION_LISTS: [&str; 5] = [
     sidebar::KEY,
@@ -370,6 +371,7 @@ struct NativeMounts {
     inbox_plugins: MountId,
     issues_moves: MountId,
     repository_add: MountId,
+    run_footer: MountId,
 }
 
 impl NativeMounts {
@@ -400,6 +402,7 @@ impl NativeMounts {
                 .expect("Issues proposed moves mount"),
             repository_add: MountId::allocate()
                 .expect("repository add actions mount"),
+            run_footer: MountId::allocate().expect("run footer mount"),
         }
     }
 }
@@ -411,6 +414,7 @@ struct Input {
     issues_board: Option<issues_board::IssuesBoard>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
+    transcript_page: Option<transcript_page::TranscriptPage>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
@@ -456,7 +460,7 @@ impl Input {
             &BTreeMap<NodeKey, VirtualViewport>,
         )>,
     ) -> (Self, Option<StatusInput>) {
-        Self::capture_with_children(
+        Self::capture_with_transcript(
             state,
             viewport,
             mounting,
@@ -464,6 +468,8 @@ impl Input {
             &state.public_children,
             None,
             navigation_viewports,
+            true,
+            None,
         )
     }
 
@@ -480,12 +486,45 @@ impl Input {
             &BTreeMap<NodeKey, VirtualViewport>,
         )>,
     ) -> (Self, Option<StatusInput>) {
+        Self::capture_with_transcript(
+            state,
+            viewport,
+            mounting,
+            selected,
+            children,
+            staged_pages,
+            navigation_viewports,
+            true,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn capture_with_transcript(
+        state: &RuneShellState,
+        viewport: (f32, f32),
+        mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
+        selected: &PackageId,
+        children: &Children,
+        staged_pages: Option<&ReleasePages>,
+        navigation_viewports: Option<(
+            Option<&str>,
+            &BTreeMap<NodeKey, VirtualViewport>,
+        )>,
+        transcript_follow_tail: bool,
+        transcript_selected: Option<(&heiko_agent::tool::RunId, &str)>,
+    ) -> (Self, Option<StatusInput>) {
+        let transcript_viewport =
+            navigation_viewports.and_then(|(_, viewports)| {
+                viewports.get(&NodeKey(transcript_page::LIST.to_owned()))
+            });
         let (
             navigation,
             route,
             issues_graph,
             run_header,
             run_chrome,
+            transcript_page,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
@@ -530,6 +569,19 @@ impl Input {
                 .header(state.remote_page_connection().unwrap_or(true));
             let run_chrome =
                 run_header::RunHeader::capture(state, workspace, &selected_run);
+            let selected_item_for_run = transcript_selected
+                .filter(|(run_id, _)| {
+                    selected_run.run().is_some_and(|run| &run.id == *run_id)
+                })
+                .map(|(_, item)| item);
+            let transcript_page = transcript_page::TranscriptPage::capture(
+                state,
+                workspace,
+                &selected_run,
+                transcript_viewport,
+                transcript_follow_tail,
+                selected_item_for_run,
+            );
             let project = navigation.project.as_deref();
             let pages = match staged_pages {
                 Some(staged) => {
@@ -568,6 +620,7 @@ impl Input {
                 graph,
                 run_header,
                 run_chrome,
+                transcript_page,
                 workspace.client_repository_filter(),
                 state
                     .supports_client_workspace_terminal()
@@ -694,6 +747,7 @@ impl Input {
                 issues_board,
                 run_header,
                 run_chrome,
+                transcript_page,
                 workspace_repositories,
                 workspace_terminal,
                 mcp_summary,
@@ -824,6 +878,9 @@ impl Input {
         if self.model_accounts.is_some() {
             mounts.insert(models_page::ACCOUNTS.into(), sidebar.models);
         }
+        if self.transcript_page.is_some() {
+            mounts.insert(transcript_page::FOOTER.into(), sidebar.run_footer);
+        }
         mounts
     }
 
@@ -851,6 +908,10 @@ impl Input {
         if let Some(chrome) = &self.run_chrome {
             props["run_chrome"] = serde_json::to_value(&chrome.chrome)
                 .expect("native run chrome");
+        }
+        if let Some(transcript) = &self.transcript_page {
+            props["transcript_page"] = serde_json::to_value(&transcript.page)
+                .expect("native transcript page");
         }
         if let Some(repositories) = &self.workspace_repositories {
             props["workspace_repositories"] =
@@ -956,6 +1017,8 @@ pub(crate) struct Live {
     native_diff: Option<native_diff::Mounted>,
     native_mounts: NativeMounts,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
+    transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
+    transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
     rendered: Option<Rendered>,
     status_cache: StatusCache,
     failure: Option<String>,
@@ -1002,6 +1065,10 @@ impl Live {
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
                 .collect(),
+            transcript_scroll: Arc::new(Mutex::new(
+                transcript_page::ScrollState::default(),
+            )),
+            transcript_selected: None,
             rendered: None,
             status_cache: StatusCache::default(),
             failure: None,
@@ -1035,14 +1102,54 @@ impl Live {
             if super::shortcuts::has_overlay(state) {
                 current.suspend_overlays();
             }
-            let (input, status_input) = Input::capture(
+            let current_run = state.with_workspace(|ws| {
+                ws.route().run().map(|id| id.0.to_string())
+            });
+            let (follow_tail, switched_run) = {
+                let mut scroll = current
+                    .transcript_scroll
+                    .lock()
+                    .expect("transcript scroll");
+                let switched = scroll.run != current_run;
+                if switched {
+                    *scroll = transcript_page::ScrollState {
+                        run: current_run.clone(),
+                        offset: 0.0,
+                        follow_tail: true,
+                        pending_jump_tail: false,
+                    };
+                }
+                (scroll.follow_tail, switched)
+            };
+            if switched_run {
+                current
+                    .viewports
+                    .remove(&NodeKey(transcript_page::LIST.to_owned()));
+                if current_run.as_deref()
+                    != current
+                        .transcript_selected
+                        .as_ref()
+                        .map(|(id, _)| id.0.as_ref())
+                {
+                    current.transcript_selected = None;
+                }
+            }
+            let selected_item = current
+                .transcript_selected
+                .as_ref()
+                .map(|(run, item)| (run, item.as_str()));
+            let (input, status_input) = Input::capture_with_transcript(
                 state,
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
                 &current.root.identity().package,
+                &state.public_children,
+                None,
                 current.input.as_ref().map(|input| {
                     (input.navigation.project.as_deref(), &current.viewports)
                 }),
+                follow_tail,
+                selected_item,
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -1515,6 +1622,57 @@ impl Live {
         let editing = state.client_editors.has_focused_editor();
         let remember_sidebar_scroll =
             |key: &NodeKey, list: &VirtualList, view: El| {
+                if key.0 == transcript_page::LIST {
+                    let scroll = Arc::clone(&self.transcript_scroll);
+                    let (follow_tail, offset, pending_jump) = {
+                        let mut guard =
+                            scroll.lock().expect("transcript scroll");
+                        let jump = guard.pending_jump_tail;
+                        guard.pending_jump_tail = false;
+                        (guard.follow_tail, guard.offset, jump)
+                    };
+                    let height = f32::from(list.row_height);
+                    let anchor_index = self
+                        .input
+                        .as_ref()
+                        .and_then(|input| input.transcript_page.as_ref())
+                        .and_then(|page| page.page.anchor_index);
+                    let restore = if follow_tail {
+                        None
+                    } else if let Some(first) = anchor_index {
+                        Some(first as f32 * height + offset.rem_euclid(height))
+                    } else if offset > 0.0 {
+                        Some(offset)
+                    } else {
+                        self.viewports
+                            .get(key)
+                            .map(|vp| vp.start as f32 * height)
+                    };
+                    let scroller = format!("client-list-{}", key.0);
+                    let tail_y = list.count as f32 * height;
+                    let view = view
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: follow_tail,
+                        })
+                        .on_mount(move |_: &mut RuneShellState, tx| {
+                            if follow_tail && (pending_jump || tail_y > 0.0) {
+                                tx.scroll_to_instant(
+                                    scroller.clone(),
+                                    0.0,
+                                    tail_y,
+                                );
+                            } else if let Some(y) = restore
+                                && y > 0.0
+                            {
+                                tx.scroll_to_instant(scroller.clone(), 0.0, y);
+                            }
+                        })
+                        .on_scroll_offset(move |position| {
+                            scroll.lock().expect("transcript scroll").offset =
+                                position.offset[1];
+                        });
+                    return view;
+                }
                 let Some(scroll) =
                     self.navigation_scroll.get(key.0.as_str()).cloned()
                 else {
@@ -1607,6 +1765,20 @@ impl Live {
                     {
                         viewport.anchor.clone_from(&previous.anchor);
                         viewport.revision.clone_from(&previous.revision);
+                    }
+                    if key.0 == transcript_page::LIST
+                        && let Some(count) = live
+                            .input
+                            .as_ref()
+                            .and_then(|input| input.transcript_page.as_ref())
+                            .map(|page| page.page.count)
+                        && count > 0
+                    {
+                        let mut scroll = live
+                            .transcript_scroll
+                            .lock()
+                            .expect("transcript scroll");
+                        scroll.follow_tail = range.end >= count;
                     }
                     if live.viewports.get(key) == Some(&viewport) {
                         return false;
@@ -1709,6 +1881,20 @@ impl Live {
                         return Some(crate::repos_plugins_screens::repository_add_actions(
                             state, frame.layout, frame.theme,
                         ));
+                    }
+                    if *mount == self.native_mounts.run_footer {
+                        let run_id = &self
+                            .input
+                            .as_ref()?
+                            .transcript_page
+                            .as_ref()?
+                            .run_id;
+                        return crate::screens::workspace_run_footer(
+                            state,
+                            run_id,
+                            frame.layout,
+                            frame.theme,
+                        );
                     }
                     if *mount == self.native_mounts.inbox_preview_body {
                         return self
@@ -2423,6 +2609,56 @@ impl Live {
                     && self.activate_direct(&owner, &event, &effect)
                 {
                     header.apply(state, binding);
+                }
+                return;
+            }
+            Effect::TranscriptPage(binding) => {
+                let follow_tail = self
+                    .transcript_scroll
+                    .lock()
+                    .expect("transcript scroll")
+                    .follow_tail;
+                let viewport = self
+                    .viewports
+                    .get(&NodeKey(transcript_page::LIST.to_owned()));
+                let selected_item = self
+                    .transcript_selected
+                    .as_ref()
+                    .map(|(_, item)| item.as_str());
+                let page = state.with_workspace(|workspace| {
+                    let selected = workspace.selected_client_run();
+                    transcript_page::TranscriptPage::capture(
+                        state,
+                        workspace,
+                        &selected,
+                        viewport,
+                        follow_tail,
+                        selected_item,
+                    )
+                });
+                if let Some(page) = page
+                    && page.admits(binding)
+                    && self.activate_direct(&owner, &event, &effect)
+                {
+                    let mut scroll = self
+                        .transcript_scroll
+                        .lock()
+                        .expect("transcript scroll");
+                    let jumped = page.apply(
+                        state,
+                        binding,
+                        &mut self.transcript_selected,
+                        &mut scroll,
+                    );
+                    if jumped && let Some(tx) = tx {
+                        let tail_y = page.page.count as f32 * 56.0;
+                        tx.scroll_to_instant(
+                            format!("client-list-{}", transcript_page::LIST),
+                            0.0,
+                            tail_y,
+                        );
+                    }
+                    self.viewport_changed = true;
                 }
                 return;
             }
@@ -4083,6 +4319,7 @@ end}
     mod shared_fields;
     mod sidebar;
     mod theme_tokens;
+    mod transcript_page;
     mod virtual_rows;
     mod workspace_repositories;
     mod workspace_terminal;

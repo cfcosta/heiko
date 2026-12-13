@@ -17,6 +17,7 @@ local repository_rows = require("repository-rows")
 local repository_add = require("repository-add")
 local pair_flow = require("pair-flow")
 local run_header = require("run-header")
+local transcript_page = require("transcript-page")
 
 local layout = {}
 
@@ -86,7 +87,10 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 		return content
 	end
 	if window.run_chrome then
-		return run_header.render(window.run_chrome, window, navigation, body, children)
+		local run_body = if window.transcript_page and window.run_chrome.available
+			then transcript_page.render(window.transcript_page, window, navigation, children)
+			else body
+		return run_header.render(window.run_chrome, window, navigation, run_body, children)
 	end
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end
