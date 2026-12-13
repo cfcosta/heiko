@@ -3728,3 +3728,146 @@ return h.ui.contributions({{{order}}})
         Some("note")
     );
 }
+
+#[test]
+fn client_sdk_examples_start_the_row_editor_with_the_generated_pin_and_fixture()
+{
+    use serde_json::{Value, json};
+
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path();
+    let ordinary = create_example_starter(home);
+    let denied = run_example_cli(home, &["new", "bad-flags", "--row-editor"]);
+    assert!(!denied.status.success());
+    assert!(text(&denied).contains("--row-editor requires new with --ui"));
+    let generated = run_example_cli(
+        home,
+        &["new", "editor-checklist", "--ui", "--row-editor"],
+    );
+    assert_example_ok(&generated);
+    let layout = home.join("editor-checklist");
+    let provider = create_example_provider(home);
+    for (example, path) in [
+        ("row-editor-contract", "src/contract.luau"),
+        ("row-editor-provider", "src/plugin.luau"),
+    ] {
+        let output = run_example_cli(home, &["examples", example]);
+        assert_example_ok(&output);
+        fs::write(provider.join(path), &output.stdout).unwrap();
+    }
+
+    let lock = layout.join("heiko.client.lock.json");
+    let generated_lock = fs::read(&lock).unwrap();
+    let folder = provider.to_str().unwrap();
+    let pinned = run_example_cli(
+        &layout,
+        &["pin-client", ".", "--provider", folder, "--update"],
+    );
+    assert_example_ok(&pinned);
+    assert_eq!(fs::read(lock).unwrap(), generated_lock);
+
+    let ordinary_lock = ordinary.join("heiko.client.lock.json");
+    let original = fs::read(&ordinary_lock).unwrap();
+    for update in [false, true] {
+        let mut args = vec!["pin-client", ".", "--provider", folder];
+        if update {
+            args.push("--update");
+        }
+        let refused = run_example_cli(&ordinary, &args);
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused)
+                .contains("public schema changed at the same version"),
+            "{}",
+            text(&refused)
+        );
+        assert_eq!(fs::read(&ordinary_lock).unwrap(), original);
+    }
+    let regular = run_example_cli(&ordinary, &["preview", ".", "--headless"]);
+    assert_example_ok(&regular);
+    assert!(text(&regular).contains("Finish Mail"));
+    for args in [
+        vec!["check", "."],
+        vec!["types", "."],
+        vec!["test", ".", "--jobs", "1"],
+        vec!["install", ".", "--json"],
+    ] {
+        assert_example_ok(&run_example_cli(&layout, &args));
+    }
+
+    let fixture_path = layout.join("preview/default.json");
+    let sample = run_example_cli(home, &["examples", "row-editor-preview"]);
+    assert_example_ok(&sample);
+    assert_eq!(fs::read(&fixture_path).unwrap(), sample.stdout);
+    let mut fixture: Value = serde_json::from_slice(&sample.stdout).unwrap();
+    for variant in 0..2 {
+        if variant == 1 {
+            let rows = fixture["records"]["tasks"].as_array_mut().unwrap();
+            rows.reverse();
+            rows[0]["id"] = json!("renamed-invoice");
+            rows[1]["id"] = json!("renamed-mail");
+            fixture["reverse"] = json!(true);
+            fs::write(&fixture_path, serde_json::to_vec(&fixture).unwrap())
+                .unwrap();
+        }
+        for viewport in ["390x844", "1440x900"] {
+            let result = run_example_cli(
+                &layout,
+                &["preview", ".", "--headless", "--viewport", viewport],
+            );
+            assert_example_ok(&result);
+            let frame: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(
+                frame["fixture"],
+                json!({"reads":1,"commands":0,"writes":0})
+            );
+            let elements = frame["elements"].as_array().unwrap();
+            let y = |title: &str| {
+                let matches: Vec<_> = elements
+                    .iter()
+                    .filter(|element| element["text"] == title)
+                    .collect();
+                assert_eq!(matches.len(), 1);
+                matches[0]["rect"][1].as_f64().unwrap()
+            };
+            assert_eq!(y("Mail") < y("Invoice"), variant == 1);
+            assert_eq!(
+                elements
+                    .iter()
+                    .filter(|element| element["text"] == "Edit"
+                        && element["inert"] == false)
+                    .count(),
+                2
+            );
+        }
+
+        for (field, wrong) in [
+            ("title", json!(false)),
+            ("note", json!(true)),
+            ("done", json!("false")),
+        ] {
+            for (index, value) in [(0, None), (1, Some(wrong))] {
+                let mut invalid = fixture.clone();
+                let row =
+                    invalid["records"]["tasks"][index].as_object_mut().unwrap();
+                if let Some(value) = value {
+                    row.insert(field.to_owned(), value);
+                } else {
+                    row.remove(field).unwrap();
+                }
+                fs::write(&fixture_path, serde_json::to_vec(&invalid).unwrap())
+                    .unwrap();
+                let result =
+                    run_example_cli(&layout, &["preview", ".", "--headless"]);
+                assert!(!result.status.success(), "{}", text(&result));
+                let path =
+                    format!("fixture.records.tasks[{}].{field}", index + 1);
+                assert!(text(&result).contains(&path), "{}", text(&result));
+            }
+        }
+    }
+    fs::copy(ordinary.join("preview/default.json"), &fixture_path).unwrap();
+    let old = run_example_cli(&layout, &["preview", ".", "--headless"]);
+    assert!(!old.status.success(), "{}", text(&old));
+    assert!(text(&old).contains("fixture.records.tasks[1].note"));
+}

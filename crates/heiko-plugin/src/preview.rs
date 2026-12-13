@@ -412,9 +412,12 @@ mod tests {
     fn client_preview_reload_stages_helper_edits_preserves_input_and_expels_old_callbacks()
      {
         let directory = tempfile::tempdir().unwrap();
-        let folder =
-            crate::ui_starter::write(directory.path(), "reload-checklist")
-                .unwrap();
+        let folder = crate::ui_starter::write(
+            directory.path(),
+            "reload-checklist",
+            crate::ui_starter::Template::Checklist,
+        )
+        .unwrap();
         let entry = folder.join("src/client.luau");
         let helper = folder.join("src/captions.luau");
         let source = fs::read_to_string(&entry).unwrap().replace(
@@ -576,9 +579,12 @@ mod release_preview_tests {
     fn client_release_controls_records_only_successfully_rendered_preview_revisions()
      {
         let directory = tempfile::tempdir().unwrap();
-        let folder =
-            crate::ui_starter::write(directory.path(), "release-preview")
-                .unwrap();
+        let folder = crate::ui_starter::write(
+            directory.path(),
+            "release-preview",
+            crate::ui_starter::Template::Checklist,
+        )
+        .unwrap();
         let store = directory.path().join("preview-state");
         let fixture = folder.join("preview/default.json");
         let entry = folder.join("src/client.luau");

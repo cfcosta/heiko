@@ -52,6 +52,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../examples/client-sdk/row-editor-provider.luau"),
     ),
     (
+        "row-editor-preview",
+        include_str!("../examples/client-sdk/row-editor-preview.json"),
+    ),
+    (
         "row-editor-test",
         include_str!("../examples/client-sdk/row-editor-test.luau"),
     ),

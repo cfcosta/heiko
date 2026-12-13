@@ -1,0 +1,10 @@
+{
+  "project": "sample",
+  "records": {
+    "tasks": [
+      { "id": "mail", "title": "Mail", "done": false, "note": "Bring a stamp", "revision": "r1" },
+      { "id": "invoice", "title": "Invoice", "done": false, "note": "Due Friday", "revision": "r2" }
+    ]
+  },
+  "commands": { "tasks": { "finish": { "done": true } } }
+}

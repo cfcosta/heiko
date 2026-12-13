@@ -383,14 +383,28 @@ read can reorder rows while the editor stays attached to its original
 record. Closing the editor or leaving the page releases its local model.
 An admitted command remains recoverable through the host after that point.
 
-Use `heiko-plugin examples project-row-editor` for `src/client.luau` and
-`heiko-plugin examples stateful-edit` for `src/stateful-edit.luau` in a
-checklist starter. Use `heiko-plugin examples row-editor-test` for
-`tests/checklist.luau`. In the fixture provider, use `row-editor-contract` as
-`src/contract.luau` and `row-editor-provider` as `src/plugin.luau`. Run
-`heiko-plugin pin-client . --provider PATH_TO_PROVIDER` to pin the public
-`note` row field and the required `finish` argument. Then run
-`heiko-plugin check .` to validate the placement and strict types.
+Generate a row-editor starter with the matching schema pin, test and preview
+records. Both preview records include the public `note` field.
+
+```sh
+heiko-plugin new checklist --ui --row-editor
+mkdir -p fixture-tasks/src
+heiko-plugin examples provider-manifest > fixture-tasks/heiko.toml
+heiko-plugin examples row-editor-contract > fixture-tasks/src/contract.luau
+heiko-plugin examples row-editor-provider > fixture-tasks/src/plugin.luau
+cd checklist
+heiko-plugin pin-client . --provider ../fixture-tasks --update
+heiko-plugin check .
+heiko-plugin types .
+heiko-plugin test . --jobs 1
+heiko-plugin preview . --headless
+heiko-plugin install .
+```
+
+To restore the example preview records, run
+`heiko-plugin examples row-editor-preview > preview/default.json` from the
+row-editor package. The ordinary `heiko-plugin new checklist --ui` starter
+uses the direct-button checklist contract and its own fixture.
 
 Keep four distinct kinds of state visible in the API.
 

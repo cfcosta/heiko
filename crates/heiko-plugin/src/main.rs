@@ -99,6 +99,7 @@ options:
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
   --ui                new: a client layout with offline fixtures
+  --row-editor        new --ui: include the stateful editor and its matching fixtures
   --contribution <id> preview: select a public root or project page
   --fixture <name>    preview: open preview/<name>.json (default: default)
   --viewport <WxH>    preview: window dimensions (default: 1440x900)
@@ -125,6 +126,7 @@ struct Asked {
     watch: bool,
     built_in: bool,
     ui: bool,
+    row_editor: bool,
     preview: PreviewOptions,
     within: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -176,6 +178,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         watch: false,
         built_in: false,
         ui: false,
+        row_editor: false,
         preview: PreviewOptions::default(),
         within: None,
         out: None,
@@ -206,6 +209,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--watch" => asked.watch = true,
             "--built-in" => asked.built_in = true,
             "--ui" => asked.ui = true,
+            "--row-editor" => asked.row_editor = true,
             "--headless" => asked.preview.headless = true,
             "--inspect" => asked.preview.inspect = true,
             "--contribution" => {
@@ -335,6 +339,9 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     if asked.bless && asked.filter.is_some() {
         return Err("--bless cannot be used with --filter".to_owned());
     }
+    if asked.row_editor && !asked.ui {
+        return Err("--row-editor requires new with --ui".to_owned());
+    }
     if asked.ui && (asked.command != "new" || asked.built_in) {
         return Err(
             "--ui is only available for new without --built-in".to_owned()
@@ -426,7 +433,9 @@ fn main() -> ExitCode {
             [] => None,
             [name] => name.to_str(),
             _ => {
-                return asked_wrongly("examples takes at most one example name");
+                return asked_wrongly(
+                    "examples takes at most one example name",
+                );
             }
         };
         return match sdk_examples::show(name) {
@@ -732,7 +741,12 @@ fn new(asked: &Asked, here: &std::path::Path) -> Result<PathBuf, Wrong> {
         asked.within.clone().unwrap_or_else(|| here.to_owned())
     };
     let folder = if asked.ui {
-        ui_starter::write(&dir, &name)
+        let template = if asked.row_editor {
+            ui_starter::Template::RowEditor
+        } else {
+            ui_starter::Template::Checklist
+        };
+        ui_starter::write(&dir, &name, template)
     } else {
         scaffold::write(&dir, &name)
     }

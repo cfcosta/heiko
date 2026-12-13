@@ -17,16 +17,65 @@ use heiko_ui_client::{
     resolve::{PublishedService, Resolutions, resolve},
 };
 
-const SCHEMA: &str = include_str!("../examples/client-sdk/contract.luau");
+#[derive(Clone, Copy)]
+pub enum Template {
+    Checklist,
+    RowEditor,
+}
 
-const CLIENT: &str =
-    include_str!("../examples/client-sdk/external-layout.luau");
+struct Sample {
+    schema: &'static str,
+    entry: &'static str,
+    test: &'static str,
+    fixture: &'static str,
+    test_name: &'static str,
+    helper: Option<&'static str>,
+}
 
-const PREVIEW: &str = include_str!("../examples/client-sdk/preview.json");
+impl Template {
+    fn sample(self) -> Sample {
+        match self {
+            Self::Checklist => Sample {
+                schema: include_str!("../examples/client-sdk/contract.luau"),
+                entry: include_str!(
+                    "../examples/client-sdk/external-layout.luau"
+                ),
+                test: include_str!(
+                    "../examples/client-sdk/checklist-test.luau"
+                ),
+                fixture: include_str!("../examples/client-sdk/preview.json"),
+                test_name: "finish one checklist record",
+                helper: None,
+            },
+            Self::RowEditor => Sample {
+                schema: include_str!(
+                    "../examples/client-sdk/row-editor-contract.luau"
+                ),
+                entry: include_str!(
+                    "../examples/client-sdk/project-row-editor.luau"
+                ),
+                test: include_str!(
+                    "../examples/client-sdk/row-editor-test.luau"
+                ),
+                fixture: include_str!(
+                    "../examples/client-sdk/row-editor-preview.json"
+                ),
+                test_name: "a checklist supplies public editor inputs",
+                helper: Some(include_str!(
+                    "../examples/client-sdk/stateful-edit.luau"
+                )),
+            },
+        }
+    }
+}
 
-const TEST: &str = include_str!("../examples/client-sdk/checklist-test.luau");
-
-pub fn write(dir: &Path, name: &str) -> Result<PathBuf, String> {
+pub fn write(
+    dir: &Path,
+    name: &str,
+    template: Template,
+) -> Result<PathBuf, String> {
+    let sample = template.sample();
+    let test_name = sample.test_name;
     let manifest = format!(
         r#"name = "{name}"
 version = "0.1.0"
@@ -46,7 +95,7 @@ commands = ["finish"]
         .client
         .ok_or("starter manifest has no client declaration")?
         .imports;
-    let contract = client_contract::parse(PIN_FILE, SCHEMA)
+    let contract = client_contract::parse(PIN_FILE, sample.schema)
         .map_err(|error| error.to_string())?;
     let inventory = [PublishedService {
         provider: PackageId::new("fixture-tasks"),
@@ -77,7 +126,7 @@ Run these commands from this package.
 ```sh
 heiko-plugin check .
 heiko-plugin types .
-heiko-plugin test . --filter 'finish one checklist record'
+heiko-plugin test . --filter '{test_name}'
 heiko-plugin preview .
 ```
 
@@ -85,7 +134,7 @@ This layout imports the `tasks` service from another package. To install the
 layout, install and approve the matching provider in Heiko, then from this folder run:
 
 ```sh
-heiko-plugin pin-client . --provider <provider-folder>
+heiko-plugin pin-client . --provider <provider-folder> --update
 heiko-plugin install .
 ```
 
@@ -94,16 +143,16 @@ checks the approved provider again during installation. `heiko-plugin pack-clien
 builds standalone layouts whose required imports come from their own exports.
 "#
     );
-    scaffold::write_files(
-        dir,
-        name,
-        &[
-            ("heiko.toml", manifest),
-            ("src/client.luau", CLIENT.to_owned()),
-            ("tests/checklist.luau", TEST.to_owned()),
-            ("preview/default.json", PREVIEW.to_owned()),
-            (PIN_FILE, pinned),
-            ("README.md", readme),
-        ],
-    )
+    let mut files = vec![
+        ("heiko.toml", manifest),
+        ("src/client.luau", sample.entry.to_owned()),
+        ("tests/checklist.luau", sample.test.to_owned()),
+        ("preview/default.json", sample.fixture.to_owned()),
+        (PIN_FILE, pinned),
+        ("README.md", readme),
+    ];
+    if let Some(helper) = sample.helper {
+        files.push(("src/stateful-edit.luau", helper.to_owned()));
+    }
+    scaffold::write_files(dir, name, &files)
 }
