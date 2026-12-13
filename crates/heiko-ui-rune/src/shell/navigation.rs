@@ -60,6 +60,10 @@ impl RuneShellState {
             .map(|entry| entry.step)
             .collect();
         let desktop_terminal = self.supports_client_workspace_terminal();
+        let manage_mcp = self.with_workspace(|workspace| {
+            super::mcp_summary::capture(self, workspace)
+                .is_some_and(|view| view.can_manage)
+        });
         let accepted = dispatcher
             .activate(
                 registry,
@@ -73,6 +77,7 @@ impl RuneShellState {
                             pages,
                             &setup,
                             desktop_terminal,
+                            manage_mcp,
                             effect,
                         )
                         .is_some()
@@ -89,6 +94,7 @@ impl RuneShellState {
                     pages,
                     &setup,
                     desktop_terminal,
+                    manage_mcp,
                     &accepted.effect,
                 )
             })
@@ -143,6 +149,7 @@ fn destination(
     pages: &KnownPages,
     setup: &[SetupStep],
     desktop_terminal: bool,
+    manage_mcp: bool,
     effect: &Effect,
 ) -> Option<Navigation> {
     let active = workspace.active_project_id();
@@ -163,7 +170,14 @@ fn destination(
             if let heiko_ui_client::route::Route::Plugin { address } = route {
                 let declared = pages
                     .contains(&(address.package.clone(), address.page.clone()));
-                if !declared && destination.issues_graph().is_none() {
+                if !declared
+                    && destination.issues_graph().is_none()
+                    && !(manage_mcp
+                        && super::mcp_summary::management_destination(
+                            workspace,
+                            &destination,
+                        ))
+                {
                     return None;
                 }
                 if declared

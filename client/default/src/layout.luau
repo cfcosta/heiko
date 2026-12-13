@@ -2,10 +2,30 @@ local heiko = require("heiko")
 local issues_graph = require("issues_graph")
 local agent_form = require("new-agent-form")
 local issue_form = require("issue-edit-form")
+local mcp_summary = require("mcp-summary")
 
 local layout = {}
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece): heiko.Piece
+	local mcp = window.mcp_summary
+	if mcp then
+		local route = window.navigation.route
+		local management: heiko.Piece? = nil
+		if mcp.can_manage and route.route == "plugin" then
+			local address = route.address
+			local params: {[string]: string} = {manage = "true"}
+			for key, value in address.params do
+				if key ~= "project" or value ~= "" then
+					params[key] = value
+				end
+			end
+			management = heiko.ui.button("Manage MCP servers", navigation.go({
+				route = "plugin",
+				address = {package = address.package, page = address.page, params = params},
+			}), "manage-mcp")
+		end
+		return mcp_summary.render(mcp, window.virtual_lists.mcp, management)
+	end
 	if window.agent_form then
 		return agent_form.render(window.agent_form, {
 			cancel = function() return navigation.agent_form({ kind = "cancel" }) end,

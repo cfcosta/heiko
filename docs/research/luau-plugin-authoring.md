@@ -282,6 +282,13 @@ reports its display target and phase. A root can use
 owns the editor and confirms the displayed target. Luau receives the status
 after the prompt closes.
 
+On the MCP servers page, `window.mcp_summary` provides the selected scope,
+its revision, and server names, connection states, origins and tool counts.
+It distinguishes loading, denied, empty, and cached results. A scope with
+more than 128 configured or pending servers reports `too_many_servers`.
+The bundled root uses this projection for the overview and links to the
+desktop's native management page when `can_manage` is true.
+
 ## Provide a service
 
 If the plugin owns the checklist, use `name = "fixture-tasks"`, keep

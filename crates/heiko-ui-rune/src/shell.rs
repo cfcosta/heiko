@@ -58,6 +58,7 @@ pub(crate) mod desktop_layout;
 mod frame;
 pub mod legacy_child;
 mod luau_root;
+mod mcp_summary;
 pub mod navigation;
 pub mod packaged_root;
 mod phone_client;

@@ -175,6 +175,7 @@ struct Input {
     run_header: Option<heiko_ui_client::run_header::Read>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
@@ -217,6 +218,7 @@ impl Input {
             run_header,
             workspace_repositories,
             workspace_terminal,
+            mcp_summary,
             native_diff,
             project_pages,
             legacy_slots,
@@ -297,6 +299,7 @@ impl Input {
                     .supports_client_workspace_terminal()
                     .then(|| workspace.client_workspace_terminal())
                     .flatten(),
+                super::mcp_summary::capture(state, workspace),
                 native_diff::Projection::capture(state, workspace),
                 pages,
                 slots,
@@ -317,6 +320,7 @@ impl Input {
                 run_header,
                 workspace_repositories,
                 workspace_terminal,
+                mcp_summary,
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
                 secret_entry: mounting.and_then(|(id, installation)| {
@@ -374,6 +378,10 @@ impl Input {
         if let Some(terminal) = &self.workspace_terminal {
             props["workspace_terminal"] = serde_json::to_value(terminal)
                 .expect("native workspace terminal");
+        }
+        if let Some(summary) = &self.mcp_summary {
+            props["mcp_summary"] =
+                serde_json::to_value(summary).expect("native MCP summary");
         }
         if let Some(form) = &self.agent_form {
             props["agent_form"] =
@@ -2236,6 +2244,7 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
+    mod mcp_summary;
     mod native_surfaces;
     mod overlay_focus;
     mod shared_fields;

@@ -11,6 +11,7 @@ pub mod graph;
 pub mod imports;
 pub mod issue_form;
 pub mod luau_sdk;
+pub mod mcp_summary;
 pub mod operation;
 pub mod plan;
 pub mod points;

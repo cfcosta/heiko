@@ -139,6 +139,16 @@ export type SecretEntry = {
     read target: string,
     read phase: "offered" | "editing" | "retry" | "saved" | "rejected" | "cancelled",
 }
+export type McpServerStatus = "off" | "idle" | "connecting" | "connected" | "disconnected" | "failed" | "needs_sign_in" | "needs_approval"
+export type McpServer = {
+    read id: string, read name: string, read source: "user" | "settings" | "repository",
+    read status: McpServerStatus, read inherited: boolean, read tools: number,
+}
+export type McpSummary = {
+    read scope: { read kind: "global" } | { read kind: "project", read project: string },
+    read revision: string, read phase: "loading" | "denied" | "ready" | "cached" | "too_many_servers",
+    read can_manage: boolean, read servers: { read [number]: McpServer },
+}
 export type VirtualSource = {
     key: string, count: number, row_height: number?, revision: string,
     locate: (string) -> number?,
@@ -148,6 +158,7 @@ export type Window = {
     read viewport: { read width: number, read height: number },
     read virtual_lists: { read [string]: VirtualViewport? },
     read secret_entry: SecretEntry?,
+    read mcp_summary: McpSummary?,
     read navigation: {
         read route: Route,
         read project: string?,

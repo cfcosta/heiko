@@ -54,6 +54,7 @@ use serde_json::{Value, json};
 
 mod agent_form;
 mod issue_form;
+mod mcp_summary;
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
@@ -761,6 +762,19 @@ impl RuneSession {
         outcome
     }
 
+    fn ensure_packaged_fixture_root(&mut self) -> Result<(), String> {
+        if matches!(self.profile.root, ScreenRoot::Automatic)
+            && self.runner.state().selected_root() == root::Choice::Bundled
+        {
+            ScreenProfile {
+                root: ScreenRoot::Packaged(client_graph::packaged()?),
+                platform: self.profile.platform,
+            }
+            .activate(self.runner.state_mut())?;
+        }
+        Ok(())
+    }
+
     fn handle_op(&mut self, args: Value) -> Result<Value, String> {
         let op = args["op"]
             .as_str()
@@ -781,18 +795,16 @@ impl RuneSession {
                 let opened = if let Some(scenario) =
                     client_graph::Scenario::parse(screen)
                 {
-                    if matches!(self.profile.root, ScreenRoot::Automatic)
-                        && self.runner.state().selected_root()
-                            == root::Choice::Bundled
-                    {
-                        ScreenProfile {
-                            root: ScreenRoot::Packaged(
-                                client_graph::packaged()?
-                            ),
-                            platform: self.profile.platform,
-                        }
-                        .activate(self.runner.state_mut())?;
-                    }
+                    self.ensure_packaged_fixture_root()?;
+                    scenario.open(
+                        self.runner.state_mut(),
+                        self.profile.platform == ScreenPlatform::Phone,
+                    );
+                    true
+                } else if let Some(scenario) =
+                    mcp_summary::Scenario::parse(screen)
+                {
+                    self.ensure_packaged_fixture_root()?;
                     scenario.open(
                         self.runner.state_mut(),
                         self.profile.platform == ScreenPlatform::Phone,
