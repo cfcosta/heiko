@@ -523,3 +523,114 @@ end)
         }
     }
 }
+
+#[test]
+fn client_preview_handles_editor_open_without_a_service_command() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let generated = run(root, &sdk, &["new", "garden", "--ui", "--row-editor"]);
+    assert!(generated.status.success(), "{}", report(&generated));
+    let package = root.join("garden");
+    let path = package.to_str().unwrap();
+    let fixture_path = package.join("preview/default.json");
+    let mut fixture: Value =
+        serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    let counts = json!({"reads": 1, "commands": 0, "writes": 0});
+    for case in 0..4 {
+        let reversed = case % 2 == 1;
+        fixture["reverse"] = json!(reversed);
+        let rows = fixture["records"]["tasks"].as_array_mut().unwrap();
+        for row in rows.iter_mut() {
+            row["title"] = json!(if case < 2 {
+                if row["id"] == "mail" {
+                    "Mail"
+                } else {
+                    "Invoice"
+                }
+            } else {
+                "Same title"
+            });
+            row["note"] = json!("preview-editor-private-input");
+        }
+        let selected = usize::from(!reversed);
+        fs::write(&fixture_path, serde_json::to_vec(&fixture).unwrap())
+            .unwrap();
+        let expected_review = if case < 2 {
+            "Review Mail"
+        } else {
+            "Review Same title"
+        };
+        for viewport in ["390x844", "1440x900"] {
+            let opened = preview(root, &package, &["--viewport", viewport]);
+            let mut edits: Vec<_> = opened["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|element| {
+                    element["text"] == "Edit" && element["inert"] == false
+                })
+                .collect();
+            edits.sort_by(|left, right| {
+                left["rect"][1]
+                    .as_f64()
+                    .unwrap()
+                    .total_cmp(&right["rect"][1].as_f64().unwrap())
+            });
+            assert_eq!(edits.len(), 2, "{opened}");
+            let click = center(edits[selected]);
+            let args = ["--viewport", viewport, "--click", &click];
+            let changed = preview(root, &package, &args);
+            assert_eq!(changed["fixture"], counts);
+            assert!(visible(&changed, expected_review).is_some(), "{changed}");
+            assert!(visible(&changed, "Review Invoice").is_none(), "{changed}");
+
+            let inspected = preview(
+                root,
+                &package,
+                &["--inspect", "--viewport", viewport, "--click", &click],
+            );
+            assert_eq!(inspected["refusal"], Value::Null, "{inspected}");
+            assert_eq!(inspected["target"]["editor"], "finish", "{inspected}");
+            assert_eq!(inspected["target"]["record"], "mail", "{inspected}");
+            assert_eq!(inspected["target"]["action"], "open", "{inspected}");
+            assert!(
+                inspected["controls"].as_array().unwrap().iter().any(
+                    |control| {
+                        control["editor"] == "finish"
+                            && control["record"] == "mail"
+                            && control["action"] == "event"
+                    }
+                ),
+                "{inspected}"
+            );
+            assert!(
+                !inspected
+                    .to_string()
+                    .contains("preview-editor-private-input")
+            );
+
+            let miss = command(
+                root,
+                &[
+                    "preview",
+                    path,
+                    "--headless",
+                    "--viewport",
+                    viewport,
+                    "--click",
+                    "0,0",
+                ],
+            );
+            assert!(!miss.status.success(), "{}", report(&miss));
+            assert!(report(&miss).contains("no active fixture control"));
+            let inspected_miss = preview(
+                root,
+                &package,
+                &["--inspect", "--viewport", viewport, "--click", "0,0"],
+            );
+            assert_eq!(inspected_miss["target"], Value::Null);
+            assert_eq!(inspected_miss["refusal"], "no_active_control");
+        }
+    }
+}

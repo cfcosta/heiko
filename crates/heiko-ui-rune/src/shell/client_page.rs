@@ -49,6 +49,8 @@ use crate::{RuneShellState, ShellAction};
 
 mod editors;
 
+pub use editors::{EditorAction, InspectedEditorControl};
+
 pub type InstalledRead = (MountId, Origin, ClientRead);
 pub type DesktopRead = (CommandAuthority, InstalledRead);
 pub type InstalledReadReply = (u64, MountId, ReadState);

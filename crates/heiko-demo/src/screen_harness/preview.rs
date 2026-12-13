@@ -28,7 +28,10 @@ use heiko_ui_kit_rune::{
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
-    shell::{client_page::Mounted, root::Choice},
+    shell::{
+        client_page::{InspectedEditorControl, Mounted},
+        root::Choice,
+    },
 };
 use rune::{App, AppSpec, Chrome, Cx, El, Tx, el, text};
 use serde::{Deserialize, Serialize};
@@ -106,12 +109,19 @@ pub struct Preview {
     watch: Option<Watch>,
     checked: Option<f64>,
     inspector: bool,
-    inspected: Option<InspectedControl>,
+    inspected: Option<InspectedTarget>,
     click_refusal: Option<&'static str>,
     connection: Connection,
     reads: usize,
     commands: usize,
     writes: usize,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum InspectedTarget {
+    Command(InspectedControl),
+    Editor(InspectedEditorControl),
 }
 
 enum Content {
@@ -592,22 +602,28 @@ impl Preview {
     ) -> Result<(RuneScreenRunner, Value), String> {
         let mut runner = RuneScreenRunner::new(state, viewport);
         if let Some((x, y)) = click {
-            let hit = runner.hit_path(x, y);
             if let Content::Page { mounted, .. } = &self.content {
-                if self.inspector {
-                    self.inspected = mounted
-                        .inspected_controls()
-                        .into_iter()
-                        .find_map(|(key, report)| {
-                            hit.as_ref()
-                                .is_some_and(|path| {
-                                    path.split('/').any(|part| part == key)
-                                })
-                                .then_some(report)
-                        });
-                }
-                runner.click_xy(x, y);
-                if self.dispatch(runner.state_mut())?.is_empty() {
+                let direct = self
+                    .inspector
+                    .then(|| {
+                        let hit = runner.hit_path(x, y)?;
+                        mounted.inspected_controls().into_iter().find_map(
+                            |(key, report)| {
+                                hit.split('/')
+                                    .any(|part| part == key)
+                                    .then_some(report)
+                            },
+                        )
+                    })
+                    .flatten();
+                let editor =
+                    mounted.observe_editor_click(|| runner.click_xy(x, y));
+                let sent = !self.dispatch(runner.state_mut())?.is_empty();
+                self.inspected =
+                    editor.map(InspectedTarget::Editor).or_else(|| {
+                        direct.filter(|_| sent).map(InspectedTarget::Command)
+                    });
+                if !sent && self.inspected.is_none() {
                     if !self.inspector {
                         return Err("there is no active fixture control at the click point".to_owned());
                     }
@@ -669,7 +685,10 @@ impl Preview {
                 "target": self.inspected,
                 "pending": null,
                 "refusal": self.click_refusal,
-                "controls": mounted.inspected_controls().into_iter().map(|(_, control)| control).collect::<Vec<_>>(),
+                "controls": mounted.inspected_controls().into_iter()
+                    .map(|(_, control)| InspectedTarget::Command(control))
+                    .chain(mounted.inspected_editor_controls().into_iter().map(InspectedTarget::Editor))
+                    .collect::<Vec<_>>(),
             }));
         }
         let Choice::Installed(root) = runner.root() else {

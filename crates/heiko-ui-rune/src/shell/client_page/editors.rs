@@ -51,6 +51,38 @@ impl Key {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct InspectedEditorControl {
+    pub editor: String,
+    pub record: RecordId,
+    pub action: EditorAction,
+    pub control: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorAction {
+    Open,
+    Event,
+    Close,
+    Submit,
+}
+
+impl Key {
+    fn inspect(
+        &self,
+        action: EditorAction,
+        control: String,
+    ) -> InspectedEditorControl {
+        InspectedEditorControl {
+            editor: self.editor.clone(),
+            record: self.record.clone(),
+            action,
+            control,
+        }
+    }
+}
+
 enum Instance {
     Mounted(Box<EditorInstance>),
     Failed(String),
@@ -71,6 +103,21 @@ pub(super) struct Editors {
     generation: Arc<()>,
     instances: BTreeMap<Key, Instance>,
     submissions: BTreeMap<OperationId, (Key, MountId)>,
+    observing_click: bool,
+    clicked: Option<InspectedEditorControl>,
+}
+
+impl Editors {
+    fn note_click(
+        &mut self,
+        key: &Key,
+        action: EditorAction,
+        control: impl FnOnce() -> String,
+    ) {
+        if self.observing_click {
+            self.clicked = Some(key.inspect(action, control()));
+        }
+    }
 }
 
 impl Live {
@@ -151,6 +198,69 @@ impl Live {
 }
 
 impl Mounted {
+    /// Observe the action accepted by a synchronous native preview click.
+    pub fn observe_editor_click(
+        &self,
+        click: impl FnOnce(),
+    ) -> Option<InspectedEditorControl> {
+        {
+            let mut live = self.live.lock().expect("mounted project page");
+            live.editors.observing_click = true;
+            live.editors.clicked = None;
+        }
+        click();
+        let mut live = self.live.lock().expect("mounted project page");
+        live.editors.observing_click = false;
+        live.editors.clicked.take()
+    }
+
+    pub fn inspected_editor_controls(&self) -> Vec<InspectedEditorControl> {
+        let live = self.live.lock().expect("mounted project page");
+        let Some(frame) = live.frame.as_ref().filter(|_| live.active) else {
+            return Vec::new();
+        };
+        let mut controls = Vec::new();
+        for record in frame.editor_rows.values() {
+            for declaration in self.source.editors() {
+                let key = Key {
+                    record: record.clone(),
+                    editor: declaration.id.clone(),
+                };
+                let control = key.control(self);
+                if let Some(Instance::Mounted(instance)) =
+                    live.editors.instances.get(&key)
+                {
+                    let mount = instance.action.id();
+                    for (local, target) in &instance.action.frame().targets {
+                        if let Some(identity) =
+                            live.bindings.control_key(mount, local)
+                        {
+                            let action = match target {
+                                super::Target::Local(_) => EditorAction::Event,
+                                super::Target::Direct(_) => {
+                                    EditorAction::Submit
+                                }
+                            };
+                            controls.push(
+                                key.inspect(action, control_id(&identity)),
+                            );
+                        }
+                    }
+                    controls.push(key.inspect(
+                        EditorAction::Close,
+                        format!("{control}-close"),
+                    ));
+                } else if live.editors.rows.is_some() {
+                    controls.push(key.inspect(
+                        EditorAction::Open,
+                        format!("{control}-open"),
+                    ));
+                }
+            }
+        }
+        controls
+    }
+
     pub(super) fn hide_editors(
         &self,
         route: &super::Route,
@@ -263,6 +373,16 @@ impl Mounted {
                                                 == Some(mount)
                                             {
                                                 live.unmount_editor(&key);
+                                                live.editors.note_click(
+                                                    &key,
+                                                    EditorAction::Close,
+                                                    || {
+                                                        format!(
+                                                            "{}-close",
+                                                            key.control(&page)
+                                                        )
+                                                    },
+                                                );
                                             }
                                         }
                                     },
@@ -376,6 +496,9 @@ impl Mounted {
                 live.editors
                     .instances
                     .insert(key.clone(), Instance::Mounted(Box::new(instance)));
+                live.editors.note_click(key, EditorAction::Open, || {
+                    format!("{}-open", key.control(self))
+                });
             }
             Err(error) => live.fail_editor(key.clone(), error),
         }
@@ -409,6 +532,18 @@ impl Mounted {
         if instance.action.id() != mount {
             return;
         }
+        let control = if editors.observing_click {
+            instance.action.frame().targets.keys().find_map(|local| {
+                if bindings.handle(mount, local) != Some(handle) {
+                    return None;
+                }
+                bindings
+                    .control_key(mount, local)
+                    .map(|key| control_id(&key))
+            })
+        } else {
+            None
+        };
         let result = instance.action.activate(
             bindings,
             dispatcher,
@@ -429,9 +564,17 @@ impl Mounted {
                 editors
                     .submissions
                     .insert(operation.request().id, (key.clone(), mount));
+                if let Some(control) = control {
+                    editors.note_click(key, EditorAction::Submit, || control);
+                }
                 self.submit(state, &mut live, operation);
             }
-            Ok(None) | Err(ActionError::Dispatch(_)) => {}
+            Ok(None) => {
+                if let Some(control) = control {
+                    editors.note_click(key, EditorAction::Event, || control);
+                }
+            }
+            Err(ActionError::Dispatch(_)) => {}
             Err(error) => live.fail_editor(key.clone(), error),
         }
     }

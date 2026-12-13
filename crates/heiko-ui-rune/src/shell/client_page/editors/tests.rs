@@ -345,3 +345,216 @@ fn client_page_component_keeps_the_original_edit_and_routes_results_to_the_origi
     }
     assert!(runner.state().pending_client_submissions().is_empty());
 }
+
+#[hegel::test(test_cases = 32)]
+fn client_page_component_reports_only_the_accepted_native_editor_action(
+    tc: TestCase,
+) {
+    let page = mounted(None);
+    let reverse = tc.draw(gs::booleans());
+    let chosen = Key {
+        editor: "finish".into(),
+        record: RecordId::new(if tc.draw(gs::booleans()) {
+            "one"
+        } else {
+            "two"
+        }),
+    };
+    let mut runner = open_page(&page, reverse);
+    let programs = BTreeMap::from([("client".into(), r#"
+        local ui = require("heiko").ui
+        return ui.root { id = "window", render = function(_, nav, body)
+            return ui.window(ui.stack({
+                ui.button("Cover page", nav.open_overlay("cover"), "cover-trigger"),
+                body,
+            }), {ui.overlay {
+                id = "cover", anchor = "cover-trigger", label = "Page cover", kind = "sheet",
+                content = ui.button("Uncover page", nav.dismiss_overlay("cover"), "uncover"),
+            }})
+        end }
+    "#.to_owned())]);
+    let root = heiko_ui_client_luau::root::Root::load(
+        Program::v1(PackageId::new("editor-test-root"), programs),
+        "client".into(),
+    )
+    .unwrap();
+    runner.state_mut().install_local_root(root).unwrap();
+    redraw(&mut runner);
+    let other = Key {
+        editor: "finish".into(),
+        record: RecordId::new(if chosen.record.as_str() == "one" {
+            "two"
+        } else {
+            "one"
+        }),
+    };
+    let edit_key = |page: &Mounted| format!("{}-open", chosen.control(page));
+    let center = |runner: &RuneScreenRunner, key: &str| {
+        let [x, y, w, h] = runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting && element.key.as_deref() == Some(key)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing control {key} at {:?}; buttons {:?}",
+                    runner.viewport(),
+                    runner
+                        .elements()
+                        .iter()
+                        .filter(|element| !element.exiting
+                            && element.role == "button")
+                        .map(|element| (&element.key, &element.label))
+                        .collect::<Vec<_>>()
+                )
+            })
+            .rect;
+        (x + w / 2., y + h / 2.)
+    };
+    let press = |runner: &mut RuneScreenRunner, page: &Mounted, key: &str| {
+        let (x, y) = center(runner, key);
+        page.observe_editor_click(|| runner.click_xy(x, y))
+    };
+    assert!(sees(&runner, "Twin"));
+    let before = {
+        let live = page.live.lock().unwrap();
+        (
+            live.editors.rows.as_ref().unwrap().clone(),
+            live.editors.generation.clone(),
+        )
+    };
+    page.publish(&rows(&page, !reverse, Some(chosen.record.as_str())))
+        .unwrap();
+    let width = if tc.draw(gs::booleans()) { 390. } else { 1440. };
+    runner.resize(width, 900.);
+    assert!(
+        page.observe_editor_click(|| {
+            page.open_editor(runner.state(), &chosen, &before.0, &before.1);
+        })
+        .is_none()
+    );
+    assert!(!sees(&runner, "Review Twin"));
+
+    let edit = edit_key(&page);
+    let (x, y) = center(&runner, &edit);
+    assert!(
+        runner
+            .hit_path(x, y)
+            .unwrap()
+            .split('/')
+            .any(|part| part == edit)
+    );
+    let click_label = |runner: &mut RuneScreenRunner, label: &str| {
+        let [x, y, w, h] = runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "button"
+                    && element.label.as_deref() == Some(label)
+            })
+            .unwrap_or_else(|| panic!("missing button {label}"))
+            .rect;
+        runner.click_xy(x + w / 2., y + h / 2.);
+    };
+    click_label(&mut runner, "Cover page");
+    assert!(sees(&runner, "Uncover page"));
+    let hit = runner.hit_path(x, y);
+    assert!(
+        !hit.as_deref()
+            .is_some_and(|path| path.split('/').any(|part| part == edit))
+    );
+    assert!(
+        page.observe_editor_click(|| runner.click_xy(x, y))
+            .is_none()
+    );
+    assert!(!sees(&runner, "Review Twin"));
+    if sees(&runner, "Uncover page") {
+        click_label(&mut runner, "Uncover page");
+    }
+
+    let action = press(&mut runner, &page, &edit).expect("active editor");
+    assert_eq!(action.record, chosen.record);
+    assert_eq!(action.editor, "finish");
+    assert_eq!(action.action, EditorAction::Open);
+    assert_eq!(action.control, edit);
+    assert!(sees(&runner, "Review Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+    assert!(
+        !page
+            .live
+            .lock()
+            .unwrap()
+            .editors
+            .instances
+            .contains_key(&other)
+    );
+
+    let review = editor_control(&page, &chosen, "review");
+    let (old_mount, old_handle) = {
+        let live = page.live.lock().unwrap();
+        let Instance::Mounted(instance) = &live.editors.instances[&chosen]
+        else {
+            panic!("expected active editor");
+        };
+        let mount = instance.action.id();
+        let local = instance
+            .action
+            .frame()
+            .targets
+            .keys()
+            .find(|local| local.key.0 == "review")
+            .unwrap();
+        (mount, live.bindings.handle(mount, local).unwrap())
+    };
+    assert!(
+        page.observe_editor_click(|| {
+            page.press_editor(
+                runner.state_mut(),
+                &other,
+                old_mount,
+                old_handle,
+            );
+        })
+        .is_none()
+    );
+    assert!(sees(&runner, "Review Twin"));
+    let clicked = press(&mut runner, &page, &review).expect("review accepted");
+    assert_eq!(clicked.record, chosen.record);
+    assert_eq!(clicked.action, EditorAction::Event);
+    assert_eq!(clicked.control, review);
+    assert!(sees(&runner, "Finish Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+
+    let replacement = mounted(None);
+    replacement
+        .publish(&rows(&replacement, reverse, None))
+        .unwrap();
+    runner
+        .state_mut()
+        .replace_client_page(&page, replacement.clone())
+        .unwrap();
+    redraw(&mut runner);
+    assert!(
+        page.observe_editor_click(|| {
+            page.press_editor(
+                runner.state_mut(),
+                &chosen,
+                old_mount,
+                old_handle,
+            );
+        })
+        .is_none()
+    );
+    assert!(!sees(&runner, "Finish Twin"));
+    let opened =
+        press(&mut runner, &replacement, &edit_key(&replacement)).unwrap();
+    assert_eq!(opened.record, chosen.record);
+    let close = format!("{}-close", chosen.control(&replacement));
+    let closed = press(&mut runner, &replacement, &close).unwrap();
+    assert_eq!(closed.record, chosen.record);
+    assert_eq!(closed.action, EditorAction::Close);
+    assert!(!sees(&runner, "Review Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+}
