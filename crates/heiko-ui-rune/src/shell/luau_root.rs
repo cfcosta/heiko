@@ -169,6 +169,7 @@ struct Input {
     run_header: Option<heiko_ui_client::run_header::Read>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    agent_form: Option<heiko_ui_client::agent_form::View>,
     project_pages: Vec<PageEntry>,
     legacy_slots: BTreeMap<String, MountId>,
     public_slots: Vec<Slot>,
@@ -305,6 +306,7 @@ impl Input {
                 run_header,
                 workspace_repositories,
                 workspace_terminal,
+                agent_form: state.agent_form_view(selected),
                 project_pages,
                 legacy_slots,
                 public_slots,
@@ -350,6 +352,10 @@ impl Input {
             props["workspace_terminal"] = serde_json::to_value(terminal)
                 .expect("native workspace terminal");
         }
+        if let Some(form) = &self.agent_form {
+            props["agent_form"] =
+                serde_json::to_value(form).expect("native Agent form");
+        }
         if let Some(fields) = &self.fields {
             props["text_fields"] =
                 serde_json::json!(fields.names().collect::<Vec<_>>());
@@ -384,6 +390,10 @@ struct Rendered {
 }
 
 impl Live {
+    pub(super) fn agent_form_root(&self) -> Root {
+        self.root.clone()
+    }
+
     fn new(root: Root, installation: u64) -> Self {
         let shortcut_specs = Specification::parse(root.shortcuts());
         Self {
@@ -658,9 +668,17 @@ impl Live {
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
         };
+        let agent_form =
+            state.agent_form_view(&current.owner.package).is_some();
         let input = |key: &NodeKey, label: &str| {
             let field = self.fields.control(key)?.clone();
-            Some(draw_text_field(state, &controller, field, label))
+            Some(draw_text_field(
+                state,
+                &controller,
+                field,
+                label,
+                agent_form,
+            ))
         };
         let hint = |handle| self.shortcut_for(handle);
         let drawn = (|| {
@@ -702,10 +720,11 @@ impl Live {
                 );
                 rendered_overlays.push(panel);
             }
-            Ok::<_, String>((
-                base.view.key("luau-window-root").w_full().h_full(),
-                rendered_overlays,
-            ))
+            let mut view = base.view.key("luau-window-root").w_full().h_full();
+            if agent_form {
+                view = view.px(sp(4.)).py(sp(3.)).scroll(Default::default());
+            }
+            Ok::<_, String>((view, rendered_overlays))
         })();
         match drawn {
             Ok((view, overlays)) => {
@@ -861,6 +880,26 @@ impl Live {
         self.activate(state, handle, Source::Pointer);
     }
 
+    fn submit_agent_editor(&mut self, state: &mut RuneShellState) {
+        let Some(current) = self.rendered.as_ref() else {
+            return;
+        };
+        let mut controls = current.frame.base_controls.iter().filter(|control| {
+            control.key.0 == "new-agent-start"
+                && matches!(
+                    current.frame.targets.get(*control),
+                    Some(Effect::AgentForm(binding))
+                        if matches!(binding.action, heiko_ui_client::agent_form::Action::Start {})
+                )
+        });
+        if let Some(control) = controls.next()
+            && controls.next().is_none()
+            && let Some(handle) = self.registry.handle(current.mount, control)
+        {
+            self.activate(state, handle, Source::Keyboard);
+        }
+    }
+
     fn activate(
         &mut self,
         state: &mut RuneShellState,
@@ -886,6 +925,26 @@ impl Live {
         else {
             return;
         };
+        if let Effect::AgentForm(binding) = effect {
+            let valid = state
+                .agent_form_view(&current.owner.package)
+                .is_some_and(|view| view.admits(binding));
+            if valid
+                && self
+                    .dispatcher
+                    .activate(
+                        &self.registry,
+                        &current.owner,
+                        &event,
+                        |candidate| candidate == effect,
+                        |_| unreachable!("Agent form uses a direct binding"),
+                    )
+                    .is_ok()
+            {
+                state.apply_agent_form(binding.clone());
+            }
+            return;
+        }
         let overlay_effect = match effect {
             Effect::OpenOverlay(id) => Some(
                 current.overlays.can_open(&current.frame, id)
@@ -997,8 +1056,9 @@ fn draw_text_field(
     live: &Arc<Mutex<Live>>,
     field: Control,
     label: &str,
+    agent_form: bool,
 ) -> El {
-    use heiko_ui_kit_rune::theme::{Theme, Type, sp, text_style};
+    use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 
     let theme = Theme::heiko();
     let edit = state.client_editors.view(&field);
@@ -1008,11 +1068,10 @@ fn draw_text_field(
     let edit_live = Arc::downgrade(live);
     let change_live = edit_live.clone();
     let restore_live = edit_live.clone();
-    text_input(&edit, text_style(Type::BODY))
+    let mut input = text_input(&edit, text_style(Type::BODY))
         .key(key)
         .label(label)
         .color(theme.text)
-        .single_line()
         .w_full()
         .min_w(0.)
         .min_h(sp(8.))
@@ -1026,9 +1085,44 @@ fn draw_text_field(
                 state.client_editors.restore_preedit(&resumed);
             }
         })
-        .on_input_change(move |state: &mut RuneShellState, _| {
-            commit_field(state, &change_live, &field);
-        })
+        .on_input_change({
+            let field = field.clone();
+            move |state: &mut RuneShellState, _| {
+                commit_field(state, &change_live, &field);
+            }
+        });
+    if field.multiline {
+        input = input.return_inserts_newline(true);
+    } else {
+        input = input.single_line();
+    }
+    if agent_form {
+        let submit_live = Arc::downgrade(live);
+        input = input
+            .px(sp(3.))
+            .py(sp(2.))
+            .radius(radius::CONTROL)
+            .fill(theme.card)
+            .border(
+                size::LINE,
+                if edit.focused {
+                    theme.text_soft
+                } else {
+                    theme.border
+                },
+            )
+            .on_submit(move |state: &mut RuneShellState, tx| {
+                if !tx.key_repeat()
+                    && authorized_field(&submit_live, state, &field).is_some()
+                    && let Some(live) = submit_live.upgrade()
+                {
+                    live.lock()
+                        .expect("client root")
+                        .submit_agent_editor(state);
+                }
+            });
+    }
+    input
 }
 
 fn edit_field<'a>(

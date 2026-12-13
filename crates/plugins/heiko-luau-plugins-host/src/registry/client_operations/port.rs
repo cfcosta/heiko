@@ -42,6 +42,15 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn enable_bundled_agent_form(
+        &self,
+        host: &str,
+    ) -> Option<(Origin, heiko_ui_client::resolve::PublicPin)> {
+        let registry = self.0.upgrade()?;
+        let origin = registry.enable_bundled_agent_form(host)?;
+        Some((origin, super::super::agent_effects::creation_pin().clone()))
+    }
+
     fn effect_authority(
         &self,
         origin: &Origin,

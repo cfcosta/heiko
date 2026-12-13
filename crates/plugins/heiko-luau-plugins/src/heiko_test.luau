@@ -1950,6 +1950,12 @@ local function make_app()
 		return call("seed_run", { spec = spec })
 	end
 
+	function app:agent_form(action, options)
+		local args = table.clone(options or {})
+		args.action = tostring(action)
+		return call("agent_form", args)
+	end
+
 	function app:elements()
 		return call("elements")
 	end

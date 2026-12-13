@@ -41,8 +41,13 @@ use crate::{
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
+pub(crate) mod agent_form;
 pub(crate) mod client_children;
 mod client_consent;
+pub use agent_form::{
+    Connection as AgentFormConnection,
+    Submission as AgentFormSubmission,
+};
 pub(crate) mod create_confirmation;
 pub use create_confirmation::{Decision as EffectDecision, EffectWindow};
 pub(crate) mod client_fields;

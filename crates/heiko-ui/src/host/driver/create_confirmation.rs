@@ -29,6 +29,15 @@ pub struct LocalEffectSession {
 }
 
 impl HostEventsTx {
+    pub fn enable_bundled_agent_form(
+        &self,
+    ) -> Option<(Origin, heiko_ui_client::resolve::PublicPin)> {
+        let host = self.host.upgrade()?;
+        port(&host)
+            .ok()?
+            .enable_bundled_agent_form(&host.replica_id().to_string())
+    }
+
     pub fn effect_session(
         &self,
         origin: Origin,

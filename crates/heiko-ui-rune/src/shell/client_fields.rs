@@ -27,6 +27,7 @@ struct ContextData {
     route: Route,
     grant: Grant,
     initial: BTreeMap<String, String>,
+    multiline: Option<String>,
     target: Target,
 }
 
@@ -111,10 +112,25 @@ impl RuneShellState {
         initial: BTreeMap<String, String>,
         changed: impl Fn(Change) + Send + Sync + 'static,
     ) -> Result<(), heiko_ui_state::client_fields::Error> {
+        self.bind_client_text_fields_with_multiline(
+            grant, initial, None, changed,
+        )
+    }
+
+    pub(super) fn bind_client_text_fields_with_multiline(
+        &mut self,
+        grant: Grant,
+        initial: BTreeMap<String, String>,
+        multiline: Option<String>,
+        changed: impl Fn(Change) + Send + Sync + 'static,
+    ) -> Result<(), heiko_ui_state::client_fields::Error> {
         use heiko_ui_state::client_fields::Error;
 
         if self.client_text_field_owner().as_ref() != Some(grant.owner())
             || initial.keys().any(|name| !grant.permits(name))
+            || multiline
+                .as_ref()
+                .is_some_and(|name| !initial.contains_key(name))
         {
             return Err(Error::Denied);
         }
@@ -123,6 +139,7 @@ impl RuneShellState {
             route,
             grant,
             initial,
+            multiline,
             Target::Local(Arc::new(changed)),
         );
         Ok(())
@@ -162,6 +179,7 @@ impl RuneShellState {
             route,
             grant,
             values,
+            None,
             Target::Shared(session),
         );
         Ok(())
@@ -247,6 +265,7 @@ impl LocalEditors {
         route: Route,
         grant: Grant,
         initial: BTreeMap<String, String>,
+        multiline: Option<String>,
         target: Target,
     ) {
         self.editors.clear();
@@ -255,6 +274,7 @@ impl LocalEditors {
             route,
             grant,
             initial,
+            multiline,
             target,
         })));
     }
@@ -419,6 +439,7 @@ pub(super) struct Control {
     identity: FieldId,
     initial: String,
     name: String,
+    pub(super) multiline: bool,
 }
 
 impl Control {
@@ -503,6 +524,7 @@ impl Mounted {
                         handle,
                         identity,
                         initial,
+                        multiline: context.0.multiline.as_ref() == Some(&name),
                         name,
                     },
                 )

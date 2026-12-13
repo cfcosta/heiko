@@ -94,10 +94,47 @@ impl AgentEffects {
 }
 
 impl Registry {
+    pub(super) fn enable_bundled_agent_form(
+        &self,
+        host: &str,
+    ) -> Option<Caller> {
+        self.agents()?;
+        if host.is_empty() {
+            return None;
+        }
+        let (current, _) = self
+            .0
+            .bundled_agent_form
+            .get_or_init(|| (host.to_owned(), GrantRevision::new()));
+        (current == host).then(|| Caller {
+            host: host.to_owned(),
+            principal: heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
+                .into(),
+            package: PackageId::new(
+                heiko_ui_client::agent_form::BUNDLED_PACKAGE,
+            ),
+        })
+    }
+
     fn agent_creation_revision(
         &self,
         caller: &Caller,
     ) -> Result<GrantRevision, Error> {
+        if caller.principal
+            == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
+        {
+            return self
+                .0
+                .bundled_agent_form
+                .get()
+                .filter(|(host, _)| host == &caller.host)
+                .filter(|_| {
+                    caller.package.as_str()
+                        == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+                })
+                .map(|(_, revision)| *revision)
+                .ok_or(Error::Denied);
+        }
         let policy = self
             .0
             .client_service_policy

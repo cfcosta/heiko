@@ -105,6 +105,10 @@ struct Shared {
     agent_creation_revision:
         RwLock<heiko_ui_client::operation::create::confirmation::GrantRevision>,
     external_effects: OnceLock<external_effects::Effects>,
+    bundled_agent_form: OnceLock<(
+        String,
+        heiko_ui_client::operation::create::confirmation::GrantRevision,
+    )>,
     shared_client_graphs: RwLock<BTreeMap<String, client_graph::SharedEntry>>,
     client_archive: std::sync::Mutex<Option<heiko_ui_client::bundle::Verified>>,
     title_policy: RwLock<Option<String>>,
@@ -416,6 +420,7 @@ impl Registry {
             client_service_policy: RwLock::default(),
             agent_creation_revision: RwLock::default(),
             external_effects: OnceLock::new(),
+            bundled_agent_form: OnceLock::new(),
             shared_client_graphs: RwLock::default(),
             client_archive: std::sync::Mutex::default(),
             title_policy: RwLock::default(),

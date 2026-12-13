@@ -18,6 +18,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod agent_form;
 #[cfg(test)]
 mod desktop_submissions_tests;
 mod scripted_demo;
@@ -338,6 +339,7 @@ struct LiveBridge {
     updates_rx: std_mpsc::Receiver<HostOut>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
+    agent_forms: agent_form::Driver,
     installed_read: Option<DesktopRead>,
     installed_read_changes: Option<InstalledReadChanges>,
     installed_read_generation: u64,
@@ -427,6 +429,7 @@ impl LiveBridge {
             updates_rx: std_rx,
             waker_slot,
             closed,
+            agent_forms: Default::default(),
             installed_read: None,
             installed_read_changes: None,
             installed_read_generation: 0,
@@ -490,6 +493,12 @@ impl LiveBridge {
         changed |= self.poll_installed_reads(state, catalog_changed);
         changed |= self.poll_client_releases(state);
         changed |= self.poll_client_submissions(state);
+        changed |= self.agent_forms.poll(
+            state,
+            &self.host,
+            &self.events_tx,
+            &self.waker_slot,
+        );
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
         changed

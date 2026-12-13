@@ -96,6 +96,10 @@ impl RuneShellState {
         });
     }
 
+    pub fn dismiss_effect_prompt(&mut self, id: OperationId) {
+        self.effect_confirmations.pending.remove(&id);
+    }
+
     pub fn take_effect_decisions(&mut self) -> Vec<Decision> {
         std::mem::take(&mut self.effect_confirmations.decided)
     }

@@ -818,6 +818,7 @@ pub struct RuneShellState {
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) desktop_releases: crate::shell::release_controls::Controls,
     pub(crate) client_consent: crate::client_consent::Consent,
+    pub(crate) agent_form: crate::shell::agent_form::Form,
     pub(crate) effect_confirmations:
         crate::shell::create_confirmation::Confirmations,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
@@ -960,6 +961,7 @@ impl RuneShellState {
             client_scope: None,
             desktop_releases: Default::default(),
             client_consent: Default::default(),
+            agent_form: Default::default(),
             effect_confirmations: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
@@ -1450,6 +1452,7 @@ impl RuneShellState {
         self.revalidate_desktop_layouts();
         self.refresh_local_project_pages();
         self.refresh_release_project_pages();
+        self.sync_agent_form();
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

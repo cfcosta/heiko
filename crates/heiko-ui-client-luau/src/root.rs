@@ -131,6 +131,68 @@ impl Root {
         )
     }
 
+    /// Runs the form reducer in the selected package's budgeted client VM.
+    pub fn start_agent_form(
+        &self,
+        instance: &str,
+        draft: &Data,
+    ) -> Result<Data, Failure> {
+        self.collection.render(
+            self.identity.contribution.as_str(),
+            Cancellation::default(),
+            |lua| {
+                let module = agent_reducer(lua)?;
+                let init: mlua::Function = module.raw_get("init")?;
+                let model: Value =
+                    init.call((instance, snapshot(lua, draft)?))?;
+                output(lua, model)
+            },
+        )
+    }
+
+    pub fn reduce_agent_form(
+        &self,
+        model: &Data,
+        event: &Data,
+    ) -> Result<(Data, Option<Data>), Failure> {
+        self.collection.render(
+            self.identity.contribution.as_str(),
+            Cancellation::default(),
+            |lua| {
+                let module = agent_reducer(lua)?;
+                let update: mlua::Function = module.raw_get("update")?;
+                let (model, event): (Value, Value) = update
+                    .call((snapshot(lua, model)?, snapshot(lua, event)?))?;
+                let event = (!matches!(event, Value::Nil))
+                    .then(|| output(lua, event))
+                    .transpose()?;
+                Ok((output(lua, model)?, event))
+            },
+        )
+    }
+
+    pub fn agent_form_name(
+        &self,
+        name: &str,
+        purpose: &str,
+    ) -> Result<String, Failure> {
+        self.collection.render(
+            self.identity.contribution.as_str(),
+            Cancellation::default(),
+            |lua| {
+                let Value::Table(module) =
+                    crate::require(lua, "new-agent-form")?
+                else {
+                    return Err(Error::runtime(
+                        "New Agent form has no name rules",
+                    ));
+                };
+                let name_for: mlua::Function = module.raw_get("name_for")?;
+                name_for.call((name, purpose))
+            },
+        )
+    }
+
     pub fn render(&self, view: &Data) -> Result<Frame, Failure> {
         self.render_with_children(view, &BTreeMap::new())
     }
@@ -173,6 +235,11 @@ impl Root {
                 .map(|value| serde_json::from_value(value.clone()))
                 .transpose()
                 .map_err(Error::external)?;
+            let agent_form = view
+                .get("agent_form")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(Error::external)?;
             let value = render.call((
                 snapshot(lua, view)?,
                 navigation(
@@ -180,6 +247,7 @@ impl Root {
                     &frame,
                     workspace_repositories,
                     workspace_terminal,
+                    agent_form,
                 )?,
                 sealed,
                 slots,
@@ -435,6 +503,7 @@ fn navigation(
     frame: &Arc<()>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    agent_form: Option<heiko_ui_client::agent_form::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     let current = frame.clone();
@@ -576,8 +645,34 @@ fn navigation(
             })
         })?,
     )?;
+    let current = frame.clone();
+    nav.raw_set(
+        "agent_form",
+        lua.create_function(move |lua, value: Value| {
+            let action = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let binding = agent_form
+                .as_ref()
+                .and_then(|view| view.bind(action))
+                .ok_or_else(|| {
+                    Error::runtime("this Agent form action is unavailable")
+                })?;
+            lua.create_userdata(Navigation {
+                frame: current.clone(),
+                key: format!("agent-form:{:?}", binding.action),
+                effect: Effect::AgentForm(binding),
+            })
+        })?,
+    )?;
     nav.set_readonly(true);
     Ok(nav)
+}
+
+fn agent_reducer(lua: &Lua) -> mlua::Result<Table> {
+    let Value::Table(module) = crate::require(lua, "new-agent-form")? else {
+        return Err(Error::runtime("New Agent state did not return a reducer"));
+    };
+    module.raw_get("state")
 }
 
 #[cfg(test)]

@@ -74,6 +74,7 @@ pub enum Effect {
     DismissOverlay(crate::plan::NodeKey),
     LocalWorkspace(crate::workspace_filter::SelectRepository),
     DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
+    AgentForm(crate::agent_form::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

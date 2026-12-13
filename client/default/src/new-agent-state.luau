@@ -102,7 +102,7 @@ local function update(model: Model, event: Event): (Model, Effect?)
         end
         local next = table.clone(model)
         retire(next)
-        local attempt = {
+        local attempt: Attempt = {
             instance = model.instance,
             id = event.id,
             submitted_revision = model.draft.revision,

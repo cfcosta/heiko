@@ -1,0 +1,176 @@
+local t = require("heiko").test
+
+local function button(app, label)
+	for _, element in app:elements() do
+		if element.kind == "button" and element.text == label then
+			return element.id
+		end
+	end
+	return nil
+end
+
+local function press(app, label)
+	local id = assert(button(app, label), "missing button " .. label)
+	app:assert_hittable(id)
+	app:click(id)
+end
+
+local function window(app, id)
+	app:agent_form("window", { window = id })
+end
+
+local function seed_models(app)
+	app:seed_catalog({
+		projects = { { id = "heiko-agent", name = "Heiko" } },
+		models = { { id = "gpt-6.2-sol" }, { id = "gpt-6-luna" } },
+		default_model = "gpt-6-luna",
+	})
+end
+
+local function open(app)
+	app:agent_form("open")
+	app:agent_form("catalog")
+	local root = app:root()
+	assert(root.kind == "luau" and root.owner.package == "heiko-default-root")
+	assert(root.owner.contribution == "window" and #root.digest == 64)
+	assert(not root.body_adapter, "New Agent rendered through the Rust page adapter")
+	app:assert_visible("New agent")
+end
+
+local function focus(app, label)
+	local field = app:agent_form("field", { label = label })
+	app:assert_hittable(field)
+	app:click(field)
+end
+
+local function type_into(app, label, value)
+	focus(app, label)
+	app:type(value)
+end
+
+local function review(app)
+	app:assert_text("Starting it")
+	assert(not button(app, "Start it"))
+	local pending = app:agent_form("review")
+	assert(#pending == 1 and pending[1].owner == "heiko-default-root")
+	assert(pending[1].request.method == "create")
+	assert(#app:agent_form("review") == 0, "the same press queued two operations")
+	app:assert_visible("Confirm requested actions")
+	return pending[1]
+end
+
+local function decide(app, pending, yes)
+	local id = pending.request.id
+	local control = (if yes then "effect-confirm-" else "effect-cancel-") .. id
+	app:assert_hittable(control)
+	app:click(control)
+	local events = app:agent_form("decision")
+	assert(#events == 1 and events[1].id == id and events[1].confirmed == yes)
+	return id
+end
+
+local function chat(app, name, repository, run)
+	local project = "project-" .. repository
+	app:agent_form("catalog", { agents = {
+		{ name = name, repository = repository, project = project, chat = run },
+	} })
+	app:seed_run({ id = run, agent = name, title = "Agent conversation", project = project, repo = repository })
+end
+
+t.screen("client_agent_form uses exact pending payloads and resolves either arrival order per window", function(app)
+	window(app, "first")
+	seed_models(app)
+	open(app)
+	type_into(app, "What it should do", "Check the release")
+	app:key("enter")
+	app:type("every day")
+	app:assert_text("Left empty, it is named check-release-day.")
+	type_into(app, "Name", "release-check")
+	press(app, "gpt-6.2-sol")
+	press(app, "500k")
+	press(app, "1 min")
+	press(app, "files")
+	assert(not button(app, "disabled"))
+	local active = assert(button(app, "Start it"))
+	app:assert_hittable(active)
+	focus(app, "Name")
+	app:key("enter")
+	app:key("enter")
+	local first = review(app)
+	local a = first.request.arguments
+	assert(a.name == "release-check")
+	assert(a.purpose == "Check the release\nevery day", tostring(a.purpose))
+	assert(a.daily_cap == "500000" and a.window_secs == "60")
+	assert(#a.servers == 1 and a.servers[1] == "files")
+	assert(a.model == "gpt-6.2-sol")
+	local first_id = decide(app, first, true)
+	type_into(app, "What it should do", " later")
+
+	window(app, "second")
+	seed_models(app)
+	open(app)
+	type_into(app, "What it should do", "Track pull requests")
+	press(app, "Start it")
+	local second = review(app)
+	local b = second.request.arguments
+	assert(b.name == "track-pull-requests" and b.purpose == "Track pull requests")
+	assert(b.daily_cap == "1000000" and b.window_secs == "30" and #b.servers == 0 and b.model == "gpt-6-luna")
+	assert(second.window ~= first.window and second.request.id ~= first_id)
+	local second_id = decide(app, second, true)
+	assert(not app:agent_form("reply", { id = first_id, repository = "first-agent" }))
+	chat(app, b.name, "second-agent", "second-run")
+	assert(app:route():find("new-agent", 1, true), "chat alone navigated")
+	assert(app:agent_form("reply", { id = second_id, repository = "second-agent" }))
+	assert(app:route():find("second-run", 1, true))
+	open(app)
+	assert(not button(app, "Start it"), "submitted draft was retained after its conversation opened")
+
+	window(app, "first")
+	assert(app:agent_form("reply", { id = first_id, repository = "first-agent" }))
+	app:assert_text("Waiting for its conversation")
+	chat(app, a.name, "wrong-agent", "wrong-run")
+	assert(app:route():find("new-agent", 1, true), "a different repository caused navigation")
+	chat(app, a.name, "first-agent", "first-run")
+	app:agent_form("reconnect")
+	assert(app:route():find("first-run", 1, true))
+	assert(not app:agent_form("reply", { id = first_id, repository = "first-agent" }))
+	open(app)
+	app:assert_text("later")
+end)
+
+t.screen("client_agent_form preserves drafts across rejection, departure and reconnection", function(app)
+	window(app, "window")
+	seed_models(app)
+	open(app)
+	type_into(app, "What it should do", "Index local notes")
+	app:agent_form("disconnect")
+	app:assert_text("Connect to the computer to start an agent")
+	assert(not button(app, "Start it"))
+	focus(app, "Name")
+	app:key("enter")
+	assert(#app:agent_form("review") == 0)
+
+	app:agent_form("reconnect")
+	press(app, "Start it")
+	local first = review(app)
+	decide(app, first, false)
+	app:assert_text("The agent could not be started.")
+	app:assert_text("Index local notes")
+	press(app, "Try again")
+	local second = review(app)
+	local second_id = decide(app, second, true)
+	assert(first.request.id ~= second_id and second.request.arguments.purpose == "Index local notes")
+	app:agent_form("leave")
+	app:agent_form("disconnect")
+	app:agent_form("reconnect")
+	assert(not app:agent_form("reply", { id = second_id, repository = "old-agent" }))
+	assert(not app:route():find("old-agent", 1, true))
+	open(app)
+	app:assert_text("Index local notes")
+	assert(not app:agent_form("reply", { id = second_id, repository = "old-agent" }))
+	assert(#app:agent_form("review") == 0)
+
+	chat(app, "index-local-notes", "existing-agent", "existing-run")
+	app:assert_text("An agent has this name already.")
+	assert(not button(app, "Start it"))
+end)

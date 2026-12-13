@@ -110,6 +110,18 @@ export type IssueGraph = {
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
     read projection: IssueGraphProjection?,
 }
+export type AgentFormAction =
+    { kind: "start" } | { kind: "cancel" } | { kind: "model", id: string }
+    | { kind: "cap", value: string } | { kind: "window", value: string } | { kind: "server", name: string }
+export type AgentForm = {
+    read instance: string, read revision: string, read connected: boolean,
+    read phase: "editing" | "pending" | "waiting_for_chat" | "rejected" | "needs_review" | "detached" | "complete",
+    read name: string, read purpose: string,
+    read names: { read [number]: string },
+    read models: { read [number]: string }, read model: string,
+    read servers: { read [number]: string }, read selected_servers: { read [number]: string },
+    read daily_cap: string, read window_secs: string,
+}
 export type Window = {
     read viewport: { read width: number, read height: number },
     read navigation: {
@@ -119,6 +131,7 @@ export type Window = {
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
     },
     read issues_graph: IssueGraph?,
+    read agent_form: AgentForm?,
     read run_header: RunHeaderRead?,
     read workspace_terminal: {
         read project: string, read revision: string,
@@ -144,6 +157,7 @@ export type Navigation = {
     read dismiss_overlay: (string) -> Action,
     read workspace_repository: (string?) -> Action,
     read workspace_terminal: (WorkspaceTerminalAction) -> Action,
+    read agent_form: (AgentFormAction) -> Action,
 }
 export type RootChildren = { read [string]: Piece? }
 export type Overlay = {

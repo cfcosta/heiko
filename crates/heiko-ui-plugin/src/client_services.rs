@@ -159,6 +159,13 @@ pub struct EffectAuthority {
 }
 
 pub trait ClientServices: Send + Sync {
+    /// Local native windows bind this capability to the activated bundled form.
+    fn enable_bundled_agent_form(
+        &self,
+        _host: &str,
+    ) -> Option<(Origin, PublicPin)> {
+        None
+    }
     fn effect_authority(
         &self,
         _origin: &Origin,
