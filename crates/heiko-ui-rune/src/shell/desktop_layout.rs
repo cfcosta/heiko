@@ -1,7 +1,7 @@
 //! Trusted desktop choices for verified, locally approved presentation archives.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, Read},
     num::NonZeroU64,
@@ -10,6 +10,7 @@ use std::{
 };
 
 use heiko_ui_client::{
+    PackageId,
     bundle::{Verified, bundle_digest},
     release::{FORMAT, Notice, Release, required_grants},
 };
@@ -58,14 +59,22 @@ pub(crate) struct DesktopLayouts {
     cache: Cache,
     notices: Vec<Notice>,
     local: Vec<Local>,
-    local_pages: Vec<Arc<super::client_page::Mounted>>,
+    local_pages: BTreeMap<PackageId, MountedLocal>,
     local_project: Option<String>,
+    #[cfg(test)]
+    local_loads: usize,
     chosen: Choice,
     open: bool,
     error: Option<String>,
 }
 
 pub(super) use heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL as LOCAL_PUBLISHER;
+
+#[derive(Clone)]
+struct MountedLocal {
+    notice: Notice,
+    pages: Vec<Arc<super::client_page::Mounted>>,
+}
 
 #[derive(Clone)]
 struct Local {
@@ -113,8 +122,10 @@ impl DesktopLayouts {
             cache,
             notices,
             local: Vec::new(),
-            local_pages: Vec::new(),
+            local_pages: BTreeMap::new(),
             local_project: None,
+            #[cfg(test)]
+            local_loads: 0,
             chosen,
             open: error.is_some(),
             error,
@@ -289,10 +300,11 @@ impl RuneShellState {
         let Some(layouts) = &mut self.desktop_layouts else {
             return false;
         };
-        let local = installed
+        let mut local = installed
             .into_iter()
             .map(|artifact| Local::from_artifact(&layouts.host, artifact))
             .collect::<Vec<_>>();
+        local.sort_by(|a, b| a.notice.package.cmp(&b.notice.package));
         if local
             .iter()
             .map(|entry| &entry.notice)
@@ -302,9 +314,8 @@ impl RuneShellState {
         }
         let first_inventory = layouts.local.is_empty();
         layouts.local = local;
-        layouts.local_project = None;
         let choice = layouts.chosen.clone();
-        self.refresh_local_project_pages();
+        self.reconcile_local_project_pages(true);
         if first_inventory
             && [choice.root.as_ref(), choice.composer.as_ref()]
                 .into_iter()
@@ -319,6 +330,10 @@ impl RuneShellState {
     }
 
     pub(crate) fn refresh_local_project_pages(&mut self) {
+        self.reconcile_local_project_pages(false);
+    }
+
+    fn reconcile_local_project_pages(&mut self, inventory_changed: bool) {
         if self.desktop_layouts.as_ref().is_none_or(|layouts| {
             layouts.local.is_empty() && layouts.local_pages.is_empty()
         }) {
@@ -330,20 +345,43 @@ impl RuneShellState {
         let Some(layouts) = &mut self.desktop_layouts else {
             return;
         };
-        if project == layouts.local_project && project.is_some() {
+        let same_project =
+            project.is_some() && project == layouts.local_project;
+        if same_project && !inventory_changed {
             return;
         }
         layouts.local_project = project.clone();
         let sources = layouts.local.clone();
-        let old = std::mem::take(&mut layouts.local_pages);
-        for page in old {
-            self.unmount_client_page(&page);
-        }
+        let mut mounted = std::mem::take(&mut layouts.local_pages);
+        let desired = sources
+            .iter()
+            .map(|entry| (&entry.notice.package, &entry.notice))
+            .collect::<BTreeMap<_, _>>();
+        mounted.retain(|package, existing| {
+            if same_project && desired.get(package) == Some(&&existing.notice) {
+                return true;
+            }
+            for page in &existing.pages {
+                page.disarm();
+                self.unmount_client_page(page);
+            }
+            false
+        });
         let Some(project) = project else { return };
-        let mut mounted = Vec::new();
         for entry in sources {
-            let artifact = &entry.artifact;
             let package = &entry.notice.package;
+            if mounted.contains_key(package) {
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.desktop_layouts
+                    .as_mut()
+                    .expect("local layouts")
+                    .local_loads += 1;
+            }
+            let mut pages = Vec::new();
+            let artifact = &entry.artifact;
             let approval = ArchiveApproval {
                 package,
                 digest: artifact.archive.digest(),
@@ -378,10 +416,17 @@ impl RuneShellState {
                         1,
                     ) && self.mount_client_page(page.clone()).is_ok()
                     {
-                        mounted.push(page);
+                        pages.push(page);
                     }
                 }
             }
+            mounted.insert(
+                package.clone(),
+                MountedLocal {
+                    notice: entry.notice,
+                    pages,
+                },
+            );
         }
         self.desktop_layouts
             .as_mut()
@@ -1006,7 +1051,8 @@ end }
         let package = PackageId::new("local-list-page");
         let schema = ServiceContract::parse_json(
             r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},
-            "queries":{"list":{"returns":"rows","limit":10}}}}"#,
+            "queries":{"list":{"returns":"rows","limit":10}},
+            "commands":{"finish":{"target":"row","returns":"row"}}}}"#,
         )
         .unwrap();
         let imports = BTreeMap::from([(
@@ -1015,7 +1061,7 @@ end }
                 service: "tracker.tasks".into(),
                 version: 1.try_into().unwrap(),
                 queries: ["list".into()].into(),
-                commands: Default::default(),
+                commands: ["finish".to_owned()].into(),
                 optional: false,
             },
         )]);
@@ -1036,7 +1082,9 @@ end }
 local h = require("heiko")
 return h.ui.contributions({
     h.ui.project_page { id="tasks", title="Local tasks",
-        body=h.services.tasks.list():each(function(task) return h.ui.text(task.title) end) },
+        body=h.services.tasks.list():each(function(task)
+            return h.ui.stack {h.ui.text(task.title), h.ui.button("Finish local row", h.services.tasks.finish(task))}
+        end) },
     h.ui.root { id="window", render=function(_, _, body, children)
         return h.ui.stack({h.ui.text("Local package root"), children.page or body})
     end },
@@ -1114,9 +1162,102 @@ return h.ui.contributions({
         assert!(
             !runner
                 .state_mut()
-                .update_installed_presentations(vec![installed])
+                .update_installed_presentations(vec![installed.clone()])
         );
 
+        let (unused_release, unused_archive) = archive(
+            "unused-layout",
+            1,
+            ROOT,
+            BTreeMap::new(),
+            &Resolutions::new(),
+        );
+        let unused_identity = Identity::from_notice(&unused_release).unwrap();
+        let unused = InstalledPresentation {
+            archive: Verified::verify(&unused_archive, &unused_identity.digest)
+                .unwrap(),
+            byte_len: unused_archive.len() as u64,
+            pins: BTreeMap::new(),
+        };
+        let before = runner.state().active_installed_client_read().unwrap();
+        let loads =
+            runner.state().desktop_layouts.as_ref().unwrap().local_loads;
+        let original_page = Arc::clone(
+            &runner
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .local_pages
+                .values()
+                .find(|group| !group.pages.is_empty())
+                .unwrap()
+                .pages[0],
+        );
+        let record = RecordId::new("one");
+        let control = original_page
+            .resolve_control(&before.2.pin, "finish", &record, None)
+            .unwrap();
+        runner.click(&control.key).unwrap();
+        let is_focused = |runner: &RuneScreenRunner| {
+            runner.elements().iter().any(|element| {
+                !element.exiting
+                    && element.key.as_deref() == Some(&control.key)
+                    && element.focused
+            })
+        };
+        assert!(is_focused(&runner));
+        let [original] = runner.state().pending_client_submissions() else {
+            panic!("one exact pending command")
+        };
+        let pending = original.operation.request().id;
+        assert_eq!(original.initiator, before.0);
+        for (inventory, changes) in [
+            (vec![installed.clone(), unused.clone()], true),
+            (vec![unused.clone(), installed.clone()], false),
+            (vec![installed.clone()], true),
+        ] {
+            assert_eq!(
+                runner.state_mut().update_installed_presentations(inventory),
+                changes
+            );
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(
+                runner.state().active_installed_client_read().unwrap(),
+                before
+            );
+            assert!(see(&runner, "Authorized local row"));
+            assert!(is_focused(&runner));
+            assert_eq!(
+                runner.state().pending_client_submissions()[0]
+                    .operation
+                    .request()
+                    .id,
+                pending
+            );
+            assert!(matches!(
+                original_page.resolve_control(
+                    &before.2.pin,
+                    "finish",
+                    &record,
+                    None
+                ),
+                Err(crate::shell::client_page::ControlError::Disabled)
+            ));
+        }
+        assert_eq!(
+            runner.state().desktop_layouts.as_ref().unwrap().local_loads,
+            loads + 1
+        );
+        let [issued] = runner
+            .state_mut()
+            .take_client_submissions()
+            .try_into()
+            .ok()
+            .unwrap();
+        assert_eq!(issued.initiator, before.0);
+        assert!(original_page.finish(pending));
         let identity = Identity::from_notice(
             &runner.state().desktop_layouts.as_ref().unwrap().local[0].notice,
         )
@@ -1530,6 +1671,192 @@ end}
         for control in mapped {
             assert!(!control.contains(&first.host));
             assert!(!control.contains(&first.publisher));
+        }
+    }
+    #[hegel::test(test_cases = 32)]
+    fn client_desktop_install_reconciles_project_pages_by_approved_owner(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        use heiko_ui_client::{
+            RecordId,
+            Revision,
+            read::{Page, RawPage, RawRecord, ReadState},
+        };
+
+        let events =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(7)).max_size(22));
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = workspace(temp.path(), Route::inbox());
+        state.apply_host_update(
+            &HostUpdate::catalog(Catalog {
+                projects: vec![
+                    Project::new("work", "Work", []),
+                    Project::new("home", "Home", []),
+                ],
+                ..Default::default()
+            }),
+            1,
+        );
+        let schema = ServiceContract::parse_json(r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":10}}}}"#).unwrap();
+        let imports = BTreeMap::from([(
+            "tasks".to_owned(),
+            ServiceImport {
+                service: "tracker.tasks".to_owned(),
+                version: 1.try_into().unwrap(),
+                queries: ["list".to_owned()].into(),
+                commands: Default::default(),
+                optional: false,
+            },
+        )]);
+        let provider = PublishedService {
+            provider: PackageId::new("tracker"),
+            name: "tracker.tasks".to_owned(),
+            schema: schema.0["tasks"].clone(),
+        };
+        let name = "generated-panel";
+        let pins = resolve(
+            &PackageId::new(name),
+            &[],
+            &[provider],
+            &BTreeMap::new(),
+            imports.clone(),
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let prepare = |package: &str,
+                       code: &str,
+                       imports: BTreeMap<String, ServiceImport>,
+                       pins: &Resolutions| {
+            let (notice, bytes) = archive(package, 1, code, imports, pins);
+            let Release::Published {
+                digest, services, ..
+            } = notice.release
+            else {
+                panic!("verified fixture")
+            };
+            InstalledPresentation {
+                archive: Verified::verify(&bytes, &digest).unwrap(),
+                byte_len: bytes.len() as u64,
+                pins: services,
+            }
+        };
+        let list = r#"
+local h = require('heiko')
+return h.ui.project_page { id = 'tasks', title = 'Generated page', body = h.services.tasks.list():each(function(row)
+    return h.ui.text(row.title)
+end) }
+"#;
+        let sources = [
+            prepare(name, list, imports.clone(), &pins),
+            prepare(
+                name,
+                &format!("{list}\n-- different verified package"),
+                imports,
+                &pins,
+            ),
+        ];
+        let extra =
+            prepare("extra-root", ROOT, BTreeMap::new(), &Resolutions::new());
+        let mut present = true;
+        let mut version = 0;
+        let mut unrelated = false;
+        let mut reverse = false;
+        let mut project = "work";
+        let mut previous: Option<(
+            &str,
+            usize,
+            Arc<crate::shell::client_page::Mounted>,
+        )> = None;
+        for event in [0, 1, 2, 1].into_iter().chain(events) {
+            match event {
+                1 => unrelated = !unrelated,
+                2 => reverse = !reverse,
+                3 => version ^= 1,
+                4 => present = !present,
+                5 | 6 => {
+                    project = if event == 5 { "work" } else { "home" };
+                    state.select_workspace_project(&project.into());
+                }
+                _ => {}
+            }
+            let mut inventory = Vec::new();
+            if present {
+                inventory.push(sources[version].clone());
+            }
+            if unrelated {
+                inventory.push(extra.clone());
+            }
+            if reverse {
+                inventory.reverse();
+            }
+            state.update_installed_presentations(inventory);
+            let actual = state.mounted_client_page(name, "tasks").cloned();
+            assert_eq!(actual.is_some(), present);
+            let Some(page) = actual else {
+                if let Some((_, _, old)) = previous.take() {
+                    assert!(!state.apply_installed_client_read(
+                        old.mount(),
+                        &ReadState::Unavailable
+                    ));
+                }
+                continue;
+            };
+            let scope = page.query().scope.clone();
+            assert_eq!(scope.project, project);
+            let unchanged = previous.as_ref().is_some_and(
+                |(prior_project, prior_version, old)| {
+                    let same =
+                        *prior_project == project && *prior_version == version;
+                    assert_eq!(Arc::ptr_eq(old, &page), same);
+                    same
+                },
+            );
+            state.open_client_page(page.address()).unwrap();
+            if unchanged {
+                assert_eq!(page.query_state(), "ready");
+            } else {
+                if let Some((_, _, old)) = &previous {
+                    assert!(!state.apply_installed_client_read(
+                        old.mount(),
+                        &ReadState::Unavailable
+                    ));
+                }
+                assert_eq!(page.query_state(), "loading");
+                let pin = &sources[version].pins["tasks"];
+                let read = Page::validate(
+                    page.query().clone(),
+                    RawPage {
+                        snapshot: Revision::new("observed"),
+                        rows: vec![RawRecord {
+                            id: RecordId::new("one"),
+                            revision: Revision::new("observed"),
+                            fields: [(
+                                "title".to_owned(),
+                                serde_json::json!(project),
+                            )]
+                            .into(),
+                        }],
+                        next: None,
+                    },
+                    &pin.queries["list"],
+                    &pin.row,
+                )
+                .unwrap();
+                assert!(state.apply_installed_client_read(
+                    page.mount(),
+                    &ReadState::Ready(read)
+                ));
+            }
+            assert_eq!(
+                state
+                    .client_page_entries()
+                    .iter()
+                    .filter(|entry| entry.address.package.as_str() == name)
+                    .count(),
+                1
+            );
+            previous = Some((project, version, page));
         }
     }
 }
