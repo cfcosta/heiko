@@ -15,6 +15,7 @@
   lib,
   stdenvNoCC,
   writeShellApplication,
+  runCommand,
   gradle_9,
   python3,
   clientBundle,
@@ -48,16 +49,7 @@ let
     pname = "heiko-phone-lib";
     version = "0.1.0";
 
-    # The Rust sources only: the Gradle project, and whatever Gradle left
-    # in it, stays out.
-    src = lib.fileset.toSource {
-      root = ../.;
-      fileset = lib.fileset.difference (lib.fileset.unions [
-        ../Cargo.toml
-        ../Cargo.lock
-        ../crates
-      ]) ../crates/heiko-phone/android;
-    };
+    src = import ./heiko-phone-source.nix { inherit lib runCommand; };
 
     inherit cargoLock;
 

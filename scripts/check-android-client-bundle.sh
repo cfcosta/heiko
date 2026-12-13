@@ -35,18 +35,62 @@ SH
 
 lib_before=$(nix eval --raw "$flake#heiko-phone-lib.drvPath")
 apk_before=$(nix eval --raw "$flake#heiko-phone-apk.drvPath")
-helper="$work/source/client/default/src/layout.luau"
-cp "$helper" "$work/layout.luau"
-printf '\n-- archive-only cache probe\n' >> "$helper"
+while read -r expected apk_change path; do
+  input="$work/source/$path"
+  test -s "$input"
+  cp "$input" "$work/before-edit"
+  printf '\n' >> "$input"
+  if cmp -s "$work/before-edit" "$input"; then
+    printf 'Failed to change %s\n' "$path" >&2
+    exit 1
+  fi
+  lib_after=$(nix eval --raw "$flake#heiko-phone-lib.drvPath")
+  apk_after=$(nix eval --raw "$flake#heiko-phone-apk.drvPath")
+  case "$expected" in
+    same) test "$lib_before" = "$lib_after" ;;
+    different) test "$lib_before" != "$lib_after" ;;
+  esac || {
+    printf '%s wanted native derivation %s, got %s -> %s\n' "$path" "$expected" "$lib_before" "$lib_after" >&2
+    exit 1
+  }
+  case "$apk_change" in
+    same) test "$apk_before" = "$apk_after" ;;
+    different) test "$apk_before" != "$apk_after" ;;
+    separate) : ;; # Desktop can separately invalidate the APK's asset producer.
+  esac || {
+    printf '%s wanted APK derivation %s, got %s -> %s\n' "$path" "$apk_change" "$apk_before" "$apk_after" >&2
+    exit 1
+  }
+  printf '%s: native %s, APK %s\n' "$path" "$expected" "$apk_change"
+  mv "$work/before-edit" "$input"
+done <<'MATRIX'
+same separate crates/heiko-plugin/examples/client-sdk/row-editor-test.luau
+same separate crates/heiko-plugin/examples/client-sdk/row-editor-preview.json
+same separate crates/heiko-plugin/examples/client-sdk/provider.toml
+same separate crates/heiko-plugin/examples/client-sdk/commands.txt
+same separate crates/heiko-plugin/src/sdk_examples.rs
+same separate crates/heiko-plugin/tests/cli.rs
+same separate crates/heiko-plugin/tests/main.rs
+same separate crates/heiko-phone/README.md
+same different client/default/src/layout.luau
+same same plugins/heiko-todo/src/plugin.luau
+same different crates/heiko-phone/android/app/build.gradle.kts
+different different crates/heiko-phone/src/qr.rs
+different different crates/heiko-ui-client-luau/src/sdk.luau
+MATRIX
 test "$(nix eval --raw "$flake#heiko-phone-lib.drvPath")" = "$lib_before"
-test "$(nix eval --raw "$flake#heiko-phone-apk.drvPath")" != "$apk_before"
-printf 'Client helper edit reused %s and invalidated the APK\n' "$lib_before"
+test "$(nix eval --raw "$flake#heiko-phone-apk.drvPath")" = "$apk_before"
 
-mv "$work/layout.luau" "$helper"
 apk="$(nix build "$flake#heiko-phone-apk" --out-link "$work/apk" --print-out-paths)/heiko-phone-debug.apk"
 desktop=$(nix build "$flake#heiko-client-bundle" --out-link "$work/desktop" --print-out-paths)
 assets=$(nix build "$flake#heiko-phone-assets" --out-link "$work/assets" --print-out-paths)
 native=$(nix build "$flake#heiko-phone-lib" --out-link "$work/native" --print-out-paths)
+for library in libheiko_phone.so libc++_shared.so; do
+  LC_ALL=C readelf -h "$native/lib/arm64-v8a/$library" |
+    awk '/Machine:[[:space:]]*AArch64/ { found = 1 } END { exit !found }'
+done
+LC_ALL=C readelf --wide --dyn-syms "$native/lib/arm64-v8a/libheiko_phone.so" |
+  awk '$4 == "FUNC" && $5 == "GLOBAL" && $7 != "UND" && $8 == "JNI_OnLoad" { found = 1 } END { exit !found }'
 python3 "$work/source/scripts/check-android-apk-assets.py" "$apk" \
   "$work/source/crates/heiko-phone/android/phone-assets.json" "$assets" "$native/lib"
 python3 "$work/source/scripts/test-android-apk-assets.py"
@@ -90,7 +134,13 @@ for _ in range(int.from_bytes(field(), "big")):
 assert not rest
 asset_list = source / "client-assets.txt"
 listed_assets = {path.strip() for path in asset_list.read_text().splitlines() if path.strip()} if asset_list.is_file() else set()
-assert set(files) == {"src/client.luau", "src/layout.luau"} | listed_assets
+modules = {
+    path.relative_to(source).as_posix()
+    for path in (source / "src").glob("*.luau")
+    if path.is_file()
+}
+assert "src/client.luau" in modules
+assert set(files) == modules | listed_assets, (sorted(files), sorted(modules | listed_assets))
 for name, content in files.items():
     assert (source / name).read_bytes() == content
 for canary in (b"HOST-ONLY-SENTINEL", b"TEST-HELPER-SENTINEL", b"PRIVATE-METADATA", b"CREDENTIAL-SENTINEL", str(Path.cwd()).encode()):
