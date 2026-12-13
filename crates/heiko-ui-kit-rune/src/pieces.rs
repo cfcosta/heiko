@@ -97,7 +97,41 @@ pub fn btn_with(
     disabled: bool,
     t: &Theme,
 ) -> El {
-    let label = label.into();
+    button(
+        leading,
+        label.into(),
+        trailing,
+        kind,
+        sz,
+        Caption::Single { disabled },
+        t,
+    )
+}
+
+pub fn btn_wrapping(
+    label: impl Into<String>,
+    kind: BtnKind,
+    sz: BtnSize,
+    t: &Theme,
+) -> El {
+    button(None, label.into(), None, kind, sz, Caption::Wrapping, t)
+}
+
+enum Caption {
+    Single { disabled: bool },
+    Wrapping,
+}
+
+fn button(
+    leading: Option<El>,
+    label: String,
+    trailing: Option<El>,
+    kind: BtnKind,
+    sz: BtnSize,
+    caption: Caption,
+    t: &Theme,
+) -> El {
+    let disabled = matches!(caption, Caption::Single { disabled: true });
     let primary = kind == BtnKind::Primary;
     let style = match sz {
         BtnSize::Small => text_style(Type::LABEL),
@@ -167,7 +201,24 @@ pub fn btn_with(
     if let Some(lead) = leading {
         button = button.child(lead);
     }
-    button = button.child(text(label).font(style).color(ink));
+    let label = text(label).font(style).color(ink);
+    button = match caption {
+        Caption::Single { .. } => button.child(label),
+        Caption::Wrapping => {
+            let height = match sz {
+                BtnSize::Small => size::BUTTON_SMALL,
+                BtnSize::Base if !primary => size::BUTTON,
+                BtnSize::Base | BtnSize::Medium => size::BUTTON_MEDIUM,
+                BtnSize::Touch => size::BUTTON_TOUCH,
+            };
+            button
+                .h_fit()
+                .min_h(height)
+                .min_w(0.)
+                .py(sp(1.0))
+                .child(label.wrap_anywhere().shrink())
+        }
+    };
     if let Some(trail) = trailing {
         button = button.child(trail);
     }

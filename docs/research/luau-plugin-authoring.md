@@ -383,6 +383,12 @@ read can reorder rows while the editor stays attached to its original
 record. Closing the editor or leaving the page releases its local model.
 An admitted command remains recoverable through the host after that point.
 
+Add a `label` to name an editor's button and its retry action. A page with a
+single unnamed editor uses **Edit**. Give each editor on a page with multiple
+editors a distinct label, such as **Edit task** and **Archive task**. Labels
+may contain up to 80 characters. The editor `id` continues to identify its
+mounted state when the label changes.
+
 Generate a row-editor starter with the matching schema pin, test and preview
 records. Both preview records include the public `note` field.
 

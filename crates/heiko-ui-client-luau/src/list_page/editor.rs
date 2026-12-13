@@ -29,6 +29,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowEditor {
     pub id: String,
+    pub label: Option<String>,
     pub module: String,
     pub input_fields: BTreeMap<String, String>,
     pub edit_key: String,
@@ -39,6 +40,8 @@ pub struct RowEditor {
 pub enum RowEditorIssue {
     Shape,
     Duplicate,
+    Label,
+    AmbiguousLabels,
     Source,
     Projection,
     Component,
@@ -51,6 +54,12 @@ impl RowEditorIssue {
                 "expected a dense list of ui.row_editor declarations with unique valid IDs"
             }
             Self::Duplicate => "the project page repeats a row editor ID",
+            Self::Label => {
+                "a row editor label must have 1 to 80 characters with no control characters"
+            }
+            Self::AmbiguousLabels => {
+                "multiple row editors require distinct labels"
+            }
             Self::Source => "a row editor must edit its owning page query",
             Self::Projection => {
                 "row editor input_fields must map named inputs to public query fields"
@@ -98,13 +107,27 @@ pub(super) fn editors(
         }
         editors.push(editor);
     }
+    if count > 1 {
+        let mut labels = BTreeSet::new();
+        if !editors.iter().all(|editor| {
+            editor
+                .label
+                .as_ref()
+                .is_some_and(|label| labels.insert(label.to_lowercase()))
+        }) {
+            return Err(Error::external(AmbiguousLabels));
+        }
+    }
     Ok(editors)
 }
 
 fn parse(lua: &Lua, value: &Table, query: &Query) -> mlua::Result<RowEditor> {
     use RowEditorIssue::*;
+    let label = value.raw_get::<Value>("label")?;
+    let field_count = 5 + usize::from(!matches!(label, Value::Nil));
     if !matches!(value.raw_get::<Value>("point")?, Value::String(point) if point == "row_editor")
-        || value.pairs::<Value, Value>().take(6).count() != 5
+        || value.pairs::<Value, Value>().take(field_count + 1).count()
+            != field_count
     {
         return Err(Error::external(Shape));
     }
@@ -112,6 +135,21 @@ fn parse(lua: &Lua, value: &Table, query: &Query) -> mlua::Result<RowEditor> {
     if !valid_alias(&id) {
         return Err(Error::external(Shape));
     }
+    let label = match label {
+        Value::Nil => None,
+        Value::String(label) => {
+            let label = label.to_str().map_err(|_| Error::external(Label))?;
+            let label = label.trim();
+            if label.is_empty()
+                || label.chars().count() > 80
+                || label.chars().any(char::is_control)
+            {
+                return Err(Error::external(Label));
+            }
+            Some(label.to_owned())
+        }
+        _ => return Err(Error::external(Label)),
+    };
     let edit: Table =
         value.raw_get("edit").map_err(|_| Error::external(Source))?;
     let edit_key: String =
@@ -158,6 +196,7 @@ fn parse(lua: &Lua, value: &Table, query: &Query) -> mlua::Result<RowEditor> {
         .map_err(|_| Error::external(Component))?;
     Ok(RowEditor {
         id,
+        label,
         module,
         input_fields,
         edit_key,

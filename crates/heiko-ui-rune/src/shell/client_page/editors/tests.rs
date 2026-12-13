@@ -21,6 +21,17 @@ use super::*;
 use crate::{RuneScreenRunner, shell::client_page::CommandReport};
 
 fn mounted(failed_note: Option<&str>) -> Arc<Mounted> {
+    prepared(SDK_EDITOR, failed_note).unwrap()
+}
+
+const SDK_EDITOR: &str = include_str!(
+    "../../../../../heiko-plugin/examples/client-sdk/project-row-editor.luau"
+);
+
+fn prepared(
+    entry: &str,
+    failed_note: Option<&str>,
+) -> Result<Arc<Mounted>, String> {
     let package = PackageId::new("editor-layout");
     let provider = PackageId::new("task-provider");
     let schema = ServiceContract::parse_json(r#"{
@@ -65,14 +76,20 @@ fn mounted(failed_note: Option<&str>) -> Arc<Mounted> {
             )
         },
     );
+    let archive = helper.replace(r#""Review ""#, r#""Archive ""#);
     let source = ListPage::load(
-        Program::v1(package.clone(), BTreeMap::from([
-            ("client".into(), include_str!("../../../../../heiko-plugin/examples/client-sdk/project-row-editor.luau").into()),
-            ("stateful-edit".into(), helper),
-        ])),
+        Program::v1(
+            package.clone(),
+            BTreeMap::from([
+                ("client".into(), entry.to_owned()),
+                ("stateful-edit".into(), helper),
+                ("archive-edit".into(), archive),
+            ]),
+        ),
         "client".into(),
         &pins,
-    ).unwrap();
+    )
+    .map_err(|error| error.safe_summary())?;
     Mounted::new(
         source,
         Origin {
@@ -83,7 +100,6 @@ fn mounted(failed_note: Option<&str>) -> Arc<Mounted> {
         "work".into(),
         1,
     )
-    .unwrap()
 }
 
 fn rows(page: &Mounted, reverse: bool, updated: Option<&str>) -> ReadState {
@@ -92,6 +108,14 @@ fn rows(page: &Mounted, reverse: bool, updated: Option<&str>) -> ReadState {
     } else {
         ["one", "two"]
     };
+    rows_with(page, &order, updated)
+}
+
+fn rows_with(
+    page: &Mounted,
+    order: &[&str],
+    updated: Option<&str>,
+) -> ReadState {
     let pin = page.source.query_pin();
     ReadState::Ready(
         Page::validate(
@@ -103,7 +127,8 @@ fn rows(page: &Mounted, reverse: bool, updated: Option<&str>) -> ReadState {
                     "initial"
                 }),
                 rows: order
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .map(|id| {
                         let fresh = updated == Some(id);
                         RawRecord {
@@ -556,5 +581,243 @@ fn client_page_component_reports_only_the_accepted_native_editor_action(
     assert_eq!(closed.record, chosen.record);
     assert_eq!(closed.action, EditorAction::Close);
     assert!(!sees(&runner, "Review Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+}
+
+fn named_editors(
+    finish: Option<&str>,
+    archive: Option<&str>,
+    reverse: bool,
+) -> String {
+    let declaration = |id: &str, helper: &str, label: Option<&str>| {
+        let label = label
+            .map_or_else(String::new, |value| format!("label = {value:?},"));
+        format!(
+            r#"h.ui.row_editor {{
+            id = "{id}",
+            {label}
+            component = {helper},
+            input_fields = {{ title = "title", note = "note" }},
+            edit = {{ key = "task", source = query }},
+        }}"#
+        )
+    };
+    let mut editors = [
+        declaration("finish", "edit", finish),
+        declaration("archive", "archive", archive),
+    ];
+    if reverse {
+        editors.reverse();
+    }
+    let start = SDK_EDITOR.find("    editors = {").unwrap();
+    format!(
+        r#"{}    editors = {{ {}, {} }},
+}}
+"#,
+        SDK_EDITOR[..start].replace(
+            "local edit = require(\"stateful-edit\")",
+            "local edit = require(\"stateful-edit\")\nlocal archive = require(\"archive-edit\")",
+        ),
+        editors[0], editors[1]
+    )
+}
+
+fn editor_button(runner: &RuneScreenRunner, key: &str) -> rune::ElementInfo {
+    runner
+        .elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing named editor button {key}"))
+}
+
+fn click_editor_button(runner: &mut RuneScreenRunner, key: &str) {
+    let [x, y, w, h] = editor_button(runner, key).rect;
+    runner.click_xy(x + w / 2., y + h / 2.);
+}
+
+fn editor_preview_root(runner: &mut RuneScreenRunner) {
+    let root = heiko_ui_client_luau::root::Root::load(
+        Program::v1(
+            PackageId::new("named-editor-test"),
+            BTreeMap::from([(
+                "client".into(),
+                r#"
+                local ui = require("heiko").ui
+                return ui.root { id = "window", render = function(_, _, body)
+                    return ui.stack({body})
+                end }
+            "#
+                .to_owned(),
+            )]),
+        ),
+        "client".into(),
+    )
+    .unwrap();
+    runner.state_mut().install_local_root(root).unwrap();
+    redraw(runner);
+}
+
+#[hegel::test(test_cases = 40)]
+fn client_page_component_names_keep_keyboard_and_pointer_actions_bound_to_the_editor(
+    tc: TestCase,
+) {
+    let reverse = tc.draw(gs::booleans());
+    let reverse_rows = tc.draw(gs::booleans());
+    let single_row = tc.draw(gs::booleans());
+    let width = if tc.draw(gs::booleans()) { 390. } else { 1440. };
+    let archive = if tc.draw(gs::booleans()) {
+        "Tarefa de arquivo"
+    } else {
+        "Vorgang in das abgeschlossene Archiv verschieben und später wiederfinden"
+    };
+    let page = prepared(
+        &named_editors(Some("Edit task"), Some(archive), reverse),
+        None,
+    )
+    .unwrap();
+    let mut runner = open_page(&page, reverse_rows);
+    if single_row {
+        page.publish(&rows_with(&page, &["one"], None)).unwrap();
+    }
+    editor_preview_root(&mut runner);
+    runner.resize(width, 900.);
+
+    let record = RecordId::new(if !single_row && reverse_rows {
+        "two"
+    } else {
+        "one"
+    });
+    let key = |editor: &str| Key {
+        editor: editor.into(),
+        record: record.clone(),
+    };
+    let finish = key("finish");
+    let store = key("archive");
+    let open =
+        |key: &Key, page: &Mounted| format!("{}-open", key.control(page));
+    for (key, label) in [(&finish, "Edit task"), (&store, archive)] {
+        let actual = editor_button(&runner, &open(key, &page));
+        assert_eq!(actual.label.as_deref(), Some(label));
+        assert_eq!(actual.role, "button");
+        assert!(actual.focusable);
+        assert!(sees(&runner, label));
+        assert!(actual.rect[0] + actual.rect[2] <= width + 1., "{actual:?}");
+    }
+
+    click_editor_button(&mut runner, &open(&finish, &page));
+    assert!(sees(&runner, "Review Twin"));
+    assert!(!sees(&runner, "Archive Twin"));
+    click_editor_button(
+        &mut runner,
+        &format!("{}-close", finish.control(&page)),
+    );
+    assert!(!sees(&runner, "Review Twin"));
+
+    let press_key = |runner: &mut RuneScreenRunner, key| {
+        runner.send_key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
+    };
+    let archive_key = open(&store, &page);
+    for _ in 0..10 {
+        if editor_button(&runner, &archive_key).focused {
+            break;
+        }
+        press_key(&mut runner, rune::Key::Tab);
+    }
+    assert!(editor_button(&runner, &archive_key).focused);
+    press_key(&mut runner, rune::Key::Enter);
+    assert!(sees(&runner, "Archive Twin"));
+    assert!(!sees(&runner, "Review Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+
+    let stale = {
+        let live = page.live.lock().unwrap();
+        (
+            live.editors.rows.as_ref().unwrap().clone(),
+            live.editors.generation.clone(),
+        )
+    };
+    let replacement = prepared(
+        &named_editors(Some("Revise task"), Some(archive), !reverse),
+        None,
+    )
+    .unwrap();
+    replacement
+        .publish(&rows(&replacement, !reverse_rows, None))
+        .unwrap();
+    runner
+        .state_mut()
+        .replace_client_page(&page, replacement.clone())
+        .unwrap();
+    redraw(&mut runner);
+    let old_key = open(&finish, &page);
+    assert_eq!(open(&finish, &replacement), old_key);
+    assert_eq!(
+        editor_button(&runner, &old_key).label.as_deref(),
+        Some("Revise task")
+    );
+    assert!(
+        page.observe_editor_click(|| {
+            page.open_editor(runner.state(), &finish, &stale.0, &stale.1);
+        })
+        .is_none()
+    );
+    assert!(!sees(&runner, "Review Twin"));
+    click_editor_button(&mut runner, &old_key);
+    assert!(sees(&runner, "Review Twin"));
+    assert!(!sees(&runner, "Archive Twin"));
+    assert!(runner.state().pending_client_submissions().is_empty());
+}
+
+#[test]
+fn client_page_component_named_editor_retry_and_invalid_labels() {
+    for (one, two, reason) in [
+        (
+            Some("Edit"),
+            None,
+            "multiple row editors require distinct labels",
+        ),
+        (
+            Some("Edit"),
+            Some(" edit "),
+            "multiple row editors require distinct labels",
+        ),
+        (Some("  "), Some("Archive"), "a row editor label must have"),
+        (
+            Some(&"x".repeat(81)),
+            Some("Archive"),
+            "a row editor label must have",
+        ),
+    ] {
+        let err = prepared(&named_editors(one, two, false), None)
+            .err()
+            .unwrap();
+        assert!(err.contains(reason), "{err}");
+    }
+
+    let page = prepared(
+        &named_editors(Some("Revise task"), Some("Archive task"), false),
+        Some("old two"),
+    )
+    .unwrap();
+    let mut runner = open_page(&page, false);
+    editor_preview_root(&mut runner);
+    let key = Key {
+        editor: "archive".into(),
+        record: RecordId::new("two"),
+    };
+    let button = format!("{}-open", key.control(&page));
+    click_editor_button(&mut runner, &button);
+    assert_eq!(
+        editor_button(&runner, &button).label.as_deref(),
+        Some("Retry Archive task")
+    );
+    assert!(!sees(&runner, "Archive Twin"));
+    page.publish(&rows(&page, true, Some("two"))).unwrap();
+    redraw(&mut runner);
+    click_editor_button(&mut runner, &button);
+    assert!(sees(&runner, "Archive Twin"));
     assert!(runner.state().pending_client_submissions().is_empty());
 }

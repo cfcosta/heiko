@@ -12,6 +12,7 @@ return h.ui.project_page {
     editors = {
         h.ui.row_editor {
             id = "finish",
+            -- For two or more editors, give each a distinct label such as "Edit task".
             component = edit,
             input_fields = { title = "title", note = "note" },
             edit = { key = "task", source = query },

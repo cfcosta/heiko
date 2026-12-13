@@ -88,7 +88,7 @@ type StatusContribution = { read point: "run_status", read id: string, read rend
 type List = { read __heiko_list: "native" }
 type QuerySource = { read __heiko_query: "native" }
 export type CreateDraft = { read __heiko_create: "native" }
-export type RowEditor = { read point: "row_editor", read id: string }
+export type RowEditor = { read point: "row_editor", read id: string, read label: string? }
 type Page = { read point: "project_page", read id: string, read title: string, read body: List, read editors: { read [number]: RowEditor }? }
 type GraphNode = {
     id: string, label: string, x: number, y: number,
@@ -216,6 +216,7 @@ type UI = {
     read dependency_layout: ({ string }, (string) -> { string }, (string) -> boolean) -> GraphLayout,
     read row_editor: <Inputs, Model, Projection>({
         id: string,
+        label: string?,
         component: ClientComponent<{}, Inputs, Model>,
         input_fields: Projection & { [string]: string } & ExactRowEditorInputs<Projection, Inputs>,
         edit: { key: string, source: QuerySource },

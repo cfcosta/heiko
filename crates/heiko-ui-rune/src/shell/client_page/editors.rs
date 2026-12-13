@@ -291,7 +291,7 @@ impl Mounted {
         width: f32,
         permits: Option<&Permits>,
     ) -> El {
-        let mut view = col();
+        let mut view = col().min_w(0.0).shrink();
         for declaration in self.source.editors() {
             let key = Key {
                 record: record.clone(),
@@ -353,6 +353,8 @@ impl Mounted {
                                     &Theme::heiko(),
                                 )
                                 .key(format!("{control}-close"))
+                                .focusable(true)
+                                .press_on_return()
                                 .on_press(
                                     move |state: &mut RuneShellState| {
                                         if close_permits
@@ -398,24 +400,41 @@ impl Mounted {
                     let owner = Arc::downgrade(self);
                     let generation = Arc::clone(&live.editors.generation);
                     let permits = permits.cloned();
-                    let mut branch = col().key(control.clone());
+                    let mut branch = col().key(control.clone()).min_w(0.0);
                     let label = if let Some(Instance::Failed(message)) = other {
                         branch = branch.child(text(message.clone()));
-                        "Retry editor"
+                        declaration.label.as_ref().map_or_else(
+                            || "Retry editor".to_owned(),
+                            |name| format!("Retry {name}"),
+                        )
                     } else {
-                        "Edit"
+                        declaration
+                            .label
+                            .clone()
+                            .unwrap_or_else(|| "Edit".to_owned())
+                    };
+                    let button = if declaration.label.is_some() {
+                        pieces::btn_wrapping(
+                            label,
+                            BtnKind::Secondary,
+                            size,
+                            &Theme::heiko(),
+                        )
+                    } else {
+                        pieces::btn(
+                            label,
+                            BtnKind::Secondary,
+                            size,
+                            &Theme::heiko(),
+                        )
                     };
                     view = view.child(
                         branch.child(
-                            pieces::btn(
-                                label,
-                                BtnKind::Secondary,
-                                size,
-                                &Theme::heiko(),
-                            )
-                            .key(format!("{control}-open"))
-                            .on_press(
-                                move |state: &mut RuneShellState| {
+                            button
+                                .key(format!("{control}-open"))
+                                .focusable(true)
+                                .press_on_return()
+                                .on_press(move |state: &mut RuneShellState| {
                                     if permits
                                         .as_ref()
                                         .is_none_or(|allows| allows(state))
@@ -428,8 +447,7 @@ impl Mounted {
                                             &generation,
                                         );
                                     }
-                                },
-                            ),
+                                }),
                         ),
                     );
                 }

@@ -36,7 +36,7 @@ local renderFields = table.freeze({ id = true, render = true })
 local rootFields = table.freeze({ id = true, render = true, shortcuts = true })
 local composerFields = table.freeze({ id = true, render = true, wraps = true })
 local pageFields = table.freeze({ id = true, title = true, body = true, editors = true })
-local editorFields = table.freeze({ id = true, component = true, input_fields = true, edit = true })
+local editorFields = table.freeze({ id = true, label = true, component = true, input_fields = true, edit = true })
 
 function heiko.ui.contributions(entries)
 	return table.freeze(table.clone(entries))
