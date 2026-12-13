@@ -976,7 +976,7 @@ fn board_compact_tabs_and_desktop_drag_drop_dispatch_acts() {
 }
 
 #[test]
-fn over_depth_and_over_children_are_clamped_strictly() {
+fn excessive_stack_depth_reports_error_without_unreachable_leaf() {
     // Build a stack nested MAX_DEPTH + 4 levels deep.
     let mut deep = Node::text("unreachable leaf");
     for _ in 0..(MAX_DEPTH + 4) {
@@ -1001,26 +1001,118 @@ fn over_depth_and_over_children_are_clamped_strictly() {
             .iter()
             .any(|e| e.text.as_deref() == Some("unreachable leaf"))
     );
+}
 
-    // Build a stack with MAX_CHILDREN + 50 children.
-    let wide = Node::Stack {
-        children: (0..(MAX_CHILDREN + 50))
-            .map(|i| Node::text(format!("item-{i}")))
+const STACK_VIEWPORTS: [(f32, f32); 2] = [(390.0, 844.0), (1280.0, 800.0)];
+const STACK_COUNTS: [usize; 6] = [
+    0,
+    1,
+    MAX_CHILDREN - 1,
+    MAX_CHILDREN,
+    MAX_CHILDREN + 1,
+    MAX_CHILDREN + 50,
+];
+const STACK_OVERFLOW: &str = "the stack exceeds its child limit";
+
+fn stack_harness(
+    viewport: (f32, f32),
+    count: usize,
+    button: bool,
+) -> Runtime<Harness> {
+    let tree = Node::Stack {
+        children: (0..count)
+            .map(|index| {
+                let label = format!("item-{index}");
+                if button && index == 0 {
+                    Node::primary_button(
+                        label,
+                        ButtonSize::Medium,
+                        "select_item",
+                        json!({"index": 0}),
+                    )
+                } else {
+                    Node::text(label)
+                }
+            })
             .collect(),
     };
-    let mut wide_rt = Runtime::new(
-        Harness::new(wide, 1280.0, 800.0),
+    let mut rt = Runtime::new(
+        Harness::new(tree, viewport.0, viewport.1),
         render_harness,
-        (1280.0, 800.0),
+        viewport,
         Env::new(true, 1.0),
     );
-    wide_rt.frame(0.0);
-    let rendered_items = wide_rt
-        .elements()
+    rt.frame(0.0);
+    rt
+}
+
+fn assert_stack_text(
+    rt: &Runtime<Harness>,
+    viewport: (f32, f32),
+    count: usize,
+) {
+    let elements = rt.elements();
+    let actual: Vec<_> = elements
         .iter()
-        .filter(|e| e.text.as_deref().is_some_and(|t| t.starts_with("item-")))
-        .count();
-    assert_eq!(rendered_items, MAX_CHILDREN);
+        .filter_map(|element| element.text.as_deref())
+        .collect();
+    let expected: Vec<_> = if count <= MAX_CHILDREN {
+        (0..count).map(|index| format!("item-{index}")).collect()
+    } else {
+        vec![STACK_OVERFLOW.to_owned()]
+    };
+    assert_eq!(actual, expected, "{count} children at {viewport:?}");
+}
+
+#[test]
+fn stack_child_limit_renders_every_label_in_order_or_one_explicit_error() {
+    for viewport in STACK_VIEWPORTS {
+        for count in STACK_COUNTS {
+            let rt = stack_harness(viewport, count, false);
+            assert_stack_text(&rt, viewport, count);
+        }
+    }
+}
+
+#[test]
+fn stack_child_limit_dispatches_at_exact_capacity_and_refuses_overflow() {
+    const BUTTON: &str = "root.0:button";
+    for viewport in STACK_VIEWPORTS {
+        let allowed = stack_harness(viewport, MAX_CHILDREN, true);
+        let previous = allowed.find(BUTTON).expect("button at the exact limit");
+        for count in STACK_COUNTS {
+            let mut rt = stack_harness(viewport, count, true);
+            assert_stack_text(&rt, viewport, count);
+            if (1..=MAX_CHILDREN).contains(&count) {
+                let (x, y) =
+                    rt.find(BUTTON).expect("button in an allowed stack");
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+                assert_eq!(
+                    rt.state.acts,
+                    [Act::Plugin {
+                        action: "select_item".into(),
+                        args: json!({"index": 0}),
+                    }],
+                    "{count} children at {viewport:?}",
+                );
+            } else {
+                assert!(
+                    rt.find(BUTTON).is_none(),
+                    "{count} children at {viewport:?}"
+                );
+                let (x, y) = previous;
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+                assert!(
+                    rt.state.acts.is_empty(),
+                    "{count} children at {viewport:?}"
+                );
+            }
+        }
+    }
 }
 
 fn short_text() -> impl hegel::PrintableGenerator<String> {
