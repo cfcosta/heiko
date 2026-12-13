@@ -20,7 +20,7 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     client_release_activation::{Candidate, Epoch, Store, Ticket},
-    client_release_cache::Cache,
+    client_release_cache::{Cache, DownloadChoice},
     client_release_selection::{
         Choice,
         Component,
@@ -88,6 +88,7 @@ enum Update {
     Loaded(Box<io::Result<Loaded>>),
     Committed(io::Result<bool>),
     Recovered(io::Result<bool>),
+    ClearedDownload(io::Result<()>),
     Downloaded(Notice, io::Result<()>),
 }
 
@@ -176,6 +177,11 @@ impl Activation {
             let ticket = self.epoch.advance();
             let store = self.store.clone();
             let dir = self.dir.clone();
+            let scope = shell.client_scope.clone().or_else(|| {
+                self.input
+                    .as_ref()
+                    .and_then(|previous| previous.scope.clone())
+            });
             let write_ticket = ticket.clone();
             self.spawn(ticket, async move {
                 let result = async {
@@ -183,6 +189,15 @@ impl Activation {
                         Preference::load(&dir).await.unwrap_or_default();
                     preference.choice = Choice::Bundled;
                     preference.store(&dir).await?;
+                    if let Some(scope) = scope
+                        && let Err(error) = Cache::at(&dir)
+                            .reconcile_phone_download(
+                                DownloadChoice::Stop(scope), write_ticket.clone(),
+                            )
+                            .await
+                    {
+                        eprintln!("heiko-phone: could not retire the selected download: {error}");
+                    }
                     store.recover(write_ticket).await
                 }
                 .await;
@@ -211,6 +226,9 @@ impl Activation {
         self.staged = None;
         let ticket = self.epoch.advance();
         let restore = self.active.is_none();
+        let previous =
+            self.input.as_ref().and_then(|input| input.scope.clone());
+        let former = previous.filter(|peer| input.scope.as_ref() != Some(peer));
         if let Some(scope) = &input.scope {
             let scope = scope.clone();
             let offer = input.history.latest().cloned();
@@ -218,13 +236,36 @@ impl Activation {
             let connected = input.connection.is_some();
             let store = self.store.clone();
             let dir = self.dir.clone();
+            let fence = ticket.clone();
             self.spawn(ticket, async move {
+                if let Some(former) = former
+                    && let Err(error) = Cache::at(&dir)
+                        .reconcile_phone_download(DownloadChoice::Stop(former), fence.clone())
+                        .await
+                    && error.kind() != io::ErrorKind::Interrupted
+                {
+                    eprintln!("heiko-phone: could not retire the previous pairing's download: {error}");
+                }
                 Update::Loaded(Box::new(
                     load(
-                        &dir, store, scope, offer, approval, restore, connected,
+                        &dir, store, scope, offer, approval, restore,
+                        connected, &fence,
                     )
                     .await,
                 ))
+            });
+        } else if let Some(previous) = former {
+            let cache = Cache::at(&self.dir);
+            let fence = ticket.clone();
+            self.spawn(ticket, async move {
+                Update::ClearedDownload(
+                    cache
+                        .reconcile_phone_download(
+                            DownloadChoice::Stop(previous),
+                            fence,
+                        )
+                        .await,
+                )
             });
         }
         self.input = Some(input);
@@ -267,6 +308,13 @@ impl Activation {
                         _ => {}
                     }
                 }
+                Update::ClearedDownload(result) => {
+                    if let Err(error) = result {
+                        eprintln!(
+                            "heiko-phone: could not retire the previous download: {error}"
+                        );
+                    }
+                }
                 Update::Recovered(Err(error)) => {
                     changed |= self.failed(shell, &error)
                 }
@@ -292,12 +340,22 @@ impl Activation {
         self.downloaded = Some(notice.clone());
         let store = self.store.clone();
         let dir = self.dir.clone();
+        let fence = ticket.clone();
         self.spawn(ticket, async move {
             // Select the verified archive again under the same activation
             // ticket. An invalid or missing archive cannot loop into a fetch.
             Update::Loaded(Box::new(
-                load(&dir, store, scope, Some(notice), approval, false, false)
-                    .await,
+                load(
+                    &dir,
+                    store,
+                    scope,
+                    Some(notice),
+                    approval,
+                    false,
+                    false,
+                    &fence,
+                )
+                .await,
             ))
         });
         true
@@ -446,12 +504,19 @@ async fn load(
     approval: Option<Approval>,
     restore: bool,
     connected: bool,
+    ticket: &Ticket,
 ) -> io::Result<Loaded> {
     let host = scope.host.to_string();
     let preference = Preference::load(dir).await?;
     let mut selection = Selection::new(preference);
     let mut next = Ok(None);
     let mut fetch = None;
+    let mut download_choice =
+        if selection.preference().choice == Choice::Bundled {
+            DownloadChoice::Stop(scope.clone())
+        } else {
+            DownloadChoice::AwaitingOffer(scope.clone())
+        };
     if let Some(offer) = offer {
         let current = selection
             .observe(&host, offer.clone())
@@ -464,7 +529,20 @@ async fn load(
                 }
                 Choice::Follow { host: followed } => host == *followed,
             };
-        if selected && approval.is_some_and(authorized) {
+        download_choice = if selected
+            && !matches!(approval, Some(Approval::Denied | Approval::Withdrawn))
+            && Identity::from_notice(&offer).is_some()
+        {
+            DownloadChoice::Selected {
+                scope: scope.clone(),
+                notice: offer.clone(),
+            }
+        } else {
+            DownloadChoice::Stop(scope.clone())
+        };
+        if matches!(&download_choice, DownloadChoice::Selected { .. })
+            && approval.is_some_and(authorized)
+        {
             next = match store.candidate(&host, offer.clone()).await {
                 Err(error)
                     if matches!(
@@ -492,6 +570,15 @@ async fn load(
                 other => other.map(Some),
             };
         }
+    }
+    if let Err(error) = Cache::at(dir)
+        .reconcile_phone_download(download_choice, ticket.clone())
+        .await
+        && error.kind() != io::ErrorKind::Interrupted
+    {
+        eprintln!(
+            "heiko-phone: could not reconcile the selected download: {error}"
+        );
     }
     let previous =
         if restore && selection.preference().choice != Choice::Bundled {
@@ -526,18 +613,34 @@ async fn download(
     ticket: &Ticket,
 ) -> io::Result<()> {
     current(ticket)?;
-    let host = scope.host.to_string();
-    let key = cache.begin(host.clone(), notice.clone()).await?;
+    let transfer = cache
+        .begin_phone_download(scope.clone(), notice.clone(), ticket.clone())
+        .await?;
     // Retry one damaged assembly. A disconnected transfer keeps its
     // verified-sized staged ranges for the next matching connection.
     for attempt in 0..2 {
         current(ticket)?;
-        let pending = cache.pending(key.clone()).await?;
+        let pending = transfer.pending().await?;
         for request in pending {
             let reply =
-                receive_range(events, scope, notice, request, ticket).await?;
+                match receive_range(events, scope, notice, request, ticket)
+                    .await
+                {
+                    Err(error)
+                        if error.kind() == io::ErrorKind::PermissionDenied =>
+                    {
+                        cache
+                            .reconcile_phone_download(
+                                DownloadChoice::Stop(scope.clone()),
+                                ticket.clone(),
+                            )
+                            .await?;
+                        return Err(error);
+                    }
+                    result => result?,
+                };
             current(ticket)?;
-            match cache.accept(key.clone(), host.clone(), reply).await {
+            match transfer.accept(reply).await {
                 Ok(Some(_)) => return current(ticket),
                 Ok(None) => {}
                 Err(error)
@@ -549,7 +652,7 @@ async fn download(
                 Err(error) => return Err(error),
             }
         }
-        if cache.ready(key.clone()).await?.is_some() {
+        if transfer.ready().await? {
             return current(ticket);
         }
     }

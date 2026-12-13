@@ -9,6 +9,7 @@ use std::{
 };
 
 use heiko_ai::files::{AccountLock, write_private};
+use heiko_remote::outbox::ClientScope;
 use heiko_ui_client::{
     PackageId,
     bundle::{MAX_BUNDLE_BYTES, Pin, Verified, bundle_digest},
@@ -20,6 +21,8 @@ use heiko_ui_client::{
     },
 };
 use serde::{Deserialize, Serialize};
+
+use crate::client_release_activation::Ticket;
 
 const MAX_PROTECTED_BYTES: usize = 64 * 1024;
 const MAX_INSTALLED_NOTICES: usize = 128;
@@ -57,6 +60,105 @@ impl Key {
     }
 }
 
+const PHONE_DOWNLOAD: &str = "phone-download.json";
+
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Transfer {
+    key: Key,
+    pairing: String,
+    generation: std::num::NonZeroU64,
+    lease: uuid::Uuid,
+}
+
+impl Transfer {
+    fn belongs_to(&self, scope: &ClientScope) -> bool {
+        self.key.host == scope.host.to_string() && self.pairing == scope.pairing
+    }
+}
+
+/// Retains a resumable transfer while waiting for this peer's catalog.
+pub enum DownloadChoice {
+    Stop(ClientScope),
+    AwaitingOffer(ClientScope),
+    Selected { scope: ClientScope, notice: Notice },
+}
+
+pub struct PhoneDownload {
+    cache: Cache,
+    transfer: Transfer,
+    ticket: Ticket,
+}
+
+impl PhoneDownload {
+    fn require(
+        cache: &Cache,
+        transfer: &Transfer,
+        ticket: &Ticket,
+    ) -> io::Result<()> {
+        require_ticket(ticket)?;
+        if cache.phone_transfer()?.as_ref() != Some(transfer) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "the download owner changed",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn pending(&self) -> io::Result<Vec<ChunkRequest>> {
+        let transfer = self.transfer.clone();
+        let ticket = self.ticket.clone();
+        self.cache
+            .locked(move |cache| {
+                Self::require(cache, &transfer, &ticket)?;
+                cache.pending_for(&transfer.key)
+            })
+            .await
+    }
+
+    pub async fn accept(
+        &self,
+        reply: ChunkReply,
+    ) -> io::Result<Option<Verified>> {
+        let transfer = self.transfer.clone();
+        let ticket = self.ticket.clone();
+        self.cache
+            .locked(move |cache| {
+                Self::require(cache, &transfer, &ticket)?;
+                cache.store_chunk(
+                    &transfer.key,
+                    &transfer.key.host,
+                    reply,
+                    write_private,
+                )
+            })
+            .await
+    }
+
+    pub async fn ready(&self) -> io::Result<bool> {
+        let transfer = self.transfer.clone();
+        let ticket = self.ticket.clone();
+        self.cache
+            .locked(move |cache| {
+                Self::require(cache, &transfer, &ticket)?;
+                Ok(cache.entry(&transfer.key)?.verified()?.is_some())
+            })
+            .await
+    }
+}
+
+fn require_ticket(ticket: &Ticket) -> io::Result<()> {
+    if ticket.is_current() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "the selected release changed",
+        ))
+    }
+}
+
 #[derive(Clone)]
 pub struct Cache {
     dir: PathBuf,
@@ -89,19 +191,143 @@ impl Cache {
         self.locked(move |cache| cache.admit(&host, notice)).await
     }
 
-    pub async fn pending(&self, key: Key) -> io::Result<Vec<ChunkRequest>> {
+    pub async fn begin_phone_download(
+        &self,
+        scope: ClientScope,
+        notice: Notice,
+        ticket: Ticket,
+    ) -> io::Result<PhoneDownload> {
+        let current = ticket.clone();
+        let transfer = self
+            .locked(move |cache| {
+                require_ticket(&current)?;
+                let host = scope.host.to_string();
+                notice.validate(&host).map_err(invalid)?;
+                let key = Key::for_notice(&notice).ok_or_else(|| {
+                    invalid("a withdrawal cannot be downloaded")
+                })?;
+                let previous = cache.phone_transfer()?;
+                if let Some(old) = &previous {
+                    if old.belongs_to(&scope)
+                        && (old.generation > notice.generation
+                            || (old.generation == notice.generation
+                                && old.key != key))
+                    {
+                        return Err(invalid(
+                            "the selected download was superseded",
+                        ));
+                    }
+                    if !old.belongs_to(&scope) || old.key != key {
+                        require_ticket(&current)?;
+                        cache.retire_phone_transfer(old)?;
+                    } else if old.generation == notice.generation {
+                        cache.admit(&host, notice)?;
+                        return Ok(old.clone());
+                    }
+                }
+                let transfer = Transfer {
+                    key,
+                    pairing: scope.pairing,
+                    generation: notice.generation,
+                    lease: uuid::Uuid::new_v4(),
+                };
+                require_ticket(&current)?;
+                // Persist the intended owner before creating a staged directory.
+                // Retrying an interrupted admission reuses this same lease.
+                cache.write_phone_transfer(&transfer)?;
+                cache.admit(&host, notice)?;
+                Ok(transfer)
+            })
+            .await?;
+        Ok(PhoneDownload {
+            cache: self.clone(),
+            transfer,
+            ticket,
+        })
+    }
+
+    pub async fn reconcile_phone_download(
+        &self,
+        choice: DownloadChoice,
+        ticket: Ticket,
+    ) -> io::Result<()> {
         self.locked(move |cache| {
-            let entry = cache.entry(&key)?;
-            if cache.open_for_transfer(&entry)?.is_some() {
-                return Ok(Vec::new());
+            require_ticket(&ticket)?;
+            let Some(old) = cache.phone_transfer()? else {
+                return Ok(());
+            };
+            let keep = match choice {
+                DownloadChoice::Stop(scope) => !old.belongs_to(&scope),
+                DownloadChoice::AwaitingOffer(scope) => old.belongs_to(&scope),
+                DownloadChoice::Selected { scope, notice } => {
+                    old.belongs_to(&scope)
+                        && Key::for_notice(&notice).as_ref() == Some(&old.key)
+                        && notice.generation >= old.generation
+                }
+            };
+            if !keep {
+                require_ticket(&ticket)?;
+                cache.retire_phone_transfer(&old)?;
+                match fs::remove_file(cache.dir.join(PHONE_DOWNLOAD)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
             }
-            let missing = entry.missing(cache.chunk_bytes)?;
-            if missing.is_empty() {
-                entry.promote(cache.chunk_bytes, write_private)?;
-            }
-            Ok(missing)
+            Ok(())
         })
         .await
+    }
+
+    fn phone_transfer(&self) -> io::Result<Option<Transfer>> {
+        match bounded_read(&self.dir.join(PHONE_DOWNLOAD), MAX_PROTECTED_BYTES)
+        {
+            Ok(data) => {
+                serde_json::from_slice(&data).map(Some).map_err(invalid)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_phone_transfer(&self, transfer: &Transfer) -> io::Result<()> {
+        write_private(
+            &self.dir.join(PHONE_DOWNLOAD),
+            &serde_json::to_vec(transfer).map_err(invalid)?,
+        )
+    }
+
+    fn retire_phone_transfer(&self, old: &Transfer) -> io::Result<()> {
+        let dir = self.dir.join(old.key.file_name());
+        if regular_file(&dir.join("release.bundle"))?
+            || self.protected("protected.json")?.contains(&old.key)
+            || self
+                .protected("activation-protected.json")?
+                .contains(&old.key)
+        {
+            return Ok(());
+        }
+        match fs::remove_dir_all(dir) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn pending(&self, key: Key) -> io::Result<Vec<ChunkRequest>> {
+        self.locked(move |cache| cache.pending_for(&key)).await
+    }
+
+    fn pending_for(&self, key: &Key) -> io::Result<Vec<ChunkRequest>> {
+        let entry = self.entry(key)?;
+        if self.open_for_transfer(&entry)?.is_some() {
+            return Ok(Vec::new());
+        }
+        let missing = entry.missing(self.chunk_bytes)?;
+        if missing.is_empty() {
+            entry.promote(self.chunk_bytes, write_private)?;
+        }
+        Ok(missing)
     }
 
     /// Accept one correlated reply. Returns the verified archive after the
@@ -1633,6 +1859,269 @@ mod tests {
                         .unwrap()
                         .as_bytes(),
                     ARCHIVE
+                );
+            });
+    }
+    fn downloaded_offer(
+        scope: &ClientScope,
+        generation: u8,
+    ) -> (Notice, Vec<u8>) {
+        let mut bytes = ARCHIVE.to_vec();
+        let mut count = heiko_ui_client::bundle::HEADER.len();
+        for _ in 0..2 {
+            let size =
+                u64::from_be_bytes(bytes[count..count + 8].try_into().unwrap());
+            count += 8 + size as usize;
+        }
+        assert_eq!(
+            u64::from_be_bytes(bytes[count..count + 8].try_into().unwrap()),
+            8
+        );
+        let count = &mut bytes[count + 8..count + 16];
+        let files = u64::from_be_bytes((&*count).try_into().unwrap());
+        count.copy_from_slice(&(files + 1).to_be_bytes());
+        let asset = vec![generation; 2 * MAX_CHUNK_BYTES as usize];
+        let digest = bundle_digest(&asset);
+        let hash: Vec<_> = (0..digest.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
+            .collect();
+        for value in [b"assets/verify.bin".as_slice(), &hash, &asset] {
+            bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(value);
+        }
+        let mut release = notice("publisher");
+        release.host = scope.host.to_string();
+        release.generation = u64::from(generation).try_into().unwrap();
+        let Release::Published {
+            digest,
+            bytes: size,
+            ..
+        } = &mut release.release
+        else {
+            unreachable!()
+        };
+        *digest = bundle_digest(&bytes);
+        *size = bytes.len() as u64;
+        (release, bytes)
+    }
+
+    #[tokio::test]
+    async fn client_release_cache_retires_four_obsolete_phone_transfers_without_losing_live_ones()
+     {
+        use crate::client_release_activation::Epoch;
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let scope = ClientScope {
+            host: ReplicaId([9; 16]),
+            pairing: "phone".into(),
+        };
+        let cache = Cache::at(dir);
+        let protected =
+            cache.begin(HOST.into(), notice("protected")).await.unwrap();
+        finish(&cache, &protected).await;
+        cache
+            .protect(BTreeSet::from([protected.clone()]))
+            .await
+            .unwrap();
+
+        let mut independent = Vec::new();
+        for id in ["live-one", "live-two", "live-three"] {
+            let key = cache.begin(HOST.into(), notice(id)).await.unwrap();
+            independent.push(key);
+        }
+
+        let mut retired: Option<(PhoneDownload, ChunkReply)> = None;
+        let epoch = Epoch::default();
+        for generation in 1..=5 {
+            let reopened = Cache::at(dir);
+            let (offer, bytes) = downloaded_offer(&scope, generation);
+            let key = Key::for_notice(&offer).unwrap();
+            let ticket = epoch.advance();
+            let transfer = reopened
+                .begin_phone_download(
+                    scope.clone(),
+                    offer.clone(),
+                    ticket.clone(),
+                )
+                .await
+                .unwrap();
+            let requests = transfer.pending().await.unwrap();
+            assert_eq!(requests.len(), 3);
+            if let Some((old, reply)) = retired.take() {
+                assert_eq!(
+                    old.accept(reply).await.unwrap_err().kind(),
+                    io::ErrorKind::Interrupted
+                );
+                assert!(
+                    !reopened.dir.join(old.transfer.key.file_name()).exists()
+                );
+            }
+            let first = reply_from(&requests[0], &bytes);
+            assert!(transfer.accept(first).await.unwrap().is_none());
+            let resumed = Cache::at(dir);
+            resumed
+                .reconcile_phone_download(
+                    DownloadChoice::AwaitingOffer(scope.clone()),
+                    ticket.clone(),
+                )
+                .await
+                .unwrap();
+            let resumed = resumed
+                .begin_phone_download(scope.clone(), offer, ticket)
+                .await
+                .unwrap();
+            assert_eq!(resumed.pending().await.unwrap(), requests[1..]);
+            assert_eq!(resumed.transfer.key, key);
+            if generation == 5 {
+                for request in &requests[1..] {
+                    resumed.accept(reply_from(request, &bytes)).await.unwrap();
+                }
+                assert!(resumed.ready().await.unwrap());
+                assert_eq!(
+                    reopened
+                        .ready(key.clone())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_bytes(),
+                    bytes
+                );
+            } else {
+                retired = Some((resumed, reply_from(&requests[1], &bytes)));
+            }
+        }
+        let fourth =
+            cache.begin(HOST.into(), notice("live-four")).await.unwrap();
+        assert_eq!(
+            cache
+                .begin(HOST.into(), notice("blocked"))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "too many staged client releases"
+        );
+        independent.push(fourth);
+        for key in independent {
+            assert_eq!(cache.pending(key).await.unwrap().len(), 1);
+        }
+        assert_eq!(
+            cache.ready(protected).await.unwrap().unwrap().as_bytes(),
+            ARCHIVE
+        );
+    }
+    #[hegel::test(test_cases = 24)]
+    fn client_release_cache_download_leases_match_restart_and_retirement_model(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        use crate::client_release_activation::Epoch;
+
+        let different_pair = tc.draw(gs::booleans());
+        let different_host = tc.draw(gs::booleans());
+        let obsolete = tc.draw(gs::booleans());
+        let canceled = tc.draw(gs::booleans());
+        let position = tc.draw(gs::integers::<usize>().max_value(2));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let root = tempfile::tempdir().unwrap();
+                let dir = root.path();
+                let scope = ClientScope {
+                    host: ReplicaId([1; 16]),
+                    pairing: "original".into(),
+                };
+                let first_cache = Cache::at(dir);
+                let (offer, bytes) = downloaded_offer(&scope, 1);
+                let first_ticket = Epoch::default().advance();
+                let first = first_cache
+                    .begin_phone_download(
+                        scope.clone(),
+                        offer,
+                        first_ticket.clone(),
+                    )
+                    .await
+                    .unwrap();
+                let requests = first.pending().await.unwrap();
+                assert_eq!(requests.len(), 3);
+                first
+                    .accept(reply_from(&requests[position], &bytes))
+                    .await
+                    .unwrap();
+
+                let restored = Cache::at(dir);
+                let mut next_scope = scope.clone();
+                if different_pair {
+                    next_scope.pairing = "re-paired".into();
+                }
+                if different_host {
+                    next_scope.host = ReplicaId([2; 16]);
+                }
+                // Distinct Epochs model independent phone processes. An old
+                // epoch staying current must not restore a retired disk lease.
+                let ticket = Epoch::default().advance();
+                let generation = if obsolete { 2 } else { 1 };
+                let (offer, _) = downloaded_offer(&next_scope, generation);
+                let expected_resume =
+                    next_scope == scope && !canceled && !obsolete;
+                let decision = if canceled {
+                    DownloadChoice::Stop(scope)
+                } else {
+                    DownloadChoice::AwaitingOffer(next_scope.clone())
+                };
+                restored
+                    .reconcile_phone_download(decision, ticket.clone())
+                    .await
+                    .unwrap();
+                let current = restored
+                    .begin_phone_download(next_scope, offer, ticket)
+                    .await
+                    .unwrap();
+                assert!(first_ticket.is_current());
+                let pending = current.pending().await.unwrap();
+                let mut expected = requests
+                    .iter()
+                    .map(|request| request.offset)
+                    .collect::<Vec<_>>();
+                if expected_resume {
+                    expected.remove(position);
+                    assert_eq!(first.transfer.lease, current.transfer.lease);
+                } else {
+                    assert_ne!(first.transfer.lease, current.transfer.lease);
+                    assert_eq!(
+                        first
+                            .accept(reply_from(
+                                &requests[(position + 1) % 3],
+                                &bytes
+                            ))
+                            .await
+                            .unwrap_err()
+                            .kind(),
+                        io::ErrorKind::Interrupted
+                    );
+                }
+                assert_eq!(
+                    pending
+                        .iter()
+                        .map(|request| request.offset)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                let disk = fs::read_dir(&restored.dir)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_type().unwrap().is_dir())
+                    .collect::<Vec<_>>();
+                assert_eq!(disk.len(), 1);
+                let entry = restored.entry(&current.transfer.key).unwrap();
+                assert_eq!(disk[0].path(), entry.dir);
+                assert!(
+                    directory_bytes(&entry.dir).unwrap()
+                        <= entry.reserved_bytes()
                 );
             });
     }
