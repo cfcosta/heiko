@@ -1,6 +1,6 @@
 //! Resolves native-owned public contributions for a particular window.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use heiko_ui_client::{
     ClientContribution,
@@ -17,7 +17,7 @@ use heiko_ui_client_luau::{
     composer::{Base, Props, Wrapper},
     contributions::Collection,
     list_page::ListPage,
-    status::{RunStatus, StatusSet},
+    status::{RunStatus, StatusLine, StatusSet},
 };
 use heiko_ui_data::theme::Palette;
 use heiko_ui_state::{
@@ -86,6 +86,76 @@ pub(super) struct Slot {
     pub mount: MountId,
     #[serde(skip)]
     unavailable: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct StatusInput {
+    pub project: Option<String>,
+    pub run: heiko_agent::tool::RunId,
+    pub view: RunStatus,
+}
+
+type StatusOutput = Result<Option<StatusLine>, String>;
+
+struct CachedStatus {
+    input: StatusInput,
+    output: StatusOutput,
+}
+
+#[derive(Default)]
+pub(super) struct StatusCache {
+    frames: RefCell<BTreeMap<MountId, CachedStatus>>,
+    #[cfg(test)]
+    renders: std::cell::Cell<usize>,
+}
+
+impl StatusCache {
+    pub(super) fn retain(&mut self, placed: &BTreeMap<MountId, Slot>) {
+        self.frames
+            .get_mut()
+            .retain(|mount, _| placed.contains_key(mount));
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.frames.get_mut().clear();
+    }
+
+    fn render(
+        &self,
+        slot: &Slot,
+        status: &StatusSet,
+        input: &StatusInput,
+    ) -> StatusOutput {
+        let mut frames = self.frames.borrow_mut();
+        if let Some(cached) = frames.get(&slot.mount)
+            && cached.input == *input
+        {
+            return cached.output.clone();
+        }
+        #[cfg(test)]
+        self.renders.set(self.renders.get() + 1);
+        let output = status
+            .render_contribution(
+                &slot.owner,
+                &input.view,
+                &Cancellation::default(),
+            )
+            .unwrap_or(Ok(None))
+            .map_err(|error| error.safe_summary());
+        frames.insert(
+            slot.mount,
+            CachedStatus {
+                input: input.clone(),
+                output: output.clone(),
+            },
+        );
+        output
+    }
+
+    #[cfg(test)]
+    pub(super) fn renders(&self) -> usize {
+        self.renders.get()
+    }
 }
 
 impl Slot {
@@ -568,7 +638,8 @@ impl RuneShellState {
         installation: u64,
         placement: &Arc<()>,
         frame: &ContentFrame<'_>,
-        status_input: Option<&RunStatus>,
+        status_input: Option<&StatusInput>,
+        status_cache: &StatusCache,
     ) -> El {
         let unavailable = |reason: String| {
             col()
@@ -628,13 +699,8 @@ impl RuneShellState {
         };
         match &entry.view {
             View::Status(status) => {
-                let result = status_input.and_then(|run| {
-                    status.render_contribution(
-                        &slot.owner,
-                        run,
-                        &Cancellation::default(),
-                    )
-                });
+                let result = status_input
+                    .map(|input| status_cache.render(slot, status, input));
                 match result {
                     Some(Ok(Some(line))) => {
                         let mut row = rune::row()
@@ -645,7 +711,7 @@ impl RuneShellState {
                         }
                         row
                     }
-                    Some(Err(error)) => unavailable(error.safe_summary()),
+                    Some(Err(error)) => unavailable(error),
                     _ => el(),
                 }
             }
@@ -1440,6 +1506,128 @@ return ui.stack(children_used)
                 element.text.as_deref() != Some("Beta status")
                     || element.exiting
             }));
+        }
+    }
+    #[test]
+    fn client_child_slots_cache_statuses_for_the_exact_placed_input() {
+        for count in [0, 1, 2] {
+            let state = fixture();
+            let root_id = identity("status-cache-layout", "window");
+            let mut catalog = root::Catalog::default();
+            let source = format!(
+                r#"
+local ui = require("heiko").ui
+local root_calls = 0
+return ui.root {{ id = "window", render = function(window, _, _, children)
+    root_calls += 1
+    local rows = {{ ui.text("Root render " .. tostring(root_calls)) }}
+    local placed = 0
+    for _, slot in window.slots do
+        if slot.point == "run_status" and placed < {count} then
+            table.insert(rows, children[slot.name])
+            placed += 1
+        end
+    end
+    return ui.stack(rows)
+end }}
+"#
+            );
+            catalog
+                .register_luau(
+                    root_id.clone(),
+                    1,
+                    [("client".into(), source)].into(),
+                    "client".into(),
+                )
+                .unwrap();
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                (1440.0, 900.0),
+                &catalog,
+                &root::Choice::Installed(root_id),
+            )
+            .unwrap();
+            let calls = |runner: &RuneScreenRunner| {
+                super::super::luau_root::status_renders(runner.state())
+            };
+            let root_marker = runner
+                .elements()
+                .into_iter()
+                .find_map(|node| {
+                    (!node.exiting)
+                        .then_some(node.text)
+                        .flatten()
+                        .filter(|text| text.starts_with("Root render "))
+                })
+                .unwrap();
+            assert_eq!(calls(&runner), count);
+            for _ in 0..8 {
+                runner.invalidate();
+                runner.settle();
+            }
+            assert_eq!(calls(&runner), count);
+
+            let issue = |runner: &mut RuneScreenRunner, name: &str| {
+                let mut run = runner
+                    .state()
+                    .with_workspace(|ws| ws.synced.runs[0].clone());
+                run.issue = Some(name.into());
+                runner
+                    .state_mut()
+                    .apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+                runner.invalidate();
+                runner.settle();
+            };
+            issue(&mut runner, "fail-status");
+            assert_eq!(calls(&runner), count * 2);
+            place(&runner, &root_marker);
+            let has = |runner: &RuneScreenRunner, text: &str| {
+                runner.elements().iter().any(|el| {
+                    !el.exiting
+                        && el
+                            .text
+                            .as_deref()
+                            .is_some_and(|value| value.contains(text))
+                })
+            };
+            assert_eq!(has(&runner, "child-alpha"), count >= 1);
+            assert!(!has(&runner, "Alpha status"));
+            assert!(!has(&runner, "private row payload"));
+            assert_eq!(has(&runner, "Beta status"), count == 2);
+
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(calls(&runner), count * 2);
+            issue(&mut runner, "recovered");
+            assert_eq!(calls(&runner), count * 3);
+            assert_eq!(has(&runner, "Alpha status"), count >= 1);
+            assert!(!has(&runner, "child-alpha"));
+            place(&runner, &root_marker);
+
+            mount(
+                runner.state_mut(),
+                "child-alpha",
+                &ALPHA.replace("Alpha", "New alpha"),
+            )
+            .unwrap();
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(calls(&runner), count * 3 + usize::from(count != 0));
+            assert_eq!(has(&runner, "New alpha status"), count >= 1);
+            assert!(!has(&runner, "Alpha status"));
+            let expected = calls(&runner);
+            runner.state_mut().navigate_workspace(Route::inbox());
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(calls(&runner), expected);
+            assert!(!has(&runner, "New alpha status"));
+            runner
+                .state_mut()
+                .navigate_workspace(Route::Run(RunId("active".into())));
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(calls(&runner), expected + count);
+            assert_eq!(has(&runner, "New alpha status"), count >= 1);
         }
     }
 }

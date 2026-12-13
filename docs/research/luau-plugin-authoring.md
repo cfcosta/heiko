@@ -125,6 +125,9 @@ shows the complete source and event lifecycle.
 
 A status line can use just the context of its extension point. This
 illustrative `src/client.luau` needs no service import or host entry.
+The callback renders from its run input and immutable package resources. Rune
+can reuse the same result while the selected run, contribution and input stay
+the same.
 
 ```luau
 --!strict

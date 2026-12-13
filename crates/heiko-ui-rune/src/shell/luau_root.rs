@@ -33,7 +33,7 @@ use rune::{El, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
-    client_children::{Children, Slot},
+    client_children::{Children, Slot, StatusCache, StatusInput},
     client_fields::{self, Context, Control, Mounted},
     client_page::{PageEntry, ReleasePages},
     navigation::KnownPages,
@@ -76,6 +76,17 @@ pub(super) fn capture_installed_root_press(
     (*installation, move |state, source| {
         client.lock().unwrap().activate(state, captured, source);
     })
+}
+
+#[cfg(test)]
+pub(super) fn status_renders(state: &RuneShellState) -> usize {
+    let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    else {
+        panic!("expected an installed Luau root");
+    };
+    live.lock().unwrap().status_cache.renders()
 }
 
 pub(super) fn prepare(
@@ -171,7 +182,7 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
-    ) -> (Self, Option<RunStatus>) {
+    ) -> (Self, Option<StatusInput>) {
         Self::capture_with_children(
             state,
             viewport,
@@ -189,7 +200,7 @@ impl Input {
         selected: &PackageId,
         children: &Children,
         staged_pages: Option<&ReleasePages>,
-    ) -> (Self, Option<RunStatus>) {
+    ) -> (Self, Option<StatusInput>) {
         let (
             navigation,
             issues_graph,
@@ -255,8 +266,12 @@ impl Input {
                         .iter()
                         .any(|slot| slot.point == Point::RunStatus)
                 })
-                .map(|run| RunStatus {
-                    issue: run.issue.clone(),
+                .map(|run| StatusInput {
+                    project: navigation.project.clone(),
+                    run: run.id.clone(),
+                    view: RunStatus {
+                        issue: run.issue.clone(),
+                    },
                 });
             let slots = state.legacy_child_slots(
                 workspace.route(),
@@ -348,6 +363,7 @@ pub(crate) struct Live {
     installation: u64,
     input: Option<Input>,
     rendered: Option<Rendered>,
+    status_cache: StatusCache,
     failure: Option<String>,
     registry: Registry<Target>,
     dispatcher: Dispatcher,
@@ -375,6 +391,7 @@ impl Live {
             installation,
             input: None,
             rendered: None,
+            status_cache: StatusCache::default(),
             failure: None,
             registry: Registry::default(),
             dispatcher: Dispatcher::default(),
@@ -452,6 +469,7 @@ impl Live {
     }
 
     fn expire_frame(&mut self) {
+        self.status_cache.clear();
         if let Some(current) = self.rendered.take() {
             self.registry.unmount(current.mount);
         }
@@ -567,6 +585,7 @@ impl Live {
                 (*mount, placement)
             })
             .collect();
+        self.status_cache.retain(&public_children);
         self.rendered = Some(Rendered {
             owner,
             mount,
@@ -584,7 +603,7 @@ impl Live {
         state: &RuneShellState,
         frame: ContentFrame<'_>,
         live: &Arc<Mutex<Self>>,
-        status_input: Option<&RunStatus>,
+        status_input: Option<&StatusInput>,
     ) -> El {
         let Some(current) = &self.rendered else {
             return self.draw_recovery(state, frame.theme, live);
@@ -625,6 +644,7 @@ impl Live {
                             placement,
                             &child_frame,
                             status_input,
+                            &self.status_cache,
                         ));
                     }
                     Some(state.draw_legacy_child(
