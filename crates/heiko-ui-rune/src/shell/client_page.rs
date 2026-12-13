@@ -47,6 +47,40 @@ pub struct Submission {
     pub origin: Origin,
     pub operation: Frozen,
     pub initiator: MountId,
+    pub authority: CommandAuthority,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandAuthority {
+    HostPolicy,
+    Installed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandKey {
+    pub initiator: MountId,
+    pub origin: Origin,
+    pub project: String,
+    pub operation: OperationId,
+}
+
+impl Submission {
+    pub fn key(&self) -> CommandKey {
+        CommandKey {
+            initiator: self.initiator,
+            origin: self.origin.clone(),
+            project: self.operation.request().project.clone(),
+            operation: self.operation.request().id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandReport {
+    Admitted,
+    Refused,
+    Outcome(heiko_ui_client::operation::Outcome),
+    Unknown,
 }
 
 pub struct Mounted {
@@ -54,6 +88,7 @@ pub struct Mounted {
     owner: Owner,
     origin: Origin,
     query: QueryKey,
+    authority: CommandAuthority,
     mount: MountId,
     live: Mutex<Live>,
 }
@@ -65,6 +100,7 @@ struct Live {
     read_state: &'static str,
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
+    command_report: Option<(OperationId, CommandReport)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -129,6 +165,37 @@ impl Mounted {
         project: String,
         window: u64,
     ) -> Result<Arc<Self>, String> {
+        Self::with_authority(
+            source,
+            origin,
+            project,
+            window,
+            CommandAuthority::HostPolicy,
+        )
+    }
+
+    pub(super) fn new_installed(
+        source: ListPage,
+        origin: Origin,
+        project: String,
+        window: u64,
+    ) -> Result<Arc<Self>, String> {
+        Self::with_authority(
+            source,
+            origin,
+            project,
+            window,
+            CommandAuthority::Installed,
+        )
+    }
+
+    fn with_authority(
+        source: ListPage,
+        origin: Origin,
+        project: String,
+        window: u64,
+        authority: CommandAuthority,
+    ) -> Result<Arc<Self>, String> {
         let id = &source.page().contribution;
         if id.package != origin.package {
             return Err(
@@ -156,6 +223,7 @@ impl Mounted {
             owner,
             origin,
             query,
+            authority,
             mount,
             live: Mutex::new(Live {
                 frame: None,
@@ -164,6 +232,7 @@ impl Mounted {
                 read_state: "loading",
                 bindings,
                 dispatcher: Dispatcher::default(),
+                command_report: None,
             }),
         });
         mounted.publish(&ReadState::Loading)?;
@@ -414,8 +483,20 @@ impl Mounted {
         .render(&frame.plan);
         match drawn {
             Ok(frame) => {
-                let body =
-                    frame.view.key("client-project-page").w_full().h_full();
+                let body = match &live.command_report {
+                    Some((_, report)) => rune::col()
+                        .w_full()
+                        .h_full()
+                        .child(
+                            rune::text(command_report_text(report))
+                                .key("client-page-command-status"),
+                        )
+                        .child(frame.view),
+                    None => frame.view,
+                }
+                .key("client-project-page")
+                .w_full()
+                .h_full();
                 if live.active { body } else { body.inert() }
             }
             Err(_) => {
@@ -480,10 +561,34 @@ impl Mounted {
                 origin: self.origin.clone(),
                 operation,
                 initiator: self.mount,
+                authority: self.authority,
             }),
             Err(_) => {
                 dispatcher.finish(accepted.request);
             }
+        }
+    }
+}
+
+fn command_report_text(report: &CommandReport) -> &'static str {
+    use heiko_ui_client::operation::Outcome;
+    match report {
+        CommandReport::Admitted | CommandReport::Outcome(Outcome::Accepted) => {
+            "Saving change"
+        }
+        CommandReport::Refused => "Change was refused",
+        CommandReport::Outcome(Outcome::Denied) => "Change denied",
+        CommandReport::Outcome(Outcome::Applied { .. }) => "Change saved",
+        CommandReport::Outcome(Outcome::Conflict { .. }) => {
+            "This record changed before the save"
+        }
+        CommandReport::Outcome(Outcome::Invalid) => "Invalid change",
+        CommandReport::Outcome(Outcome::Unsupported) => {
+            "This change is unavailable"
+        }
+        CommandReport::Unknown
+        | CommandReport::Outcome(Outcome::NeedsReview) => {
+            "Check whether the change was saved"
         }
     }
 }
@@ -590,7 +695,7 @@ impl RuneShellState {
             return None;
         };
         let mounted = self.mounted_client_page(&plugin, &page)?;
-        if mounted.origin.principal != super::desktop_layout::LOCAL_PUBLISHER {
+        if mounted.authority != CommandAuthority::Installed {
             return None;
         }
         let scope = &mounted.query.scope;
@@ -707,6 +812,32 @@ impl RuneShellState {
         } else {
             false
         }
+    }
+
+    /// Updates the initiating mount if it still owns this operation.
+    pub fn report_client_command(
+        &self,
+        key: &CommandKey,
+        report: CommandReport,
+    ) -> bool {
+        let Some(page) = self.client_pages.values().find(|page| {
+            page.mount == key.initiator
+                && page.origin == key.origin
+                && page.query.scope.project == key.project
+        }) else {
+            return false;
+        };
+        let mut live = page.live.lock().expect("mounted project page");
+        if !live.active
+            || !live.dispatcher.tracks(key.operation)
+            || live.command_report.as_ref().is_some_and(|(id, last)| {
+                *id == key.operation && last == &report
+            })
+        {
+            return false;
+        }
+        live.command_report = Some((key.operation, report));
+        true
     }
 
     pub fn take_client_submissions(&mut self) -> Vec<Submission> {

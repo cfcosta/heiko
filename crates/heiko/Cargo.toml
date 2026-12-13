@@ -29,6 +29,7 @@ heiko-tools-host.workspace = true
 heiko-vcs.workspace = true
 heiko-perf.workspace = true
 heiko-ui.workspace = true
+heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true
@@ -53,6 +54,7 @@ heiko-store.workspace = true
 heiko-testing.workspace = true
 image = { workspace = true, features = ["png"] }
 serde.workspace = true
+sqlx.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 toml.workspace = true

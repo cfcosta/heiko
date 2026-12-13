@@ -196,6 +196,10 @@ impl Dispatcher {
         Ok(Accepted { request, effect })
     }
 
+    pub fn tracks(&self, operation: RequestId) -> bool {
+        self.by_request.contains_key(&operation)
+    }
+
     pub fn is_pending(&self, proposal: &Proposal) -> bool {
         self.pending.contains_key(&Pending::from(proposal))
     }

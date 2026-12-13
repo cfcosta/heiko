@@ -371,7 +371,7 @@ impl RuneShellState {
                         principal: LOCAL_PUBLISHER.to_owned(),
                         package: package.clone(),
                     };
-                    if let Ok(page) = super::client_page::Mounted::new(
+                    if let Ok(page) = super::client_page::Mounted::new_installed(
                         source,
                         origin,
                         project.clone(),

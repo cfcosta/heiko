@@ -7,6 +7,9 @@ use std::{
 };
 
 use heiko_agent::agent::Agent;
+#[path = "fixtures/client-checklist/installed.rs"]
+mod installed;
+
 use heiko_luau_plugins::LuauPluginsUi;
 use heiko_luau_plugins_host::{
     LuauPluginsHost,
@@ -58,16 +61,19 @@ use heiko_ui_state::{
     client_reads::{Request, Subscriptions},
     update::HostUpdate,
 };
+use installed::{
+    INVOICE,
+    INVOICE_BASE,
+    InstalledChecklist,
+    LAYOUT,
+    MAIL,
+    PROJECT,
+    PROVIDER,
+    SERVICE,
+    pool,
+    seed_checklist,
+};
 use serde_json::{Value, json};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
-
-const PROVIDER: &str = "garden-records";
-const LAYOUT: &str = "garden-layout";
-const SERVICE: &str = "garden-records.tasks";
-const PROJECT: &str = "garden";
-const MAIL: &str = "mail";
-const INVOICE: &str = "9007199254740993";
-const INVOICE_BASE: &str = "revision-opaque-b";
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -333,42 +339,6 @@ impl World {
             writes
         })
     }
-}
-
-async fn seed_checklist(
-    store: &Arc<Kv>,
-    database: &Path,
-    prefix: &str,
-    second_row: &str,
-    base: &str,
-    identical: bool,
-) {
-    let mut tx = store.session().await;
-    let mail = if identical { "Identical" } else { "Mail" };
-    let invoice = if identical { "Identical" } else { "Invoice" };
-    tx.put(
-        &format!("{prefix}{MAIL}"),
-        json!({"id":MAIL,"revision":"r-a","title":mail,"done":false}),
-    );
-    tx.put(
-        &format!("{prefix}{second_row}"),
-        json!({"id":second_row,"revision":base,"title":invoice,"done":false}),
-    );
-    tx.commit().await.unwrap();
-    let counter = pool(database).await;
-    sqlx::query("CREATE TABLE effect_count (id TEXT NOT NULL)")
-        .execute(&counter)
-        .await
-        .unwrap();
-    sqlx::query("CREATE TRIGGER count_mutations AFTER UPDATE OF value ON kv BEGIN INSERT INTO effect_count VALUES (new.key); END")
-        .execute(&counter).await.unwrap();
-    counter.close().await;
-}
-
-async fn pool(path: &Path) -> SqlitePool {
-    SqlitePool::connect_with(SqliteConnectOptions::new().filename(path))
-        .await
-        .unwrap()
 }
 
 fn policy() -> Policy {
@@ -719,168 +689,15 @@ fn client_local_checklist_keeps_record_identity_under_reorder_conflict_and_denia
 #[test]
 fn client_service_installed_window_executes_exact_invoice_with_default_policy()
 {
-    use heiko_luau_plugins::Standing;
-    use heiko_luau_plugins_host::{
-        client_fixture::PIN_FILE,
-        client_pins::SchemaPins,
-        packages,
-    };
-    use heiko_ui_client::read::ReadState;
-    use heiko_ui_plugin::{
-        client_services::{Error, INSTALLED_PRINCIPAL},
-        vcs::Open,
-    };
-    use heiko_vcs::{Identity, JjVcs};
+    use heiko_ui_plugin::client_services::{Error, INSTALLED_PRINCIPAL};
 
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    let data = root.join("data");
-    let provider = root.join("provider");
-    let layout = root.join("layout");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/client-checklist");
-    for (folder, files) in [
-        (
-            &provider,
-            &[
-                "heiko.toml",
-                "src/plugin.luau",
-                "src/contract.luau",
-                "src/client.luau",
-            ][..],
-        ),
-        (&layout, &["heiko.toml", "src/client.luau"][..]),
-    ] {
-        for file in files {
-            let dest = folder.join(file);
-            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-            std::fs::copy(
-                fixtures.join(folder.file_name().unwrap()).join(file),
-                dest,
-            )
-            .unwrap();
-        }
-    }
-    let export = packages::read(&provider)
-        .unwrap()
-        .public_contract()
-        .unwrap()
-        .unwrap();
-    let imports = packages::read(&layout)
-        .unwrap()
-        .manifest
-        .client
-        .unwrap()
-        .imports;
-    let pins = resolve(
-        &PackageId::new(LAYOUT),
-        &[],
-        &[PublishedService {
-            provider: PackageId::new(PROVIDER),
-            name: SERVICE.to_owned(),
-            schema: export.schema.0["tasks"].clone(),
-        }],
-        &BTreeMap::new(),
-        imports,
-        &Resolutions::new(),
-    )
-    .unwrap();
-    std::fs::write(
-        layout.join(PIN_FILE),
-        serde_json::to_vec(&SchemaPins::from_resolutions(&pins)).unwrap(),
-    )
-    .unwrap();
-    std::fs::create_dir_all(layout.join("tests")).unwrap();
-    std::fs::write(layout.join("tests/install.luau"), r#"
-local t = require('heiko').test
-t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Finish Invoice') end)
-"#).unwrap();
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .unwrap();
-    let io = runtime.handle().clone();
-    let stores = root.join("stores");
-    let database = stores.join(PROVIDER).join("garden.db");
-    let project = ProjectCtx {
-        id: PROJECT.into(),
-        name: PROJECT.to_owned(),
-        repos: vec![],
-    };
-    let (registry, runs) = runtime.block_on(async {
-        let vcs = JjVcs {
-            identity: Identity::default(),
-        };
-        let found = packages::install(&provider, &data, &vcs).await.unwrap();
-        let installed = packages::install(&layout, &data, &vcs).await.unwrap();
-        assert_eq!(installed.repository, found.repository);
-        let repo = heiko_ui_plugin::vcs::Vcs::open(
-            &vcs,
-            &found.repository,
-            Open::Existing,
-        )
-        .await
-        .unwrap();
-        let registry =
-            Registry::at(found.repository, data.join("allowed.json"), || {})
-                .with_stores(Arc::new(Stores::at(stores)));
-        registry.load_built_in().await;
-        registry.lists_projects(std::slice::from_ref(&project));
-        registry.reload(&*repo, &installed.commit).await;
-        for package in [PROVIDER, LAYOUT] {
-            let review = registry
-                .overview()
-                .await
-                .plugins
-                .into_iter()
-                .find(|entry| entry.name == package)
-                .unwrap();
-            let Standing::Waiting { grown } = review.standing else {
-                panic!("expected to review {package}: {:?}", review.standing);
-            };
-            if package == LAYOUT {
-                assert!(grown.contains(&format!(
-                    "read {SERVICE}.list through {PROVIDER}"
-                )));
-                assert!(grown.contains(&format!(
-                    "run {SERVICE}.finish through {PROVIDER}"
-                )));
-            }
-            registry.allow(package, &grown).await.unwrap();
-            registry.reload(&*repo, &installed.commit).await;
-        }
-        let store = registry.stores().of(PROVIDER, PROJECT).await.unwrap();
-        seed_checklist(
-            &store,
-            &database,
-            "test-record/",
-            INVOICE,
-            INVOICE_BASE,
-            false,
-        )
-        .await;
-        (registry, heiko_store_sqlite::memory().await.unwrap())
-    });
-    let config = HostConfig {
-        credentials: Credentials::new(root.join("config")),
-        model: Some("test-model".to_owned()),
-        store: root.join("run.db"),
-        repos: root.join("repos"),
-        settings: root.join("model.json"),
-        project_list: root.join("projects.json"),
-        home: Some(root.join("home")),
-        services: Services::default(),
-    };
-    let (host, events) = Host::with_agent_no_jobs(
-        runtime,
-        Agent::new(ScriptedModel::new()),
-        runs,
-        config,
-    );
-    let service = registry.client_service_port();
-    let (host, channels) = host.with_service(service.clone()).drive(events);
+    let mut fixture = InstalledChecklist::with_port(std::convert::identity);
+    let channels = fixture.take_channels();
+    let root = fixture.directory.path();
+    let host = &fixture.host;
+    let io = &fixture.io;
+    let registry = &fixture.registry;
+    let service = &fixture.service;
     let host_id = host.replica_id().to_string();
     let mut state = RuneShellState::new_workspace(1280.0);
     state.apply_host_update(
@@ -927,13 +744,6 @@ t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Fini
     assert_eq!(request.target.revision.as_str(), INVOICE_BASE);
 
     io.block_on(async {
-        let counter = pool(&database).await;
-        let effects = || {
-            sqlx::query_scalar::<_, String>(
-                "SELECT id FROM effect_count ORDER BY rowid",
-            )
-            .fetch_all(&counter)
-        };
         assert!(matches!(
             service.submit(origin.clone(), operation.clone()).await,
             Err(Error::Denied)
@@ -946,7 +756,7 @@ t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Fini
             .submit(operation.clone());
         assert_eq!(wrong.admitted.await.unwrap(), Ok(Admission::Refused));
         assert_eq!(wrong.answer.await.unwrap().result, Ok(Outcome::Denied));
-        assert!(effects().await.unwrap().is_empty());
+        assert!(fixture.effects().await.is_empty());
         let client = channels.events_tx.installed_client(origin.clone());
         let mut expected = None;
         for _ in 0..2 {
@@ -963,7 +773,7 @@ t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Fini
             assert!(matches!(answer, Outcome::Applied { .. }));
             assert_eq!(*expected.get_or_insert_with(|| answer.clone()), answer);
             assert_eq!(
-                effects().await.unwrap(),
+                fixture.effects().await,
                 [format!("test-record/{INVOICE}")]
             );
         }
@@ -995,11 +805,6 @@ t.case('installed checklist fixture', function() t.equal('Finish Invoice', 'Fini
         let rejected = client.submit(operation.clone());
         assert_eq!(rejected.admitted.await.unwrap(), Ok(Admission::Refused));
         assert_eq!(rejected.answer.await.unwrap().result, Ok(Outcome::Denied));
-        assert_eq!(
-            effects().await.unwrap(),
-            [format!("test-record/{INVOICE}")]
-        );
-        counter.close().await;
+        assert_eq!(fixture.effects().await, [format!("test-record/{INVOICE}")]);
     });
-    host.detach();
 }

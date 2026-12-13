@@ -18,12 +18,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+mod desktop_submissions_tests;
 mod scripted_demo;
 
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
     host::{
+        Admission,
         Host,
         HostChannels,
         HostConfig,
@@ -33,9 +36,14 @@ use heiko_ui::{
     },
     mirror::Mirrored,
 };
+use heiko_ui_client::operation::{
+    Outcome as ClientOutcome,
+    Status as ClientStatus,
+};
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 #[cfg(test)]
 use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::client_services::Error as ClientServiceError;
 use heiko_ui_rune::{
     ComposerImage,
     DesktopAction,
@@ -44,7 +52,13 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
-    shell::client_page::{InstalledRead, InstalledReadReply},
+    shell::client_page::{
+        CommandAuthority,
+        CommandKey,
+        CommandReport,
+        InstalledRead,
+        InstalledReadReply,
+    },
     view,
 };
 use heiko_ui_state::{
@@ -297,6 +311,8 @@ struct LiveBridge {
     installed_read_generation: u64,
     installed_reads_tx: std_mpsc::Sender<InstalledReadReply>,
     installed_reads_rx: std_mpsc::Receiver<InstalledReadReply>,
+    client_reports_tx: std_mpsc::Sender<(CommandKey, CommandReport)>,
+    client_reports_rx: std_mpsc::Receiver<(CommandKey, CommandReport)>,
     _instance_lock: Option<std::fs::File>,
 }
 
@@ -343,6 +359,7 @@ impl LiveBridge {
         });
 
         let (installed_reads_tx, installed_reads_rx) = std_mpsc::channel();
+        let (client_reports_tx, client_reports_rx) = std_mpsc::channel();
         Self {
             host,
             events_tx,
@@ -355,6 +372,8 @@ impl LiveBridge {
             installed_read_generation: 0,
             installed_reads_tx,
             installed_reads_rx,
+            client_reports_tx,
+            client_reports_rx,
             _instance_lock: instance_lock,
         }
     }
@@ -389,8 +408,90 @@ impl LiveBridge {
             );
         }
         changed |= self.poll_installed_reads(state);
+        changed |= self.poll_client_submissions(state);
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
+        changed
+    }
+
+    fn poll_client_submissions(&self, state: &mut RuneShellState) -> bool {
+        for request in state.take_client_submissions() {
+            if self.closed.is_cancelled() {
+                break;
+            }
+            let key = request.key();
+            let client = match request.authority {
+                CommandAuthority::Installed => {
+                    self.events_tx.installed_client(request.origin)
+                }
+                CommandAuthority::HostPolicy => {
+                    self.events_tx.client(request.origin)
+                }
+            };
+            let submission = client.submit(request.operation);
+            let reports = self.client_reports_tx.clone();
+            let wake = Arc::clone(&self.waker_slot);
+            let closed = self.closed.clone();
+            self.host.spawn(move |_| async move {
+                let send = |report| {
+                    if reports.send((key.clone(), report)).is_ok()
+                        && let Ok(slot) = wake.lock()
+                        && let Some(waker) = slot.as_ref()
+                    {
+                        waker();
+                    }
+                };
+                let admitted = tokio::select! {
+                    result = submission.admitted => result.ok(),
+                    () = closed.cancelled() => {
+                        send(CommandReport::Unknown);
+                        return;
+                    }
+                };
+                match admitted {
+                    Some(Ok(Admission::Accepted)) => send(CommandReport::Admitted),
+                    Some(Ok(Admission::Refused)) => send(CommandReport::Refused),
+                    _ => {}
+                }
+                let answer = tokio::select! {
+                    answer = submission.answer => answer.ok(),
+                    () = closed.cancelled() => {
+                        send(CommandReport::Unknown);
+                        return;
+                    }
+                };
+                if let Some(answer) = answer
+                    && answer.id == key.operation
+                    && answer.origin == key.origin
+                    && answer.project == key.project
+                {
+                    let definite = match answer.result {
+                        Ok(result) => Some(result),
+                        Err(ClientServiceError::Denied) => Some(ClientOutcome::Denied),
+                        Err(ClientServiceError::Invalid | ClientServiceError::ChangedPayload) => Some(ClientOutcome::Invalid),
+                        Err(_) => None,
+                    };
+                    if let Some(result) = definite {
+                        send(CommandReport::Outcome(result));
+                        return;
+                    }
+                }
+                send(CommandReport::Unknown);
+                let status = tokio::select! {
+                    result = client.status(key.project.clone(), key.operation) => result,
+                    () = closed.cancelled() => return,
+                };
+                if status.id == key.operation && status.origin == key.origin && status.project == key.project
+                    && let Ok(ClientStatus::Terminal { version: 1, outcome }) = status.result
+                {
+                    send(CommandReport::Outcome(outcome));
+                }
+            });
+        }
+        let mut changed = false;
+        while let Ok((key, report)) = self.client_reports_rx.try_recv() {
+            changed |= state.report_client_command(&key, report);
+        }
         changed
     }
 
@@ -429,6 +530,11 @@ impl LiveBridge {
 
     fn shutdown(&self) {
         self.closed.cancel();
+        if let Ok(slot) = self.waker_slot.lock()
+            && let Some(waker) = slot.as_ref()
+        {
+            waker();
+        }
     }
 }
 
