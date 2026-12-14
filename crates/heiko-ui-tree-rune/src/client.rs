@@ -74,6 +74,26 @@ pub struct Frame {
     pub controls: BTreeMap<String, Handle>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chrome {
+    Main,
+    MainAligned,
+    Rail,
+    Header,
+    Footer,
+}
+
+fn is_structural_pane(node: &Node) -> bool {
+    match node {
+        Node::Styled { content, .. } => is_structural_pane(content),
+        Node::Header { .. }
+        | Node::Footer { .. }
+        | Node::Split { .. }
+        | Node::VirtualList { .. } => true,
+        _ => false,
+    }
+}
+
 impl<S: 'static, T: Eq> Draw<'_, S, T> {
     pub fn render(&self, plan: &Plan) -> Result<Frame, String> {
         self.render_with_inputs(plan, &|_, _| None)
@@ -95,19 +115,26 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<Frame, String> {
         let mut controls = BTreeMap::new();
-        let view = self.node(plan.root(), &mut controls, input, shortcuts)?;
+        let view = self.node(
+            plan.root(),
+            Chrome::Main,
+            &mut controls,
+            input,
+            shortcuts,
+        )?;
         Ok(Frame { view, controls })
     }
 
     fn node(
         &self,
         node: &Node,
+        chrome: Chrome,
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
         let defaults = Style::default();
-        let (node, style, styled) = match node {
+        let (node, style, _styled) = match node {
             Node::Styled { style, content } => (content.as_ref(), style, true),
             node => (node, &defaults, false),
         };
@@ -123,21 +150,57 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
             Node::Text { text: label, .. } => {
                 let hierarchy = style.text.unwrap_or(TextHierarchy::Body);
-                let kind = match hierarchy {
-                    TextHierarchy::Caption => Type::CAPTION,
-                    TextHierarchy::Body => Type::BODY,
-                    TextHierarchy::Heading => Type::HEADING,
-                };
-                let quiet = to_rune_color(palette.text);
-                let view = text_wrapped(
-                    label.clone(),
-                    kind,
-                    tint(quiet).unwrap_or(quiet),
-                );
-                if hierarchy == TextHierarchy::Heading {
-                    view.role("heading").level(2)
-                } else {
-                    view
+                match (hierarchy, chrome) {
+                    (TextHierarchy::Heading, Chrome::Rail) => text_styled(
+                        label.clone(),
+                        Type::CAPTION,
+                        tint(to_rune_color(palette.muted))
+                            .unwrap_or_else(|| to_rune_color(palette.muted)),
+                    )
+                    .pt(sp(3.0))
+                    .pb(sp(1.0))
+                    .px(sp(2.5))
+                    .role("heading")
+                    .level(2),
+                    (TextHierarchy::Heading, _) => text_wrapped(
+                        label.clone(),
+                        Type::HEADING,
+                        tint(to_rune_color(palette.bright))
+                            .unwrap_or_else(|| to_rune_color(palette.bright)),
+                    )
+                    .role("heading")
+                    .level(2),
+                    (
+                        TextHierarchy::Caption,
+                        Chrome::Rail | Chrome::Header | Chrome::Footer,
+                    ) => {
+                        let quiet = to_rune_color(palette.muted);
+                        text_styled(
+                            label.clone(),
+                            Type::CAPTION,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                        .shrink_by(0.0)
+                    }
+                    (
+                        TextHierarchy::Caption,
+                        Chrome::Main | Chrome::MainAligned,
+                    ) => {
+                        let quiet = to_rune_color(palette.text_soft);
+                        text_wrapped(
+                            label.clone(),
+                            Type::CAPTION,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                    }
+                    (TextHierarchy::Body, _) => {
+                        let quiet = to_rune_color(palette.text);
+                        text_wrapped(
+                            label.clone(),
+                            Type::BODY,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                    }
                 }
             }
             Node::Badge { text, hot, .. } => draw_badge_with_ink(
@@ -146,75 +209,141 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 palette,
                 tint(to_rune_color(palette.text_soft)),
             ),
-            Node::Row { children, .. } => self.layout(
-                row().items_center(),
+            Node::Row { children, .. } => self.layout_row(
+                style, chrome, children, controls, input, shortcuts,
+            )?,
+            Node::Stack { children, .. } => self.layout(
+                col(),
                 style,
+                chrome,
                 children,
                 controls,
                 input,
                 shortcuts,
             )?,
-            Node::Stack { children, .. } => {
-                self.layout(col(), style, children, controls, input, shortcuts)?
-            }
             Node::Header {
                 header: bar,
                 content,
-            }
-            | Node::Footer {
-                footer: bar,
-                content,
             } => {
-                let bar = self
-                    .node(bar, controls, input, shortcuts)?
+                let bar_inner =
+                    self.node(bar, Chrome::Header, controls, input, shortcuts)?;
+                let bar = col()
                     .w_full()
-                    .shrink_by(0.);
-                let content = self
-                    .node(content, controls, input, shortcuts)?
+                    .shrink_by(0.)
+                    .fill(to_rune_color(palette.panel))
+                    .border_sides(
+                        [0.0, 0.0, size::LINE, 0.0],
+                        to_rune_color(palette.rule),
+                    )
+                    .px(sp(if self.compact { 3.0 } else { 4.0 }))
+                    .py(sp(2.0))
+                    .child(bar_inner);
+                let pad_content = !is_structural_pane(content);
+                let mut body = self
+                    .node(content, chrome, controls, input, shortcuts)?
                     .w_full()
                     .h(0.)
                     .min_h(0.)
                     .grow(1.);
-                let children = if matches!(node, Node::Footer { .. }) {
-                    [content, bar]
-                } else {
-                    [bar, content]
-                };
-                fill_pane(col()).children(children)
+                if pad_content {
+                    body = col()
+                        .w_full()
+                        .h(0.)
+                        .min_h(0.)
+                        .grow(1.)
+                        .px(sp(if self.compact { 4.0 } else { 5.0 }))
+                        .py(sp(4.0))
+                        .child(body);
+                }
+                fill_pane(col()).children([bar, body])
+            }
+            Node::Footer {
+                footer: bar,
+                content,
+            } => {
+                let bar_inner =
+                    self.node(bar, Chrome::Footer, controls, input, shortcuts)?;
+                let bar = col()
+                    .w_full()
+                    .shrink_by(0.)
+                    .fill(to_rune_color(palette.panel))
+                    .border_sides(
+                        [size::LINE, 0.0, 0.0, 0.0],
+                        to_rune_color(palette.rule),
+                    )
+                    .px(sp(if self.compact { 2.0 } else { 4.0 }))
+                    .py(sp(if self.compact { 1.5 } else { 2.0 }))
+                    .child(bar_inner);
+                let pad_content = !is_structural_pane(content);
+                let mut body = self
+                    .node(content, chrome, controls, input, shortcuts)?
+                    .w_full()
+                    .h(0.)
+                    .min_h(0.)
+                    .grow(1.);
+                if pad_content {
+                    body = col()
+                        .w_full()
+                        .h(0.)
+                        .min_h(0.)
+                        .grow(1.)
+                        .px(sp(if self.compact { 4.0 } else { 5.0 }))
+                        .py(sp(4.0))
+                        .child(body);
+                }
+                fill_pane(col()).children([body, bar])
             }
             Node::Split {
                 width,
                 rail,
                 content,
             } => {
-                let rail = self.node(rail, controls, input, shortcuts)?;
-                let content = self.node(content, controls, input, shortcuts)?;
+                let rail_structural = is_structural_pane(rail);
+                let rail_el =
+                    self.node(rail, Chrome::Rail, controls, input, shortcuts)?;
+                let content_structural = is_structural_pane(content);
+                let content_el = self.node(
+                    content,
+                    Chrome::Main,
+                    controls,
+                    input,
+                    shortcuts,
+                )?;
                 let width = f32::from(*width).min(self.width * 0.45);
+                let mut rail_box = col()
+                    .key("client-split-rail")
+                    .w(width)
+                    .h_full()
+                    .min_w(0.)
+                    .min_h(0.)
+                    .shrink_by(0.)
+                    .fill(to_rune_color(palette.panel))
+                    .border_sides(
+                        [0.0, size::LINE, 0.0, 0.0],
+                        to_rune_color(palette.rule),
+                    );
+                if !rail_structural {
+                    rail_box = rail_box.px(sp(2.5)).py(sp(2.5));
+                }
+                let mut content_box = col()
+                    .key("client-split-content")
+                    .w(0.)
+                    .h_full()
+                    .min_w(0.)
+                    .min_h(0.)
+                    .grow(1.)
+                    .fill(to_rune_color(palette.bg));
+                if !content_structural {
+                    content_box = content_box
+                        .px(sp(if self.compact { 4.0 } else { 6.0 }))
+                        .py(sp(if self.compact { 3.5 } else { 5.0 }));
+                }
                 fill_pane(row())
-                    .child(
-                        col()
-                            .key("client-split-rail")
-                            .w(width)
-                            .h_full()
-                            .min_w(0.)
-                            .min_h(0.)
-                            .shrink_by(0.)
-                            .child(fill_pane(rail)),
-                    )
-                    .child(
-                        col()
-                            .key("client-split-content")
-                            .w(0.)
-                            .h_full()
-                            .min_w(0.)
-                            .min_h(0.)
-                            .grow(1.)
-                            .child(fill_pane(content)),
-                    )
+                    .child(rail_box.child(fill_pane(rail_el)))
+                    .child(content_box.child(fill_pane(content_el)))
             }
-            Node::VirtualList { key, list } => {
-                self.virtual_list(key, list, controls, input, shortcuts)?
-            }
+            Node::VirtualList { key, list } => self
+                .virtual_list(key, list, chrome, controls, input, shortcuts)?,
             Node::Input { key, label, .. } => {
                 input(key, label).ok_or_else(|| {
                     "client text field has no native binding".to_owned()
@@ -314,22 +443,28 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         self.control(*binding, key, None, controls)?;
                     (id, Some(handle))
                 };
+                let selected = style.selected == Some(true);
+                let is_primary =
+                    !disabled && style.tone == Some(GraphTone::Info);
+                let is_danger = !disabled && style.tone == Some(GraphTone::Bad);
                 let quiet = to_rune_color(if disabled {
                     palette.muted
+                } else if is_primary || selected {
+                    palette.bright
+                } else if is_danger {
+                    palette.red
+                } else if matches!(chrome, Chrome::Header | Chrome::Footer) {
+                    palette.text_soft
                 } else {
                     palette.text
                 });
-                let ink = if disabled {
+                let ink = if disabled || is_primary || is_danger {
                     quiet
                 } else {
                     tint(quiet).unwrap_or(quiet)
                 };
-                let label_text = text_styled(label.clone(), Type::LABEL, ink);
-                let label_text = if styled {
-                    label_text.wrap_anywhere().shrink()
-                } else {
-                    label_text.truncate()
-                };
+                let label_text =
+                    text_styled(label.clone(), Type::LABEL, ink).truncate();
                 let mut button = el()
                     .key(id)
                     .role("button")
@@ -342,16 +477,106 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         size::BUTTON
                     })
                     .min_w(0.0)
-                    .px(sp(3.0))
-                    .center()
-                    .radius(radius::CONTROL)
-                    .fill(to_rune_color(if style.selected == Some(true) {
-                        palette.selected
-                    } else {
-                        palette.card
-                    }))
-                    .border(size::LINE, to_rune_color(palette.border_strong))
                     .child(label_text);
+
+                if is_primary {
+                    button = button
+                        .px(sp(3.0))
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::CONTROL)
+                        .fill(to_rune_color(palette.accent))
+                        .border(size::LINE, to_rune_color(palette.accent));
+                    if !self.compact && chrome == Chrome::Main {
+                        button = button.self_start();
+                    }
+                } else if is_danger {
+                    button = button
+                        .px(sp(3.0))
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::CONTROL)
+                        .fill(to_rune_color(palette.danger_surface))
+                        .border(size::LINE, to_rune_color(palette.red_border));
+                    if !self.compact && chrome == Chrome::Main {
+                        button = button.self_start();
+                    }
+                } else {
+                    button = match chrome {
+                        Chrome::Rail => {
+                            let b = button
+                                .px(sp(2.5))
+                                .center_y()
+                                .justify_start()
+                                .radius(radius::CONTROL);
+                            if selected {
+                                b.fill(to_rune_color(palette.selected))
+                                    .border_sides(
+                                        [0.0, 0.0, 0.0, 2.0],
+                                        to_rune_color(palette.accent),
+                                    )
+                            } else {
+                                b
+                            }
+                        }
+                        Chrome::Footer => {
+                            let mut b = button
+                                .px(sp(2.0))
+                                .center()
+                                .radius(radius::CONTROL);
+                            if self.compact {
+                                b = b.grow(1.0);
+                            }
+                            if selected {
+                                b.fill(to_rune_color(palette.selected))
+                                    .border_sides(
+                                        [2.0, 0.0, 0.0, 0.0],
+                                        to_rune_color(palette.accent),
+                                    )
+                            } else {
+                                b
+                            }
+                        }
+                        Chrome::Header => {
+                            let b = button
+                                .px(sp(2.5))
+                                .center()
+                                .shrink_by(0.0)
+                                .radius(radius::CONTROL);
+                            if selected {
+                                b.border_sides(
+                                    [0.0, 0.0, 2.0, 0.0],
+                                    to_rune_color(palette.accent),
+                                )
+                            } else {
+                                b
+                            }
+                        }
+                        Chrome::Main | Chrome::MainAligned => {
+                            let mut b = button
+                                .px(sp(3.5))
+                                .center()
+                                .radius(radius::CONTROL)
+                                .fill(to_rune_color(if selected {
+                                    palette.selected
+                                } else {
+                                    palette.card
+                                }))
+                                .border(
+                                    size::LINE,
+                                    to_rune_color(if selected {
+                                        palette.accent_border
+                                    } else {
+                                        palette.border
+                                    }),
+                                );
+                            if !self.compact && chrome == Chrome::Main {
+                                b = b.self_start();
+                            }
+                            b
+                        }
+                    };
+                }
 
                 if let Some(selected) = style.selected {
                     button = button.checked(selected).focus_selected(selected);
@@ -362,20 +587,27 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             .keyboard_focus_only()
                             .preserve_focus_on_press(true);
                     }
+                    let hover = to_rune_color(if is_primary {
+                        palette.blue
+                    } else if is_danger {
+                        palette.red_soft
+                    } else {
+                        palette.raised
+                    });
                     let press = Rc::clone(&self.on_press);
                     button = with_shortcut(
                         button
                             .focusable(true)
                             .press_on_return()
                             .cursor(Cursor::Pointer)
-                            .hover_fill(to_rune_color(palette.raised))
+                            .hover_fill(hover)
                             .on_press_tx::<S>(move |state, tx| {
                                 press(state, handle, tx)
                             }),
                         shortcuts(handle),
                     );
                 } else {
-                    button = button.disabled(true);
+                    button = button.disabled(true).opacity(0.45);
                 }
                 button
             }
@@ -386,6 +618,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         &self,
         key: &NodeKey,
         list: &VirtualList,
+        chrome: Chrome,
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
@@ -400,8 +633,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             .rows
             .iter()
             .map(|row| {
-                let view =
-                    self.node(&row.content, controls, input, shortcuts)?;
+                let view = self.node(
+                    &row.content,
+                    chrome,
+                    controls,
+                    input,
+                    shortcuts,
+                )?;
                 Ok((
                     row.id.clone(),
                     format!("item:{}", row.id.0),
@@ -515,10 +753,52 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         Ok((id, handle))
     }
 
+    fn layout_row(
+        &self,
+        style: &Style,
+        chrome: Chrome,
+        children: &[Node],
+        controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<El, String> {
+        let mut base = row().items_center();
+        if matches!(chrome, Chrome::Rail | Chrome::Footer) {
+            base = base.w_full();
+        }
+        let base = match style.align {
+            None => base,
+            Some(Alignment::Start) => base.items_start(),
+            Some(Alignment::Center) => base.items_center(),
+            Some(Alignment::End) => base.items_end(),
+        };
+        let gap = match style.spacing.unwrap_or(Spacing::Normal) {
+            Spacing::None => 0.0,
+            Spacing::Small => 1.0,
+            Spacing::Normal => 2.0,
+            Spacing::Large => 4.0,
+        };
+        let rail_nav_row = chrome == Chrome::Rail
+            && !children.is_empty()
+            && is_button_node(&children[0])
+            && (children.len() == 1 || !is_button_node(&children[1]));
+        let mut rendered = Vec::with_capacity(children.len());
+        for (index, node) in children.iter().enumerate() {
+            let mut item =
+                self.node(node, chrome, controls, input, shortcuts)?;
+            if rail_nav_row && index == 0 {
+                item = item.grow(1.0);
+            }
+            rendered.push(item);
+        }
+        Ok(base.gap(sp(gap)).min_w(0.0).children(rendered))
+    }
+
     fn layout(
         &self,
         layout: El,
         style: &Style,
+        chrome: Chrome,
         children: &[Node],
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
@@ -536,11 +816,26 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Spacing::Normal => 2.0,
             Spacing::Large => 4.0,
         };
+        let child_chrome = if style.align.is_some() && chrome == Chrome::Main {
+            Chrome::MainAligned
+        } else {
+            chrome
+        };
         let children = children
             .iter()
-            .map(|node| self.node(node, controls, input, shortcuts))
+            .map(|node| {
+                self.node(node, child_chrome, controls, input, shortcuts)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(layout.gap(sp(gap)).min_w(0.0).children(children))
+    }
+}
+
+fn is_button_node(node: &Node) -> bool {
+    match node {
+        Node::Styled { content, .. } => is_button_node(content),
+        Node::Button { .. } => true,
+        _ => false,
     }
 }
 

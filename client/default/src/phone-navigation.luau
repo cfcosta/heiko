@@ -16,7 +16,10 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			then labeled(phone.title, "Back", nav.back(), "phone-back")
 			else labeled(phone.project or "Projects", "Menu", nav.open_overlay(DRAWER), "phone-menu"),
 		ui.button("Search", nav.phone("search"), "phone-search"),
-		labeled("+", "New run", nav.go({route = "new_run"}), "phone-new-run"),
+		ui.style(ui.button("+", nav.go({route = "new_run"}), "phone-new-run"), {
+			accessible_name = "New run",
+			tone = "info",
+		}),
 	}
 	local secondary: {heiko.Piece} = {}
 	if phone.details then

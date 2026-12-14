@@ -67,7 +67,8 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		return ui.style(control, {selected = inbox.showing_done == done})
 	end
 	local tabs = ui.row({tab("Waiting", inbox.waiting, false), tab("Done", inbox.done, true)})
-	local header = if compact then tabs else ui.stack({tabs, ui.button("New run", nav.inbox({kind = "new_run"}), "new-run")})
+	local new_run = ui.style(ui.button("New run", nav.inbox({kind = "new_run"}), "new-run"), {tone = "info"})
+	local header = if compact then tabs else ui.row({tabs, new_run})
 	local source: heiko.VirtualSource = {
 		key = if inbox.showing_done then "inbox-done" else "inbox-waiting",
 		count = inbox.count,

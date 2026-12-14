@@ -6,7 +6,8 @@ local direnv_contributions = require("direnv-contributions")
 
 local function initials(name: string): string
 	local first = utf8.offset(name, 2)
-	return if first then string.sub(name, 1, first - 1) else name
+	local letter = if first then string.sub(name, 1, first - 1) else name
+	return string.upper(letter)
 end
 
 local function render(window: heiko.Window, nav: heiko.Navigation, name_field: heiko.Piece, create_only: boolean?): (heiko.Piece, heiko.Overlay)
