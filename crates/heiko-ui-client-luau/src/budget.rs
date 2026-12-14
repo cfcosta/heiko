@@ -441,27 +441,20 @@ pub(crate) fn evaluate<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, sync::atomic::AtomicU64};
-
-    use heiko_ui_client::ApiVersion;
+    use std::sync::atomic::AtomicU64;
 
     use super::*;
     use crate::{ClientVm, Program};
 
     fn program(modules: &[(&str, &str)]) -> Program {
-        Program {
-            package: PackageId::new("checklist"),
-            api: ApiVersion::V1,
-            modules: Arc::new(
-                modules
-                    .iter()
-                    .map(|(name, source)| {
-                        (name.to_string(), source.to_string())
-                    })
-                    .collect::<BTreeMap<_, _>>(),
-            ),
-            sdk: "return {}".to_owned(),
-        }
+        Program::with_sdk(
+            PackageId::new("checklist"),
+            modules
+                .iter()
+                .map(|(name, source)| (name.to_string(), source.to_string()))
+                .collect(),
+            "return {}".to_owned(),
+        )
     }
 
     fn limits(instructions: u64) -> Limits {

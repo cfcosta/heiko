@@ -1,6 +1,9 @@
 //! Stages verified client archives using locally approved inputs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Arc, OnceLock, RwLock},
+};
 
 use heiko_ui_client::{
     PackageId,
@@ -294,7 +297,11 @@ fn program(
         }
     }
     Ok((
-        Program::v1(metadata.package.clone(), modules),
+        Program::v1_with_bytecode(
+            metadata.package.clone(),
+            modules,
+            bundle_bytecode_cache(verified.digest()),
+        ),
         entry.to_owned(),
     ))
 }
@@ -330,9 +337,38 @@ fn program_trusted(
         ));
     }
     Ok((
-        Program::v1(metadata.package.clone(), modules),
+        Program::v1_with_bytecode(
+            metadata.package.clone(),
+            modules,
+            bundle_bytecode_cache(verified.digest()),
+        ),
         entry.to_owned(),
     ))
+}
+
+/// Maximum number of distinct verified bundle digests kept in the bytecode cache.
+const MAX_CACHED_BUNDLES: usize = 64;
+
+fn bundle_bytecode_cache(digest: &str) -> Arc<crate::bytecode::BytecodeCache> {
+    static CACHE: OnceLock<
+        RwLock<HashMap<String, Arc<crate::bytecode::BytecodeCache>>>,
+    > = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(existing) = cache
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(digest)
+        .cloned()
+    {
+        return existing;
+    }
+    let mut map = cache.write().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= MAX_CACHED_BUNDLES && !map.contains_key(digest) {
+        map.clear();
+    }
+    Arc::clone(map.entry(digest.to_owned()).or_insert_with(|| {
+        Arc::new(crate::bytecode::BytecodeCache::with_v1_sdk())
+    }))
 }
 
 fn visit(
@@ -545,5 +581,55 @@ return h.ui.root({
             Err(err) => err,
         };
         assert!(err.message.contains("reserved"), "{err:?}");
+    }
+
+    #[test]
+    fn bundle_bytecode_cache_is_shared_across_loads_of_same_verified_bundle() {
+        let entry = r#"
+local h = require("heiko")
+local helper = require("helper")
+return h.ui.root({
+    id = "root",
+    render = function()
+        return { piece = "text", text = helper }
+    end,
+})
+"#;
+        let verified = verified_bundle(&[
+            ("src/client.luau", entry),
+            ("src/helper.luau", "return 'cached-bundle'"),
+        ]);
+        let pins = BTreeMap::new();
+        let approval = Approval {
+            package: &verified.metadata().package,
+            digest: verified.digest(),
+            pins: &pins,
+        };
+        let first = load_contributions_trusted(
+            &verified,
+            &approval,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        let second =
+            load_contributions(&verified, &approval, &Cancellation::default())
+                .unwrap();
+        assert!(Arc::ptr_eq(
+            &first.program().bytecode,
+            &second.program().bytecode
+        ));
+        let client_bc = first
+            .program()
+            .bytecode
+            .cached_module("client")
+            .expect("client bytecode cached");
+        assert!(Arc::ptr_eq(
+            &client_bc,
+            &second
+                .program()
+                .bytecode
+                .cached_module("client")
+                .expect("shared client bytecode")
+        ));
     }
 }

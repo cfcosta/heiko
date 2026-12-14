@@ -1,8 +1,8 @@
 //! Invokes a provider's row transformation in a VM with no effect APIs.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
-use heiko_ui_client::{ApiVersion, PackageId};
+use heiko_ui_client::PackageId;
 use mlua::{FromLua, Function, Lua, Table};
 use serde_json::Value;
 
@@ -60,12 +60,8 @@ impl Patch<'_> {
         cancel: Cancellation,
         run: impl FnOnce(&Lua, Function) -> mlua::Result<T>,
     ) -> Result<T, Failure> {
-        let program = Program {
-            package: self.package,
-            api: ApiVersion::V1,
-            modules: Arc::new(self.modules),
-            sdk: SDK.to_owned(),
-        };
+        let program =
+            Program::with_sdk(self.package, self.modules, SDK.to_owned());
         let mut vm = ClientVm::new(program)?;
         let location = format!(
             "src/{}.luau {}.{}",
