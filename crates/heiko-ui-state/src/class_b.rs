@@ -1250,13 +1250,141 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::view::Item;
+    use crate::{
+        phones::PhoneUp,
+        test_support::{replica, run_id},
+        view::Item,
+        workspace::headless::HeadlessWorkspace,
+    };
 
     fn sample_run(id: &str, text: &str) -> RunView {
-        let mut run =
-            RunView::new(RunId(id.into()), "title", "coder", "model-a");
+        let mut run = RunView::new(run_id(id), "title", "coder", "model-a");
         run.items.push(Item::Text(text.into()));
         run
+    }
+
+    fn title_view_key(plugin: &str, page: &str) -> ViewKey {
+        ViewKey {
+            view: View::Title {
+                plugin: plugin.into(),
+                page: page.into(),
+                params: BTreeMap::new(),
+            },
+            layout: Layout::of(true, 400.),
+        }
+    }
+
+    fn phone_digest(
+        index: &mut ClassBMerkleIndex,
+        synced: &Synced,
+    ) -> (u64, RootDigest) {
+        let (_, generation, root) = index
+            .root_digests_for_devices(
+                synced,
+                &synced.crdt,
+                vec![("phone".into(), DotContext::new(), BTreeMap::new())],
+            )
+            .swap_remove(0);
+        (generation, root)
+    }
+
+    fn answer_phone_up(
+        index: &ClassBMerkleIndex,
+        phone: &mut HeadlessWorkspace,
+        up: PhoneUp,
+        budget: usize,
+        now: u64,
+    ) -> Option<Vec<PhoneUp>> {
+        match up {
+            PhoneUp::MerkleProbe {
+                generation,
+                domain,
+                target_root,
+                prefixes,
+            } => {
+                let ans = index.answer_probe_pinned(
+                    "phone",
+                    generation,
+                    domain,
+                    target_root,
+                    &prefixes,
+                )?;
+                Some(
+                    phone
+                        .apply_merkle_reply(
+                            generation,
+                            domain,
+                            target_root,
+                            &ans,
+                            now,
+                        )
+                        .ups,
+                )
+            }
+            PhoneUp::MerkleFetch {
+                generation,
+                domain,
+                target_root,
+                keys,
+            } => {
+                let (batches, deleted) = index.answer_fetch_pinned(
+                    "phone",
+                    generation,
+                    domain,
+                    target_root,
+                    &keys,
+                    budget,
+                )?;
+                let mut ups = Vec::new();
+                for b in batches {
+                    ups.extend(
+                        phone
+                            .apply_merkle_put(
+                                generation,
+                                domain,
+                                target_root,
+                                b.entries,
+                                &b.chunks,
+                                &deleted,
+                                now,
+                            )
+                            .ups,
+                    );
+                }
+                Some(ups)
+            }
+            _ => Some(Vec::new()),
+        }
+    }
+
+    fn drain_phone_reconcile(
+        index: &ClassBMerkleIndex,
+        phone: &mut HeadlessWorkspace,
+        mut ups: Vec<PhoneUp>,
+        budget: usize,
+        now: u64,
+        max_rounds: Option<usize>,
+        mut after_up: impl FnMut(&HeadlessWorkspace),
+    ) {
+        let mut rounds = 0usize;
+        while !ups.is_empty() {
+            rounds += 1;
+            if let Some(limit) = max_rounds {
+                assert!(
+                    rounds <= limit,
+                    "quiescent reconciliation must terminate"
+                );
+            }
+            let mut next = Vec::new();
+            for up in ups {
+                next.extend(
+                    answer_phone_up(index, phone, up, budget, now)
+                        .expect("pinned generation still retained"),
+                );
+                after_up(phone);
+            }
+            ups = next;
+        }
     }
 
     #[test]
@@ -1339,14 +1467,7 @@ mod tests {
         );
         let mut views = BTreeMap::new();
         views.insert(
-            ViewKey {
-                view: View::Title {
-                    plugin: "plugin-a".into(),
-                    page: "home".into(),
-                    params: BTreeMap::new(),
-                },
-                layout: Layout::of(true, 400.),
-            },
+            title_view_key("plugin-a", "home"),
             Built::Title { title: "ok".into() },
         );
         let persisted = PersistedReplica {
@@ -1444,14 +1565,6 @@ mod tests {
     fn multi_domain_merkle_sync_handles_deletions_reordering_and_persistence(
         tc: TestCase,
     ) {
-        let make_key = |plugin: &str, page: &str| ViewKey {
-            view: View::Title {
-                plugin: plugin.into(),
-                page: page.into(),
-                params: BTreeMap::new(),
-            },
-            layout: Layout::of(true, 400.),
-        };
         let make_view = |label: &str| Built::Title {
             title: label.to_owned(),
         };
@@ -1463,8 +1576,10 @@ mod tests {
             base.runs.push(sample_run(&format!("run-{i}"), "init"));
         }
         let mut base_views = BTreeMap::new();
-        base_views.insert(make_key("heiko-issues", "board"), make_view("v0"));
-        base_views.insert(make_key("heiko-memory", "notes"), make_view("m0"));
+        base_views
+            .insert(title_view_key("heiko-issues", "board"), make_view("v0"));
+        base_views
+            .insert(title_view_key("heiko-memory", "notes"), make_view("m0"));
 
         let mut host_synced = base.clone();
         let mut host_views = base_views.clone();
@@ -1490,11 +1605,13 @@ mod tests {
             host_synced.catalog.open_projects.push("repo-b".into());
         }
         if tc.draw(gs::booleans()) {
-            host_views.remove(&make_key("heiko-memory", "notes"));
+            host_views.remove(&title_view_key("heiko-memory", "notes"));
         }
         if tc.draw(gs::booleans()) {
-            host_views
-                .insert(make_key("heiko-issues", "board"), make_view("v1"));
+            host_views.insert(
+                title_view_key("heiko-issues", "board"),
+                make_view("v1"),
+            );
         }
         let phone_host_views = strip_views_for_phones(&host_views);
 
@@ -1581,14 +1698,7 @@ mod tests {
         }
         let mut views = BTreeMap::new();
         views.insert(
-            ViewKey {
-                view: View::Title {
-                    plugin: "heiko-issues".into(),
-                    page: "board".into(),
-                    params: BTreeMap::new(),
-                },
-                layout: Layout::of(true, 400.),
-            },
+            title_view_key("heiko-issues", "board"),
             Built::Title { title: "v0".into() },
         );
 
@@ -1670,14 +1780,8 @@ mod tests {
     fn class_b_merkle_index_matches_full_rebuild_over_random_mutations(
         tc: TestCase,
     ) {
-        let make_key = |idx: u8| ViewKey {
-            view: View::Title {
-                plugin: "heiko-issues".into(),
-                page: format!("p-{idx}"),
-                params: BTreeMap::new(),
-            },
-            layout: Layout::of(true, 400.),
-        };
+        let make_key =
+            |idx: u8| title_view_key("heiko-issues", &format!("p-{idx}"));
 
         let mut synced = Synced::default();
         let mut views_a: BTreeMap<ViewKey, Built> = BTreeMap::new();
@@ -1966,8 +2070,6 @@ mod tests {
 
     #[test]
     fn moving_host_three_key_witness_never_publishes_hybrid_state() {
-        use crate::{phones::PhoneUp, workspace::headless::HeadlessWorkspace};
-
         let make_synced = |v: &str| {
             let mut s = Synced::default();
             for id in ["run-a", "run-b", "run-c"] {
@@ -1981,26 +2083,16 @@ mod tests {
         let s2 = make_synced("2");
 
         let mut host_index = ClassBMerkleIndex::new();
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([9; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(9));
         phone.apply(&HostUpdate::Snapshot(Box::new(s0.clone())), 1);
 
         // Host publishes generation 1 ([1, 1, 1]).
-        let d1 = host_index.root_digests_for_devices(
-            &s1,
-            &s1.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        );
-        let (_, gen1, root1) = d1[0];
-        let mut ups = phone.reconcile_heartbeat(gen1, &root1);
+        let (gen1, root1) = phone_digest(&mut host_index, &s1);
+        let ups = phone.reconcile_heartbeat(gen1, &root1);
         assert!(!ups.is_empty());
 
         // Answer first probe round from gen1, then host moves to gen2 ([2, 2, 2])!
-        let d2 = host_index.root_digests_for_devices(
-            &s2,
-            &s2.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        );
-        let (_, gen2, root2) = d2[0];
+        let (gen2, root2) = phone_digest(&mut host_index, &s2);
         assert_eq!(gen2, gen1 + 1);
 
         // Even though host has moved to gen2, gen1's remaining probes/fetches
@@ -2011,65 +2103,14 @@ mod tests {
             root1,
             root2,
         ];
-        while !ups.is_empty() {
-            let mut next = Vec::new();
-            for up in ups {
-                match up {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        let ans = host_index
-                            .answer_probe_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &prefixes,
-                            )
-                            .expect("gen1 still retained");
-                        let applied = phone.apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            2,
-                        );
-                        next.extend(applied.ups);
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        let (batches, deleted) = host_index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
-                            )
-                            .expect("gen1 still retained");
-                        for b in batches {
-                            let applied = phone.apply_merkle_put(
-                                generation,
-                                domain,
-                                target_root,
-                                b.entries,
-                                &b.chunks,
-                                &deleted,
-                                2,
-                            );
-                            next.extend(applied.ups);
-                        }
-                    }
-                    _ => {}
-                }
+        drain_phone_reconcile(
+            &host_index,
+            &mut phone,
+            ups,
+            heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
+            2,
+            None,
+            |phone| {
                 // At EVERY intermediate step, visible state must be one of the
                 // coherent advertised generations — NEVER a hybrid [1, 2, 2]!
                 let vis = phone.root_digest();
@@ -2077,77 +2118,23 @@ mod tests {
                     valid_roots.contains(&vis),
                     "phone exposed hybrid state mid-reconciliation!"
                 );
-            }
-            ups = next;
-        }
+            },
+        );
         assert_eq!(phone.root_digest(), root1);
         assert_eq!(phone.confirmed_generation(), gen1);
         assert_eq!(phone.synced, s1);
 
         // Now deliver gen2 heartbeat and reconcile to final settled state [2, 2, 2].
-        let mut ups2 = phone.reconcile_heartbeat(gen2, &root2);
-        while !ups2.is_empty() {
-            let mut next = Vec::new();
-            for up in ups2 {
-                match up {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        let ans = host_index
-                            .answer_probe_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &prefixes,
-                            )
-                            .unwrap();
-                        let applied = phone.apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            3,
-                        );
-                        next.extend(applied.ups);
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        let (batches, deleted) = host_index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
-                            )
-                            .unwrap();
-                        for b in batches {
-                            let applied = phone.apply_merkle_put(
-                                generation,
-                                domain,
-                                target_root,
-                                b.entries,
-                                &b.chunks,
-                                &deleted,
-                                3,
-                            );
-                            next.extend(applied.ups);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            ups2 = next;
-        }
+        let ups2 = phone.reconcile_heartbeat(gen2, &root2);
+        drain_phone_reconcile(
+            &host_index,
+            &mut phone,
+            ups2,
+            heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
+            3,
+            None,
+            |_| {},
+        );
         assert_eq!(phone.root_digest(), root2);
         assert_eq!(phone.confirmed_generation(), gen2);
         assert_eq!(phone.synced, s2);
@@ -2155,20 +2142,13 @@ mod tests {
 
     #[test]
     fn live_stream_updates_during_reconciliation_are_not_rolled_back() {
-        use crate::{phones::PhoneUp, workspace::headless::HeadlessWorkspace};
-
         let mut s1 = Synced::default();
         s1.runs.push(sample_run("r1", "v1"));
         let mut host_index = ClassBMerkleIndex::new();
-        let d1 = host_index.root_digests_for_devices(
-            &s1,
-            &s1.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        );
-        let (_, gen1, root1) = d1[0];
+        let (gen1, root1) = phone_digest(&mut host_index, &s1);
 
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
-        let mut ups = phone.reconcile_heartbeat(gen1, &root1);
+        let mut phone = HeadlessWorkspace::new(replica(8));
+        let ups = phone.reconcile_heartbeat(gen1, &root1);
         assert!(!ups.is_empty());
 
         // While gen1 reconciliation is in flight, a newer live HostUpdate::Run arrives!
@@ -2176,68 +2156,15 @@ mod tests {
         phone.apply(&HostUpdate::Run(Box::new(newer_run.clone())), 5);
 
         // Finish delivering gen1's probes/puts: must NOT roll back `v2-streamed`!
-        while !ups.is_empty() {
-            let mut next = Vec::new();
-            for up in ups {
-                match up {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        let ans = host_index
-                            .answer_probe_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &prefixes,
-                            )
-                            .unwrap();
-                        let applied = phone.apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            6,
-                        );
-                        next.extend(applied.ups);
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        let (batches, deleted) = host_index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
-                            )
-                            .unwrap();
-                        for b in batches {
-                            let applied = phone.apply_merkle_put(
-                                generation,
-                                domain,
-                                target_root,
-                                b.entries,
-                                &b.chunks,
-                                &deleted,
-                                6,
-                            );
-                            next.extend(applied.ups);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            ups = next;
-        }
+        drain_phone_reconcile(
+            &host_index,
+            &mut phone,
+            ups,
+            heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
+            6,
+            None,
+            |_| {},
+        );
         assert_eq!(phone.synced.runs, vec![newer_run]);
     }
 
@@ -2248,112 +2175,34 @@ mod tests {
     /// instead of holding a session that can never finish.
     #[test]
     fn repeated_heartbeat_reasks_requests_lost_mid_reconcile() {
-        use crate::{phones::PhoneUp, workspace::headless::HeadlessWorkspace};
-
         let mut host_synced = Synced::default();
         host_synced.runs.push(sample_run("r-0", "s-2"));
         let mut host_index = ClassBMerkleIndex::new();
-        let digests = |index: &mut ClassBMerkleIndex, synced: &Synced| {
-            index
-                .root_digests_for_devices(
-                    synced,
-                    &synced.crdt,
-                    vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-                )
-                .swap_remove(0)
-        };
-        let (_, generation, root) = digests(&mut host_index, &host_synced);
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([12; 16]));
-
-        let answer = |index: &ClassBMerkleIndex,
-                      phone: &mut HeadlessWorkspace,
-                      up: PhoneUp|
-         -> Vec<PhoneUp> {
-            match up {
-                PhoneUp::MerkleProbe {
-                    generation,
-                    domain,
-                    target_root,
-                    prefixes,
-                } => {
-                    let ans = index
-                        .answer_probe_pinned(
-                            "phone",
-                            generation,
-                            domain,
-                            target_root,
-                            &prefixes,
-                        )
-                        .unwrap();
-                    phone
-                        .apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            1,
-                        )
-                        .ups
-                }
-                PhoneUp::MerkleFetch {
-                    generation,
-                    domain,
-                    target_root,
-                    keys,
-                } => {
-                    let (batches, deleted) = index
-                        .answer_fetch_pinned(
-                            "phone",
-                            generation,
-                            domain,
-                            target_root,
-                            &keys,
-                            512,
-                        )
-                        .unwrap();
-                    let mut ups = Vec::new();
-                    for b in batches {
-                        ups.extend(
-                            phone
-                                .apply_merkle_put(
-                                    generation,
-                                    domain,
-                                    target_root,
-                                    b.entries,
-                                    &b.chunks,
-                                    &deleted,
-                                    1,
-                                )
-                                .ups,
-                        );
-                    }
-                    ups
-                }
-                _ => Vec::new(),
-            }
-        };
+        let (generation, root) = phone_digest(&mut host_index, &host_synced);
+        let mut phone = HeadlessWorkspace::new(replica(12));
 
         let mut first = phone.reconcile_heartbeat(generation, &root);
         assert!(!first.is_empty());
         // One answer arrives; everything else, and what it asks next, is lost.
-        let _lost = answer(&host_index, &mut phone, first.remove(0));
+        let _lost =
+            answer_phone_up(&host_index, &mut phone, first.remove(0), 512, 1)
+                .unwrap();
         drop(first);
 
-        let (_, same_generation, same_root) =
-            digests(&mut host_index, &host_synced);
+        let (same_generation, same_root) =
+            phone_digest(&mut host_index, &host_synced);
         assert_eq!((same_generation, same_root), (generation, root));
-        let mut ups = phone.reconcile_heartbeat(generation, &root);
+        let ups = phone.reconcile_heartbeat(generation, &root);
         assert!(!ups.is_empty(), "the repeated heartbeat asks again");
-        for _ in 0..64 {
-            if ups.is_empty() {
-                break;
-            }
-            ups = ups
-                .into_iter()
-                .flat_map(|up| answer(&host_index, &mut phone, up))
-                .collect();
-        }
-        assert!(ups.is_empty(), "reconcile terminates");
+        drain_phone_reconcile(
+            &host_index,
+            &mut phone,
+            ups,
+            512,
+            1,
+            Some(64),
+            |_| {},
+        );
         assert_eq!(phone.root_digest(), root);
         assert_eq!(phone.synced, host_synced);
         assert_eq!(phone.confirmed_generation(), generation);
@@ -2363,11 +2212,9 @@ mod tests {
     fn moving_host_schedule_never_publishes_hybrid_and_converges_when_quiescent(
         tc: TestCase,
     ) {
-        use crate::{phones::PhoneUp, workspace::headless::HeadlessWorkspace};
-
         let mut host_synced = Synced::default();
         let mut host_index = ClassBMerkleIndex::new();
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([12; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(12));
         let mut valid_roots: Vec<RootDigest> = vec![phone.root_digest()];
 
         let mut in_flight: Vec<PhoneUp> = Vec::new();
@@ -2379,7 +2226,7 @@ mod tests {
             if tc.draw(gs::booleans()) {
                 let id =
                     format!("r-{}", tc.draw(gs::integers::<u8>().max_value(5)));
-                let rid = RunId(id.as_str().into());
+                let rid = run_id(&id);
                 if tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
                     host_synced.runs.retain(|r| r.id != rid);
                 } else if let Some(run) =
@@ -2391,12 +2238,8 @@ mod tests {
                         .runs
                         .push(sample_run(&id, &format!("s-{step}")));
                 }
-                let d = host_index.root_digests_for_devices(
-                    &host_synced,
-                    &host_synced.crdt,
-                    vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-                );
-                let (_, gen_id, root) = d[0];
+                let (gen_id, root) =
+                    phone_digest(&mut host_index, &host_synced);
                 valid_roots.push(root);
                 if tc.draw(gs::booleans()) {
                     in_flight.extend(phone.reconcile_heartbeat(gen_id, &root));
@@ -2409,61 +2252,14 @@ mod tests {
                     gs::integers::<usize>().max_value(in_flight.len() - 1),
                 );
                 let up = in_flight.remove(idx);
-                match up {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        if let Some(ans) = host_index.answer_probe_pinned(
-                            "phone",
-                            generation,
-                            domain,
-                            target_root,
-                            &prefixes,
-                        ) {
-                            let applied = phone.apply_merkle_reply(
-                                generation,
-                                domain,
-                                target_root,
-                                &ans,
-                                step as u64 + 1,
-                            );
-                            in_flight.extend(applied.ups);
-                        }
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        if let Some((batches, deleted)) = host_index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                512,
-                            )
-                        {
-                            for b in batches {
-                                let applied = phone.apply_merkle_put(
-                                    generation,
-                                    domain,
-                                    target_root,
-                                    b.entries,
-                                    &b.chunks,
-                                    &deleted,
-                                    step as u64 + 1,
-                                );
-                                in_flight.extend(applied.ups);
-                            }
-                        }
-                    }
-                    _ => {}
+                if let Some(more) = answer_phone_up(
+                    &host_index,
+                    &mut phone,
+                    up,
+                    512,
+                    step as u64 + 1,
+                ) {
+                    in_flight.extend(more);
                 }
             }
 
@@ -2477,80 +2273,19 @@ mod tests {
         }
 
         // Quiesce: host settles, deliver final heartbeat and drain to exact equality.
-        let d_final = host_index.root_digests_for_devices(
-            &host_synced,
-            &host_synced.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        );
-        let (_, final_gen, final_root) = d_final[0];
+        let (final_gen, final_root) =
+            phone_digest(&mut host_index, &host_synced);
         valid_roots.push(final_root);
-        let mut ups = phone.reconcile_heartbeat(final_gen, &final_root);
-        let mut rounds = 0usize;
-        while !ups.is_empty() {
-            rounds += 1;
-            assert!(rounds <= 64, "quiescent reconciliation must terminate");
-            let mut next = Vec::new();
-            for up in ups {
-                match up {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        let ans = host_index
-                            .answer_probe_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &prefixes,
-                            )
-                            .unwrap();
-                        let applied = phone.apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            1000,
-                        );
-                        next.extend(applied.ups);
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        let (batches, deleted) = host_index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                512,
-                            )
-                            .unwrap();
-                        for b in batches {
-                            let applied = phone.apply_merkle_put(
-                                generation,
-                                domain,
-                                target_root,
-                                b.entries,
-                                &b.chunks,
-                                &deleted,
-                                1000,
-                            );
-                            next.extend(applied.ups);
-                        }
-                    }
-                    _ => {}
-                }
-                assert!(valid_roots.contains(&phone.root_digest()));
-            }
-            ups = next;
-        }
+        let ups = phone.reconcile_heartbeat(final_gen, &final_root);
+        drain_phone_reconcile(
+            &host_index,
+            &mut phone,
+            ups,
+            512,
+            1000,
+            Some(64),
+            |phone| assert!(valid_roots.contains(&phone.root_digest())),
+        );
         assert_eq!(phone.root_digest(), final_root);
         assert_eq!(phone.synced, host_synced);
         assert!(phone.confirmed_generation() >= last_confirmed);

@@ -2001,16 +2001,58 @@ mod tests {
         class_b::ClassBMerkle,
         models::Effort,
         route::Route,
+        test_support::run_id,
         update::HostUpdate,
         workspace::headless::HeadlessWorkspace,
     };
 
-    fn run_id(s: &str) -> RunId {
-        RunId(s.into())
-    }
-
     fn sample_model() -> ModelChoice {
         ModelChoice::new("gpt-5.4", Effort::Medium)
+    }
+
+    fn dirty_mod(
+        repo: &str,
+        path: &str,
+        added: usize,
+        removed: usize,
+    ) -> ProjectWorkspaceDirtyFile {
+        ProjectWorkspaceDirtyFile {
+            repo: repo.into(),
+            path: path.into(),
+            kind: ChangeKind::Modified,
+            added,
+            removed,
+            diff: None,
+        }
+    }
+
+    fn dirty_added(
+        repo: &str,
+        path: &str,
+        added: usize,
+    ) -> ProjectWorkspaceDirtyFile {
+        ProjectWorkspaceDirtyFile {
+            repo: repo.into(),
+            path: path.into(),
+            kind: ChangeKind::Added,
+            added,
+            removed: 0,
+            diff: None,
+        }
+    }
+
+    fn conflict(
+        repo: &str,
+        path: &str,
+        resolution_state: ConflictResolutionState,
+    ) -> ProjectWorkspaceConflict {
+        ProjectWorkspaceConflict {
+            repo: repo.into(),
+            path: path.into(),
+            colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+            resolution_state,
+            diff: None,
+        }
     }
 
     fn sample_diff(
@@ -2119,27 +2161,18 @@ mod tests {
         assert!(!snap.is_dirty());
         assert_eq!(snap.sidebar_indicator(), None);
 
-        snap.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 1,
-            diff: None,
-        });
+        snap.dirty_files.push(dirty_mod("api", "src/auth.rs", 2, 1));
         assert!(snap.is_dirty());
         assert_eq!(
             snap.sidebar_indicator(),
             Some(WorkspaceSidebarIndicator::Dirty)
         );
 
-        snap.conflicts.push(ProjectWorkspaceConflict {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            colliding_runs: vec![run_id("run-a"), run_id("run-b")],
-            resolution_state: ConflictResolutionState::Unresolved,
-            diff: None,
-        });
+        snap.conflicts.push(conflict(
+            "api",
+            "src/auth.rs",
+            ConflictResolutionState::Unresolved,
+        ));
         assert!(snap.has_conflicts());
         assert_eq!(
             snap.sidebar_indicator(),
@@ -2171,27 +2204,20 @@ mod tests {
 
         // Dirty -> YourChanges + MoveToRun.
         let mut dirty = clean.clone();
-        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 3,
-            removed: 0,
-            diff: None,
-        });
+        dirty
+            .dirty_files
+            .push(dirty_mod("api", "src/auth.rs", 3, 0));
         let vm = view.view_model(Some(&dirty));
         assert_eq!(vm.surface, ProjectWorkspaceSurface::YourChanges);
         assert_eq!(vm.primary_action, Some(WorkspacePrimaryAction::MoveToRun));
 
         // Dirty + conflicted -> Conflicts wins + ResolveConflicts.
         let mut conflicted = dirty;
-        conflicted.conflicts.push(ProjectWorkspaceConflict {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            colliding_runs: vec![run_id("run-a"), run_id("run-b")],
-            resolution_state: ConflictResolutionState::Unresolved,
-            diff: None,
-        });
+        conflicted.conflicts.push(conflict(
+            "api",
+            "src/auth.rs",
+            ConflictResolutionState::Unresolved,
+        ));
         let vm = view.view_model(Some(&conflicted));
         assert_eq!(vm.surface, ProjectWorkspaceSurface::Conflicts);
         assert_eq!(
@@ -2272,14 +2298,9 @@ mod tests {
 
         let mut dirty = clean;
         dirty.revision = 2;
-        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 1,
-            removed: 0,
-            diff: None,
-        });
+        dirty
+            .dirty_files
+            .push(dirty_mod("api", "src/auth.rs", 1, 0));
         view.on_snapshot(&dirty);
         let _ = view.reduce(
             Some(&dirty),
@@ -2359,14 +2380,7 @@ mod tests {
     fn orphaned_queued_route_and_dependency_block_never_survive_into_view_model()
      {
         let mut snap = base_snapshot(1);
-        snap.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 0,
-            diff: None,
-        });
+        snap.dirty_files.push(dirty_mod("api", "src/auth.rs", 2, 0));
         snap.queued_route = Some(QueuedWorkspaceRoute {
             target_run: run_id("closed-run"),
             commit_title: "wip".into(),
@@ -3354,16 +3368,12 @@ mod tests {
                     if !self.backend.repo_names.is_empty()
                         && self.backend.dirty_files.is_empty()
                     {
-                        self.backend.dirty_files.push(
-                            ProjectWorkspaceDirtyFile {
-                                repo: self.backend.repo_names[0].clone(),
-                                path: "src/db.rs".into(),
-                                kind: ChangeKind::Modified,
-                                added: 3,
-                                removed: 1,
-                                diff: None,
-                            },
-                        );
+                        self.backend.dirty_files.push(dirty_mod(
+                            &self.backend.repo_names[0],
+                            "src/db.rs",
+                            3,
+                            1,
+                        ));
                         self.backend.dirty_added = 3;
                         self.backend.dirty_removed = 1;
                     }
@@ -3558,14 +3568,9 @@ mod tests {
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
         let mut dirty = base_snapshot(1);
         assert_eq!(&dirty.project, project);
-        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 0,
-            diff: None,
-        });
+        dirty
+            .dirty_files
+            .push(dirty_mod("api", "src/auth.rs", 2, 0));
         let cross_phone = tc.draw(gs::booleans());
         let apply = |ws: &mut HeadlessWorkspace, update: HostUpdate| {
             let update = if cross_phone {
@@ -3672,28 +3677,17 @@ mod tests {
         let mut view = ProjectWorkspaceViewState::default();
         let mut snap = base_snapshot(1);
         snap.conflicts = vec![
-            ProjectWorkspaceConflict {
-                repo: "api".into(),
-                path: "unresolved.rs".into(),
-                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
-                resolution_state: ConflictResolutionState::Unresolved,
-                diff: None,
-            },
-            ProjectWorkspaceConflict {
-                repo: "api".into(),
-                path: "ready.rs".into(),
-                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
-                resolution_state: ConflictResolutionState::ReadyToApply,
-                diff: None,
-            },
-            ProjectWorkspaceConflict {
-                repo: "api".into(),
-                path: "deleted.bin".into(),
-                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
-                resolution_state:
-                    ConflictResolutionState::MarkerlessNeedsChoice,
-                diff: None,
-            },
+            conflict(
+                "api",
+                "unresolved.rs",
+                ConflictResolutionState::Unresolved,
+            ),
+            conflict("api", "ready.rs", ConflictResolutionState::ReadyToApply),
+            conflict(
+                "api",
+                "deleted.bin",
+                ConflictResolutionState::MarkerlessNeedsChoice,
+            ),
         ];
         view.on_snapshot(&snap);
 
@@ -3880,22 +3874,8 @@ mod tests {
         let mut view = ProjectWorkspaceViewState::default();
         let mut dirty = base_snapshot(1);
         dirty.dirty_files = vec![
-            ProjectWorkspaceDirtyFile {
-                repo: "api".into(),
-                path: "src/a.rs".into(),
-                kind: ChangeKind::Modified,
-                added: 3,
-                removed: 1,
-                diff: None,
-            },
-            ProjectWorkspaceDirtyFile {
-                repo: "web".into(),
-                path: "src/b.ts".into(),
-                kind: ChangeKind::Added,
-                added: 4,
-                removed: 0,
-                diff: None,
-            },
+            dirty_mod("api", "src/a.rs", 3, 1),
+            dirty_added("web", "src/b.ts", 4),
         ];
         dirty.dirty_added = 7;
         dirty.dirty_removed = 1;
@@ -3947,11 +3927,8 @@ mod tests {
         let mut conflicted = dirty.clone();
         conflicted.revision = 2;
         conflicted.conflicts.push(ProjectWorkspaceConflict {
-            repo: "api".into(),
-            path: "src/a.rs".into(),
             colliding_runs: vec![run_id("run-a")],
-            resolution_state: ConflictResolutionState::Unresolved,
-            diff: None,
+            ..conflict("api", "src/a.rs", ConflictResolutionState::Unresolved)
         });
         view.on_snapshot(&conflicted);
         assert!(view.confirming_discard.is_none());
@@ -4040,14 +4017,7 @@ mod tests {
      {
         let mut view = ProjectWorkspaceViewState::default();
         let mut snap_a = base_snapshot(1);
-        snap_a.dirty_files = vec![ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/a.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 0,
-            diff: None,
-        }];
+        snap_a.dirty_files = vec![dirty_mod("api", "src/a.rs", 2, 0)];
         snap_a.repo_edit_identities.insert(
             "api".into(),
             WorkspaceRepoEditIdentity {
@@ -4066,14 +4036,7 @@ mod tests {
 
         // Replace with a different single file in repo `web` (same count = 1!).
         let mut snap_b = base_snapshot(2);
-        snap_b.dirty_files = vec![ProjectWorkspaceDirtyFile {
-            repo: "web".into(),
-            path: "src/b.tsx".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 0,
-            diff: None,
-        }];
+        snap_b.dirty_files = vec![dirty_mod("web", "src/b.tsx", 2, 0)];
         snap_b.repo_edit_identities.insert(
             "web".into(),
             WorkspaceRepoEditIdentity {
@@ -4418,14 +4381,9 @@ mod tests {
      {
         let mut view = ProjectWorkspaceViewState::default();
         let mut dirty = base_snapshot(1);
-        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/auth.rs".into(),
-            kind: ChangeKind::Modified,
-            added: 2,
-            removed: 0,
-            diff: None,
-        });
+        dirty
+            .dirty_files
+            .push(dirty_mod("api", "src/auth.rs", 2, 0));
         view.on_snapshot(&dirty);
         let _ = view.reduce(
             Some(&dirty),
@@ -4501,14 +4459,7 @@ mod tests {
      {
         let mut view = ProjectWorkspaceViewState::default();
         let mut dirty = base_snapshot(1);
-        dirty.dirty_files.push(ProjectWorkspaceDirtyFile {
-            repo: "api".into(),
-            path: "src/new.rs".into(),
-            kind: ChangeKind::Added,
-            added: 5,
-            removed: 0,
-            diff: None,
-        });
+        dirty.dirty_files.push(dirty_added("api", "src/new.rs", 5));
         view.on_snapshot(&dirty);
 
         let ev = view.reduce(

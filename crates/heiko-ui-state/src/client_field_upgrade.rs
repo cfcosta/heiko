@@ -277,7 +277,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::class_a::PersistedClassA;
+    use crate::{class_a::PersistedClassA, test_support::hlc_stamp as stamp};
 
     const PLUGIN: &str = "issues";
     const KEY: &str = "card-layout.draft";
@@ -321,10 +321,6 @@ mod tests {
             .unwrap(),
             origin,
         )
-    }
-
-    fn stamp(device: u8, now: u64) -> Hlc {
-        Hlc::new(now, 0, ReplicaId::from_bytes([device; 16]))
     }
 
     fn layout(mode: &str, expanded: bool) -> TypedValue {

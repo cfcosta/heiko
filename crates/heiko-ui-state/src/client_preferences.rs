@@ -170,11 +170,14 @@ impl Schema {
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
-    use heiko_crdt::{dot::ReplicaId, store::JoinSemilattice as _};
+    use heiko_crdt::store::JoinSemilattice as _;
     use heiko_ui_plugin::UiState;
 
     use super::*;
-    use crate::class_a::{PersistedClassA, is_draft_key};
+    use crate::{
+        class_a::{PersistedClassA, is_draft_key},
+        test_support::hlc_stamp as stamp,
+    };
 
     fn initial_scope() -> Scope {
         Scope {
@@ -213,10 +216,6 @@ mod tests {
             principal: principal.into(),
             package: scope.owner.clone(),
         }
-    }
-
-    fn stamp(device: u8, tick: u64) -> Hlc {
-        Hlc::new(tick, 0, ReplicaId::from_bytes([device; 16]))
     }
 
     #[hegel::test(test_cases = 64)]

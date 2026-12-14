@@ -71,7 +71,16 @@ mod tests {
     };
 
     use super::{driver::OutboxWriter, *};
-    use crate::{WorkspaceEvent, pairing::PairRequest, phones::PhoneUp};
+    use crate::{
+        WorkspaceEvent,
+        pairing::PairRequest,
+        phones::PhoneUp,
+        test_support::{
+            credentials as test_credentials,
+            default_credentials,
+            replica,
+        },
+    };
 
     /// What a session the phone replaced says, as when it paired with
     /// another computer, is dropped: that it was revoked would forget the
@@ -79,17 +88,9 @@ mod tests {
     /// was about to say.
     #[test]
     fn news_from_a_session_or_pairing_gone_is_dropped() {
-        let creds_a = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk-a".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([1; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
+        let creds_a = test_credentials(1, "desk-a", 1);
         let creds_b = Credentials {
-            host_id: ReplicaId::from_bytes([2; 16]),
+            host_id: replica(2),
             host: "desk-b".into(),
             ..creds_a.clone()
         };
@@ -178,15 +179,7 @@ mod tests {
     #[test]
     fn credentials_are_never_seen_half_written() {
         let dir = tempfile::tempdir().unwrap();
-        let credentials = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([3; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([7; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
+        let credentials = test_credentials(3, "desk", 7);
         store(dir.path(), Some(&credentials)).unwrap();
         let writing = Arc::new(AtomicBool::new(true));
         let writer = {
@@ -290,15 +283,7 @@ mod tests {
     }
 
     fn paired_credentials() -> Credentials {
-        Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        }
+        default_credentials()
     }
 
     /// A machine booted with credentials and connected on `conn_id`.
@@ -2475,28 +2460,9 @@ mod tests {
     /// incompatibility error.
     #[test]
     fn unreadable_numbered_update_does_not_advance_cursor_past_last_valid() {
-        let feed = ReplicaId::from_bytes([7; 16]);
-        let creds = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(creds.clone()),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let feed = replica(7);
+        let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
-        machine.handle(MachineEvent::SessionConnected {
-            from: session,
-            conn_id: 1,
-            executed: DotContext::new(),
-        });
 
         // Seq 10: valid numbered update.
         let valid_n = heiko_remote::Payload::encode_wire(
@@ -2596,28 +2562,9 @@ mod tests {
     /// apply partial bodies or set a resume cursor.
     #[test]
     fn incomplete_or_unreadable_snapshot_never_sets_resume_cursor() {
-        let feed = ReplicaId::from_bytes([8; 16]);
-        let creds = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(creds),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let feed = replica(8);
+        let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
-        machine.handle(MachineEvent::SessionConnected {
-            from: session,
-            conn_id: 1,
-            executed: DotContext::new(),
-        });
 
         let good_body = heiko_remote::Payload::encode_wire(
             &crate::update::HostUpdate::Snapshot(Box::default()),
@@ -2653,28 +2600,9 @@ mod tests {
     ) {
         use hegel::generators as gs;
 
-        let feed = ReplicaId::from_bytes([11; 16]);
-        let creds = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(creds),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let feed = replica(11);
+        let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
-        machine.handle(MachineEvent::SessionConnected {
-            from: session,
-            conn_id: 1,
-            executed: DotContext::new(),
-        });
 
         let flags: Vec<bool> =
             tc.draw(gs::vecs(gs::booleans()).min_size(1).max_size(15));
@@ -2723,28 +2651,9 @@ mod tests {
     /// transcript and terminal state.
     #[test]
     fn incremental_run_events_and_titles_request_replica_persistence() {
-        let feed = ReplicaId::from_bytes([12; 16]);
-        let creds = Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([1; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        };
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(creds),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let feed = replica(12);
+        let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
-        machine.handle(MachineEvent::SessionConnected {
-            from: session,
-            conn_id: 1,
-            executed: DotContext::new(),
-        });
 
         let run_id = heiko_agent::tool::RunId("run-live".into());
         let updates = [
@@ -3166,7 +3075,6 @@ mod outbox_view_tests {
         Credentials,
         DotContext,
         Down,
-        Fingerprint,
         ReplicaId,
         outbox::Outbox,
     };
@@ -3178,15 +3086,7 @@ mod outbox_view_tests {
     };
 
     fn credentials(host: u8) -> Credentials {
-        Credentials {
-            version: 1,
-            host_id: ReplicaId::from_bytes([host; 16]),
-            host: "desk".into(),
-            address: "127.0.0.1:7443".parse().unwrap(),
-            fingerprint: Fingerprint([2; 32]),
-            device: "d".repeat(22),
-            token: "t".repeat(43),
-        }
+        crate::test_support::credentials(host, "desk", 2)
     }
 
     /// Handles `event` as the phone does with a disk that stores every

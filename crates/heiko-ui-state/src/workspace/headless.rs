@@ -3193,15 +3193,15 @@ mod inbox_scope_tests {
     use super::*;
     use crate::{
         catalog::{Catalog, Project, Repo},
+        test_support::{replica, run_id},
         view::{Item, RunStatus},
     };
 
     #[test]
     fn saving_a_draft_preserves_a_delayed_peer_edit() {
         let key = "draft.new.project".to_owned();
-        let mut desktop =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        let mut desktop = HeadlessWorkspace::new(replica(1));
+        let mut phone = HeadlessWorkspace::new(replica(2));
         desktop
             .set_composer_draft(key.clone(), "Original".to_owned(), 10)
             .unwrap();
@@ -3250,7 +3250,7 @@ mod inbox_scope_tests {
     }
 
     fn waiting_run(id: &str, project: &str, repo: Option<&str>) -> RunView {
-        let mut run = RunView::new(RunId(id.into()), id, "coder", "test");
+        let mut run = RunView::new(run_id(id), id, "coder", "test");
         run.project = ProjectId::from(project);
         if let Some(repo_id) = repo {
             run.repos.push(RepoId(repo_id.into()));
@@ -3404,11 +3404,13 @@ mod inbox_scope_tests {
 #[cfg(test)]
 mod plugin_ui_tests {
     use hegel::{TestCase, generators as gs};
-    use heiko_crdt::dot::Hlc;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::class_a::ClassAState;
+    use crate::{
+        class_a::ClassAState,
+        test_support::{hlc_stamp, replica},
+    };
 
     const PLUGIN: &str = "heiko-mcp";
 
@@ -3416,17 +3418,8 @@ mod plugin_ui_tests {
     /// `millis` by another replica.
     fn echo(key: &str, value: Option<Value>, millis: u64) -> HostUpdate {
         let mut host = ClassAState::new();
-        let delta = host.set_ui(
-            PLUGIN,
-            key,
-            value,
-            ReplicaId::from_bytes([9; 16]),
-            Hlc {
-                millis,
-                logical: 0,
-                replica: ReplicaId::from_bytes([9; 16]),
-            },
-        );
+        let delta =
+            host.set_ui(PLUGIN, key, value, replica(9), hlc_stamp(9, millis));
         HostUpdate::ClassADelta(Box::new(delta))
     }
 
