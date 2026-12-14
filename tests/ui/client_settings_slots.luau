@@ -14,7 +14,11 @@ local function fetch(app, project)
 	t.equal(request.action.act, "settings_view")
 	t.equal(request.action.plugin, "heiko-compaction")
 	t.equal(request.action.fields, "luau-settings/heiko-compaction/" .. (project or "") .. "/")
-	assert(request.key:find("heiko-settings-child/", 1, true) == 1)
+	assert(
+		request.key:find("heiko-plugin-details-settings/", 1, true) == 1
+			or request.key:find("heiko-settings-child/", 1, true) == 1,
+		"unexpected settings fetch key: " .. tostring(request.key)
+	)
 	return request
 end
 

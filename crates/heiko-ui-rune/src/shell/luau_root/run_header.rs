@@ -9,6 +9,8 @@ use heiko_ui_client::run_header::{
     ForkFailure,
     ReviewOffer,
 };
+use heiko_ui_kit_rune::theme::{size, sp};
+use heiko_ui_plugin::points::{self, AtRun};
 use heiko_ui_state::{
     client_workspace::SelectedRun,
     route::Route,
@@ -18,10 +20,11 @@ use heiko_ui_state::{
 };
 
 use super::canonical_digest as digest;
-use crate::RuneShellState;
+use crate::state::{RuneShellState, ShellLayout};
 
 const MAX_TITLE_BYTES: usize = 8192;
 pub(super) const HEADER_KEY: &str = "run-header";
+pub(super) const BANNERS_SLOT: &str = "native/run-banners";
 
 #[derive(PartialEq)]
 pub(super) struct RunHeader {
@@ -124,6 +127,49 @@ impl RunHeader {
             },
             run_id: Some(run.id.clone()),
         })
+    }
+
+    pub(super) fn has_run(&self) -> bool {
+        self.run_id.is_some()
+    }
+
+    pub(super) fn draw_banners(
+        &self,
+        state: &RuneShellState,
+        layout: ShellLayout,
+    ) -> Option<rune::El> {
+        let Some(run_id) = self.run_id.as_ref() else {
+            return Some(rune::el().key("run-plugin-banners-empty"));
+        };
+        let Some(run) = state.with_workspace(|ws| {
+            ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
+        }) else {
+            return Some(rune::el().key("run-plugin-banners-empty"));
+        };
+        let at_run = AtRun { run: run.info() };
+        let banner_w = if layout.is_phone() {
+            (state.screen_width() - sp(8.0)).max(240.0)
+        } else {
+            (state.screen_width() - size::SIDEBAR - sp(12.0))
+                .clamp(320.0, size::THREAD)
+        };
+        let banner_els = crate::plugins::drawn_point(
+            state,
+            points::RUN_BANNER,
+            &at_run,
+            banner_w,
+        );
+        if banner_els.is_empty() {
+            return Some(rune::el().key("run-plugin-banners-empty"));
+        }
+        Some(
+            rune::col()
+                .key("run-plugin-banners")
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .children(banner_els),
+        )
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {

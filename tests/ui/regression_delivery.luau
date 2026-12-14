@@ -56,46 +56,46 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 	t.screen("#155 a rejected issue edit remains recoverable on " .. mode, function(app)
 		app[mode](app)
-		app:open("issue")
+		app:issue_form("init")
+		app:issue_form("go", { project = "edit-work", issue = "42" })
 		ui.click_button(app, "Edit", min_x)
+		assert(app:issue_form("refresh"))
 		click(app, find_title_input(app, min_x).id)
 		app:type("ADDED")
 		local title = find_title_input(app, min_x).text
 		t.equal(title:find("ADDED", 1, true) ~= nil, true)
-		app:take_events()
 		ui.click_button(app, "Save", min_x)
-		local actions = {}
-		for _, event in ipairs(app:take_events()) do
-			if event.PluginAct then table.insert(actions, event.PluginAct) end
-		end
-		t.equal(#actions, 1)
-		local save = actions[1]
-		t.equal(save.action.args.title, title)
-		t.equal(save.action.args.issue, "is-3f2a")
-		t.equal(type(save.request), "string")
+		local submissions = app:issue_form("take")
+		t.equal(#submissions, 1)
+		local save = submissions[1]
+		t.equal(save.arguments.title, title)
+		t.equal(save.target.id, "42")
+		t.equal(type(save.id), "string")
 		t.equal(ui.find_button(app, "Save", min_x), nil)
 		t.equal(ui.find_button(app, "Retry save", min_x), nil)
-		app:open("issues-board")
-		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request, error = "offline" } })
-		app:open("issue")
+		assert(app:issue_form("reject", { id = save.id }))
 		t.equal(find_title_input(app, min_x).text, title)
-		app:assert_text("offline")
-		app:take_events()
+		app:assert_text("The draft could not be saved.")
 		local retry_btn = ui.find_button(app, "Retry save", min_x) or ui.find_button(app, "Save", min_x)
 		assert(retry_btn ~= nil, "missing Save / Retry save button")
 		click(app, retry_btn.id)
-		local retry = app:take_events()[1].PluginAct
-		t.equal(retry.action, save.action)
-		t.equal(retry.request == save.request, false)
-		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request } })
+		local retries = app:issue_form("take")
+		t.equal(#retries, 1)
+		local retry = retries[1]
+		t.equal(retry.arguments.title, save.arguments.title)
+		t.equal(retry.id == save.id, false)
+		t.equal(app:issue_form("reject", { id = save.id }), false)
 		t.equal(find_title_input(app, min_x).text, title)
 		click(app, find_title_input(app, min_x).id)
 		app:type("MORE")
 		local newer = find_title_input(app, min_x).text
-		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = retry.request } })
+		assert(app:issue_form("apply", { id = retry.id }).status == "applied")
+		assert(app:issue_form("reply", { id = retry.id }))
+		assert(app:issue_form("refresh"))
 		t.equal(find_title_input(app, min_x).text, newer)
 		ui.click_button(app, "Cancel", min_x)
 		ui.click_button(app, "Edit", min_x)
+		assert(app:issue_form("refresh"))
 		t.equal(find_title_input(app, min_x).text == newer, false)
 	end)
 

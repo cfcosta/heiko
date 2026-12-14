@@ -85,6 +85,26 @@ end)
 t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
 	app:desktop()
 	app:open("run")
+	app:run_event({
+		TurnEnd = {
+			run = "retry-after",
+			turn = 1,
+			usage = {
+				input = 0,
+				output = 0,
+				cacheRead = 0,
+				cacheWrite = 0,
+				totalTokens = 0,
+				cost = {
+					input = 0,
+					output = 0,
+					cacheRead = 0,
+					cacheWrite = 0,
+					total = 0,
+				},
+			},
+		},
+	})
 	app:take_events()
 
 	app:click("composer-input")

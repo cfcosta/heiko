@@ -112,6 +112,8 @@ local function render(
 		end
 	end
 
+	local plugin_banners = children["native/run-banners"]
+
 	local fork_failure = chrome.fork_failure
 	if window.run_fork ~= nil then
 		if window.run_fork.failure ~= nil then
@@ -141,7 +143,8 @@ local function render(
 		key = "run-header",
 		children = items,
 	}
-	return ui.with_header(header, body)
+	local content = if plugin_banners ~= nil then ui.with_header(plugin_banners, body) else body
+	return ui.with_header(header, content)
 end
 
 return table.freeze({ render = render })

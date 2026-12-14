@@ -45,8 +45,10 @@ t.screen_property("fetch observations model render, drain, errors and cache acro
 			local key = if op == "wrong key" then fetch.key .. "$unrelated" else fetch.key
 			local reply = if op == "error" then { error = "read failed" } else { tree = { piece = "text", text = "settings rendered" } }
 			app:host_update({ PluginFetched = { plugin = fetch.plugin, key = key, reply = reply } })
-			if op == "success" then result = "settings rendered" end
-			if op == "error" then result = "read failed" end
+			if result == "Drawing…" then
+				if op == "success" then result = "settings rendered" end
+				if op == "error" then result = "read failed" end
+			end
 		end
 		t.equal(app:events(), queued)
 		app:assert_text(result)

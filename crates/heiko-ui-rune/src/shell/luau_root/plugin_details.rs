@@ -21,7 +21,7 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::{ENTRY, tree::Node};
 use heiko_ui_state::{
-    plugins::Origin,
+    plugins::{Origin, registry},
     route::Route,
     workspace::headless::HeadlessWorkspace,
 };
@@ -35,11 +35,7 @@ use super::{
     plugin_helpers::{catalog_plugin_data_raw, emit_plugin_act},
     scoped_plugin::{Mounted, Scope},
 };
-use crate::{
-    RuneShellState,
-    plugin_page::{local_plugin_page, plugin_page_width},
-    plugins,
-};
+use crate::{RuneShellState, plugin_page::plugin_page_width, plugins};
 
 pub(super) const APPROVAL_SLOT: &str =
     heiko_ui_client::plugin_details::APPROVAL_SLOT;
@@ -99,8 +95,8 @@ impl PluginDetails {
             Self::capture_workspace(state, workspace, expanded_tests)
         })?;
         if let Some(settings_params) = captured.pending_settings
-            && let Some((provider, _, Some((tree, _)))) =
-                local_plugin_page(state, MANAGER, "settings", &settings_params)
+            && let Some((provider, tree)) =
+                local_plugin_settings(state, MANAGER, &settings_params)
         {
             captured.details.settings = Some(SettingsChild {
                 provider,
@@ -137,6 +133,9 @@ impl PluginDetails {
         workspace: &HeadlessWorkspace,
         expanded_tests: &BTreeSet<String>,
     ) -> Option<WorkspaceCapture> {
+        if state.remote_page_connection().is_some() {
+            return None;
+        }
         let Route::Plugin {
             plugin,
             page,
@@ -311,7 +310,12 @@ impl PluginDetails {
                 let declares_settings = declaration
                     .and_then(|decl| decl.get("settings"))
                     .is_some_and(|val| !val.is_null());
-                if declares_settings {
+                let declares_secrets = declaration
+                    .and_then(|decl| decl.get("uses"))
+                    .and_then(|uses| uses.get("secrets"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|secrets| !secrets.is_empty());
+                if declares_settings || declares_secrets {
                     let mut settings_params = params.clone();
                     settings_params
                         .insert(ENTRY.to_owned(), summary.name.clone());
@@ -638,6 +642,19 @@ pub(super) fn approve_if_current(
         }),
     );
     true
+}
+
+fn local_plugin_settings(
+    state: &RuneShellState,
+    plugin: &str,
+    params: &BTreeMap<String, String>,
+) -> Option<(&'static str, Node)> {
+    let erased = registry().get(plugin)?;
+    let (drawn, _) =
+        plugins::with_plugin(state, erased.as_ref(), None, params, |p, env| {
+            p.draw_settings(env)
+        });
+    Some((erased.name(), drawn?))
 }
 
 fn json_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {

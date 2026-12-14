@@ -11,27 +11,31 @@ end
 
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, picker: heiko.Piece?, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local phone = assert(window.phone_navigation)
-	local header: {heiko.Piece} = {
+	local primary: {heiko.Piece} = {
 		if phone.back
 			then labeled(phone.title, "Back", nav.back(), "phone-back")
 			else labeled(phone.project or "Projects", "Menu", nav.open_overlay(DRAWER), "phone-menu"),
+		ui.button("Search", nav.phone("search"), "phone-search"),
+		labeled("+", "New run", nav.go({route = "new_run"}), "phone-new-run"),
 	}
+	local secondary: {heiko.Piece} = {}
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
 			then nav.open_overlay(inspector_drawer)
 			else nav.phone("details")
-		table.insert(header, ui.button("Details", details_action, "phone-details"))
+		table.insert(secondary, ui.button("Details", details_action, "phone-details"))
 	end
 	if phone.cancellation == "available" then
-		table.insert(header, ui.button("Cancel", nav.phone("cancel_run"), "phone-cancel-run"))
+		table.insert(secondary, ui.button("Cancel", nav.phone("cancel_run"), "phone-cancel-run"))
 	elseif phone.cancellation == "pending" then
-		table.insert(header, ui.text("Cancelling…"))
+		table.insert(secondary, ui.text("Cancelling…"))
 	end
 	if phone.unsent > 0 then
-		table.insert(header, ui.button(tostring(phone.unsent) .. " unsent", nav.phone("outbox"), "phone-outbox"))
+		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", nav.phone("outbox"), "phone-outbox"))
 	end
-	table.insert(header, ui.button("Search", nav.phone("search"), "phone-search"))
-	table.insert(header, labeled("+", "New run", nav.go({route = "new_run"}), "phone-new-run"))
+	local header_bar = if #secondary > 0
+		then ui.style(ui.stack({ui.row(primary), ui.row(secondary)}), {spacing = "small"})
+		else ui.row(primary)
 
 	local tabs: {heiko.Piece} = {}
 	local labels: {heiko.Tab} = {"inbox", "issues", "runs", "more"}
@@ -63,7 +67,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		kind = "drawer",
 		content = menu,
 	})
-	return ui.with_header(ui.row(header), ui.with_footer(body, ui.row(tabs))), drawer
+	return ui.with_header(header_bar, ui.with_footer(body, ui.row(tabs))), drawer
 end
 
 return table.freeze({render = render})

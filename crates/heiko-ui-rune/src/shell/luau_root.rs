@@ -1378,6 +1378,7 @@ impl Input {
                 agent_keys => |k| k.has_entry_slot => agent_keys::SLOT,
                 plugin_details => plugin_details::PluginDetails::has_approval_slot => plugin_details::APPROVAL_SLOT,
                 plugin_details => plugin_details::PluginDetails::has_settings_slot => plugin_details::SETTINGS_SLOT,
+                run_chrome => |rh| rh.has_run() => run_header::BANNERS_SLOT,
             ],
         );
         if let Some(draft) = &self.review_draft {
@@ -2784,6 +2785,7 @@ impl Live {
                                 issues_board::MOVES_SLOT => issues_board.draw_moves(frame.theme),
                                 settings::SLOT => settings.draw(state, &child_frame, self.settings.as_ref()),
                                 codemode_decisions::PROMOTION_REVIEW_SLOT => codemode_decisions.draw_review(frame.theme),
+                                run_header::BANNERS_SLOT => run_chrome.draw_banners(state, frame.layout),
                             ),
                         };
                     }

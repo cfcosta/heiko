@@ -253,9 +253,18 @@ fn draw_composer_field(
         })
         .on_submit(move |state: &mut RuneShellState, _tx| {
             if state.composer.is_composing()
-                || state.composer_popover.is_open()
-                || !state.slash_suggestions().is_empty()
+                || (state.composer_popover.is_open()
+                    && state.composer_popover
+                        != crate::machines::ComposerPopover::Slash)
             {
+                return;
+            }
+            if let Some(first) = state.slash_suggestions().first() {
+                if may_enter.as_ref().is_none_or(|allows| allows(state)) {
+                    state.apply(ShellAction::ApplySlashCommand(
+                        first.name.to_owned(),
+                    ));
+                }
                 return;
             }
             if may_enter.as_ref().is_none_or(|allows| allows(state)) {

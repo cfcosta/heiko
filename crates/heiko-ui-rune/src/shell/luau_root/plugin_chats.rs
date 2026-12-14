@@ -252,7 +252,15 @@ impl PluginChats {
                 if selectable {
                     state.apply(ShellAction::SelectProject(own_project));
                     state.apply(ShellAction::Navigate(ShellRoute::NewRun));
-                    state.set_composer_text(WRITE_DRAFT_PREFIX);
+                    let existing = state.composer_text();
+                    let next = if existing.starts_with(WRITE_DRAFT_PREFIX) {
+                        existing.to_owned()
+                    } else if existing.is_empty() {
+                        WRITE_DRAFT_PREFIX.to_owned()
+                    } else {
+                        format!("{WRITE_DRAFT_PREFIX}{existing}")
+                    };
+                    state.set_composer_text(next);
                     state.focus_plugin_composer = true;
                 } else {
                     // Own-repo projects excluded from `listed_projects()` fall

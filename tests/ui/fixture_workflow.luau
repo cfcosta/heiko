@@ -101,6 +101,9 @@ local function exercise(app, name, family)
 		return
 	end
 	if name == "mcp-add" then
+		if ui.find_button(app, "Cancel") == nil then
+			ui.click_button(app, "Add a server")
+		end
 		click(app, "Cancel")
 		app:assert_route(route)
 		t.equal(#app:take_events(), 0)
