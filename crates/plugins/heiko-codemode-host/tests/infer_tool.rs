@@ -264,15 +264,15 @@ return { a.ok, a.value, b.ok, b.value.n, c.ok, c.value == json.null }
         }
         assert!(
             single_user_text(&infer[0])
-                .contains("Task:\nplain\n\nContext (JSON):\n{\"id\":7}")
+                .contains("Context (JSON):\n{\"id\":7}\n\nTask:\nplain")
         );
         assert!(
             single_user_text(&infer[1])
-                .contains("Task:\ntyped\n\nContext (JSON):\nnull")
+                .contains("Context (JSON):\nnull\n\nTask:\ntyped")
         );
         assert!(
             single_user_text(&infer[2])
-                .contains("Task:\nnull answer\n\nContext (JSON):\n\"solo\"")
+                .contains("Context (JSON):\n\"solo\"\n\nTask:\nnull answer")
         );
         assert!(infer[1].settings.text_format.is_some());
         model.assert_exhausted();
