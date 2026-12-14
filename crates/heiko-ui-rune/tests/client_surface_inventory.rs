@@ -1275,7 +1275,9 @@ end }
     )
     .unwrap_err();
     assert!(
-        err.contains("route::inbox") && err.contains("silent fallback"),
+        err.contains("route::inbox")
+            && (err.contains("silent fallback")
+                || err.contains("cannot fall back to the legacy body")),
         "expected silent fallback naming route::inbox, got: {err}"
     );
 
@@ -1903,4 +1905,270 @@ end }
             );
         }
     }
+}
+
+#[test]
+fn client_management_ownership_inventory_enforces_ported_pages() {
+    let policy = default_policy();
+    let plugins_entry = policy
+        .routes
+        .get("route::plugins")
+        .expect("missing policy for route::plugins");
+    assert_eq!(
+        plugins_entry.installed_desktop,
+        SurfaceDecision::LuauPackageOwned
+    );
+    assert_eq!(
+        plugins_entry.installed_phone,
+        SurfaceDecision::LuauPackageOwned
+    );
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed);
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "management-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+
+    let default_mounted_routes = [
+        Route::Plugins,
+        Route::Plugin {
+            plugin: "heiko-decide".to_owned(),
+            page: "key".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-mcp".to_owned(),
+            page: "servers".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-agents".to_owned(),
+            page: "agents".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-luau-plugins".to_owned(),
+            page: "luau-plugins".to_owned(),
+            params: BTreeMap::new(),
+        },
+    ];
+    let fault_rejected_routes = [
+        Route::Plugins,
+        Route::Plugin {
+            plugin: "heiko-decide".to_owned(),
+            page: "key".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-mcp".to_owned(),
+            page: "servers".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-agents".to_owned(),
+            page: "agents".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-agents".to_owned(),
+            page: "new-agent".to_owned(),
+            params: BTreeMap::new(),
+        },
+        Route::Plugin {
+            plugin: "heiko-luau-plugins".to_owned(),
+            page: "luau-plugins".to_owned(),
+            params: BTreeMap::new(),
+        },
+    ];
+
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in &default_mounted_routes {
+            let state = build_state(platform, route.clone());
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &choice,
+            )
+            .unwrap_or_else(|e| {
+                panic!("mount {route:?} ({platform:?}) failed: {e:?}")
+            });
+            runner.settle();
+            let keys: BTreeSet<String> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|el| el.key)
+                .collect();
+            assert!(
+                keys.contains("luau-window-root"),
+                "{route:?} ({platform:?}) must mount luau-window-root"
+            );
+            assert!(
+                !keys.contains("legacy-root-body"),
+                "{route:?} ({platform:?}) must never mount legacy-root-body"
+            );
+        }
+
+        for route in &fault_rejected_routes {
+            let fault_state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                fault_state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            ) else {
+                panic!(
+                    "body-fault root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "management routes cannot fall back to the legacy body"
+                ),
+                "unexpected rejection on {route:?} ({platform:?}): {summary}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_run_ownership_inventory_enforces_inbox_new_run_and_run() {
+    let policy = default_policy();
+    for route_name in ["route::inbox", "route::new_run", "route::run"] {
+        let entry = policy
+            .routes
+            .get(route_name)
+            .unwrap_or_else(|| panic!("missing policy for {route_name}"));
+        assert_eq!(entry.installed_desktop, SurfaceDecision::LuauPackageOwned);
+        assert_eq!(entry.installed_phone, SurfaceDecision::LuauPackageOwned);
+    }
+
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let choice = Choice::Installed(installed);
+    let body_fault = common::register_luau_root(
+        &mut roots,
+        "run-body-fault-root",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({body})
+end }
+"#,
+    );
+
+    let run_routes = [
+        Route::inbox(),
+        Route::NewRun,
+        Route::Run(RunId("run-main".into())),
+    ];
+
+    for platform in [Platform::Desktop, Platform::Phone] {
+        for route in &run_routes {
+            let state = build_state(platform, route.clone());
+            let mut runner = RuneScreenRunner::with_root(
+                state,
+                platform.viewport(),
+                &roots,
+                &choice,
+            )
+            .unwrap_or_else(|e| {
+                panic!("mount {route:?} ({platform:?}) failed: {e:?}")
+            });
+            runner.settle();
+            let keys: BTreeSet<String> = runner
+                .elements()
+                .into_iter()
+                .filter_map(|el| el.key)
+                .collect();
+            assert!(
+                keys.contains("luau-window-root"),
+                "{route:?} ({platform:?}) must mount luau-window-root"
+            );
+            assert!(
+                !keys.contains("legacy-root-body"),
+                "{route:?} ({platform:?}) must never mount legacy-root-body"
+            );
+
+            let fault_state = build_state(platform, route.clone());
+            let Err(err) = RuneScreenRunner::with_root(
+                fault_state,
+                platform.viewport(),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            ) else {
+                panic!(
+                    "body-fault root must be rejected on {route:?} ({platform:?})"
+                );
+            };
+            let summary = format!("{err:?}");
+            assert!(
+                summary.contains(
+                    "inbox, new run, and run routes cannot fall back to the legacy body"
+                ),
+                "unexpected rejection on {route:?} ({platform:?}): {summary}"
+            );
+        }
+    }
+}
+
+#[test]
+fn client_cards_ownership_full_registration_sweep() {
+    let mut roots = Roots::default();
+    let installed = load_default_luau_root(&mut roots);
+    let registry = Registry::new().with(AlphaPlugin).with(DesktopOnlyPlugin);
+    let policy = default_policy();
+    assert!(
+        !policy.allow_blanket_plugin_page_exemption,
+        "blanket plugin page exemptions must stay forbidden"
+    );
+
+    let report =
+        collect_and_validate(&roots, &installed, &registry, &[], &[], &policy)
+            .expect("baseline surface inventory sweep must pass");
+    for point in points::ALL {
+        assert!(
+            policy.points.contains_key(point),
+            "every extension point in points::ALL must be classified: {point}"
+        );
+    }
+    assert!(
+        report.entries.iter().any(|e| e.kind == "extension_point"),
+        "inventory sweep must record extension point entries"
+    );
+
+    // Negative fault: blanket exemption must be rejected.
+    let mut blanket = policy.clone();
+    blanket.allow_blanket_plugin_page_exemption = true;
+    let err =
+        collect_and_validate(&roots, &installed, &registry, &[], &[], &blanket)
+            .expect_err("blanket plugin exemption must fail");
+    assert!(
+        err.contains("blanket exemption"),
+        "unexpected error for blanket exemption: {err}"
+    );
+
+    // Negative fault: unregistered extra point must be rejected naming it.
+    let err = collect_and_validate(
+        &roots,
+        &installed,
+        &registry,
+        &[],
+        &["rogue.card.point"],
+        &policy,
+    )
+    .expect_err("unclassified extension point must fail");
+    assert!(
+        err.contains("rogue.card.point"),
+        "unexpected error for unclassified point: {err}"
+    );
 }

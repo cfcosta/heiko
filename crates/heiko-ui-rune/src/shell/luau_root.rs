@@ -2477,6 +2477,31 @@ impl Live {
             | Route::PullRequest { .. } => Some(
                 "plan, compare, and pull request routes cannot fall back to the legacy body",
             ),
+            Route::Plugins => {
+                Some("management routes cannot fall back to the legacy body")
+            }
+            Route::Plugin { address }
+                if matches!(
+                    (address.package.as_str(), address.page.as_str()),
+                    ("heiko-agents", "agents" | "new-agent")
+                        | ("heiko-mcp", "servers")
+                        | ("heiko-luau-plugins", "luau-plugins")
+                        | ("heiko-decide", "key")
+                ) =>
+            {
+                Some("management routes cannot fall back to the legacy body")
+            }
+            Route::Inbox { .. } | Route::NewRun | Route::Run { .. } => Some(
+                "inbox, new run, and run routes cannot fall back to the legacy body",
+            ),
+            Route::Plugin { address }
+                if address.package.as_str() == "heiko-direnv"
+                    && address.page.as_str() == "settings" =>
+            {
+                Some(
+                    "direnv settings route cannot fall back to the legacy body",
+                )
+            }
             _ => None,
         }
     }
@@ -6564,6 +6589,7 @@ end}
     }
 
     mod active_work;
+    mod adapter_audit;
     mod agent_keys;
     mod agent_panel;
     mod agent_settings;
@@ -6590,6 +6616,7 @@ end}
     mod issue_triage;
     mod issues_board;
     mod issues_ownership;
+    mod management_ownership;
     mod mcp_actions;
     mod mcp_contributions;
     mod mcp_editor;
@@ -6615,6 +6642,7 @@ end}
     mod review_status;
     mod run_fork;
     mod run_header;
+    mod run_ownership;
     mod run_steer;
     mod setup_ownership;
     mod shared_fields;

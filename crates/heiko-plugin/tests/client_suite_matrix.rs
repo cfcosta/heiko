@@ -107,10 +107,9 @@ fn pack_custom_root_bundle(
 local ui = require("heiko").ui
 return ui.root {{
     id = "window",
-    render = function(_, nav, body)
+    render = function(_, nav)
         return ui.stack({{
             ui.button({button_label:?}, nav.go({{ route = "models" }}), "open-models"),
-            body,
         }})
     end,
 }}
@@ -1073,5 +1072,32 @@ fn client_review_ownership_matrix_matches_both_roots() {
         "client_review_ownership",
         1,
         "gate #410 plan/compare/review ownership",
+    );
+}
+
+#[test]
+fn client_management_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_management_ownership",
+        1,
+        "gate #406 management ownership",
+    );
+}
+
+#[test]
+fn client_run_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_run_ownership",
+        2,
+        "gate #408 inbox/new-run/run ownership",
+    );
+}
+
+#[test]
+fn client_cards_ownership_matrix_matches_both_roots() {
+    assert_gate_matrix_matches_both_roots(
+        "client_cards_ownership",
+        1,
+        "gate #411 cards ownership",
     );
 }

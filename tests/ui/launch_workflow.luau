@@ -38,14 +38,20 @@ local function check(m)
 	else
 		app:assert_route("NewRun")
 		if m.state == "pending" then
-			t.equal(launchStates(app), { [m.ask.request] = "Starting…" })
-			app:assert_visible("launch-state-" .. m.ask.request)
+			app:assert_text("Starting…")
+			if app:root().kind == "native" then
+				t.equal(launchStates(app), { [m.ask.request] = "Starting…" })
+			end
 		elseif m.state == "failed" then
-			t.equal(launchStates(app), { [m.ask.request] = "Not started" })
+			app:assert_text("Not started")
 			app:assert_text("offline")
-			app:assert_hittable("launch-retry-" .. m.ask.request)
+			app:assert_visible("Retry")
+			if app:root().kind == "native" then
+				t.equal(launchStates(app), { [m.ask.request] = "Not started" })
+			end
 		else
-			t.equal(launchStates(app), {})
+			ui.assert_not_text(app, "Starting…")
+			ui.assert_not_text(app, "Not started")
 			app:assert_hittable("composer-input")
 		end
 	end
@@ -67,12 +73,14 @@ local function step(m, action)
 		click("composer-submit")
 	elseif action == "fail" then
 		app:host_update({ LaunchFailed = { request = m.ask.request, error = "offline" } })
-	elseif action == "retry" or action == "dismiss" then
-		click("launch-" .. action .. "-" .. m.ask.request)
+	elseif action == "retry" then
+		app:click("Retry")
+	elseif action == "dismiss" then
+		app:click("Dismiss")
 	elseif action == "leave" then
-		click(m.phone and "tab-inbox" or "nav-inbox")
+		app:click("Inbox")
 	elseif action == "compose" then
-		click(m.phone and "phone-new-run-btn" or "nav-new-run")
+		app:click("New run")
 	elseif action == "answer" or action == "peer" then
 		local id = action .. m.serial
 		if action == "answer" then m.run = id end

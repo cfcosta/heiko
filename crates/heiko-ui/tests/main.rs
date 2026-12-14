@@ -3,6 +3,7 @@
 //! tests costs (docs/reference/testing.md, "One binary per crate").
 
 mod client_agent_roundtrip;
+mod client_public_bundle_fork;
 mod client_sync_effect_model;
 mod common;
 mod headless_workspace;
