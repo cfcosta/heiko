@@ -3381,29 +3381,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heiko-codemode-eval"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-artifacts",
- "heiko-codemode",
- "heiko-codemode-host",
- "heiko-luau",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-testing",
- "heiko-tools-host",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "heiko-codemode-host"
 version = "0.1.0"
 dependencies = [
@@ -3672,30 +3649,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heiko-memory-e2e"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-luau-plugins",
- "heiko-luau-plugins-host",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-testing",
- "heiko-tools-host",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
 name = "heiko-net"
 version = "0.1.0"
 dependencies = [
@@ -3852,27 +3805,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
-]
-
-[[package]]
-name = "heiko-rlm-eval"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-codemode-host",
- "heiko-luau-plugins",
- "heiko-luau-plugins-host",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-tools-host",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]

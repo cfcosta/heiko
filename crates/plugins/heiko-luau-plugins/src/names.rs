@@ -18,4 +18,3 @@ pub const SUGGESTIONS: &str = "heiko-suggestions";
 pub const TEST_STATS: &str = "heiko-test-stats";
 pub const TITLES: &str = "heiko-titles";
 pub const TODO: &str = "heiko-todo";
-

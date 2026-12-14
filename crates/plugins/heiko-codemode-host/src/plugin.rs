@@ -308,12 +308,7 @@ impl CodemodeTool {
         decide: Option<Arc<dyn Decider>>,
         workspace: Option<WorkspaceModules>,
     ) -> Self {
-        Self::new_with(
-            decide,
-            workspace,
-            None,
-            store::INLINE_VALUE_BYTES,
-        )
+        Self::new_with(decide, workspace, None, store::INLINE_VALUE_BYTES)
     }
 
     fn new_with(

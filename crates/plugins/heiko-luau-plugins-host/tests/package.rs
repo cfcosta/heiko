@@ -390,13 +390,11 @@ fn a_nul_in_a_module_does_not_make_another() {
 #[test]
 fn default_disabled_built_ins_are_listed_and_validated() {
     let disabled = built_in::default_disabled_in(&folder()).unwrap();
-    let expected: std::collections::BTreeSet<String> = [
-        "heiko-schedule",
-        "heiko-suggestions",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let expected: std::collections::BTreeSet<String> =
+        ["heiko-schedule", "heiko-suggestions"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
     assert_eq!(disabled, expected);
 
     let dir = tempfile::tempdir().unwrap();

@@ -50,7 +50,6 @@ use crate::{
     inference::{InferRequest, parse_effort, parse_model_choice},
     inference_budget::{Budget, Limits, Permit, Snapshot},
     inference_trace::{self, Attempt, AttemptOutcome, UsageProvenance},
-    modules,
     options,
     run,
     store,
@@ -1437,14 +1436,6 @@ struct RecursiveHost {
 
 #[async_trait]
 impl Host for RecursiveHost {
-    async fn module(
-        &self,
-        _name: &str,
-        _version: Option<&str>,
-    ) -> Result<Option<modules::Definition>, String> {
-        Ok(None)
-    }
-
     fn tools(&self) -> Vec<ToolEntry> {
         vec![ToolEntry {
             name: "infer".into(),
