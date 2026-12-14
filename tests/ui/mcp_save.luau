@@ -40,7 +40,7 @@ end
 local function fill(app, kind, text)
 	local input = field(app, kind)
 	click(app, input.id)
-	local clear_count = math.max(#input.text, 160)
+	local clear_count = #input.text
 	for _ = 1, clear_count do app:key("right") end
 	for _ = 1, clear_count do app:key("backspace") end
 	if text ~= "" then app:type(text) end

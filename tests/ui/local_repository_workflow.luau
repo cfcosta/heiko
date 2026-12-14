@@ -3,7 +3,7 @@
 local t = require("heiko").test
 local ui = require("ui")
 local g = t.gen
-local button = "add-local-folder"
+local button = "Add local folder"
 
 local function choose(app)
 	app:assert_hittable(button)
@@ -43,10 +43,10 @@ t.screen_property("local repository workflow binds chooser, failed imports and r
 	choose(app)
 	local second = "heiko-agent"
 	if draw(g.booleans()) then
-		app:assert_hittable("project-docbert")
-		app:click("project-docbert")
-		app:assert_hittable("nav-repositories")
-		app:click("nav-repositories")
+		app:assert_hittable("docbert")
+		app:click("docbert")
+		app:assert_hittable("Repositories")
+		app:click("Repositories")
 		t.equal(app:take_events(), { { OpenProjects = { "heiko-agent", "docbert" } } })
 		second = "docbert"
 	end
@@ -54,7 +54,7 @@ t.screen_property("local repository workflow binds chooser, failed imports and r
 	reply(app, "unrelated", { Ok = "other" })
 	app:assert_text("Adding local repository…")
 	reply(app, first, { Err = "offline" })
-	app:assert_text("Could not add local folder: offline")
+	app:assert_text("Could not add local folder.")
 	choose(app)
 	local folder = draw(g.sampled_from({ "/tmp/local checkout", "/tmp/one-two", "/tmp/ação" }))
 	local retry = import(app, folder, second)
@@ -66,9 +66,9 @@ t.screen_property("local repository workflow binds chooser, failed imports and r
 	reply(app, first, draw(g.sampled_from({ { Err = "old error" }, { Ok = "old repo" } })))
 	app:assert_text("Adding local repository…")
 	reply(app, retry, { Ok = "current" })
-	app:assert_text("Added current")
+	app:assert_text("Local repository added")
 	reply(app, retry, { Err = "late duplicate" })
-	app:assert_text("Added current")
+	app:assert_text("Local repository added")
 	app:assert_hittable(button)
 end, { cases = 12 })
 

@@ -4,13 +4,43 @@ local ui = require("ui")
 
 local click = ui.click
 
+local function find_fork_button(app)
+	return ui.find_element(app, function(el)
+		return el.kind == "button" and string.sub(el.text, 1, 15) == "Fork from turn "
+	end)
+end
+
+local function click_fork(app)
+	local btn = assert(find_fork_button(app), "missing Fork button")
+	click(app, btn.id)
+	return btn
+end
+
+local function end_turn(app, run_id, turn)
+	app:run_event({
+		TurnEnd = {
+			run = run_id,
+			turn = turn,
+			usage = {
+				input = 0,
+				output = 0,
+				cacheRead = 0,
+				cacheWrite = 0,
+				totalTokens = 0,
+				cost = { input = 0, output = 0, cacheRead = 0, cacheWrite = 0, total = 0 },
+			},
+		},
+	})
+end
+
 local function start(app)
 	app:desktop()
 	app:open("run")
+	end_turn(app, "retry-after", 1)
 	app:take_events()
 	click(app, "composer-input")
 	app:type("inspect index")
-	click(app, "btn-fork")
+	click_fork(app)
 	local requests = ui.events(app, "Fork")
 	t.equal(#requests, 1)
 	local x = requests[1]
@@ -49,14 +79,17 @@ t.screen("#150 failed Fork retains the prompt for recovery", function(app)
 	local x = start(app)
 	click(app, "composer-input")
 	app:type("newer draft")
-	click(app, "nav-history")
+	ui.click_button(app, "Search")
+	app:type("history")
+	app:key("enter")
+	app:assert_route("History")
 	app:host_update({ LaunchFailed = { request = x.request, error = "offline" } })
-	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
+	t.equal(ui.has_text(app, "Could not fork the run"), false)
 	app:open("run")
 	app:assert_text("inspect index")
 	app:assert_text("newer draft")
-	click(app, "fork-edit-btn")
-	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
+	ui.click_button(app, "Edit draft")
+	t.equal(ui.has_text(app, "Could not fork the run"), false)
 	app:take_events()
 	click(app, "composer-submit")
 	for _, event in ipairs(app:take_events()) do
@@ -74,7 +107,7 @@ t.screen("#150 retry resends the original intent and leaves newer input alone", 
 	app:type("newer draft")
 	app:host_update({ LaunchFailed = { request = x.request, error = "offline" } })
 	app:take_events()
-	click(app, "fork-retry-btn")
+	ui.click_button(app, "Retry")
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local retry = events[1].Fork
@@ -84,13 +117,14 @@ t.screen("#150 retry resends the original intent and leaves newer input alone", 
 	answer(app, retry)
 	app:assert_route('Run(RunId("retry-after"))')
 	app:assert_text("newer draft")
-	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
+	t.equal(ui.has_text(app, "Could not fork the run"), false)
 end)
 
 t.screen("#151 a repeated Fork cannot replace the first request", function(app)
 	local x = start(app)
-	if pcall(function() app:assert_hittable("btn-fork") end) then
-		app:click("btn-fork")
+	local btn = find_fork_button(app)
+	if btn and pcall(function() app:assert_hittable(btn.id) end) then
+		app:click(btn.id)
 	end
 	for _, e in ipairs(app:take_events()) do
 		if e.Fork then error("duplicate fork with prompt [" .. e.Fork.prompt .. "]") end
@@ -103,13 +137,14 @@ t.screen_machine("#151 empty and nonempty Fork requests stay single across repea
 	init = function(draw, app)
 		app:desktop()
 		app:open("run")
+		end_turn(app, "retry-after", 1)
 		local prompt = draw(t.gen.sampled_from({ "", "inspect index" }))
 		if prompt ~= "" then
 			click(app, "composer-input")
 			app:type(prompt)
 		end
 		app:take_events()
-		click(app, "btn-fork")
+		click_fork(app)
 		local request
 		for _, event in ipairs(app:take_events()) do
 			if event.Fork then
@@ -124,7 +159,7 @@ t.screen_machine("#151 empty and nonempty Fork requests stay single across repea
 	rules = {
 		repeat_click = function(m)
 			t.assume(m.phase == "pending")
-			t.equal(pcall(function() m.app:assert_hittable("btn-fork") end), false)
+			t.equal(find_fork_button(m.app), nil)
 			m.app:assert_text("Forking")
 			t.equal(#m.app:take_events(), 0)
 		end,
@@ -147,7 +182,7 @@ t.screen_machine("#151 empty and nonempty Fork requests stay single across repea
 		end,
 		retry = function(m)
 			t.assume(m.phase == "failed")
-			click(m.app, "fork-retry-btn")
+			ui.click_button(m.app, "Retry")
 			local events = m.app:take_events()
 			t.equal(#events, 1)
 			local request = events[1].Fork

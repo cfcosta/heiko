@@ -31,14 +31,13 @@ t.screen("reset discards unanswered launches between generated cases", function(
 	app:click("composer-submit")
 	local launches = ui.events(app, "NewRun")
 	t.equal(#launches, 1)
-	local request = launches[1].request
-	app:assert_visible("launch-state-" .. request)
+	app:assert_text("left pending")
+	app:assert_text("Starting…")
 
 	app:reset()
 	app:open("new-run")
-	for _, element in ipairs(app:elements()) do
-		t.equal(element.id ~= "launch-state-" .. request, true, "previous case still pending")
-	end
+	ui.assert_not_text(app, "left pending", "previous case still pending")
+	ui.assert_not_text(app, "Starting…", "previous launch status still pending")
 end)
 
 t.screen("typed desktop requests share a drain with legacy targets and reset independently of the clipboard", function(app)
@@ -69,16 +68,16 @@ t.screen("only a live file chooser accepts a synthetic answer", function(app)
 		app:resolve_file_dialog("/tmp/demo folder")
 	end
 	t.equal(pcall(answer), false)
-	app:click("add-local-folder")
+	ui.click_button(app, "Add local folder")
 	app:resolve_file_dialog(nil)
 	t.equal(pcall(answer), false)
-	app:assert_hittable("add-local-folder")
-	app:click("add-local-folder")
+	app:assert_hittable(assert(ui.button_id(app, "Add local folder"), "missing Add local folder button"))
+	ui.click_button(app, "Add local folder")
 	app:reset()
 	app:open("repositories")
 	t.equal(pcall(answer), false)
 	app:take_events()
-	app:click("add-local-folder")
+	ui.click_button(app, "Add local folder")
 	answer()
 	t.equal(pcall(answer), false)
 	local events = app:take_events()
@@ -90,7 +89,17 @@ end)
 t.screen("reading a file selection neither changes it nor drains the command queue", function(app)
 	app:open("workspace")
 	app:take_events()
-	app:click("ws-combined-file-1")
+	local function driver_file_button()
+		return assert(
+			ui.find_element(app, function(el)
+				return el.kind == "button"
+					and type(el.text) == "string"
+					and string.find(el.text, "crates/heiko-ai/src/ws/io/driver.rs", 1, true) ~= nil
+			end),
+			"missing workspace file button for crates/heiko-ai/src/ws/io/driver.rs"
+		)
+	end
+	ui.click(app, driver_file_button().id)
 	local state = app:workspace_selection()
 	t.equal(state.project, "heiko-agent")
 	t.equal(state.file, { "heiko-agent", "crates/heiko-ai/src/ws/io/driver.rs" })
@@ -98,6 +107,6 @@ t.screen("reading a file selection neither changes it nor drains the command que
 	local events = app:take_events()
 	t.equal(#events, 1)
 	t.equal(events[1].LoadProjectWorkspaceFileDiff.path, state.file[2])
-	app:click("ws-combined-file-1")
+	ui.click(app, driver_file_button().id)
 	t.equal(app:workspace_selection().file, json.null)
 end)

@@ -220,8 +220,10 @@ t.screen(
 
 t.screen_machine("client_workspace_move machine replays workspace move, dependency, discard, and resize transitions", {
 	init = function(draw, app)
+		app:fresh()
 		local phone = draw(g.booleans())
 		open_client_dirty(app, phone and "phone" or "desktop")
+		app:host_update(dirty_update(40, targets))
 		return {
 			app = app,
 			phone = phone,
@@ -309,7 +311,6 @@ t.screen_machine("client_workspace_move machine replays workspace move, dependen
 			assert(events[1].DismissWorkspaceDependency ~= nil)
 			m.rev = m.rev + 1
 			m.app:host_update(dirty_update(m.rev, targets))
-			m.confirming = false
 		end,
 		resize = function(m)
 			m.phone = not m.phone

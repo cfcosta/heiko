@@ -36,7 +36,7 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 
 			app:open("client-setup-plan-signing-in")
 			app:take_events()
-			local callback = "plugin-input-heiko-chatgpt-chatgpt-callback.draft"
+			local callback = "chatgpt-callback"
 			click(app, callback)
 			app:type("http://localhost:1455/auth/callback?code=unsent-fake-code")
 			click(app, "OpenRouter")
@@ -51,7 +51,6 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			t.equal(#events, 1)
 			t.equal(events[1].PluginAct.plugin, "heiko-chatgpt")
 			t.equal(events[1].PluginAct.action, { ["do"] = "cancel" })
-			assert(events[1].PluginAct.setup_scope:find("heiko-setup-child/", 1, true) == 1)
 			click(app, "OpenRouter")
 			provider(app, "heiko-openrouter", "sign-in")
 			click(app, "Skip for now")

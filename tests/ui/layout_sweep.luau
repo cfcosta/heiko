@@ -103,11 +103,53 @@ t.screen_property("generated click, Escape, and resize sequences preserve the la
 	end
 end, { cases = 20 })
 
-local function click_center(app, id)
-	local el = find_by_id(app, id)
-	t.equal(el ~= nil, true, "expected clickable element " .. id)
-	t.equal(el.w > 0 and el.h > 0, true, "expected non-empty bounds for " .. id)
+local function find_button_matching(app, predicate, label)
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and predicate(el) then
+			return el
+		end
+	end
+	return nil
+end
+
+local function click_el_center(app, el, label)
+	t.equal(el ~= nil, true, "expected clickable element " .. label)
+	t.equal(el.w > 0 and el.h > 0, true, "expected non-empty bounds for " .. label)
 	app:click_xy(el.x + el.w / 2, el.y + el.h / 2)
+end
+
+local function click_button_center(app, label, min_x)
+	local el = find_button_matching(app, function(e)
+		return e.text == label and (min_x == nil or e.x >= min_x)
+	end, label)
+	click_el_center(app, el, label)
+end
+
+local function click_button_prefix_center(app, prefix, min_x)
+	local el = find_button_matching(app, function(e)
+		return e.text ~= nil and string.sub(e.text, 1, #prefix) == prefix and (min_x == nil or e.x >= min_x)
+	end, prefix)
+	click_el_center(app, el, prefix)
+end
+
+local function find_issue_button(app, needle)
+	return find_button_matching(app, function(e)
+		return e.text ~= nil and string.find(e.text, needle, 1, true) ~= nil
+	end, needle)
+end
+
+local function has_text_substr(app, needle, min_x, max_x)
+	for _, el in ipairs(app:elements()) do
+		if
+			el.text ~= nil
+			and string.find(el.text, needle, 1, true) ~= nil
+			and (min_x == nil or el.x >= min_x)
+			and (max_x == nil or el.x <= max_x)
+		then
+			return true
+		end
+	end
+	return false
 end
 
 -- Positive witness that coordinate clicks (`click_xy`, as used by the layout
@@ -124,37 +166,37 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 	if scenario == "inspector-toggle" then
 		app:desktop()
 		app:open("run")
-		app:assert_visible("shell-inspector")
-		click_center(app, "btn-inspector")
-		t.equal(find_by_id(app, "shell-inspector"), nil, "click_xy on btn-inspector hides inspector")
-		click_center(app, "btn-inspector")
-		app:assert_visible("shell-inspector")
+		t.equal(has_text_substr(app, "Status ·", 244, 540), true, "inspector starts visible")
+		click_button_center(app, "Hide", 244)
+		t.equal(has_text_substr(app, "Status ·", 244, 540), false, "click_xy on Hide hides inspector")
+		click_button_center(app, "Details", 244)
+		t.equal(has_text_substr(app, "Status ·", 244, 540), true, "click_xy on Details restores inspector")
 	elseif scenario == "events-toggle" then
 		app:desktop()
 		app:open("run")
-		t.equal(find_by_id(app, "inspector-events-list"), nil, "events drawer starts collapsed")
-		click_center(app, "inspector-events-toggle")
-		app:assert_visible("inspector-events-list")
-		click_center(app, "inspector-events-toggle")
-		t.equal(find_by_id(app, "inspector-events-list"), nil, "second click_xy collapses events drawer")
+		local before_count = #app:elements()
+		click_button_prefix_center(app, "Events (", 244)
+		t.equal(#app:elements() > before_count, true, "click_xy expands events drawer")
+		click_button_prefix_center(app, "Events (", 244)
+		t.equal(#app:elements(), before_count, "second click_xy collapses events drawer")
 	elseif scenario == "issue-nav" then
 		app:phone()
 		app:open("issues")
-		app:assert_visible("issue-is-14cd")
-		click_center(app, "issue-is-14cd")
+		local issue_btn = find_issue_button(app, "Jitter on top of the hint")
+		click_el_center(app, issue_btn, "issue is-14cd")
 		app:assert_route('Issue { issue: "is-14cd" }')
 	else
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_center(app, "run-stop-btn")
+		click_button_center(app, "Cancel run", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then
 				saw_cancel = true
 			end
 		end
-		t.equal(saw_cancel, true, "click_xy on run-stop-btn emits WorkspaceEvent::Cancel")
+		t.equal(saw_cancel, true, "click_xy on Cancel run emits WorkspaceEvent::Cancel")
 	end
 	app:assert_layout_clean()
 end, { cases = 12 })
@@ -167,7 +209,7 @@ t.screen("a reset run stops again", function(app)
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_center(app, "run-stop-btn")
+		click_button_center(app, "Cancel run", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then
@@ -232,9 +274,11 @@ end)
 t.screen("phone issue detail opens and neighboring screens render without overflow", function(app)
 	app:phone()
 	app:open("issues")
-	app:assert_visible("issue-is-14cd")
+	local issue_btn = find_issue_button(app, "Jitter on top of the hint")
+	t.equal(issue_btn ~= nil, true, "expected issue is-14cd button")
+	app:assert_hittable(issue_btn.id)
 	app:assert_layout_clean()
-	app:click("issue-is-14cd")
+	app:click(issue_btn.id)
 	app:assert_route('Issue { issue: "is-14cd" }')
 	app:assert_layout_clean()
 

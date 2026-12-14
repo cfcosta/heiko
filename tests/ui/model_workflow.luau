@@ -33,7 +33,7 @@ local function history(app, phone, model, effort, other)
 	if phone then app:desktop() else app:phone() end
 	pick(app, "model", other)
 	pick(app, "effort", effort == "low" and "high" or "low")
-	submit(app, "launch-retry-" .. id, model, effort)
+	submit(app, "Retry", model, effort)
 end
 
 t.screen_property("model workflow retries the original selection after changing defaults", function(draw, app)

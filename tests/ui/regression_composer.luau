@@ -26,8 +26,6 @@ local function answer(app, ask)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
-	local inbox = mode == "phone" and "tab-inbox" or "nav-inbox"
-	local new = mode == "phone" and "phone-new-run-btn" or "nav-new-run"
 	local function start(app, text)
 		app[mode](app)
 		app:open("new-run")
@@ -74,8 +72,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		click(app, "composer-slash-btn")
 		app:assert_visible("slash-popover")
 		app:key("escape")
-		click(app, inbox)
-		click(app, new)
+		ui.click_button(app, "Inbox")
+		ui.click_button(app, "New run")
 		t.equal(draft(app), "keep me")
 	end)
 
@@ -85,11 +83,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			click(app, "slash-" .. cmd)
 			if cmd == "clear" then
 				t.equal(draft(app), "")
-				click(app, inbox)
+				ui.click_button(app, "Inbox")
 			else
 				app:assert_route("Models")
 			end
-			click(app, new)
+			ui.click_button(app, "New run")
 			t.equal(draft(app), "")
 		end)
 	end

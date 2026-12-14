@@ -116,13 +116,13 @@ t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", funct
 	local save = assert(save_events[1].PluginAct, "expected PluginAct save")
 
 	-- Switch to docbert and type an independent draft while heiko-agent save is in flight.
-	app:click("project-docbert")
-	app:click("nav-new-run")
+	click_button(app, "docbert")
+	click_button(app, "New run")
 	write_composer(app, "Docbert draft")
 
 	-- Switch back to heiko-agent and append newer text before the older save succeeds.
-	app:click("project-heiko-agent")
-	app:click("nav-new-run")
+	click_button(app, "heiko-agent")
+	click_button(app, "New run")
 	write_composer(app, " with newer edit")
 	t.equal(composer_text(app), "Original draft with newer edit")
 
@@ -140,8 +140,8 @@ t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", funct
 	)
 
 	-- Docbert's draft also remains untouched.
-	app:click("project-docbert")
-	app:click("nav-new-run")
+	click_button(app, "docbert")
+	click_button(app, "New run")
 	t.equal(composer_text(app), "Docbert draft")
 end)
 

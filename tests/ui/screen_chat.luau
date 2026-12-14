@@ -1,13 +1,47 @@
 -- Run transcript, streaming, steering, forks, and the run inspector.
 local heiko = require("heiko")
 local t = heiko.test
-local find_by_id = require("ui").find_by_id
+local ui = require("ui")
+
+local function has_text_substr(app, needle, min_x, max_x)
+	for _, el in ipairs(app:elements()) do
+		if
+			el.text ~= nil
+			and string.find(el.text, needle, 1, true) ~= nil
+			and (min_x == nil or el.x >= min_x)
+			and (max_x == nil or el.x <= max_x)
+		then
+			return true
+		end
+	end
+	return false
+end
+
+local function find_button_prefix(app, prefix, min_x)
+	return ui.find_element(app, function(el)
+		return el.kind == "button"
+			and el.text ~= nil
+			and string.sub(el.text, 1, #prefix) == prefix
+			and (min_x == nil or el.x >= min_x)
+	end)
+end
+
+local function inspector_text_count(app)
+	local count = 0
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "text" and el.x >= 244 and el.x <= 540 then
+			count = count + 1
+		end
+	end
+	return count
+end
 
 t.screen("steering and canceling an active run emits Say and Cancel events", function(app)
 	app:desktop()
 	app:open("run")
 	app:assert_visible("composer-input")
-	app:assert_visible("run-stop-btn")
+	local stop_btn = assert(ui.find_button(app, "Cancel run", 244), "missing Cancel run button")
+	app:assert_visible(stop_btn.id)
 
 	app:click("composer-input")
 	app:type("Also add a unit test")
@@ -24,7 +58,7 @@ t.screen("steering and canceling an active run emits Say and Cancel events", fun
 	t.equal(said.text, "Also add a unit test", "Say carries the typed steering text")
 
 	app:take_events()
-	app:click("run-stop-btn")
+	ui.click_button(app, "Cancel run", 244)
 	local cancel_events = app:take_events()
 	local canceled = false
 	for _, ev in ipairs(cancel_events) do
@@ -55,8 +89,16 @@ t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
 
 	app:click("composer-input")
 	app:type("Try alternative lock-free design")
-	app:assert_visible("btn-fork")
-	app:click("btn-fork")
+	local fork_btn = assert(
+		ui.find_element(app, function(el)
+			return el.kind == "button"
+				and el.text ~= nil
+				and (el.text == "Fork" or string.sub(el.text, 1, 15) == "Fork from turn ")
+		end),
+		"missing Fork button"
+	)
+	app:assert_visible(fork_btn.id)
+	ui.click(app, fork_btn.id)
 
 	local events = app:take_events()
 	local fork_prompt = nil
@@ -72,17 +114,19 @@ end)
 t.screen("Inspector Events toggle expands and collapses cleanly", function(app)
 	app:desktop()
 	app:open("run")
-	app:assert_visible("inspector-events-toggle")
-	t.equal(find_by_id(app, "inspector-events-list"), nil, "events list starts collapsed")
+	local toggle = assert(find_button_prefix(app, "Events (", 244), "missing Events toggle")
+	app:assert_visible(toggle.id)
+	local collapsed_count = inspector_text_count(app)
 
 	-- Open Events drawer and verify events list renders cleanly.
-	app:click("inspector-events-toggle")
-	app:assert_visible("inspector-events-list")
+	ui.click(app, toggle.id)
+	t.equal(inspector_text_count(app) > collapsed_count, true, "expanding Events renders event rows")
 	app:assert_layout_clean()
 
 	-- Collapse Events drawer back closed and verify it is gone.
-	app:click("inspector-events-toggle")
-	t.equal(find_by_id(app, "inspector-events-list"), nil, "second click collapses events list")
+	toggle = assert(find_button_prefix(app, "Events (", 244), "missing Events toggle")
+	ui.click(app, toggle.id)
+	t.equal(inspector_text_count(app), collapsed_count, "second click collapses events list")
 	app:assert_layout_clean()
 end)
 
@@ -121,7 +165,7 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 	})
 	app:desktop()
 	app:open("inbox")
-	app:click("nav-run-run-md")
+	ui.click_button(app, "Audit valuations")
 	app:assert_layout_clean()
 
 	app:assert_text("ISSUES: valuations")
@@ -147,15 +191,16 @@ t.screen("inspector toggles open and closed on desktop run screen", function(app
 	app:desktop()
 	app:open("run")
 
-	app:assert_visible("btn-inspector")
-	app:assert_visible("shell-inspector")
+	local details_toggle = assert(ui.find_button(app, "Details", 540), "missing Details toggle")
+	app:assert_visible(details_toggle.id)
+	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop inspector starts open")
 
-	app:click("btn-inspector")
-	t.equal(find_by_id(app, "shell-inspector"), nil, "clicking Details hides inspector")
+	ui.click(app, details_toggle.id)
+	t.equal(has_text_substr(app, "Status ·", 244, 540), false, "clicking Details hides inspector")
 	app:assert_layout_clean()
 
-	app:click("btn-inspector")
-	app:assert_visible("shell-inspector")
+	ui.click_button(app, "Details", 244)
+	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "clicking Details re-opens inspector")
 	app:assert_layout_clean()
 end)
 
@@ -203,7 +248,7 @@ t.screen("goal screens render inspector and composer band plugin points cleanly"
 	app:desktop()
 	for _, name in ipairs({ "goal", "goal-met", "goal-stopped" }) do
 		app:open(name)
-		app:assert_visible("shell-inspector")
+		t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop inspector renders on " .. name)
 		app:assert_layout_clean()
 	end
 

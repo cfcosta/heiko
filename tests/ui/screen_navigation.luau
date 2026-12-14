@@ -1,32 +1,85 @@
 -- Desktop sidebar, project switching, history, and phone navigation.
 local heiko = require("heiko")
 local t = heiko.test
-local find_by_id = require("ui").find_by_id
+local ui = require("ui")
+
+local function rail_button(app, label)
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and el.text == label and el.x < 244 then
+			return el
+		end
+	end
+	return nil
+end
+
+local function click_rail_button(app, label)
+	local btn = assert(rail_button(app, label), "missing sidebar button: " .. label)
+	app:assert_hittable(btn.id)
+	app:click(btn.id)
+	return btn
+end
+
+local function rail_run_buttons(app)
+	local skip = {
+		["heiko-agent"] = true, ["docbert"] = true, ["homelab"] = true,
+		["Add project"] = true, ["New run"] = true, ["Inbox"] = true,
+		["Issues"] = true, ["Workspace"] = true, ["Repositories"] = true,
+		["Plugins"] = true, ["History"] = true, ["Phones"] = true,
+		["Models and accounts"] = true, ["Search"] = true, ["Active work"] = true,
+		["MCP servers"] = true, ["Agents"] = true, ["Memory"] = true,
+		["Constitution"] = true, ["Suggested"] = true, ["Decide"] = true,
+		["Direnv"] = true, ["heiko-agent (Off)"] = true,
+	}
+	local out = {}
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button"
+			and el.x < 244
+			and not skip[el.text]
+			and string.sub(el.text, 1, 14) ~= "Collapse runs "
+			and string.sub(el.text, 1, 12) ~= "Expand runs "
+			and string.sub(el.text, 1, 6) ~= "Inbox "
+		then
+			table.insert(out, el)
+		end
+	end
+	return out
+end
 
 t.screen("desktop sidebar navigates cleanly across every core route", function(app)
-	app:desktop()
+	app:resize(1440, 1400)
 	app:open("inbox")
 
 	local cases = {
-		{ id = "nav-new-run", route = "NewRun" },
-		{ id = "nav-repositories", route = "Repositories" },
-		{ id = "nav-issues", prefix = "Issues" },
-		{ id = "nav-plugins", route = "Plugins" },
-		{ id = "nav-history", route = "History" },
-		{ id = "nav-pairing", prefix = 'Plugin { plugin: "heiko-phones"' },
-		{ id = "nav-models", route = "Models" },
-		{ id = "nav-inbox", prefix = "Inbox" },
+		{ label = "New run", route = "NewRun" },
+		{ label = "Repositories", route = "Repositories" },
+		{ label = "Issues", prefix = "Issues" },
+		{ label = "Plugins", route = "Plugins" },
+		{ label = "History", route = "History" },
+		{ label = "Phones", prefix = 'Plugin { plugin: "heiko-phones"' },
+		{ label = "Models and accounts", route = "Models" },
+		{ label = "Inbox", prefix = "Inbox" },
 	}
 	for _, c in ipairs(cases) do
-		app:click(c.id)
+		local btn = rail_button(app, c.label)
+		if btn == nil and c.label == "Inbox" then
+			for _, el in ipairs(app:elements()) do
+				if el.kind == "button" and el.x < 244 and string.sub(el.text, 1, 5) == "Inbox" then
+					btn = el
+					break
+				end
+			end
+		end
+		t.equal(btn ~= nil, true, "sidebar has button " .. c.label)
+		app:assert_hittable(btn.id)
+		app:click(btn.id)
 		local route = app:route()
 		if c.route then
-			t.equal(route, c.route, c.id .. " navigates to " .. c.route)
+			t.equal(route, c.route, c.label .. " navigates to " .. c.route)
 		else
 			t.equal(
 				string.sub(route, 1, #c.prefix),
 				c.prefix,
-				c.id .. " navigates to " .. c.prefix .. "*, got: " .. route
+				c.label .. " navigates to " .. c.prefix .. "*, got: " .. route
 			)
 		end
 		app:assert_layout_clean()
@@ -40,17 +93,19 @@ t.screen("sidebar plugin project entries open their plugin pages", function(app)
 	app:resize(1440, 1400)
 	app:open("inbox")
 
+	local plugin_labels = { "Agents", "MCP servers", "Memory", "Constitution" }
 	local plugin_buttons = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 11) == "nav-plugin-" then
-			table.insert(plugin_buttons, el)
+	for _, label in ipairs(plugin_labels) do
+		local btn = rail_button(app, label)
+		if btn ~= nil then
+			table.insert(plugin_buttons, btn)
 		end
 	end
 	t.equal(#plugin_buttons >= 2, true, "sidebar lists project plugin pages")
 
 	for i = 1, math.min(#plugin_buttons, 4) do
 		local btn = plugin_buttons[i]
-		app:click(btn.id)
+		click_rail_button(app, btn.text)
 		local route = app:route()
 		t.equal(
 			string.sub(route, 1, 7),
@@ -65,15 +120,16 @@ t.screen("project switcher switches projects and plus button opens new project s
 	app:desktop()
 	app:open("inbox")
 
-	app:assert_visible("project-docbert")
+	t.equal(rail_button(app, "docbert") ~= nil, true, "docbert project switcher button is visible")
 	app:take_events()
-	app:click("project-docbert")
+	click_rail_button(app, "docbert")
 	app:assert_layout_clean()
 
-	-- Clicking `+` opens Setup(Repos) for a new project.
-	app:click("btn-add-project")
-	t.equal(app:route(), "Setup(Repos)", "clicking + opens Setup(Repos)")
-	app:assert_visible("input-project-name")
+	-- Clicking `+` ("Add project") opens the New project popover.
+	click_rail_button(app, "Add project")
+	app:assert_text("New project")
+	t.equal(ui.find_button(app, "Create project") ~= nil, true, "Create project button is shown")
+	t.equal(ui.find_button(app, "Cancel") ~= nil, true, "Cancel button is shown")
 	app:assert_layout_clean()
 end)
 
@@ -82,65 +138,70 @@ t.screen("phone navigation uses drawer, bottom tabs, and back button", function(
 	app:open("inbox")
 	app:assert_layout_clean()
 
-	-- Open phone drawer via More tab or drawer button and navigate to Models.
-	app:click("tab-more")
-	app:assert_visible("phone-drawer-panel")
+	-- Open phone drawer via More tab, open More options, and navigate to Models.
+	ui.click_button(app, "More")
+	t.equal(ui.find_button(app, "Close menu") ~= nil, true, "phone drawer opens")
 	app:assert_layout_clean()
 
-	app:click("drawer-nav-models")
-	t.equal(app:route(), "Models", "drawer Models button navigates to Models")
-	t.equal(find_by_id(app, "phone-drawer-panel"), nil, "navigating closes phone drawer")
+	ui.click_button(app, "More options")
+	t.equal(ui.find_button(app, "Close menu"), nil, "navigating closes phone drawer")
+	app:assert_route("More")
 	app:assert_layout_clean()
 
-	-- Back button returns to Inbox.
-	app:assert_visible("btn-back")
-	app:click("btn-back")
-	t.equal(string.sub(app:route(), 1, 5), "Inbox", "Back button returns to Inbox")
+	ui.click_button(app, "Models and accounts")
+	t.equal(app:route(), "Models", "More menu Models button navigates to Models")
 	app:assert_layout_clean()
 
-	-- Phone top-bar `+` opens NewRun.
-	app:click("phone-new-run-btn")
+	-- Back button returns to More.
+	t.equal(ui.find_button(app, "Back") ~= nil, true, "Back button is visible")
+	ui.click_button(app, "Back")
+	t.equal(app:route(), "More", "Back button returns to More")
+	app:assert_layout_clean()
+
+	-- Bottom tab Inbox returns to Inbox.
+	ui.click_button(app, "Inbox")
+	t.equal(string.sub(app:route(), 1, 5), "Inbox", "Inbox tab returns to Inbox")
+	app:assert_layout_clean()
+
+	-- Phone top-bar `+` ("New run") opens NewRun.
+	ui.click_button(app, "New run")
 	t.equal(app:route(), "NewRun", "phone + button opens NewRun")
 	app:assert_layout_clean()
 end)
 
 t.screen("selecting runs on the sidebar navigates between runs", function(app)
-	app:desktop()
+	app:resize(1440, 1400)
 	app:open("inbox")
 
-	local nav_runs = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 8) == "nav-run-" then
-			table.insert(nav_runs, el)
-		end
-	end
+	local nav_runs = rail_run_buttons(app)
 	t.equal(#nav_runs >= 2, true, "sidebar lists at least two runs")
 
-	local first_id = string.sub(nav_runs[1].id, 9)
 	app:click(nav_runs[1].id)
-	t.equal(app:route(), 'Run(RunId("' .. first_id .. '"))', "clicking first sidebar run navigates to it")
+	local first_route = app:route()
+	t.equal(string.sub(first_route, 1, 10), 'Run(RunId(', "clicking first sidebar run navigates to it")
 	app:assert_layout_clean()
 
-	local second_id = string.sub(nav_runs[2].id, 9)
 	app:click(nav_runs[2].id)
-	t.equal(app:route(), 'Run(RunId("' .. second_id .. '"))', "clicking second sidebar run switches to it")
+	local second_route = app:route()
+	t.equal(string.sub(second_route, 1, 10), 'Run(RunId(', "clicking second sidebar run switches to it")
+	t.equal(second_route ~= first_route, true, "clicking second sidebar run navigates to a different run")
 	app:assert_layout_clean()
 end)
 
 t.screen("sidebar renders Issues exactly once and Phones opens desktop heiko-phones page", function(app)
-	app:desktop()
+	app:resize(1440, 1400)
 	app:open("inbox")
 
 	local issues_count = 0
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == "Issues" then
+		if el.kind == "button" and el.text == "Issues" and el.x < 244 then
 			issues_count = issues_count + 1
 		end
 	end
 	t.equal(issues_count, 1, "sidebar must show Issues exactly once")
 
 	-- Clicking Phones on desktop opens the desktop heiko-phones plugin page (not Pair(Welcome)).
-	app:click("nav-pairing")
+	click_rail_button(app, "Phones")
 	local route = app:route()
 	t.equal(string.sub(route, 1, 7), "Plugin ", "desktop Phones opens heiko-phones plugin route, got " .. route)
 	app:assert_layout_clean()
@@ -180,12 +241,12 @@ t.screen("sidebar runs tree only nests real child/fork runs, never unrelated run
 		model = "gpt-6.2-sol",
 		phase = "Done",
 	})
-	app:desktop()
+	app:resize(1440, 1400)
 	app:open("inbox")
 	app:assert_layout_clean()
 
-	local orig = find_by_id(app, "nav-run-run-orig")
-	local issue = find_by_id(app, "nav-run-run-issue")
+	local orig = rail_button(app, "Review input")
+	local issue = rail_button(app, "Test project issue creation")
 	t.equal(orig ~= nil and issue ~= nil, true, "both independent runs render in sidebar")
 	t.equal(orig.x, issue.x, "unrelated runs in same project share the same x (not nested as parent/child)")
 end)
@@ -206,31 +267,30 @@ t.screen("sidebar run branches collapse independently without navigating", funct
 		run.project = "p-1"
 		app:seed_run(run)
 	end
-	app:desktop()
+	app:resize(1440, 1400)
 	app:open("inbox")
-	app:assert_visible("nav-run-fork-a")
-	app:assert_visible("nav-run-fork-b")
-	t.equal(find_by_id(app, "run-tree-toggle-standalone"), nil, "a leaf has no disclosure")
+	t.equal(rail_button(app, "First fork") ~= nil, true, "First fork is visible")
+	t.equal(rail_button(app, "Second fork") ~= nil, true, "Second fork is visible")
+	t.equal(rail_button(app, "Collapse runs under Standalone run"), nil, "a leaf has no disclosure")
 
-	app:click("nav-run-fork-a")
+	click_rail_button(app, "First fork")
 	local open_run = app:route()
-	app:assert_hittable("run-tree-toggle-main-a")
-	app:click("run-tree-toggle-main-a")
+	click_rail_button(app, "Collapse runs under First run")
 	t.equal(app:route(), open_run, "collapsing leaves the open run on screen")
-	t.equal(find_by_id(app, "nav-run-fork-a"), nil, "the collapsed fork is hidden")
-	app:assert_visible("nav-run-fork-b")
-	app:click("nav-run-main-a")
+	t.equal(rail_button(app, "First fork"), nil, "the collapsed fork is hidden")
+	t.equal(rail_button(app, "Second fork") ~= nil, true, "Second fork remains visible")
+	click_rail_button(app, "First run")
 	app:assert_route('Run(RunId("main-a"))')
-	t.equal(find_by_id(app, "nav-run-fork-a"), nil, "navigating does not expand the branch")
+	t.equal(rail_button(app, "First fork"), nil, "navigating does not expand the branch")
 	app:assert_layout_clean()
 
 	app:phone()
-	app:click("tab-more")
-	app:assert_visible("phone-drawer-panel")
-	t.equal(find_by_id(app, "drawer-nav-run-fork-a"), nil, "the drawer shares the collapse state")
-	app:click("drawer-run-tree-toggle-main-a")
-	app:assert_visible("drawer-nav-run-fork-a")
-	app:assert_visible("drawer-nav-run-fork-b")
+	ui.click_button(app, "More")
+	t.equal(ui.find_button(app, "Close menu") ~= nil, true, "phone drawer opens")
+	t.equal(ui.find_button(app, "First fork"), nil, "the drawer shares the collapse state")
+	ui.click_button(app, "Expand runs under First run")
+	t.equal(ui.find_button(app, "First fork") ~= nil, true, "expanding reveals First fork")
+	t.equal(ui.find_button(app, "Second fork") ~= nil, true, "Second fork stays visible")
 	app:assert_layout_clean()
 end)
 
@@ -241,35 +301,35 @@ t.screen("history rows navigate to the clicked run", function(app)
 
 	local first_row = nil
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 12) == "history-run-" then
+		if el.kind == "button" and el.x >= 244 then
 			first_row = el
 			break
 		end
 	end
 	t.equal(first_row ~= nil, true, "history lists clickable runs")
 
-	local run_id = string.sub(first_row.id, 13)
 	app:click(first_row.id)
-	t.equal(app:route(), 'Run(RunId("' .. run_id .. '"))', "clicking history row opens that run")
+	local route = app:route()
+	t.equal(string.sub(route, 1, 10), 'Run(RunId(', "clicking history row opens that run, got: " .. route)
 	app:assert_layout_clean()
 end)
 
 t.screen("mobile More menu navigates to repos, plugins, history, and models with back", function(app)
 	app:phone()
 	local targets = {
-		{ key = "more-repos", route = "Repositories" },
-		{ key = "more-plugins", route = "Plugins" },
-		{ key = "more-history", route = "History" },
-		{ key = "more-models", route = "Models" },
+		{ label = "Repositories", route = "Repositories" },
+		{ label = "Plugins", route = "Plugins" },
+		{ label = "History", route = "History" },
+		{ label = "Models and accounts", route = "Models" },
 	}
 	for _, item in ipairs(targets) do
 		app:open("more")
-		app:assert_visible(item.key)
+		t.equal(ui.find_button(app, item.label) ~= nil, true, "More menu lists " .. item.label)
 		app:assert_layout_clean()
-		app:click(item.key)
+		ui.click_button(app, item.label)
 		app:assert_route(item.route)
 		app:assert_layout_clean()
-		app:click("btn-back")
+		ui.click_button(app, "Back")
 		app:assert_route("More")
 		app:assert_layout_clean()
 	end

@@ -31,16 +31,18 @@ local families = {
 local click = ui.click
 
 local function selection(app)
+	local found = nil
 	for _, el in ipairs(app:elements()) do
 		local count = string.match(el.text, "(%d+) of %d+")
-		if count then return tonumber(count) end
+		if count then found = tonumber(count) end
 	end
+	if found ~= nil then return found end
 	error("missing repository selection count")
 end
 
 local function setup(app, name)
 	if name == "welcome" or name == "setup" then
-		click(app, "get-started")
+		click(app, "Get started")
 		app:assert_route('Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })')
 	elseif name == "ready" then
 		click(app, "Skip to app")
@@ -54,14 +56,35 @@ local function setup(app, name)
 		t.equal(selection(app), before)
 		t.equal(#app:take_events(), 0)
 	elseif name == "memory-import-setup" then
-		click(app, "setup-skip")
+		click(app, "Continue")
 		app:assert_route('Setup(Plugin { plugin: "heiko-luau-plugins", step: "heiko-memory/memories" })')
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
-		click(app, "setup-skip")
+		click(app, "Skip for now")
 		app:assert_route("Setup(Repos)")
 	else
-		click(app, "setup-provider-heiko-openrouter")
+		click(app, "OpenRouter")
 		app:assert_route('Setup(Plugin { plugin: "heiko-openrouter", step: "sign-in" })')
+	end
+end
+
+local function pair_step(app, name)
+	if name == "pair" then
+		click(app, "Enter address")
+		app:assert_route("Pair(Address)")
+	elseif name == "pair-scan" then
+		click(app, "Enter address instead")
+		app:assert_route("Pair(Address)")
+	elseif name == "pair-address" then
+		click(app, "Cancel")
+		app:assert_route("Pair(Address)")
+		click(app, "Back")
+		app:assert_route("Pair(Welcome)")
+	elseif name == "pair-paired" then
+		click(app, "Done")
+		app:assert_route("Inbox { done: false, item: None }")
+	elseif name == "pair-unreachable" or name == "outbox" then
+		click(app, "Enter address")
+		app:assert_route("Pair(Address)")
 	end
 end
 
@@ -73,24 +96,28 @@ local function exercise(app, name, family)
 		setup(app, name)
 		return
 	end
+	if family == "Pair" then
+		pair_step(app, name)
+		return
+	end
 	if name == "mcp-add" then
 		click(app, "Cancel")
 		app:assert_route(route)
 		t.equal(#app:take_events(), 0)
 	end
-	click(app, "btn-search")
-	app:assert_visible("search-palette")
+	click(app, "Search")
+	app:assert_visible("search-palette-dialog")
 	app:type("models")
-	app:assert_visible("search-route-models")
+	app:assert_text("Models and accounts")
 	app:key("escape")
 	app:assert_route(route)
 	t.equal(#app:take_events(), 0, name)
-	click(app, "btn-search")
+	click(app, "Search")
 	app:type("models")
 	app:key("enter")
 	app:assert_route("Models")
 	for _, el in ipairs(app:elements()) do
-		t.equal(el.id == "search-palette", false, name)
+		t.equal(el.id == "search-palette-dialog", false, name)
 	end
 end
 

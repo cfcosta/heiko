@@ -17,29 +17,34 @@ local function start(app, phone)
 	return { app = app, phone = phone, pending = false, target = targets[1] }
 end
 
+local function min_x_for(phone)
+	return (not phone) and 244 or nil
+end
+
 local function check(m)
 	local app = m.app
+	local min_x = min_x_for(m.phone)
 	app:assert_route("Workspace")
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0)
 	if m.pending then
 		app:assert_text("Moving changes to " .. m.target)
-		for _, id in ipairs({ "ws-btn-move-to-run", "ws-btn-start-new-run", "ws-btn-discard" }) do
-			t.equal(pcall(function() app:assert_hittable(id) end), false, id)
+		for _, label in ipairs({ "Move to " .. m.target, "Create run from changes", "Discard" }) do
+			t.equal(ui.find_button(app, label, min_x), nil, label)
 		end
 	else
-		app:assert_hittable("ws-btn-move-to-run")
-		app:assert_text("Move to " .. m.target)
+		local btn = assert(ui.find_button(app, "Move to " .. m.target, min_x), "missing Move to " .. m.target)
+		app:assert_hittable(btn.id)
 	end
 end
 
 local function pick(m, target)
-	click(m.app, "ws-pick-target-" .. target)
+	ui.click_button(m.app, "Target " .. target, min_x_for(m.phone))
 	m.target = target
 end
 
 local function move(m)
-	click(m.app, "ws-btn-move-to-run")
+	ui.click_button(m.app, "Move to " .. m.target, min_x_for(m.phone))
 	local events = m.app:take_events()
 	t.equal(#events, 1)
 	local event = events[1].MoveWorkspaceToRun
@@ -64,8 +69,11 @@ local function resize(m)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
+	local phone = mode == "phone"
+	local min_x = min_x_for(phone)
+
 	t.screen("workspace workflow moves only to the selected run on " .. mode, function(app)
-		local m = start(app, mode == "phone")
+		local m = start(app, phone)
 		for _, target in ipairs(targets) do
 			pick(m, target)
 			check(m)
@@ -79,8 +87,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	end)
 
 	t.screen("workspace workflow ignores a peer run during extraction on " .. mode, function(app)
-		start(app, mode == "phone")
-		click(app, "ws-btn-start-new-run")
+		start(app, phone)
+		ui.click_button(app, "Create run from changes", min_x)
 		local events = app:take_events()
 		t.equal(#events, 1)
 		local ask = events[1].StartRunFromWorkspace
@@ -90,18 +98,18 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(#ask.request > 0, true)
 		app:seed_run({ id = "peer", title = title, project = project, request = "foreign" })
 		app:assert_route("Workspace")
-		app:assert_visible("ws-extract-handoff")
-		ui.assert_not_hittable(app, "ws-btn-start-new-run")
+		t.equal(ui.has_text(app, "Creating run from changes…", min_x), true)
+		t.equal(ui.find_button(app, "Create run from changes", min_x), nil)
 		app:seed_run({ id = "ours", title = title, project = project, request = ask.request })
 		app:assert_route('Run(RunId("ours"))')
 		t.equal(#app:take_events(), 0)
 	end)
 
 	t.screen("workspace workflow scopes discard to reviewed edits on " .. mode, function(app)
-		start(app, mode == "phone")
-		click(app, "ws-btn-discard")
-		click(app, "ws-btn-cancel-discard")
-		t.equal(present(app, "ws-discard-confirm"), false)
+		start(app, phone)
+		ui.click_button(app, "Discard", min_x)
+		ui.click_button(app, "Cancel discard", min_x)
+		t.equal(present(app, "ws-btn-confirm-discard"), false)
 		local function replace(revision, path)
 			app:host_update({ ProjectWorkspace = {
 				project = project, revision = revision, repo_names = { project },
@@ -109,11 +117,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			} })
 		end
 		replace(20, "old.rs")
-		click(app, "ws-btn-discard")
-		app:assert_visible("ws-discard-confirm")
+		ui.click_button(app, "Discard", min_x)
+		app:assert_visible("ws-btn-confirm-discard")
 		replace(21, "new.rs")
-		t.equal(present(app, "ws-discard-confirm"), false)
-		click(app, "ws-btn-discard")
+		t.equal(present(app, "ws-btn-confirm-discard"), false)
+		ui.click_button(app, "Discard", min_x)
 		t.equal(#app:take_events(), 0)
 		click(app, "ws-btn-confirm-discard")
 		local events = app:take_events()
@@ -121,7 +129,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local discard = events[1].DiscardWorkspaceEdits
 		t.equal(discard.project, project)
 		t.equal(discard.expected.dirty_files, { { project, "new.rs", "added", 1, 0 } })
-		t.equal(present(app, "ws-discard-confirm"), false)
+		t.equal(present(app, "ws-btn-confirm-discard"), false)
 	end)
 end
 
@@ -145,9 +153,10 @@ t.screen_machine("workspace workflow guards pending moves across failures and re
 		resize = resize,
 		cancelDiscard = function(m)
 			t.assume(not m.pending)
-			click(m.app, "ws-btn-discard")
-			click(m.app, "ws-btn-cancel-discard")
-			t.equal(present(m.app, "ws-discard-confirm"), false)
+			local min_x = min_x_for(m.phone)
+			ui.click_button(m.app, "Discard", min_x)
+			ui.click_button(m.app, "Cancel discard", min_x)
+			t.equal(present(m.app, "ws-btn-confirm-discard"), false)
 		end,
 	},
 }, { cases = 12 })

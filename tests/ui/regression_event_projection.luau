@@ -1,10 +1,16 @@
 -- The observation API must distinguish an omitted event from an idle action.
 local t = require("heiko").test
+local ui = require("ui")
 
-for screen, id in pairs({ active = "active-close-backoff", outbox = "outbox-discard-41", plan = "plan-approve-btn" }) do
-	t.screen("#152 observe and drain " .. id, function(app)
-		app:open(screen)
+for _, case in ipairs({
+	{ screen = "active", name = "active-close-backoff", target = function(app) return assert(ui.find_button(app, "Close", 244), "missing Close button").id end },
+	{ screen = "outbox", name = "outbox-discard-41", target = function(_) return "outbox-discard-41" end },
+	{ screen = "plan", name = "plan-approve-btn", target = function(app) return assert(ui.find_button(app, "Approve plan", 244), "missing Approve plan button").id end },
+}) do
+	t.screen("#152 observe and drain " .. case.name, function(app)
+		app:open(case.screen)
 		app:take_events()
+		local id = case.target(app)
 		app:assert_hittable(id)
 		app:click(id)
 		local seen = app:events()

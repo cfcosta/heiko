@@ -4,29 +4,66 @@ local ui = require("ui")
 local click = ui.click
 
 local function search(app, query)
-	click(app, "btn-search")
+	ui.click_button(app, "Search")
 	app:type(query)
 	app:key("enter")
 end
 
-local function read(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then return el.text end
+local function find_title_input(app, min_x)
+	local elements = app:elements()
+	local saw_label = false
+	for _, el in ipairs(elements) do
+		if (min_x == nil or el.x >= min_x) then
+			if el.text == "Title" then
+				saw_label = true
+			elseif saw_label and el.kind == "textbox" then
+				return el
+			end
+		end
 	end
-	error("missing " .. id)
+	for _, el in ipairs(elements) do
+		if el.id == "issue-edit-title" then
+			return el
+		end
+	end
+	error("missing title input")
+end
+
+local function find_active_stop(app, run_title, min_x)
+	local elements = app:elements()
+	local row_idx = nil
+	for i, el in ipairs(elements) do
+		if el.kind == "button" and el.text == run_title and (min_x == nil or el.x >= min_x) then
+			row_idx = i
+			break
+		end
+	end
+	if row_idx == nil then return nil end
+	for i = row_idx + 1, #elements do
+		local el = elements[i]
+		if el.kind == "button" and (min_x == nil or el.x >= min_x) then
+			if el.text == "Stop" then
+				return el
+			end
+			return nil
+		end
+	end
+	return nil
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
+	local min_x = mode == "desktop" and 244 or nil
+
 	t.screen("#155 a rejected issue edit remains recoverable on " .. mode, function(app)
 		app[mode](app)
 		app:open("issue")
-		click(app, "issue-edit")
-		click(app, "issue-edit-title")
+		ui.click_button(app, "Edit", min_x)
+		click(app, find_title_input(app, min_x).id)
 		app:type("ADDED")
-		local title = read(app, "issue-edit-title")
+		local title = find_title_input(app, min_x).text
 		t.equal(title:find("ADDED", 1, true) ~= nil, true)
 		app:take_events()
-		click(app, "issue-edit-save")
+		ui.click_button(app, "Save", min_x)
 		local actions = {}
 		for _, event in ipairs(app:take_events()) do
 			if event.PluginAct then table.insert(actions, event.PluginAct) end
@@ -36,45 +73,56 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(save.action.args.title, title)
 		t.equal(save.action.args.issue, "is-3f2a")
 		t.equal(type(save.request), "string")
-		ui.assert_not_hittable(app, "issue-edit-save")
+		t.equal(ui.find_button(app, "Save", min_x), nil)
+		t.equal(ui.find_button(app, "Retry save", min_x), nil)
 		app:open("issues-board")
 		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request, error = "offline" } })
 		app:open("issue")
-		t.equal(read(app, "issue-edit-title"), title)
+		t.equal(find_title_input(app, min_x).text, title)
 		app:assert_text("offline")
 		app:take_events()
-		click(app, "issue-edit-save")
+		local retry_btn = ui.find_button(app, "Retry save", min_x) or ui.find_button(app, "Save", min_x)
+		assert(retry_btn ~= nil, "missing Save / Retry save button")
+		click(app, retry_btn.id)
 		local retry = app:take_events()[1].PluginAct
 		t.equal(retry.action, save.action)
 		t.equal(retry.request == save.request, false)
 		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = save.request } })
-		t.equal(read(app, "issue-edit-title"), title)
-		click(app, "issue-edit-title")
+		t.equal(find_title_input(app, min_x).text, title)
+		click(app, find_title_input(app, min_x).id)
 		app:type("MORE")
-		local newer = read(app, "issue-edit-title")
+		local newer = find_title_input(app, min_x).text
 		app:host_update({ PluginActionFinished = { plugin = save.plugin, request = retry.request } })
-		t.equal(read(app, "issue-edit-title"), newer)
-		click(app, "issue-edit-cancel")
-		click(app, "issue-edit")
-		t.equal(read(app, "issue-edit-title") == newer, false)
+		t.equal(find_title_input(app, min_x).text, newer)
+		ui.click_button(app, "Cancel", min_x)
+		ui.click_button(app, "Edit", min_x)
+		t.equal(find_title_input(app, min_x).text == newer, false)
 	end)
 
 	for _, path in ipairs({ "active", "alert", "switch", "control" }) do
 		t.screen("#156 one pending stop via " .. path .. " on " .. mode, function(app)
 			app[mode](app)
 			app:open(path == "active" and "active" or "run")
-			local stop = path == "active" and "active-stop-retry-after" or "run-stop-btn"
+			local function find_stop(on_active)
+				if on_active then
+					return find_active_stop(app, "retry-after", min_x)
+				end
+				return ui.find_button(app, "Cancel run", min_x)
+			end
+			local on_active = path == "active"
 			app:take_events()
-			click(app, stop)
+			local btn = assert(find_stop(on_active), "missing stop button")
+			click(app, btn.id)
 			t.equal(app:take_events(), { { Cancel = { run = "retry-after" } } })
 			if path == "alert" then
 				app:host_update({ Alert = { title = "Could not refresh models", message = "offline" } })
 			elseif path == "switch" then
 				search(app, "active work")
 				app:assert_route("Active")
-				stop = "active-stop-retry-after"
+				on_active = true
 			end
-			if pcall(function() app:assert_hittable(stop) end) then app:click(stop) end
+			local again = find_stop(on_active)
+			if again and pcall(function() app:assert_hittable(again.id) end) then app:click(again.id) end
 			for _, e in ipairs(app:take_events()) do
 				if e.Cancel then error("duplicate stop for " .. e.Cancel.run) end
 			end
@@ -103,7 +151,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local function failed()
 				local n = 0
 				for _, el in ipairs(app:elements()) do
-					if el.id:match("^steer%-recover%-") then n += 1 end
+					if el.kind == "button" and el.text == "Restore to composer" then n += 1 end
 				end
 				return n
 			end
@@ -121,11 +169,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_text("denied")
 			click(app, "composer-input")
 			app:type("newer")
-			local restore
-			for _, el in ipairs(app:elements()) do
-				if el.id:match("^steer%-recover%-") then restore = el.id end
-			end
-			click(app, restore)
+			ui.click_button(app, "Restore to composer", min_x)
 			t.equal(failed(), 0)
 			app:take_events()
 			click(app, "composer-submit")

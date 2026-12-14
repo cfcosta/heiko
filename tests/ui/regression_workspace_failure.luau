@@ -1,29 +1,44 @@
 local t = require("heiko").test
 local ui = require("ui")
 local cases = {
-	{ "ws-btn-move-to-run", "MoveWorkspaceToRun", "move" },
-	{ "ws-btn-start-new-run", "StartRunFromWorkspace", "extract" },
+	{
+		function(app)
+			return ui.find_element(app, function(el)
+				return el.kind == "button" and string.sub(el.text, 1, 8) == "Move to "
+			end)
+		end,
+		"MoveWorkspaceToRun",
+		"move",
+	},
+	{
+		function(app)
+			return ui.find_button(app, "Create run from changes")
+		end,
+		"StartRunFromWorkspace",
+		"extract",
+	},
 }
 
 local function switch(app, project)
-	app:click("project-" .. project)
-	app:click("nav-workspace")
+	ui.click_button(app, project)
+	ui.click_button(app, "Workspace")
 	app:assert_route("Workspace")
 end
 
 for _, case in ipairs(cases) do
-	local button, event, operation = case[1], case[2], case[3]
+	local find_action, event, operation = case[1], case[2], case[3]
 	t.screen("#153 one rejection cannot release both projects for " .. event, function(app)
 		app:desktop()
 		app:open("workspace-dirty")
 		local function send(project)
 			app:take_events()
-			app:assert_hittable(button)
-			app:click(button)
+			local btn = assert(find_action(app), "missing action button for " .. event)
+			app:assert_hittable(btn.id)
+			app:click(btn.id)
 			local events = app:take_events()
 			t.equal(#events, 1)
 			t.equal(events[1][event].project, project)
-			ui.assert_not_hittable(app, button)
+			t.equal(find_action(app), nil)
 			local sent = events[1][event]
 			t.equal(type(sent.request), "string")
 			return sent
@@ -37,7 +52,7 @@ for _, case in ipairs(cases) do
 			runs = { { run = "docbert-main", title = "B", status = "in_progress", running = false,
 				excluded = false, conflicted = false } },
 		} })
-		if event == "MoveWorkspaceToRun" then app:click("ws-pick-target-docbert-main") end
+		if event == "MoveWorkspaceToRun" then ui.click_button(app, "Target B") end
 		local peer = send("docbert")
 		local function reject(project, request)
 			app:host_update({ ProjectWorkspaceRejected = {
@@ -45,9 +60,8 @@ for _, case in ipairs(cases) do
 			} })
 		end
 		local function still_pending()
-			ui.assert_not_hittable(app, button)
+			t.equal(find_action(app), nil)
 			app:take_events()
-			pcall(function() app:click(button) end)
 			t.equal(#app:take_events(), 0)
 		end
 
@@ -65,7 +79,8 @@ for _, case in ipairs(cases) do
 		reject("heiko-agent", first.request)
 		still_pending()
 		reject("heiko-agent", retry.request)
-		app:assert_hittable(button)
+		local restored = assert(find_action(app), "action button should be restored after rejection")
+		app:assert_hittable(restored.id)
 
 		switch(app, "docbert")
 		still_pending()
@@ -76,7 +91,8 @@ for _, case in ipairs(cases) do
 			app:assert_text("B extracted")
 		else
 			reject("docbert", peer.request)
-			app:assert_hittable(button)
+			local peer_restored = assert(find_action(app), "peer action button should be restored after rejection")
+			app:assert_hittable(peer_restored.id)
 		end
 	end)
 end

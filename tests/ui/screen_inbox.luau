@@ -4,25 +4,34 @@ local t = heiko.test
 local ui = require("ui")
 local click = ui.click
 
+local function find_inbox_tab(app, prefix)
+	return ui.find_element(app, function(el)
+		return el.kind == "button" and string.sub(el.text, 1, #prefix) == prefix
+	end)
+end
+
 t.screen("inbox tabs, Open the run, and New run button all work", function(app)
 	app:desktop()
 	app:open("inbox")
-	app:assert_visible("inbox-tab-waiting")
-	app:assert_visible("inbox-tab-done")
+	local waiting_tab = assert(find_inbox_tab(app, "Waiting"), "missing Waiting tab")
+	local done_tab = assert(find_inbox_tab(app, "Done"), "missing Done tab")
+	app:assert_visible(waiting_tab.id)
+	app:assert_visible(done_tab.id)
 
-	app:click("inbox-tab-done")
+	click(app, done_tab.id)
 	t.equal(app:route(), "Inbox { done: true, item: None }", "Done tab switches inbox route to done=true")
 	app:assert_layout_clean()
 
-	app:click("inbox-tab-waiting")
+	waiting_tab = assert(find_inbox_tab(app, "Waiting"), "missing Waiting tab")
+	click(app, waiting_tab.id)
 	t.equal(app:route(), "Inbox { done: false, item: None }", "Waiting tab switches inbox route back to done=false")
 
-	app:click("inbox-open-run")
+	ui.click_button(app, "Open the run")
 	t.equal(string.sub(app:route(), 1, 4), "Run(", "Open the run navigates to the previewed run")
 	app:assert_layout_clean()
 
 	app:open("inbox")
-	app:click("inbox-new-run")
+	ui.click_button(app, "New run", 244)
 	t.equal(app:route(), "NewRun", "Inbox New run button opens NewRun")
 end)
 
@@ -47,25 +56,25 @@ t.screen("inbox triage covers waiting variants, done tab, and opening runs", fun
 
 	-- Switch between Waiting and Done tabs interactively.
 	app:open("inbox")
-	app:click("inbox-tab-done")
+	click(app, assert(find_inbox_tab(app, "Done"), "missing Done tab").id)
 	app:assert_route("Inbox { done: true, item: None }")
 	app:assert_layout_clean()
 
-	app:click("inbox-tab-waiting")
+	click(app, assert(find_inbox_tab(app, "Waiting"), "missing Waiting tab").id)
 	app:assert_route("Inbox { done: false, item: None }")
 	app:assert_layout_clean()
 
 	-- Narrow desktop width (720x600) keeps Inbox preview header inside bounds.
 	app:resize(720, 600)
 	app:open("inbox")
-	app:assert_visible("inbox-open-run")
+	app:assert_visible(assert(ui.button_id(app, "Open the run"), "missing Open the run button"))
 	app:assert_layout_clean()
 
 	-- Open a run from Inbox, then return via New run.
 	app:desktop()
 	app:open("inbox-ask")
-	app:assert_visible("inbox-open-run")
-	app:click("inbox-open-run")
+	app:assert_visible(assert(ui.button_id(app, "Open the run"), "missing Open the run button"))
+	ui.click_button(app, "Open the run")
 	app:assert_layout_clean()
 end)
 

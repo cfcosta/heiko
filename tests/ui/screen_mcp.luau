@@ -1,52 +1,64 @@
 -- Rendered MCP editor layout and validation. Persistence is tested in heiko-ui/tests/mcp.rs.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
-local function add_dialog(app)
+local function add_heading(app)
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "dialog" and el.text == "Add server" then
+		if (el.kind == "heading" or el.kind == "text") and el.text == "Add server" then
 			return el
 		end
 	end
 	return nil
 end
 
-local function assert_dialog_fits(app, left, top, width, height)
+local function open_add_form(app)
+	app:open("mcp-add")
+	if add_heading(app) == nil then
+		ui.click_button(app, "Add a server")
+	end
+end
+
+local function assert_editor_fits(app, left, top, width, height)
 	app:assert_layout_clean()
-	local dialog = add_dialog(app)
-	t.equal(dialog ~= nil, true, "the Add server dialog is drawn")
-	t.equal(dialog.x >= left and dialog.x + dialog.w <= left + width, true, "the dialog fits horizontally")
-	t.equal(dialog.y >= top and dialog.y + dialog.h <= top + height, true, "the dialog fits vertically")
+	local heading = add_heading(app)
+	t.equal(heading ~= nil, true, "the Add server form is drawn")
+	t.equal(heading.x >= left and heading.x + heading.w <= left + width, true, "the heading fits horizontally")
+	t.equal(heading.y >= top and heading.y + heading.h <= top + height, true, "the heading fits vertically")
 
 	for _, label in ipairs({ "Cancel", "Save" }) do
-		app:assert_inside(label, "Add server")
-		app:assert_hittable(label)
+		local btn = ui.find_button(app, label)
+		t.equal(btn ~= nil, true, label .. " button is drawn")
+		t.equal(btn.x >= left and btn.x + btn.w <= left + width, true, label .. " fits horizontally")
+		t.equal(btn.y >= top and btn.y + btn.h <= top + height, true, label .. " fits vertically")
+		app:assert_hittable(btn.id)
 	end
 end
 
 t.screen("MCP Add server actions fit and can be clicked at each viewport", function(app)
-	app:open("mcp-add")
+	open_add_form(app)
 	for _, viewport in ipairs({ { 1440, 900 }, { 720, 600 }, { 390, 844 }, { 615, 279 } }) do
 		app:resize(viewport[1], viewport[2])
-		assert_dialog_fits(app, 0, 0, viewport[1], viewport[2])
+		assert_editor_fits(app, 0, 0, viewport[1], viewport[2])
 	end
 end)
 
 t.screen("MCP Add server stays inside the phone preview", function(app)
 	app:preview()
-	app:open("mcp-add")
-	assert_dialog_fits(app, (1440 - 390) / 2, (900 - 844) / 2, 390, 844)
+	open_add_form(app)
+	assert_editor_fits(app, (1440 - 390) / 2, (900 - 844) / 2, 390, 844)
 end)
 
 t.screen("MCP Add server remains usable after validation and closes on Cancel", function(app)
 	app:desktop()
-	app:open("mcp-add")
-	app:click("Save")
-	app:assert_text("The entry is not JSON")
-	assert_dialog_fits(app, 0, 0, 1440, 900)
+	open_add_form(app)
+	ui.click_button(app, "Save")
+	app:assert_text("Server name must use letters, digits, '-' or '_'.")
+	assert_editor_fits(app, 0, 0, 1440, 900)
 
-	app:click("Cancel")
-	t.equal(add_dialog(app), nil, "Cancel closes the Add server dialog")
+	ui.click_button(app, "Cancel")
+	t.equal(add_heading(app), nil, "Cancel closes the Add server form")
+	t.equal(ui.find_button(app, "Add a server") ~= nil, true, "Cancel restores Add a server")
 	app:assert_layout_clean()
 end)
 

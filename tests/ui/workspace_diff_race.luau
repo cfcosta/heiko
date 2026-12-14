@@ -1,8 +1,15 @@
 local t = require("heiko").test
+local ui = require("ui")
 
-local function selectFile(app)
-	app:assert_hittable("ws-combined-file-2")
-	app:click("ws-combined-file-2")
+local FILE_0 = "heiko-agent/crates/heiko-ai/src/retry.rs"
+local FILE_2 = "heiko-agent/crates/heiko-ai/tests/retry_after.rs"
+
+local function min_x_for(mode)
+	return mode == "desktop" and 244 or nil
+end
+
+local function selectFile(app, mode)
+	ui.click_button(app, FILE_2, min_x_for(mode))
 	return app:take_events()
 end
 
@@ -29,16 +36,16 @@ end
 for _, mode in ipairs({ "desktop", "phone" }) do
 	for _, late in ipairs({ "error", "unavailable" }) do
 		t.screen("#164 " .. mode .. " a late " .. late .. " cannot evict the current diff", function(app)
+			local min_x = min_x_for(mode)
 			app[mode](app)
 			app:open("workspace-clean")
-			app:assert_hittable("ws-combined-file-0")
-			app:click("ws-combined-file-0")
+			ui.click_button(app, FILE_0, min_x)
 			app:take_events()
-			local first = selectFile(app)[1].LoadProjectWorkspaceFileDiff
+			local first = selectFile(app, mode)[1].LoadProjectWorkspaceFileDiff
 			t.equal(first.path, "crates/heiko-ai/tests/retry_after.rs")
-			app:assert_visible("ws-combined-diff-loading")
-			t.equal(#selectFile(app), 0)
-			t.equal(#selectFile(app), 0, "reopening while a read is pending coalesces")
+			t.equal(ui.has_text(app, "Loading diff…", min_x), true)
+			t.equal(#selectFile(app, mode), 0)
+			t.equal(#selectFile(app, mode), 0, "reopening while a read is pending coalesces")
 			answer(app, first, "ok")
 			app:assert_text("accepted line 1")
 			answer(app, first, late)
@@ -49,26 +56,26 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("#164 " .. mode .. " can retry a genuine failed diff", function(app)
-		app[mode](app)
+		local min_x = min_x_for(mode)
+		if mode == "phone" then app:resize(390, 960) else app:desktop() end
 		app:open("workspace-clean")
-		app:click("ws-combined-file-0")
+		ui.click_button(app, FILE_0, min_x)
 		app:take_events()
-		local first = selectFile(app)[1].LoadProjectWorkspaceFileDiff
+		local first = selectFile(app, mode)[1].LoadProjectWorkspaceFileDiff
 		answer(app, first, "error")
-		app:assert_visible("ws-combined-diff-failed")
-		app:assert_hittable("ws-combined-diff-retry")
-		app:click("ws-combined-diff-retry")
+		t.equal(ui.has_text(app, "Could not load diff: earlier read failed", min_x), true)
+		ui.click_button(app, "Retry", min_x)
 		local retry = app:take_events()[1].LoadProjectWorkspaceFileDiff
 		t.equal(retry, first)
-		app:assert_visible("ws-combined-diff-loading")
+		t.equal(ui.has_text(app, "Loading diff…", min_x), true)
 		local stale = table.clone(first)
 		stale.diff_key = { "old-trunk", "old-merge" }
 		answer(app, stale, "unavailable")
-		app:assert_visible("ws-combined-diff-loading")
+		t.equal(ui.has_text(app, "Loading diff…", min_x), true)
 		answer(app, retry, "ok")
 		app:assert_text("accepted line 1")
-		t.equal(#selectFile(app), 0)
-		t.equal(#selectFile(app), 0, "reopening reuses the loaded diff")
+		t.equal(#selectFile(app, mode), 0)
+		t.equal(#selectFile(app, mode), 0, "reopening reuses the loaded diff")
 		app:assert_text("accepted line 1")
 	end)
 end

@@ -43,7 +43,7 @@ t.screen("client_graph_page keeps the epic and project through local node naviga
 	assert(app:route():find('"project": "graph-work"', 1, true))
 	app:click(graph(app))
 	assert(app:route():find('issue: "B"', 1, true))
-	app:click("issue-back-btn")
+	app:click(button(app, "← Issues"))
 	require_graph_root(app)
 	assert(app:route():find('"epic": "E"', 1, true))
 	assert(app:route():find('"project": "graph-work"', 1, true))

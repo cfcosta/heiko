@@ -214,11 +214,11 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 	t.equal(mark_second.text, "none", "second call completed cleanly")
 
 	-- Expand the second call and verify expansion survives a subsequent host update.
-	local toggles = buttons_with_text(app, "exec_command cargo test", 244)
-	t.equal(#toggles >= 1, true, "expandable tool button renders")
-	app:click(toggles[#toggles].id)
-	t.equal(find_by_id(app, "tool-body-call-second") ~= nil, true, "second call body opens")
-	t.equal(find_by_id(app, "tool-body-call-first") == nil, true, "first call stays closed")
+	local toggles = buttons_with_text(app, "Show exec_command", 244)
+	t.equal(#toggles, 1, "expandable tool button renders for completed second call only")
+	app:click(toggles[1].id)
+	t.equal(#buttons_with_text(app, "Hide exec_command", 244), 1, "second call toggle switches to Hide")
+	t.equal(has_text_substr(app, "second-call-output-marker", 244), true, "second call body opens")
 
 	app:run_event({
 		TextDelta = {
@@ -226,7 +226,8 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 			delta = "Streaming refresh after expand",
 		},
 	})
-	t.equal(find_by_id(app, "tool-body-call-second") ~= nil, true, "expansion survives refresh")
+	t.equal(#buttons_with_text(app, "Hide exec_command", 244), 1, "expansion survives refresh")
+	t.equal(has_text_substr(app, "second-call-output-marker", 244), true, "second call body survives refresh")
 	app:assert_layout_clean()
 end)
 

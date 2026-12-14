@@ -32,8 +32,17 @@ local function visible(m)
 	return list
 end
 
+local function min_x_for(m)
+	return m.mode == "desktop" and 244 or nil
+end
+
+local function display_path(m, f)
+	return if m.repo == "all" then f[1] .. "/" .. f[2] else f[2]
+end
+
 local function verify(m)
 	local app = m.app
+	local min_x = min_x_for(m)
 	app:assert_route("Workspace")
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0)
@@ -44,40 +53,59 @@ local function verify(m)
 		run = m.run == "all" and json.null or m.run,
 		file = chosen and { chosen[1], chosen[2] } or json.null,
 	})
-	local rows, expanded, empty = {}, {}, false
-	for _, el in ipairs(app:elements()) do
-		if el.id:find("^ws%-combined%-file%-") then table.insert(rows, { el.id, el.text }) end
-		if el.id:find("^ws%-combined%-full%-path%-") then table.insert(expanded, { el.id, el.text }) end
-		if el.id == "ws-combined-no-matches" then empty = true end
+	local known_paths = {}
+	for _, f in ipairs(files) do
+		known_paths[display_path(m, f)] = true
 	end
+	local rows, expanded = {}, {}
+	for _, el in ipairs(app:elements()) do
+		if (min_x == nil or el.x >= min_x) and known_paths[el.text] then
+			if el.kind == "button" then
+				table.insert(rows, el.text)
+			elseif el.kind == "text" then
+				table.insert(expanded, el.text)
+			end
+		end
+	end
+	local empty = ui.has_text(app, "No files match the current filter.", min_x)
 	local expected, open = {}, {}
-	for i, n in ipairs(visible(m)) do
-		local f = files[n]
-		local path = if m.repo == "all" then f[1] .. "/" .. f[2] else f[2]
-		table.insert(expected, { "ws-combined-file-" .. (i - 1), path })
-		if n == m.selected then table.insert(open, { "ws-combined-full-path-" .. (i - 1), path }) end
+	for _, n in ipairs(visible(m)) do
+		local path = display_path(m, files[n])
+		table.insert(expected, path)
+		if n == m.selected then table.insert(open, path) end
 	end
 	t.equal(rows, expected)
 	t.equal(expanded, open)
 	t.equal(empty, #expected == 0)
-	if empty then app:assert_hittable("ws-btn-clear-filters") end
+	if empty then
+		local btn = assert(ui.find_button(app, "Clear filters", min_x), "missing Clear filters")
+		app:assert_hittable(btn.id)
+	end
 end
 
 local function filter(m, key, value)
-	click(m.app, "ws-filter-" .. key .. "-" .. value)
+	local min_x = min_x_for(m)
+	local label
+	if key == "repo" then
+		label = value == "all" and "All repos" or value
+	else
+		label = value == "all" and "All runs" or ("Filter by run " .. value)
+	end
+	ui.click_button(m.app, label, min_x)
 	m[key] = value
 	if not table.find(visible(m), m.selected) then m.selected = 0 end
 end
 
 local function clear(m)
-	click(m.app, "ws-btn-clear-filters")
+	ui.click_button(m.app, "Clear filters", min_x_for(m))
 	m.repo, m.run = "all", "all"
 end
 
 local function openRow(m, row)
+	local min_x = min_x_for(m)
 	local n = visible(m)[row]
 	local file = files[n]
-	click(m.app, "ws-combined-file-" .. (row - 1))
+	ui.click_button(m.app, display_path(m, file), min_x)
 	if m.selected == n then
 		m.selected = 0
 		return
@@ -91,10 +119,10 @@ local function openRow(m, row)
 	local reply = { project = project, repo = file[1], path = file[2], error = "offline" }
 	reply.diff_key = { "stale trunk", "stale merge" }
 	m.app:host_update({ ProjectWorkspaceFileDiff = reply })
-	m.app:assert_visible("ws-combined-diff-loading")
+	t.equal(ui.has_text(m.app, "Loading diff…", min_x), true)
 	reply.diff_key = ask.diff_key
 	m.app:host_update({ ProjectWorkspaceFileDiff = reply })
-	m.app:assert_visible("ws-combined-diff-failed")
+	t.equal(ui.has_text(m.app, "Could not load diff: offline", min_x), true)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do

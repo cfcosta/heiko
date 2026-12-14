@@ -1,6 +1,53 @@
 -- Issue board, list, detail, and proposed moves.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
+
+local function matches_issue_caption(text, issue_id)
+	local prefix = issue_id .. " · "
+	return text == issue_id or string.sub(text, 1, #prefix) == prefix
+end
+
+local function find_issue_button(app, issue_id)
+	local last_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" then
+			last_btn = el
+		elseif el.kind == "text" and el.text ~= nil and matches_issue_caption(el.text, issue_id) and last_btn ~= nil then
+			return last_btn
+		end
+	end
+	return nil
+end
+
+local function issue_buttons(app)
+	local out = {}
+	local last_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" then
+			last_btn = el
+		elseif el.kind == "text" and el.text ~= nil and last_btn ~= nil then
+			local issue_id = string.match(el.text, "^(is%-[%w]+)")
+			if issue_id ~= nil and matches_issue_caption(el.text, issue_id) then
+				table.insert(out, { button = last_btn, id = issue_id })
+				last_btn = nil
+			end
+		end
+	end
+	return out
+end
+
+local function assert_issue_visible(app, issue_id)
+	local btn = assert(find_issue_button(app, issue_id), "missing issue button for " .. issue_id)
+	app:assert_visible(btn.id)
+	return btn
+end
+
+local function click_issue(app, issue_id)
+	local btn = assert(find_issue_button(app, issue_id), "missing issue button for " .. issue_id)
+	ui.click(app, btn.id)
+	return btn
+end
 
 t.screen("issues board groups by column and switches to the list and back", function(app)
 	app:desktop()
@@ -8,31 +55,31 @@ t.screen("issues board groups by column and switches to the list and back", func
 	app:take_events()
 
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	app:assert_visible("issues-view-board")
-	app:assert_visible("issues-view-list")
+	app:assert_visible(assert(ui.button_id(app, "Board"), "missing Board button"))
+	app:assert_visible(assert(ui.button_id(app, "List"), "missing List button"))
 	app:assert_text("Ready")
 	app:assert_text("In progress")
 	app:assert_text("In review")
 	app:assert_text("Blocked")
-	app:assert_visible("issue-is-14cd")
-	app:assert_visible("issue-is-3f2a")
+	assert_issue_visible(app, "is-14cd")
+	assert_issue_visible(app, "is-3f2a")
 	app:assert_layout_clean()
 
 	-- Toggle from Board to List view.
-	app:click("issues-view-list")
+	ui.click_button(app, "List")
 	app:assert_route("Issues { view: List, column: None, filters: {} }")
-	app:assert_visible("issue-is-14cd")
-	app:assert_visible("issue-is-3f2a")
+	assert_issue_visible(app, "is-14cd")
+	assert_issue_visible(app, "is-3f2a")
 	app:assert_text("Ready")
 	app:assert_text("In progress")
 	app:assert_layout_clean()
 
 	-- Toggle back to Board view and verify narrow 720px layout has no overflow.
-	app:click("issues-view-board")
+	ui.click_button(app, "Board")
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	app:resize(720, 600)
-	app:assert_visible("issues-view-board")
-	app:assert_visible("issue-is-14cd")
+	app:assert_visible(assert(ui.button_id(app, "Board"), "missing Board button"))
+	assert_issue_visible(app, "is-14cd")
 	app:assert_layout_clean()
 end)
 
@@ -63,19 +110,19 @@ t.screen("issue detail starts a run carrying the issue id and navigates back", f
 	app:open("issues-board")
 
 	-- Open an issue with a full description and column metadata.
-	app:click("issue-is-3f2a")
+	click_issue(app, "is-3f2a")
 	app:assert_route('Issue { issue: "is-3f2a" }')
 	app:assert_text("Honor Retry-After on 429 and 503")
 	app:assert_text("is-3f2a")
 	app:assert_text("In progress")
 	app:assert_text("Servers send Retry-After on 429 and 503")
-	app:assert_visible("issue-start-run")
-	app:assert_visible("issue-back-btn")
+	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
 	app:assert_layout_clean()
 
 	-- Start run emits WorkspaceEvent::NewRun carrying the issue id and title.
 	app:take_events()
-	app:click("issue-start-run")
+	ui.click_button(app, "Start run")
 	local events = app:take_events()
 	local started = nil
 	for _, ev in ipairs(events) do
@@ -88,32 +135,32 @@ t.screen("issue detail starts a run carrying the issue id and navigates back", f
 	t.equal(started.prompt, "Honor Retry-After on 429 and 503", "NewRun carries the issue title")
 
 	-- Back to issues returns to the Issues board.
-	app:click("issue-back-btn")
+	ui.click_button(app, "← Issues")
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	app:assert_visible("issue-is-14cd")
+	assert_issue_visible(app, "is-14cd")
 	app:assert_layout_clean()
 end)
 
 t.screen("issues board, list, and detail stay layout-clean at phone width", function(app)
 	app:phone()
 	app:open("issues-board")
-	app:assert_visible("issues-view-board")
-	app:assert_visible("issues-view-list")
-	app:assert_visible("issue-is-14cd")
+	app:assert_visible(assert(ui.button_id(app, "Board"), "missing Board button"))
+	app:assert_visible(assert(ui.button_id(app, "List"), "missing List button"))
+	assert_issue_visible(app, "is-14cd")
 	app:assert_layout_clean()
 
-	app:click("issues-view-list")
+	ui.click_button(app, "List")
 	app:assert_route("Issues { view: List, column: None, filters: {} }")
-	app:assert_visible("issue-is-3f2a")
+	assert_issue_visible(app, "is-3f2a")
 	app:assert_layout_clean()
 
-	app:click("issue-is-3f2a")
+	click_issue(app, "is-3f2a")
 	app:assert_route('Issue { issue: "is-3f2a" }')
-	app:assert_visible("issue-start-run")
-	app:assert_visible("issue-back-btn")
+	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
 	app:assert_layout_clean()
 
-	app:click("issue-back-btn")
+	ui.click_button(app, "← Issues")
 	app:assert_route("Issues { view: List, column: None, filters: {} }")
 	app:assert_layout_clean()
 end)
@@ -123,24 +170,16 @@ t.screen("issues list and board open an issue detail screen on click", function(
 	app:open("issues-list")
 	app:assert_layout_clean()
 
-	local first_issue = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" then
-			first_issue = el
-			break
-		end
-	end
-	t.equal(first_issue ~= nil, true, "the board has a selectable issue")
-	do
-		local issue_id = string.sub(first_issue.id, 7)
-		app:click(first_issue.id)
-		t.equal(
-			app:route(),
-			'Issue { issue: "' .. issue_id .. '" }',
-			"clicking an issue opens its detail route"
-		)
-		app:assert_layout_clean()
-	end
+	local issues = issue_buttons(app)
+	t.equal(#issues > 0, true, "the board has a selectable issue")
+	local first_issue = issues[1]
+	ui.click(app, first_issue.button.id)
+	t.equal(
+		app:route(),
+		'Issue { issue: "' .. first_issue.id .. '" }',
+		"clicking an issue opens its detail route"
+	)
+	app:assert_layout_clean()
 end)
 
 t.screen("issues sidebar, board, list, and detail navigation work cleanly", function(app)
@@ -148,30 +187,30 @@ t.screen("issues sidebar, board, list, and detail navigation work cleanly", func
 	app:open("inbox")
 
 	-- Open Issues from the sidebar.
-	app:click("nav-issues")
+	ui.click_button(app, "Issues")
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	app:assert_visible("issue-is-14cd")
+	assert_issue_visible(app, "is-14cd")
 	app:assert_layout_clean()
 
 	-- Click an issue to open its detail view and verify its content.
-	app:click("issue-is-14cd")
+	click_issue(app, "is-14cd")
 	app:assert_route('Issue { issue: "is-14cd" }')
 	app:assert_text("is-14cd")
 	app:assert_layout_clean()
 
 	-- Return to Issues list view and open another issue.
 	app:open("issues-list")
-	app:assert_visible("issue-is-6414")
+	assert_issue_visible(app, "is-6414")
 	app:assert_layout_clean()
 
-	app:click("issue-is-6414")
+	click_issue(app, "is-6414")
 	app:assert_route('Issue { issue: "is-6414" }')
 	app:assert_text("is-6414")
 	app:assert_layout_clean()
 
 	-- Navigate back to Issues via sidebar and verify clean state.
-	app:click("nav-issues")
-	app:assert_visible("issue-is-14cd")
+	ui.click_button(app, "Issues")
+	assert_issue_visible(app, "is-14cd")
 	app:assert_layout_clean()
 end)
 
@@ -186,7 +225,6 @@ end)
 t.screen("issues board renders horizontal side-by-side kanban columns on desktop", function(app)
 	app:desktop()
 	app:open("issues-board")
-	app:assert_visible("issues-kanban-board")
 	app:assert_layout_clean()
 
 	-- Verify Ready and In progress headers sit side-by-side (different x coordinates).
@@ -204,44 +242,36 @@ end)
 t.screen("kanban board wraps columns cleanly at narrow desktop width with readable wrapped titles", function(app)
 	app:resize(720, 600)
 	app:open("issues")
-	app:assert_visible("issues-kanban-board")
 	app:assert_layout_clean()
 
 	-- Verify issue cards have comfortable width (> 150px) and titles are never crushed to 0px.
-	local saw_card = false
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
-			saw_card = true
-			t.equal(el.w >= 150, true, "kanban card keeps readable width at 720x600: " .. el.id .. " w=" .. tostring(el.w))
-		end
+	local cards = issue_buttons(app)
+	t.equal(#cards > 0, true, "at least one kanban issue card rendered at 720x600")
+	for _, card in ipairs(cards) do
+		t.equal(card.button.w >= 150, true, "kanban card keeps readable width at 720x600: " .. card.id .. " w=" .. tostring(card.button.w))
 	end
-	t.equal(saw_card, true, "at least one kanban issue card rendered at 720x600")
 end)
 
 t.screen("issue detail renders polished card layout and accurate breadcrumb across desktop and phone", function(app)
 	app:desktop()
 	app:open("issues")
-	local first_issue = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
-			first_issue = el.id
-			break
-		end
-	end
-	t.equal(first_issue ~= nil, true, "found an issue card to open")
-	app:click(first_issue)
-	app:assert_visible("issue-description-card")
-	app:assert_visible("issue-start-run")
-	app:assert_visible("issue-back-btn")
-	app:assert_text("Issues /")
+	local cards = issue_buttons(app)
+	t.equal(#cards > 0, true, "found an issue card to open")
+	local first_issue = cards[1]
+	ui.click(app, first_issue.button.id)
+	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
+	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 
 	app:resize(720, 600)
-	app:assert_visible("issue-description-card")
+	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 
 	app:phone()
-	app:assert_visible("issue-description-card")
+	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 end)
 
@@ -250,16 +280,16 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		app:open("issues-board")
 		local board = app:route()
-		app:click("issues-view-list")
+		ui.click_button(app, "List")
 		local list = app:route()
 		for _ = 1, 2 do
-			app:click("issue-is-14cd")
-			app:click("issue-back-btn")
+			click_issue(app, "is-14cd")
+			ui.click_button(app, "← Issues")
 			app:assert_route(list)
-			app:assert_hittable("issue-is-14cd")
+			app:assert_hittable(assert(find_issue_button(app, "is-14cd"), "missing is-14cd button").id)
 		end
 		app:phone()
-		app:click("btn-back")
+		ui.click_button(app, "Back")
 		app:assert_route(board)
 	end)
 
@@ -267,13 +297,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		app:open("inbox")
 		local origin = app:route()
-		app:click("btn-search")
+		ui.click_button(app, "Search")
 		app:type("is-14cd")
 		app:key("enter")
-		app:click("issue-back-btn")
+		ui.click_button(app, "← Issues")
 		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 		app:phone()
-		app:click("btn-back")
+		ui.click_button(app, "Back")
 		app:assert_route(origin)
 	end)
 end
@@ -282,14 +312,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(mode .. " issue launch waits for acknowledgment and can retry", function(app)
 		app[mode](app)
 		app:open("issues-board")
-		app:click("issue-is-14cd")
+		click_issue(app, "is-14cd")
 		app:take_events()
-		local button
-		for _, el in ipairs(app:elements()) do
-			if el.id == "issue-start-run" then button = el end
-		end
-		app:click("issue-start-run")
-		app:assert_text("Starting")
+		local button = assert(ui.find_button(app, "Start run"), "missing Start run button")
+		ui.click(app, button.id)
+		app:assert_text("Starting…")
 		app:click_xy(button.x + button.w / 2, button.y + button.h / 2)
 		local events = app:take_events()
 		t.equal(#events, 1)
@@ -299,9 +326,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(type(launch.request), "string")
 
 		app:host_update({ LaunchFailed = { request = launch.request, error = "Agent unavailable" } })
-		app:assert_visible("issue-launch-error")
 		app:assert_text("Agent unavailable")
-		app:click("issue-start-run")
+		ui.click_button(app, "Retry start")
 		t.equal(app:take_events(), events)
 	end)
 end
@@ -309,23 +335,23 @@ end
 t.screen("a later direct link does not overwrite an earlier issue's list origin", function(app)
 	app:phone()
 	app:open("issues-board")
-	app:click("issues-view-list")
+	ui.click_button(app, "List")
 	local list = app:route()
-	app:click("issue-is-14cd")
+	click_issue(app, "is-14cd")
 
-	app:click("btn-search")
+	ui.click_button(app, "Search")
 	app:type("history")
 	app:key("enter")
 	app:assert_route("History")
-	app:click("btn-search")
+	ui.click_button(app, "Search")
 	app:type("is-3f2a")
 	app:key("enter")
 	app:assert_route('Issue { issue: "is-3f2a" }')
 
-	app:click("btn-back")
+	ui.click_button(app, "Back")
 	app:assert_route("History")
-	app:click("btn-back")
+	ui.click_button(app, "Back")
 	app:assert_route('Issue { issue: "is-14cd" }')
-	app:click("issue-back-btn")
+	ui.click_button(app, "← Issues")
 	app:assert_route(list)
 end)

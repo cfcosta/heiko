@@ -23,16 +23,30 @@ local function check(m)
 	end
 end
 
+local function click_search_result(app, label)
+	local in_search = false
+	for _, el in ipairs(app:elements()) do
+		if el.id == "search-palette-dialog" then
+			in_search = true
+		elseif in_search and el.kind == "button" and el.text == label then
+			app:assert_hittable(el.id)
+			app:click(el.id)
+			return
+		end
+	end
+	error("missing search result " .. label)
+end
+
 local function switch(m, project)
 	if m.phone then
-		click(m.app, "btn-search")
+		ui.click_button(m.app, "Search")
 		m.app:type(project)
-		click(m.app, "search-project-" .. project)
+		click_search_result(m.app, project)
 	else
-		click(m.app, "project-" .. project)
+		ui.click_button(m.app, project)
 	end
 	m.app:assert_route("Inbox { done: false, item: None }")
-	click(m.app, m.phone and "phone-new-run-btn" or "nav-new-run")
+	ui.click_button(m.app, "New run")
 	m.project = project
 end
 

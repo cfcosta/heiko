@@ -3,16 +3,30 @@ local ui = require("ui")
 local g = t.gen
 local element = require("ui").find_by_id
 
+local function click_search_result(app, label)
+	local in_search = false
+	for _, el in ipairs(app:elements()) do
+		if el.id == "search-palette-dialog" then
+			in_search = true
+		elseif in_search and el.kind == "button" and el.text == label then
+			app:assert_hittable(el.id)
+			app:click(el.id)
+			return
+		end
+	end
+	error("missing search result " .. label)
+end
+
 local function choose_project(model, project)
 	local app = model.app
 	if model.phone then
-		app:click("btn-search")
+		ui.click_button(app, "Search")
 		app:type(project)
-		app:click("search-project-" .. project)
+		click_search_result(app, project)
 	else
-		app:click("project-" .. project)
+		ui.click_button(app, project)
 	end
-	app:click(model.phone and "phone-new-run-btn" or "nav-new-run")
+	ui.click_button(app, "New run")
 	model.project = project
 	model.open = false
 end
@@ -33,8 +47,8 @@ for _, viewport in ipairs({ "desktop", "phone" }) do
 		app:click_xy(5, 5)
 		t.equal(element(app, "slash-popover"), nil)
 		t.equal(#app:take_events(), 0)
-		app:click(viewport == "phone" and "tab-inbox" or "nav-inbox")
-		app:click(viewport == "phone" and "phone-new-run-btn" or "nav-new-run")
+		ui.click_button(app, "Inbox")
+		ui.click_button(app, "New run")
 		t.equal(element(app, "composer-input").text, "keep café")
 	end)
 end

@@ -84,7 +84,7 @@ t.screen("client_transcript_page renders windowed items, streams updates, emits 
 
 	-- Clicking Fork emits exact WorkspaceEvent::Fork for run-alpha turn 1.
 	app:take_events()
-	click_button(app, "Fork here", 244)
+	click_button(app, "Fork from turn 1", 244)
 	local events = app:take_events()
 	local forked = nil
 	for _, ev in ipairs(events) do

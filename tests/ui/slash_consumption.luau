@@ -1,4 +1,5 @@
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 
 local function draft(app)
@@ -30,9 +31,9 @@ local function consume(app, phone, command, token, keyboard)
 	else
 		app:assert_route("NewRun")
 		t.equal(draft(app), "")
-		app:click(phone and "tab-inbox" or "nav-inbox")
+		ui.click_button(app, "Inbox")
 	end
-	app:click(phone and "phone-new-run-btn" or "nav-new-run")
+	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	t.equal(draft(app), "")
 	-- A later host update reprojects workspace state into the editor.
@@ -64,8 +65,8 @@ t.screen("inserting the goal command keeps it editable and shared", function(app
 	app:click("slash-goal")
 	t.equal(draft(app), "/goal ")
 	inspect_commands(app)
-	app:click("nav-inbox")
-	app:click("nav-new-run")
+	ui.click_button(app, "Inbox")
+	ui.click_button(app, "New run")
 	t.equal(draft(app), "/goal ")
 end)
 
@@ -75,12 +76,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local target
 		if mode == "desktop" then
 			app:open("inbox")
+			local in_list = false
 			for _, element in ipairs(app:elements()) do
-				target = string.match(element.id, "^inbox%-item%-inbox%-(.+)$")
-				if target then
+				if element.id == "client-list-inbox-waiting" then
+					in_list = true
+				elseif in_list and element.kind == "button" then
 					app:assert_hittable(element.id)
 					app:click(element.id)
-					break
+					target = string.match(app:route(), 'item: Some%("inbox%-(.-)"%)')
+					if target then break end
 				end
 			end
 		else
@@ -93,7 +97,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:type(prompt)
 		app:take_events()
 		if mode == "desktop" then
-			app:click("composer-submit")
+			ui.click_button(app, "Send", 244)
 		else
 			app:key("enter")
 		end

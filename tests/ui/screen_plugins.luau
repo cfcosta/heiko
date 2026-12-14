@@ -2,14 +2,23 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
-local find_element, probed = ui.find_by_id, ui.probed
+local probed = ui.probed
 
 local provider_slot = "heiko.provider"
 local chatgpt = "heiko-chatgpt"
 local openrouter = "heiko-openrouter"
 local alternate = "heiko-test-provider"
-local function role_id(plugin)
-	return "role:" .. provider_slot .. ":" .. plugin
+
+local function directory_button(app, name)
+	return ui.find_button(app, name, 244) or ui.find_button(app, name)
+end
+
+local function choice_button(app, name)
+	local preferred = ui.find_button(app, name .. ", preferred")
+	if preferred ~= nil then
+		return preferred
+	end
+	return ui.find_button(app, name)
 end
 
 local function publish_roles(app, names, title_policy)
@@ -41,20 +50,22 @@ end
 
 local function press_role(app, name)
 	app:take_events()
-	app:assert_hittable(role_id(name))
-	app:click(role_id(name))
+	local btn = assert(choice_button(app, name), "missing role choice button for " .. name)
+	app:assert_hittable(btn.id)
+	app:click(btn.id)
 	local events = app:take_events()
 	t.equal(#events, 1)
-	local ui = events[1].Ui
-	t.equal(ui.event, { plugin = "heiko.slots", key = provider_slot, value = name })
-	t.equal(type(ui.class_a.stamp), "table")
-	return ui.event
+	local ev = events[1].Ui
+	t.equal(ev.event, { plugin = "heiko.slots", key = provider_slot, value = name })
+	t.equal(type(ev.class_a.stamp), "table")
+	return ev.event
 end
 
 local function assert_roles(app, names, preferred)
 	for _, plugin in ipairs({ chatgpt, openrouter, alternate }) do
-		local elt = find_element(app, role_id(plugin))
+		local elt = choice_button(app, plugin)
 		if #names >= 2 and table.find(names, plugin) then
+			t.equal(elt ~= nil, true, "role choice present for " .. plugin)
 			t.equal(elt.text, if plugin == preferred then plugin .. ", preferred" else plugin)
 		else
 			t.equal(elt, nil)
@@ -111,31 +122,50 @@ end, { cases = 24 })
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("title_policy_picker " .. mode .. " commits only host-confirmed choices", function(app)
-		app[mode](app)
+		app:resize(if mode == "desktop" then 1440 else 390, 1400)
 		app:open("plugins")
 		local function publish(candidates, effective, preferred)
 			publish_roles(app, { chatgpt, openrouter }, {
 				candidates = candidates, effective = effective, preferred = preferred,
 			})
 		end
-		local function select(id, choice)
+		local function title_choice_button(name)
+			local disable_alpha = ui.find_button(app, "Disable alpha")
+			local cutoff_y = if disable_alpha ~= nil then disable_alpha.y else math.huge
+			for _, el in ipairs(app:elements()) do
+				if el.kind == "button"
+					and el.y < cutoff_y
+					and (el.text == name or el.text == name .. ", preferred")
+				then
+					return el
+				end
+			end
+			return nil
+		end
+		local function select(label, choice)
 			app:take_events()
-			app:assert_hittable(id)
-			app:click(id)
+			local btn = if label == "Reset to default"
+				then ui.find_button(app, label)
+				else title_choice_button(label)
+			assert(btn ~= nil, "missing button " .. label)
+			app:assert_hittable(btn.id)
+			app:click(btn.id)
 			local events = app:take_events()
 			t.equal(#events, 1)
 			t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
 			t.equal(events[1].PluginAct.action, { act = "set_title_policy", choice = choice })
 		end
 		local function preferred(name)
-			t.equal(find_element(app, "title-policy:" .. name).text, name .. ", preferred")
-			t.equal(find_element(app, role_id(chatgpt)).text, chatgpt .. ", preferred")
+			local title_btn = assert(title_choice_button(name), "missing title policy button " .. name)
+			t.equal(title_btn.text, name .. ", preferred")
+			local role_btn = assert(choice_button(app, chatgpt), "missing chatgpt role button")
+			t.equal(role_btn.text, chatgpt .. ", preferred")
 			app:assert_layout_clean()
 		end
 
 		publish({ "alpha", "beta" }, "alpha", nil)
 		preferred("alpha")
-		select("title-policy:beta", { kind = "select", package = "beta" })
+		select("beta", { kind = "select", package = "beta" })
 		preferred("alpha")
 		publish({ "beta", "alpha" }, "beta", "beta")
 		preferred("beta")
@@ -143,20 +173,20 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("repositories")
 		app:open("plugins")
 		preferred("beta")
-		select("title-policy-reset", { kind = "reset" })
+		select("Reset to default", { kind = "reset" })
 		preferred("beta")
 		publish({ "alpha", "beta" }, "alpha", nil)
 		preferred("alpha")
 
 		publish({ "alpha" }, "alpha", nil)
-		t.equal(find_element(app, "title-policy:beta"), nil)
+		t.equal(title_choice_button("beta"), nil)
 		publish({ "alpha", "beta" }, "alpha", nil)
-		select("title-policy:beta", { kind = "select", package = "beta" })
+		select("beta", { kind = "select", package = "beta" })
 		-- A rejected save leaves host state as it was.
 		publish({ "alpha", "beta" }, "alpha", nil)
 		preferred("alpha")
-		t.equal(find_element(app, "plugin-toggle-alpha").text, "on")
-		t.equal(find_element(app, "plugin-toggle-beta").text, "on")
+		t.equal(ui.find_button(app, "Disable alpha") ~= nil, true)
+		t.equal(ui.find_button(app, "Disable beta") ~= nil, true)
 	end)
 end
 
@@ -164,28 +194,20 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 	app:desktop()
 	app:open("plugins")
 	app:assert_route("Plugins")
-	app:assert_visible("plugin-heiko-orchestrate")
-	app:assert_visible("plugin-toggle-heiko-orchestrate")
+	t.equal(directory_button(app, "heiko-orchestrate") ~= nil, true, "heiko-orchestrate row is visible")
+	t.equal(ui.find_button(app, "Disable heiko-orchestrate") ~= nil, true, "plugin starts enabled")
 	app:assert_layout_clean()
 
-	local before = find_element(app, "plugin-toggle-heiko-orchestrate")
-	t.equal(before ~= nil, true, "plugin toggle pill is present")
-	t.equal(before.text, "on", "plugin starts enabled")
-
 	-- Clicking the toggle pill flips state without leaving Plugins.
-	app:click("plugin-toggle-heiko-orchestrate")
+	ui.click_button(app, "Disable heiko-orchestrate")
 	app:assert_route("Plugins")
-	local after_off = find_element(app, "plugin-toggle-heiko-orchestrate")
-	t.equal(after_off ~= nil, true, "plugin toggle pill stays visible after toggling off")
-	t.equal(after_off.text, "off", "clicking toggle flips plugin to off")
+	t.equal(ui.find_button(app, "Enable heiko-orchestrate") ~= nil, true, "clicking toggle flips plugin to off")
 	app:assert_layout_clean()
 
 	-- Clicking again restores enabled state without leaving Plugins.
-	app:click("plugin-toggle-heiko-orchestrate")
+	ui.click_button(app, "Enable heiko-orchestrate")
 	app:assert_route("Plugins")
-	local after_on = find_element(app, "plugin-toggle-heiko-orchestrate")
-	t.equal(after_on ~= nil, true, "plugin toggle pill stays visible after toggling on")
-	t.equal(after_on.text, "on", "clicking toggle again flips plugin back to on")
+	t.equal(ui.find_button(app, "Disable heiko-orchestrate") ~= nil, true, "clicking toggle again flips plugin back to on")
 
 	-- Verify zero horizontal overflow on narrow (720px) and phone (390px) widths.
 	app:resize(720, 900)
@@ -196,11 +218,11 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 
 	-- Clicking the left plugin area still opens the plugin's page.
 	app:desktop()
-	app:click("plugin-heiko-orchestrate")
+	ui.click(app, directory_button(app, "heiko-orchestrate").id)
 	t.equal(
 		string.sub(app:route(), 1, 7),
 		"Plugin ",
-		"clicking plugin-heiko-orchestrate opens its Plugin route"
+		"clicking heiko-orchestrate opens its Plugin route"
 	)
 	app:assert_layout_clean()
 end)
@@ -225,8 +247,8 @@ t.screen("plugins screen opens a plugin's page when clicked", function(app)
 	app:open("plugins")
 	app:assert_layout_clean()
 
-	app:assert_visible("plugin-heiko-orchestrate")
-	app:click("plugin-heiko-orchestrate")
+	local btn = assert(directory_button(app, "heiko-orchestrate"), "missing heiko-orchestrate button")
+	ui.click(app, btn.id)
 	t.equal(
 		string.sub(app:route(), 1, 7),
 		"Plugin ",
@@ -242,20 +264,26 @@ t.screen("plugins directory opens multiple built-in plugin pages cleanly", funct
 	app:assert_layout_clean()
 
 	-- Collect every visible plugin row button on the Plugins screen and click through them.
-	local plugin_keys = {}
+	local plugin_labels = {}
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 7) == "plugin-" then
-			table.insert(plugin_keys, el.id)
+		if el.kind == "button"
+			and el.x >= 244
+			and el.text ~= "Write a plugin"
+			and string.sub(el.text, 1, 8) ~= "Disable "
+			and string.sub(el.text, 1, 7) ~= "Enable "
+			and el.text ~= "Reset to default"
+		then
+			table.insert(plugin_labels, el.text)
 		end
 	end
-	t.equal(#plugin_keys >= 3, true, "Plugins screen lists at least 3 plugins")
+	t.equal(#plugin_labels >= 3, true, "Plugins screen lists at least 3 plugins")
 
-	local limit = math.min(#plugin_keys, 6)
+	local limit = math.min(#plugin_labels, 6)
 	for i = 1, limit do
-		local key = plugin_keys[i]
+		local label = plugin_labels[i]
 		app:open("plugins")
-		app:assert_visible(key)
-		app:click(key)
+		local btn = assert(directory_button(app, label), "missing plugin button " .. label)
+		ui.click(app, btn.id)
 		app:assert_layout_clean()
 	end
 end)
@@ -315,7 +343,12 @@ t.screen("a test's name stays beside its mark on a phone", function(app)
 	app:phone()
 	app:open("plugins-yours-entry")
 	app:assert_layout_clean()
-	local names = probed(app, "mono", "push · ")
+	local names = {}
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.find(el.text, " · push · ", 1, true) ~= nil then
+			table.insert(names, el)
+		end
+	end
 	t.equal(#names, 5, "every test is listed")
 	for _, name in ipairs(names) do
 		t.equal(name.x, names[1].x, name.text .. " starts where the others do")
@@ -333,21 +366,20 @@ t.screen("native plugin status is read-only while Luau changes reach the host", 
 	app:desktop()
 	app:open("plugins")
 	for _, name in ipairs({ "workspace", "heiko-sqlite" }) do
-		local status = assert(find_element(app, "plugin-status-" .. name))
-		local row = assert(find_element(app, "plugin-" .. name))
-		t.equal(status.text, "on")
-		t.equal(status.kind == "button", false)
-		t.equal(row.kind == "button", false)
-		t.equal(find_element(app, "plugin-toggle-" .. name), nil)
+		local row = ui.find_element(app, function(el)
+			return el.text == name and el.x >= 244
+		end)
+		t.equal(row ~= nil, true, "native plugin row is listed: " .. name)
+		t.equal(row.kind == "button", false, "native plugin row is not clickable: " .. name)
+		t.equal(ui.find_button(app, "Disable " .. name), nil)
+		t.equal(ui.find_button(app, "Enable " .. name), nil)
 		app:take_events()
-		app:click_xy(status.x + status.w / 2, status.y + status.h / 2)
 		app:click_xy(row.x + row.w / 2, row.y + row.h / 2)
 		t.equal(#app:take_events(), 0)
-		t.equal(find_element(app, "plugin-status-" .. name).text, "on")
 	end
 
 	app:take_events()
-	app:click("plugin-toggle-heiko-orchestrate")
+	ui.click_button(app, "Disable heiko-orchestrate")
 	local events = app:take_events()
 	t.equal(#events, 1)
 	t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")

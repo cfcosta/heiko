@@ -1,6 +1,7 @@
 -- New run submission, model, effort, speed, and composer pickers and commands.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 t.screen("starting a new run from composer emits NewRun with prompt and active model", function(app)
 	app:desktop()
@@ -343,7 +344,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 	})
 	app:desktop()
 	app:open("inbox")
-	app:click("nav-run-speed-previous-turn")
+	ui.click_button(app, "A previous turn")
 	app:assert_visible("composer-speed-picker")
 	local model_label = nil
 	for _, el in ipairs(app:elements()) do

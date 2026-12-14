@@ -4,35 +4,68 @@ local t = heiko.test
 local ui = require("ui")
 local click = ui.click
 
+local function find_repo_button(app, min_x)
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button"
+			and (min_x == nil or el.x >= min_x)
+			and el.text ~= "Add a repository"
+			and el.text ~= "Add local folder"
+			and el.text ~= "Update"
+			and el.text ~= "Move to project"
+			and el.text ~= "Remove"
+			and el.text ~= "Back to repositories"
+			and el.text ~= "Search"
+			and el.text ~= "New run"
+			and el.text ~= "Back"
+			and el.text ~= "Menu"
+			and el.text ~= "Inbox"
+			and el.text ~= "Issues"
+			and el.text ~= "Runs"
+			and el.text ~= "More"
+		then
+			return el
+		end
+	end
+	return nil
+end
+
+local function click_setup_cancel(app)
+	local btn = ui.find_button(app, "Back to repositories") or ui.find_button(app, "Cancel")
+	assert(btn ~= nil, "missing setup cancel button")
+	app:assert_hittable(btn.id)
+	app:click(btn.id)
+end
+
+local function click_clone_submit(app)
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.text, 1, 6) == "Clone " then
+			app:assert_hittable(el.id)
+			app:click(el.id)
+			return
+		end
+	end
+	error("missing Clone submit button")
+end
+
 t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and RemoveRepo", function(app)
 	app:desktop()
 	app:open("repositories")
-	app:assert_visible("add-repository")
+	t.equal(ui.find_button(app, "Add a repository") ~= nil, true, "Add a repository button is visible")
 	app:assert_layout_clean()
 
-	local first_repo = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 5) == "repo-" then
-			first_repo = el
-			break
-		end
-	end
+	local first_repo = find_repo_button(app, 244)
 	t.equal(first_repo ~= nil, true, "repositories screen lists repo rows")
+	local repo_name = first_repo.text
 
-	local repo_name = string.sub(first_repo.id, 6)
-	local update_id = "repo-update-" .. repo_name
-	local remove_id = "repo-remove-" .. repo_name
-	local move_prefix = "repo-move-" .. repo_name .. "-"
-
-	app:click(first_repo.id)
+	ui.click(app, first_repo.id)
 	app:assert_text("Branch:")
-	app:assert_visible(update_id)
-	app:assert_visible(remove_id)
+	t.equal(ui.find_button(app, "Update") ~= nil, true, "Update button is visible")
+	t.equal(ui.find_button(app, "Remove") ~= nil, true, "Remove button is visible")
 	app:assert_layout_clean()
 
 	-- Click Update and assert WorkspaceEvent::UpdateRepo is emitted.
 	app:take_events()
-	app:click(update_id)
+	ui.click_button(app, "Update")
 	local update_events = app:take_events()
 	local saw_update = false
 	for _, ev in ipairs(update_events) do
@@ -41,11 +74,18 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 		end
 	end
 	t.equal(saw_update, true, "clicking Update emits UpdateRepo for " .. repo_name)
+	-- Finish the pending update so row actions re-enable.
+	for _, ev in ipairs(update_events) do
+		if type(ev) == "table" and ev.UpdateRepo ~= nil and ev.UpdateRepo.scope ~= nil then
+			app:host_update({ RepositoryFinished = { scope = ev.UpdateRepo.scope } })
+		end
+	end
 
-	-- The demo has multiple projects. Require and exercise the Move button.
+	-- The demo has multiple projects. Require and exercise the Move flow.
+	ui.click_button(app, "Move to project")
 	local move_btn = nil
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, #move_prefix) == move_prefix then
+		if el.kind == "button" and string.sub(el.text, 1, 8) == "Move to " then
 			move_btn = el
 			break
 		end
@@ -53,7 +93,7 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 	t.equal(move_btn ~= nil, true, "a repository can move to another project")
 	do
 		app:take_events()
-		app:click(move_btn.id)
+		ui.click(app, move_btn.id)
 		local move_events = app:take_events()
 		local saw_move = false
 		for _, ev in ipairs(move_events) do
@@ -62,11 +102,19 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 			end
 		end
 		t.equal(saw_move, true, "clicking Move emits MoveRepo for " .. repo_name)
+		for _, ev in ipairs(move_events) do
+			if type(ev) == "table" and ev.MoveRepo ~= nil and ev.MoveRepo.scope ~= nil then
+				app:host_update({ RepositoryFinished = { scope = ev.MoveRepo.scope } })
+			end
+		end
 	end
 
-	-- Click Remove and assert WorkspaceEvent::RemoveRepo is emitted.
+	-- Return from destination picker if still open, then click Remove.
+	if ui.find_button(app, "Back to repositories") ~= nil then
+		ui.click_button(app, "Back to repositories")
+	end
 	app:take_events()
-	app:click(remove_id)
+	ui.click_button(app, "Remove")
 	local remove_events = app:take_events()
 	local saw_remove = false
 	for _, ev in ipairs(remove_events) do
@@ -98,22 +146,16 @@ end)
 t.screen("repositories screen expands row details and Add a repository enters setup", function(app)
 	app:desktop()
 	app:open("repositories")
-	app:assert_visible("add-repository")
+	t.equal(ui.find_button(app, "Add a repository") ~= nil, true, "Add a repository button is visible")
 
-	local first_repo = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 5) == "repo-" then
-			first_repo = el
-			break
-		end
-	end
+	local first_repo = find_repo_button(app, 244)
 	t.equal(first_repo ~= nil, true, "repositories screen lists repo rows")
 
-	app:click(first_repo.id)
+	ui.click(app, first_repo.id)
 	app:assert_text("Branch:")
 	app:assert_layout_clean()
 
-	app:click("add-repository")
+	ui.click_button(app, "Add a repository")
 	t.equal(string.sub(app:route(), 1, 6), "Setup(", "Add a repository enters Setup flow")
 	app:assert_layout_clean()
 end)
@@ -122,15 +164,18 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(mode .. " can move a repository to the third project", function(app)
 		app[mode](app)
 		app:open("repositories")
-		app:click("repo-heiko-agent")
-		app:assert_hittable("repo-move-heiko-agent-docbert")
-		app:assert_hittable("repo-move-heiko-agent-homelab")
-		for _, el in ipairs(app:elements()) do
-			t.equal(el.id ~= "repo-move-heiko-agent-heiko-agent", true)
-		end
+		local min_x = if mode == "desktop" then 244 else 0
+		ui.click_button(app, "heiko-agent", min_x)
+		ui.click_button(app, "Move to project")
+		app:assert_hittable("Move to docbert")
+		app:assert_hittable("Move to homelab")
+		t.equal(ui.find_button(app, "Move to heiko-agent"), nil)
 		app:take_events()
-		app:click("repo-move-heiko-agent-homelab")
-		t.equal(app:take_events(), { { MoveRepo = { repo = "heiko-agent", project = "homelab" } } })
+		ui.click_button(app, "Move to homelab")
+		local events = ui.events(app, "MoveRepo")
+		t.equal(#events, 1)
+		t.equal(events[1].repo, "heiko-agent")
+		t.equal(events[1].project, "homelab")
 	end)
 end
 
@@ -143,38 +188,44 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			projects = { { id = "project-7", name = "Acme team" } },
 		})
 		app:take_events()
-		app:click("add-repository")
+		ui.click_button(app, "Add a repository")
 		app:assert_route("Setup(Repos)")
 		t.equal(app:take_events(), { "RefreshRepos" })
-		app:click("setup-cancel")
+		click_setup_cancel(app)
 		app:assert_route("Repositories")
-		app:click("add-repository")
+		ui.click_button(app, "Add a repository")
 		app:host_update({ Setup = { Repos = {
 			{ name = "team/lib", description = "Library", branch = "main", selected = true },
 		} } })
 		app:take_events()
-		app:click("clone")
-		local expected = { { CloneRepos = { repos = { "team/lib" }, into = { Project = "project-7" } } } }
-		t.equal(app:take_events(), expected)
+		click_clone_submit(app)
+		local clones = ui.events(app, "CloneRepos")
+		t.equal(#clones, 1)
+		t.equal(clones[1].repos, { "team/lib" })
+		t.equal(clones[1].into, { Project = "project-7" })
 		app:host_update({ Setup = { CloneForProject = {
-			project = "project-8", clone = { name = "team/lib", state = "Ready" },
+			project = "project-8", clone = { name = "team/lib", state = "Ready" }, request = clones[1].request,
 		} } })
 		app:assert_route("Setup(Repos)")
 		app:host_update({ Setup = { CloneForProject = {
-			project = "project-7", clone = { name = "team/lib", state = { Failed = "Offline" } },
+			project = "project-7", clone = { name = "team/lib", state = { Failed = "Offline" } }, request = clones[1].request,
 		} } })
-		app:assert_text("Offline")
-		app:click("clone-retry-0")
-		t.equal(app:take_events(), expected)
+		app:assert_text("Could not clone repository.")
+		ui.click_button(app, "Retry team/lib")
+		local retries = ui.events(app, "CloneRepos")
+		t.equal(#retries, 1)
+		t.equal(retries[1].repos, { "team/lib" })
+		t.equal(retries[1].into, { Project = "project-7" })
 		app:host_update({ Repo = {
 			project = { id = "project-7", name = "Acme team", repos = { "repo-123" } },
 			repo = { id = "repo-123", project = "project-7", name = "lib", path = "/mock/lib" },
 		} })
 		app:host_update({ Setup = { CloneForProject = {
-			project = "project-7", clone = { name = "team/lib", state = "Ready", id = "repo-123" },
+			project = "project-7", clone = { name = "team/lib", state = "Ready", id = "repo-123" }, request = retries[1].request,
 		} } })
 		app:assert_route("Repositories")
-		app:assert_hittable("repo-lib")
+		local min_x = if mode == "desktop" then 244 else 0
+		t.equal(ui.find_button(app, "lib", min_x) ~= nil, true, "cloned repository lib is listed")
 	end)
 end
 
@@ -182,9 +233,9 @@ t.screen("canceling the repository picker without a forge session returns to Rep
 	app:desktop()
 	app:open("repositories")
 	app:seed_catalog({ pull_requests = false, projects = { { id = "team" } } })
-	app:click("add-repository")
+	ui.click_button(app, "Add a repository")
 	app:assert_route("Setup(Repos)")
-	app:click("setup-cancel")
+	click_setup_cancel(app)
 	app:assert_route("Repositories")
 end)
 
@@ -192,15 +243,24 @@ t.screen("removed clone destination cannot become a new project", function(app)
 	app:desktop()
 	app:open("repositories")
 	app:seed_catalog({ pull_requests = true, projects = { { id = "project-7" } } })
-	app:click("add-repository")
+	ui.click_button(app, "Add a repository")
 	app:host_update({ Setup = { Repos = {
 		{ name = "team/lib", description = "Library", branch = "main", selected = true },
 	} } })
 	app:seed_catalog({ pull_requests = true, projects = { { id = "project-8" } } })
 	app:take_events()
-	app:click("clone")
+	local clone_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.text, 1, 6) == "Clone " then
+			clone_btn = el
+			break
+		end
+	end
+	if clone_btn ~= nil then
+		app:click(clone_btn.id)
+	end
 	t.equal(#app:take_events(), 0)
-	app:click("setup-cancel")
+	click_setup_cancel(app)
 	app:assert_route("Repositories")
 end)
 

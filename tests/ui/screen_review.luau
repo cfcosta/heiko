@@ -1,6 +1,7 @@
 -- Plan approval, pull requests, landing, and branch comparison.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 t.screen("review and ship draft shows commits and emits CreatePullRequest and Back to run", function(app)
 	app:desktop()
@@ -9,12 +10,12 @@ t.screen("review and ship draft shows commits and emits CreatePullRequest and Ba
 	app:assert_text("heiko-agent (heiko/retry-after-3f2a91 -> main)")
 	app:assert_text("feat(heiko-ai): honor retry-after on 429 and 503")
 	app:assert_text("Draft")
-	app:assert_visible("ship-open")
-	app:assert_visible("pr-back-run-btn")
+	t.equal(ui.find_button(app, "Open pull request") ~= nil, true, "Open pull request button is visible")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
 	app:assert_layout_clean()
 
 	app:take_events()
-	app:click("ship-open")
+	ui.click_button(app, "Open pull request")
 	local events = app:take_events()
 	local created = nil
 	for _, ev in ipairs(events) do
@@ -26,14 +27,14 @@ t.screen("review and ship draft shows commits and emits CreatePullRequest and Ba
 	t.equal(created.run, "retry-after", "CreatePullRequest targets the active run")
 	t.equal(created.title, "Honor retry-after on 429 and 503", "CreatePullRequest carries PR title")
 
-	app:click("pr-back-run-btn")
+	ui.click_button(app, "Back to run")
 	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
 	app:assert_layout_clean()
 
 	app:phone()
 	app:open("ship-draft")
-	app:assert_visible("ship-open")
-	app:assert_visible("pr-back-run-btn")
+	t.equal(ui.find_button(app, "Open pull request") ~= nil, true, "Open pull request button is visible on phone")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
 	app:assert_layout_clean()
 end)
 
@@ -41,15 +42,14 @@ t.screen("opened pull request screen shows checks and opens GitHub URL", functio
 	app:desktop()
 	app:open("pr-opened")
 	app:assert_text("Honor retry-after on 429 and 503")
-	app:assert_visible("ship-validation")
-	app:assert_text("Checks")
+	app:assert_text("Validation")
 	app:assert_text("passed")
-	app:assert_visible("pr-github-btn")
-	app:assert_visible("pr-back-run-btn")
+	t.equal(ui.find_button(app, "Open on GitHub") ~= nil, true, "Open on GitHub button is visible")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
 	app:assert_layout_clean()
 
 	app:take_open_urls()
-	app:click("pr-github-btn")
+	ui.click_button(app, "Open on GitHub")
 	local urls = app:take_open_urls()
 	t.equal(#urls, 1, "clicking Open on GitHub queues one external URL")
 	t.equal(
@@ -58,14 +58,14 @@ t.screen("opened pull request screen shows checks and opens GitHub URL", functio
 		"Open on GitHub pushes the PR URL"
 	)
 
-	app:click("pr-back-run-btn")
+	ui.click_button(app, "Back to run")
 	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
 	app:assert_layout_clean()
 
 	app:phone()
 	app:open("pr-opened")
-	app:assert_visible("pr-github-btn")
-	app:assert_visible("pr-back-run-btn")
+	t.equal(ui.find_button(app, "Open on GitHub") ~= nil, true, "Open on GitHub button is visible on phone")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
 	app:assert_layout_clean()
 end)
 
@@ -73,12 +73,12 @@ t.screen("plan screen approves plan via Say and navigates back to run", function
 	app:desktop()
 	app:open("plan")
 	app:assert_text("Plan")
-	app:assert_visible("plan-approve-btn")
-	app:assert_visible("plan-back-run-btn")
+	t.equal(ui.find_button(app, "Approve plan") ~= nil, true, "Approve plan button is visible")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
 	app:assert_layout_clean()
 
 	app:take_events()
-	app:click("plan-approve-btn")
+	ui.click_button(app, "Approve plan")
 	local events = app:take_events()
 	local said = nil
 	for _, ev in ipairs(events) do
@@ -94,14 +94,15 @@ t.screen("plan screen approves plan via Say and navigates back to run", function
 		"Approve plan sends the approval message"
 	)
 
-	app:click("plan-back-run-btn")
+	ui.click_button(app, "Back to run")
 	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
 	app:assert_layout_clean()
 
+	app:fresh()
 	app:phone()
 	app:open("plan")
-	app:assert_visible("plan-approve-btn")
-	app:assert_visible("plan-back-run-btn")
+	t.equal(ui.find_button(app, "Approve plan") ~= nil, true, "Approve plan button is visible on phone")
+	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
 	app:assert_layout_clean()
 end)
 
@@ -110,13 +111,13 @@ t.screen("compare screen renders Main and Fork cards and emits branch decision e
 	app:open("compare")
 	app:assert_text("Main")
 	app:assert_text("Fork")
-	app:assert_visible("compare-keep-main")
-	app:assert_visible("compare-keep-fork")
-	app:assert_visible("compare-drop-fork")
+	t.equal(ui.find_button(app, "Keep main") ~= nil, true, "Keep main button is visible")
+	t.equal(ui.find_button(app, "Keep fork") ~= nil, true, "Keep fork button is visible")
+	t.equal(ui.find_button(app, "Drop fork") ~= nil, true, "Drop fork button is visible")
 	app:assert_layout_clean()
 
 	app:take_events()
-	app:click("compare-keep-main")
+	ui.click_button(app, "Keep main")
 	local main_events = app:take_events()
 	local kept_main = nil
 	for _, ev in ipairs(main_events) do
@@ -127,7 +128,7 @@ t.screen("compare screen renders Main and Fork cards and emits branch decision e
 	t.equal(kept_main ~= nil, true, "Keep main emits WorkspaceEvent::KeepBranch")
 	t.equal(kept_main.run, "retry-after", "Keep main targets main_id")
 
-	app:click("compare-keep-fork")
+	ui.click_button(app, "Keep fork")
 	local fork_events = app:take_events()
 	local kept_fork = nil
 	for _, ev in ipairs(fork_events) do
@@ -138,7 +139,9 @@ t.screen("compare screen renders Main and Fork cards and emits branch decision e
 	t.equal(kept_fork ~= nil, true, "Keep fork emits WorkspaceEvent::KeepBranch")
 	t.equal(kept_fork.run ~= "retry-after", true, "Keep fork targets fork_id")
 
-	app:click("compare-drop-fork")
+	ui.click_button(app, "Drop fork")
+	app:assert_text("Drop fork branch? Main branch will remain untouched.")
+	ui.click_button(app, "Confirm drop fork")
 	local drop_events = app:take_events()
 	local dropped = nil
 	for _, ev in ipairs(drop_events) do
@@ -152,9 +155,9 @@ t.screen("compare screen renders Main and Fork cards and emits branch decision e
 
 	app:phone()
 	app:open("compare")
-	app:assert_visible("compare-keep-main")
-	app:assert_visible("compare-keep-fork")
-	app:assert_visible("compare-drop-fork")
+	t.equal(ui.find_button(app, "Keep main") ~= nil, true, "Keep main button is visible on phone")
+	t.equal(ui.find_button(app, "Keep fork") ~= nil, true, "Keep fork button is visible on phone")
+	t.equal(ui.find_button(app, "Drop fork") ~= nil, true, "Drop fork button is visible on phone")
 	app:assert_layout_clean()
 end)
 

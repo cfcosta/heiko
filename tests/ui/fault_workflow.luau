@@ -1,16 +1,22 @@
 -- Failure delivery is scoped to the run. Only a matching answer unlocks retry.
 local t = require("heiko").test
+local ui = require("ui")
 local g = t.gen
 local stages = {
-	{ "ship-review", "ship-write", "PreparePullRequest" },
-	{ "ship-draft", "ship-open", "CreatePullRequest" },
-	{ "ship-ready", "ship-merge", "MergePullRequest" },
+	{ "ship-review", "Write", "PreparePullRequest", "Write again" },
+	{ "ship-draft", "Open pull request", "CreatePullRequest", "Retry open" },
+	{ "ship-ready", "Merge", "MergePullRequest", "Retry merge" },
 }
+
+local function button(m)
+	return m.failure ~= nil and m.stage[4] or m.stage[2]
+end
 
 local function submit(m)
 	local app = m.app
-	app:assert_hittable(m.stage[2])
-	app:click(m.stage[2])
+	local target = button(m)
+	app:assert_hittable(target)
+	app:click(target)
 	local events = app:take_events()
 	t.equal(#events, 1)
 	t.equal(events[1][m.stage[3]].run, "retry-after")
@@ -33,14 +39,12 @@ local function check(m)
 	app:assert_route('PullRequest(RunId("retry-after"))')
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0)
-	local errorShown = false
-	for _, el in ipairs(app:elements()) do
-		if el.id == "ship-error" then errorShown = true end
-	end
-	t.equal(errorShown, m.failure ~= nil)
 	if m.failure then
 		app:assert_text(m.failure)
-		app:assert_hittable(m.stage[2])
+		app:assert_hittable(button(m))
+	else
+		ui.assert_not_text(app, "refused")
+		ui.assert_not_text(app, "unrelated")
 	end
 end
 

@@ -315,11 +315,12 @@ t.screen(
 		t.equal(revoked.installed, false, "revoked grants must remove the presentation")
 		assert(#revoked.grown >= 2, "revoked grants must report the exact missing permissions")
 
-		-- Verify native recovery remains available and leaves the native app usable.
+		-- Verify native recovery remains available and leaves the recovery shell usable.
 		ensure_layouts_open(app)
 		app:assert_visible("desktop-layout-revert-root")
 		app:click("desktop-layout-revert-root")
 		t.equal(app:root().kind, "native", "native recovery must remain available")
-		app:assert_visible("nav-new-run")
+		app:assert_visible("recovery-shell")
+		app:assert_text("Fix billing")
 	end
 )

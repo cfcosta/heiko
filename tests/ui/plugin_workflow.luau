@@ -57,6 +57,27 @@ t.screen_property("agent workflow keeps configuration across create rejection an
 	end
 end, { cases = 12 })
 
+local function open_schedule_inspector(app)
+	if not ui.find_button(app, "Luau-plugins") then
+		ui.click_button(app, "Details")
+	end
+	ui.click_button(app, "Luau-plugins")
+end
+
+local function click_search_result(app, label)
+	local in_search = false
+	for _, el in ipairs(app:elements()) do
+		if el.id == "search-palette-dialog" then
+			in_search = true
+		elseif in_search and el.kind == "button" and el.text == label then
+			app:assert_hittable(el.id)
+			app:click(el.id)
+			return
+		end
+	end
+	error("missing search result " .. label)
+end
+
 t.screen_property("schedule workflow targets the displayed run with the selected delay", function(draw, app)
 	local phone = draw(g.booleans())
 	local delay = draw(g.sampled_from({ "In 1 hour", "In 3 hours", "Tomorrow" }))
@@ -64,7 +85,7 @@ t.screen_property("schedule workflow targets the displayed run with the selected
 	local note = draw(g.sampled_from({ "review", "check π and 🚀" }))
 	if phone then app:phone() else app:desktop() end
 	app:open("scheduled-composing")
-	if phone then click(app, "btn-inspector") end
+	open_schedule_inspector(app, phone)
 	app:take_events()
 	click(app, "plugin-input-heiko-luau-plugins-heiko-schedule/heiko-schedule-note.draft")
 	app:type(note)
@@ -92,9 +113,10 @@ local function editAcrossNavigation(app, phone, plan, step)
 	local input = plan and "heiko-plan-editor" or "heiko-schedule-note"
 	local key = "plugin-input-heiko-luau-plugins-" .. plugin .. "/" .. input .. ".draft"
 	local run = plan and "retry-after" or "scheduled-review"
+	local run_title = plan and "retry-after" or "Retry jitter fix"
 	if phone then app:phone() else app:desktop() end
 	app:open(plan and "plan-first-editing" or "scheduled-composing")
-	if phone and not plan then click(app, "btn-inspector") end
+	if not plan then open_schedule_inspector(app, phone) end
 	click(app, key)
 	app:type("EDIT-MARKER")
 	local draft = field(app, key)
@@ -105,17 +127,17 @@ local function editAcrossNavigation(app, phone, plan, step)
 	else
 		if phone and not plan then app:key("escape") end
 		if step == "return" then
-			click(app, phone and "tab-inbox" or "nav-inbox")
-			click(app, "btn-search")
+			ui.click_button(app, "Inbox")
+			ui.click_button(app, "Search")
 			app:type(run)
-			click(app, "search-run-" .. run)
+			click_search_result(app, run_title)
 		else
-			click(app, "btn-search")
+			ui.click_button(app, "Search")
 			app:type("docbert")
 			app:key("escape")
 		end
 	end
-	if phone and not plan then click(app, "btn-inspector") end
+	if not plan then open_schedule_inspector(app, phone) end
 	t.equal(field(app, key), draft)
 	click(app, key)
 	app:type("MORE")
