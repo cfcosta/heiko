@@ -15,6 +15,7 @@
 //!   says it is, as every interface shows it.
 
 pub mod names;
+pub mod outputs_save;
 pub mod packages;
 pub mod pane;
 pub mod repository;

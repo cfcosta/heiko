@@ -4,6 +4,9 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local mcp_contributions = require("mcp-contributions")
 local tool_output = require("tool-output")
+local tool_artifacts = require("tool-artifacts")
+local vcs_cards = require("vcs-cards")
+local codemode_card = require("codemode-card")
 
 local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
 	if mark == "failing" then
@@ -42,6 +45,24 @@ local function render_row(
 	window: heiko.Window?
 ): heiko.Piece
 	if window ~= nil then
+		if window.tool_artifacts ~= nil then
+			local edit = tool_artifacts.find_edit(window.tool_artifacts, row.call_id)
+			if edit ~= nil then
+				return tool_artifacts.render_edit_card(edit, nav, children)
+			end
+		end
+		if window.vcs_cards ~= nil then
+			local card = vcs_cards.find_card(window.vcs_cards, row.call_id)
+			if card ~= nil then
+				return vcs_cards.render_card(card, window.viewport.width < 720, nav, children)
+			end
+		end
+		if window.codemode_card ~= nil and row.tool == "codemode" then
+			local card = codemode_card.find_card(window.codemode_card, row.call_id)
+			if card ~= nil then
+				return codemode_card.render_card(card, nav, children)
+			end
+		end
 		if window.tool_output ~= nil and tool_output.supports_tool(row.tool) then
 			local card = tool_output.find_card(window.tool_output, row.call_id)
 			if card ~= nil then

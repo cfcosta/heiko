@@ -663,6 +663,66 @@ define_client_slice!(
     luau_types: crate::tool_output::LUAU_TYPES,
 );
 
+define_client_slice!(
+    ToolArtifacts,
+    mod: tool_artifacts,
+    effect: ToolArtifacts,
+    prop: "tool_artifacts",
+    key_prefix: "tool-artifacts",
+    view_type: "ToolArtifacts",
+    action_type: "ToolArtifactsAction",
+    unavailable: "this Tools artifact action is unavailable",
+    luau_types: crate::tool_artifacts::LUAU_TYPES,
+);
+
+define_client_slice!(
+    VcsCards,
+    mod: vcs_cards,
+    effect: VcsCards,
+    prop: "vcs_cards",
+    key_prefix: "vcs-cards",
+    view_type: "VcsCards",
+    action_type: "VcsCardsAction",
+    unavailable: "this VCS card action is unavailable",
+    luau_types: crate::vcs_cards::LUAU_TYPES,
+);
+
+define_client_slice!(
+    VcsLanded,
+    mod: vcs_landed,
+    effect: VcsLanded,
+    prop: "vcs_landed",
+    key_prefix: "vcs-landed",
+    view_type: "VcsLanded",
+    action_type: "VcsLandedAction",
+    unavailable: "this VCS landed changes action is unavailable",
+    luau_types: crate::vcs_landed::LUAU_TYPES,
+);
+
+define_client_slice!(
+    CodemodeCard,
+    mod: codemode_card,
+    effect: CodemodeCard,
+    prop: "codemode_card",
+    key_prefix: "codemode-card",
+    view_type: "CodemodeCard",
+    action_type: "CodemodeCardAction",
+    unavailable: "this Codemode card action is unavailable",
+    luau_types: crate::codemode_card::LUAU_TYPES,
+);
+
+define_client_slice!(
+    CodemodeDecisions,
+    mod: codemode_decisions,
+    effect: CodemodeDecisions,
+    prop: "codemode_decisions",
+    key_prefix: "codemode-decisions",
+    view_type: "CodemodeDecisions",
+    action_type: "CodemodeDecisionsAction",
+    unavailable: "this Codemode decision action is unavailable",
+    luau_types: crate::codemode_decisions::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -714,5 +774,10 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::PluginChats);
         $cb!($crate::slice::McpContributions);
         $cb!($crate::slice::ToolOutput);
+        $cb!($crate::slice::ToolArtifacts);
+        $cb!($crate::slice::VcsCards);
+        $cb!($crate::slice::VcsLanded);
+        $cb!($crate::slice::CodemodeCard);
+        $cb!($crate::slice::CodemodeDecisions);
     };
 }

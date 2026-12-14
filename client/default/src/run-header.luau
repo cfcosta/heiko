@@ -4,6 +4,7 @@ local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
 local agent_panel = require("agent-panel")
 local mcp_contributions = require("mcp-contributions")
+local codemode_decisions = require("codemode-decisions")
 
 local function render(
 	chrome: heiko.RunChrome,
@@ -101,6 +102,13 @@ local function render(
 		local mcp_status = mcp_contributions.render_status(window.mcp_contributions, navigation)
 		if mcp_status ~= nil then
 			table.insert(items, mcp_status)
+		end
+	end
+
+	if window.codemode_decisions ~= nil then
+		local cm_status = codemode_decisions.render_status(window.codemode_decisions)
+		if cm_status ~= nil then
+			table.insert(items, cm_status)
 		end
 	end
 

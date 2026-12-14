@@ -144,6 +144,11 @@ pub enum Effect {
     PluginChats(crate::plugin_chats::Binding),
     McpContributions(crate::mcp_contributions::Binding),
     ToolOutput(crate::tool_output::Binding),
+    ToolArtifacts(crate::tool_artifacts::Binding),
+    VcsCards(crate::vcs_cards::Binding),
+    VcsLanded(crate::vcs_landed::Binding),
+    CodemodeCard(crate::codemode_card::Binding),
+    CodemodeDecisions(crate::codemode_decisions::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

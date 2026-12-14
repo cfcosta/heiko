@@ -4,6 +4,7 @@ local heiko = require("heiko")
 local review_draft = require("review-draft")
 local review_merge = require("review-merge")
 local review_open = require("review-open")
+local vcs_landed = require("vcs-landed")
 local ui = heiko.ui
 
 local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
@@ -298,6 +299,11 @@ local function render(
 		if diff then
 			table.insert(body_items, diff)
 		end
+	end
+
+	-- Landed VCS changes summary when present.
+	if window.vcs_landed ~= nil and #window.vcs_landed.landings > 0 then
+		table.insert(body_items, vcs_landed.render(window.vcs_landed, window, nav, children))
 	end
 
 	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))

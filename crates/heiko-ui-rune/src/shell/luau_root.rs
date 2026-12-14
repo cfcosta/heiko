@@ -56,6 +56,8 @@ pub(crate) mod agents_notices;
 mod agents_overview;
 mod beads_page;
 mod chatgpt_account;
+mod codemode_card;
+mod codemode_decisions;
 mod compare_forks;
 pub(crate) mod composer_context;
 pub(crate) mod composer_media;
@@ -167,10 +169,13 @@ mod setup;
 mod setup_ready;
 mod setup_repos;
 mod sidebar;
+mod tool_artifacts;
 mod tool_output;
 mod transcript_page;
 mod transcript_text;
 mod transcript_tools;
+mod vcs_cards;
+mod vcs_landed;
 
 const NAVIGATION_LISTS: [&str; 6] = [
     sidebar::KEY,
@@ -299,6 +304,8 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
         live.transcript_text_mounts.clear();
         live.transcript_tools_mounts.clear();
         live.tool_output_mounts.clear();
+        live.tool_artifacts_mounts.clear();
+        live.vcs_card_mounts.clear();
     }
 }
 
@@ -423,6 +430,9 @@ pub(super) fn prepare_release(
     let mut transcript_text_mounts = transcript_text::SlotMounts::new();
     let mut transcript_tools_mounts = transcript_tools::Mounts::default();
     let mut tool_output_mounts = tool_output::Mounts::default();
+    let mut tool_artifacts_mounts = tool_artifacts::Mounts::default();
+    let mut vcs_card_mounts = vcs_cards::DiffMounts::default();
+    let mut vcs_landed_mounts = vcs_landed::LandedDiffMounts::default();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
@@ -435,6 +445,9 @@ pub(super) fn prepare_release(
             &mut transcript_text_mounts,
             &mut transcript_tools_mounts,
             &mut tool_output_mounts,
+            &mut tool_artifacts_mounts,
+            &mut vcs_card_mounts,
+            &mut vcs_landed_mounts,
         ),
     )
     .map_err(|error| error.safe_summary())?;
@@ -447,6 +460,9 @@ pub(super) fn prepare_release(
     live.transcript_text_mounts = transcript_text_mounts;
     live.transcript_tools_mounts = transcript_tools_mounts;
     live.tool_output_mounts = tool_output_mounts;
+    live.tool_artifacts_mounts = tool_artifacts_mounts;
+    live.vcs_card_mounts = vcs_card_mounts;
+    live.vcs_landed_mounts = vcs_landed_mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     live.reconcile_native_plugins(state);
@@ -546,6 +562,11 @@ struct Input {
     plugin_chats: Option<plugin_chats::PluginChats>,
     mcp_contributions: Option<mcp_contributions::McpContributions>,
     tool_output: Option<tool_output::ToolOutput>,
+    tool_artifacts: Option<tool_artifacts::ToolArtifacts>,
+    vcs_cards: Option<vcs_cards::VcsCards>,
+    vcs_landed: Option<vcs_landed::VcsLanded>,
+    codemode_card: Option<codemode_card::CodemodeCard>,
+    codemode_decisions: Option<codemode_decisions::CodemodeDecisions>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -976,6 +997,16 @@ impl Input {
             )
         });
         let tool_output = tool_output::ToolOutput::capture(state);
+        let tool_artifacts = state.with_workspace(|workspace| {
+            tool_artifacts::ToolArtifacts::capture(state, workspace)
+        });
+        let vcs_cards = vcs_cards::VcsCards::capture(state);
+        let vcs_landed = state.with_workspace(|workspace| {
+            vcs_landed::VcsLanded::capture(state, workspace)
+        });
+        let codemode_card = codemode_card::CodemodeCard::capture(state);
+        let codemode_decisions =
+            codemode_decisions::CodemodeDecisions::capture(state);
         let selected_inspector_section = inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
@@ -1141,6 +1172,11 @@ impl Input {
                 plugin_chats,
                 mcp_contributions,
                 tool_output,
+                tool_artifacts,
+                vcs_cards,
+                vcs_landed,
+                codemode_card,
+                codemode_decisions,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1195,6 +1231,9 @@ impl Input {
         transcript_text_mounts: &mut transcript_text::SlotMounts,
         transcript_tools_mounts: &mut transcript_tools::Mounts,
         tool_output_mounts: &mut tool_output::Mounts,
+        tool_artifacts_mounts: &mut tool_artifacts::Mounts,
+        vcs_card_mounts: &mut vcs_cards::DiffMounts,
+        vcs_landed_mounts: &mut vcs_landed::LandedDiffMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -1434,6 +1473,13 @@ impl Input {
         {
             mount(plugin_details::SETTINGS_SLOT);
         }
+        if self
+            .codemode_decisions
+            .as_ref()
+            .is_some_and(|cm| cm.view.has_review_slot)
+        {
+            mount(codemode_decisions::PROMOTION_REVIEW_SLOT);
+        }
         if let Some(draft) = &self.review_draft {
             mounts.extend(draft.mounts(review_draft_mounts));
         }
@@ -1447,6 +1493,12 @@ impl Input {
         mounts.extend(transcript_tools_mounts.slot_mounts());
         tool_output_mounts.sync_slots(self.tool_output.as_ref());
         mounts.extend(tool_output_mounts.slot_mounts());
+        tool_artifacts_mounts.sync_slots(self.tool_artifacts.as_ref());
+        mounts.extend(tool_artifacts_mounts.slot_mounts());
+        mounts.extend(vcs_card_mounts.mounts_for(self.vcs_cards.as_ref()));
+        if let Some(landed) = &self.vcs_landed {
+            mounts.extend(landed.mounts(vcs_landed_mounts));
+        }
         mounts
     }
 
@@ -1689,6 +1741,31 @@ impl Input {
         );
         insert_prop(
             &mut props,
+            "tool_artifacts",
+            self.tool_artifacts.as_ref().map(|t| &t.view),
+        );
+        insert_prop(
+            &mut props,
+            "vcs_cards",
+            self.vcs_cards.as_ref().map(|v| &v.view),
+        );
+        insert_prop(
+            &mut props,
+            "vcs_landed",
+            self.vcs_landed.as_ref().map(|v| &v.view),
+        );
+        insert_prop(
+            &mut props,
+            "codemode_card",
+            self.codemode_card.as_ref().map(|c| &c.view),
+        );
+        insert_prop(
+            &mut props,
+            "codemode_decisions",
+            self.codemode_decisions.as_ref().map(|c| &c.view),
+        );
+        insert_prop(
+            &mut props,
             "active_work",
             self.active_work.as_ref().map(|a| &a.view),
         );
@@ -1769,6 +1846,9 @@ pub(crate) struct Live {
     transcript_text_mounts: transcript_text::SlotMounts,
     transcript_tools_mounts: transcript_tools::Mounts,
     tool_output_mounts: tool_output::Mounts,
+    tool_artifacts_mounts: tool_artifacts::Mounts,
+    vcs_card_mounts: vcs_cards::DiffMounts,
+    vcs_landed_mounts: vcs_landed::LandedDiffMounts,
     outputs_read_state: outputs_read::OutputsReadState,
     approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     expanded_plugin_tests: BTreeSet<String>,
@@ -1835,6 +1915,9 @@ impl Live {
             transcript_text_mounts: transcript_text::SlotMounts::new(),
             transcript_tools_mounts: transcript_tools::Mounts::default(),
             tool_output_mounts: tool_output::Mounts::default(),
+            tool_artifacts_mounts: tool_artifacts::Mounts::default(),
+            vcs_card_mounts: vcs_cards::DiffMounts::default(),
+            vcs_landed_mounts: vcs_landed::LandedDiffMounts::default(),
             outputs_read_state: outputs_read::OutputsReadState::default(),
             approved_plans: BTreeSet::new(),
             expanded_plugin_tests: BTreeSet::new(),
@@ -2083,6 +2166,8 @@ impl Live {
         self.transcript_text_mounts.clear();
         self.transcript_tools_mounts.clear();
         self.tool_output_mounts.clear();
+        self.tool_artifacts_mounts.clear();
+        self.vcs_card_mounts.clear();
         self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
@@ -2335,6 +2420,9 @@ impl Live {
             &mut self.transcript_text_mounts,
             &mut self.transcript_tools_mounts,
             &mut self.tool_output_mounts,
+            &mut self.tool_artifacts_mounts,
+            &mut self.vcs_card_mounts,
+            &mut self.vcs_landed_mounts,
         );
         let frame = self
             .root
@@ -3255,6 +3343,12 @@ impl Live {
                                     self.settings.as_ref(),
                                 )
                             }
+                            codemode_decisions::PROMOTION_REVIEW_SLOT => self
+                                .input
+                                .as_ref()?
+                                .codemode_decisions
+                                .as_ref()?
+                                .draw_review(frame.theme),
                             _ => None,
                         };
                     }
@@ -3319,6 +3413,35 @@ impl Live {
                             &child_frame,
                             &self.tool_output_mounts,
                             *mount,
+                        )
+                    {
+                        return Some(el);
+                    }
+                    if let Some(artifacts) = self
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.tool_artifacts.as_ref())
+                        && let Some(el) = artifacts
+                            .draw_mount(*mount, &self.tool_artifacts_mounts)
+                    {
+                        return Some(el);
+                    }
+                    if let Some(vcs) =
+                        self.input.as_ref().and_then(|i| i.vcs_cards.as_ref())
+                        && let Some(el) = self.vcs_card_mounts.draw_mount(
+                            *mount,
+                            vcs,
+                            frame.theme,
+                        )
+                    {
+                        return Some(el);
+                    }
+                    if let Some(landed) =
+                        self.input.as_ref().and_then(|i| i.vcs_landed.as_ref())
+                        && let Some(el) = self.vcs_landed_mounts.draw_mount(
+                            *mount,
+                            landed,
+                            frame.theme,
                         )
                     {
                         return Some(el);
@@ -4658,6 +4781,71 @@ impl Live {
                     output,
                     |o| o.admits(binding),
                     |_, o| o.apply(state, binding),
+                );
+                return;
+            }
+            Effect::ToolArtifacts(binding) => {
+                let artifacts = state.with_workspace(|workspace| {
+                    tool_artifacts::ToolArtifacts::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    artifacts,
+                    |a| a.admits(binding),
+                    |_, a| a.apply(state, binding),
+                );
+                return;
+            }
+            Effect::VcsCards(binding) => {
+                let vcs = vcs_cards::VcsCards::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    vcs,
+                    |v| v.admits(binding),
+                    |_, v| v.apply(state, binding),
+                );
+                return;
+            }
+            Effect::VcsLanded(binding) => {
+                let landed = state.with_workspace(|workspace| {
+                    vcs_landed::VcsLanded::capture(state, workspace)
+                });
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    landed,
+                    |v| v.admits(binding),
+                    |_, v| v.apply(state, binding),
+                );
+                return;
+            }
+            Effect::CodemodeCard(binding) => {
+                let card = codemode_card::CodemodeCard::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    card,
+                    |c| c.admits(binding),
+                    |_, c| c.apply(state, binding),
+                );
+                return;
+            }
+            Effect::CodemodeDecisions(binding) => {
+                let decisions =
+                    codemode_decisions::CodemodeDecisions::capture(state);
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    decisions,
+                    |d| d.admits(binding),
+                    |_, d| d.apply(state, binding),
                 );
                 return;
             }
@@ -6384,6 +6572,8 @@ end}
     mod agents_overview;
     mod beads_page;
     mod chatgpt_account;
+    mod codemode_card;
+    mod codemode_decisions;
     mod compare_forks;
     mod composer_context;
     mod composer_media;
@@ -6430,10 +6620,13 @@ end}
     mod shared_fields;
     mod sidebar;
     mod theme_tokens;
+    mod tool_artifacts;
     mod tool_output;
     mod transcript_page;
     mod transcript_text;
     mod transcript_tools;
+    mod vcs_cards;
+    mod vcs_landed;
     mod virtual_rows;
     mod workspace_conflicts;
     mod workspace_diff;

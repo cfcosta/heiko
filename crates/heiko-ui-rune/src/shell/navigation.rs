@@ -310,6 +310,11 @@ fn destination(
         | Effect::PluginChats(_)
         | Effect::McpContributions(_)
         | Effect::ToolOutput(_)
+        | Effect::ToolArtifacts(_)
+        | Effect::VcsCards(_)
+        | Effect::VcsLanded(_)
+        | Effect::CodemodeCard(_)
+        | Effect::CodemodeDecisions(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

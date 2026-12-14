@@ -7,6 +7,7 @@ local transcript_tools = require("transcript-tools")
 local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
 local agent_panel = require("agent-panel")
+local vcs_landed = require("vcs-landed")
 
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56
@@ -194,6 +195,9 @@ local function render(
 	end
 	if window.agent_panel ~= nil and #window.agent_panel.latest_events > 0 then
 		content = ui.with_header(agent_panel.render_events(window.agent_panel, window), content)
+	end
+	if window.vcs_landed ~= nil and #window.vcs_landed.landings > 0 then
+		content = ui.with_header(vcs_landed.render(window.vcs_landed, window, nav, children), content)
 	end
 	content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
 
