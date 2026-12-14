@@ -42,10 +42,10 @@ end
 local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, nav: heiko.Navigation): heiko.Piece
 	local open = ui.style(
 		ui.button(item.title, nav.issues_board({ kind = "open_issue", issue = item.id }), "issue-" .. item.id),
-		{ accessible_name = item.title }
+		{ accessible_name = item.title, variant = "ghost" }
 	)
 	local meta = ui.style(ui.text(issue_caption(item, show_column)), { text = "caption" })
-	return ui.style(ui.stack({ open, meta }), { spacing = "none" })
+	return ui.style(ui.stack({ open, meta }), { surface = "card", spacing = "small" })
 end
 
 local function virtual_issues(
@@ -61,7 +61,7 @@ local function virtual_issues(
 		key = key,
 		count = count,
 		revision = revision,
-		row_height = 68,
+		row_height = 84,
 		locate = function(_)
 			return nil
 		end,
@@ -102,11 +102,11 @@ local function render(
 	local view_buttons: { heiko.Piece } = {
 		ui.style(
 			ui.button("Board", nav.issues_board({ kind = "mode", mode = "board" }), "issues-view-board"),
-			{ selected = board.mode == "board" and not any_contrib_selected }
+			{ selected = board.mode == "board" and not any_contrib_selected, variant = "tab" }
 		),
 		ui.style(
 			ui.button("List", nav.issues_board({ kind = "mode", mode = "list" }), "issues-view-list"),
-			{ selected = board.mode == "list" }
+			{ selected = board.mode == "list", variant = "tab" }
 		),
 	}
 	for _, view in board.views do
@@ -114,32 +114,45 @@ local function render(
 			view_buttons,
 			ui.style(
 				ui.button(view.label, nav.issues_board({ kind = "open_view", view = view.id }), "issues-view-contrib-" .. view.id),
-				{ selected = view.selected }
+				{ selected = view.selected, variant = "tab" }
 			)
 		)
 	end
 
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.row(title_items), { spacing = "small" }),
+		ui.style(ui.row(title_items), { spacing = "small", justify = "between", align = "center" }),
 	}
 	local buttons_per_row = math.clamp(math.floor(available / 100), 2, 8)
-	for _, line in chunk_rows(view_buttons, buttons_per_row, "small") do
-		table.insert(header_items, line)
+	local filter_buttons: { heiko.Piece } = {}
+	for _, filter in board.filters do
+		table.insert(
+			filter_buttons,
+			ui.style(
+				ui.button(filter.label, nav.issues_board({ kind = "filter", filter = filter.id }), "issues-filter-" .. filter.id),
+				{ selected = filter.active, variant = if filter.active then "tab" else "ghost" }
+			)
+		)
 	end
 
-	if #board.filters > 0 then
-		local filter_buttons: { heiko.Piece } = {}
-		for _, filter in board.filters do
+	if not compact and available >= 640 and #view_buttons <= buttons_per_row and #filter_buttons <= buttons_per_row then
+		local view_row = ui.style(ui.row(view_buttons), { spacing = "small", align = "center" })
+		if #filter_buttons > 0 then
+			local filter_row = ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" })
 			table.insert(
-				filter_buttons,
-				ui.style(
-					ui.button(filter.label, nav.issues_board({ kind = "filter", filter = filter.id }), "issues-filter-" .. filter.id),
-					{ selected = filter.active }
-				)
+				header_items,
+				ui.style(ui.row({ view_row, filter_row }), { spacing = "normal", justify = "between", align = "center" })
 			)
+		else
+			table.insert(header_items, view_row)
 		end
-		for _, line in chunk_rows(filter_buttons, buttons_per_row, "small") do
+	else
+		for _, line in chunk_rows(view_buttons, buttons_per_row, "small") do
 			table.insert(header_items, line)
+		end
+		if #filter_buttons > 0 then
+			for _, line in chunk_rows(filter_buttons, buttons_per_row, "small") do
+				table.insert(header_items, line)
+			end
 		end
 	end
 
@@ -151,7 +164,7 @@ local function render(
 				col_buttons,
 				ui.style(
 					ui.button(label, nav.issues_board({ kind = "column", column = col.id }), "issues-column-" .. col.id),
-					{ selected = col.selected }
+					{ selected = col.selected, variant = "tab" }
 				)
 			)
 		end
@@ -238,11 +251,11 @@ local function render(
 			ui.row({
 				ui.style(
 					ui.button(col.title, nav.issues_board({ kind = "column", column = col.id }), "issues-column-" .. col.id),
-					{ selected = col.selected }
+					{ selected = col.selected, variant = "ghost" }
 				),
 				ui.badge(tostring(col.count), false),
 			}),
-			{ spacing = "small" }
+			{ spacing = "small", justify = "between", align = "center" }
 		)
 		local children_in_col: { heiko.Piece } = { col_header }
 		local items = by_column[col.id] or {}
@@ -253,10 +266,10 @@ local function render(
 				table.insert(children_in_col, issue_piece(item, false, nav))
 			end
 		end
-		table.insert(sections, ui.style(ui.stack(children_in_col), { spacing = "small" }))
+		table.insert(sections, ui.style(ui.stack(children_in_col), { surface = "panel", spacing = "small" }))
 	end
 
-	local per_row = if available >= 800 then math.clamp(math.floor(available / 400), 2, 4) else 1
+	local per_row = if available >= 600 then math.clamp(math.floor(available / 190), 2, 5) else 1
 	local bands: { heiko.Piece } = {}
 	local line: { heiko.Piece } = {}
 	for _, section in sections do

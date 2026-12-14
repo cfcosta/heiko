@@ -1,3 +1,5 @@
+--!strict
+
 local heiko = require("heiko")
 local ui = heiko.ui
 local direnv_contributions = require("direnv-contributions")
@@ -11,31 +13,43 @@ local function render_preview(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local header_controls: {heiko.Piece} = {}
-	if compact then
-		table.insert(header_controls, ui.button("Back", nav.inbox_preview({kind = "back"}), "back"))
-	end
-	if preview.can_open_run then
-		table.insert(header_controls, ui.button("Open the run", nav.inbox_preview({kind = "open_run"}), "open-run"))
-	end
-	local header_items: {heiko.Piece} = {}
-	if #header_controls > 0 then
-		table.insert(header_items, ui.row(header_controls))
-	end
-	table.insert(header_items, ui.style(ui.text(preview.title), {text = "heading"}))
-	if preview.caption ~= "" then
-		table.insert(header_items, ui.style(ui.text(preview.caption), {text = "caption"}))
-	end
-	local header = ui.style(ui.stack(header_items), {spacing = "small"})
+	local title = ui.style(ui.text(preview.title), {text = "heading"})
+	local leading: heiko.Piece = if compact
+		then ui.style(ui.row({
+			ui.style(ui.button("Back", nav.inbox_preview({kind = "back"}), "back"), {
+				icon = "back",
+				variant = "ghost",
+			}),
+			title,
+		}), {spacing = "small"})
+		else title
+	local top_row: heiko.Piece = if preview.can_open_run
+		then ui.style(ui.row({
+			leading,
+			ui.style(ui.button("Open the run", nav.inbox_preview({kind = "open_run"}), "open-run"), {
+				kbd = "↵",
+				variant = "ghost",
+			}),
+		}), {justify = "between"})
+		else leading
+	local header: heiko.Piece = if preview.caption ~= ""
+		then ui.style(ui.stack({
+			top_row,
+			ui.style(ui.text(preview.caption), {text = "caption"}),
+		}), {spacing = "small"})
+		else top_row
 	local body = children["native/inbox-preview-body"] or ui.text("")
 	local footer_items: {heiko.Piece} = {}
 	if #preview.answers > 0 then
 		local answer_buttons: {heiko.Piece} = {}
 		for _, answer in preview.answers do
-			local btn = ui.button(answer.label, nav.inbox_preview({kind = "answer", id = answer.id}), "answer-" .. answer.id)
-			if answer.primary then
-				btn = ui.style(btn, {tone = "info"})
-			end
+			local btn_style: heiko.Style = if answer.primary
+				then {tone = "info", variant = "primary"}
+				else {variant = "secondary"}
+			local btn = ui.style(
+				ui.button(answer.label, nav.inbox_preview({kind = "answer", id = answer.id}), "answer-" .. answer.id),
+				btn_style
+			)
 			table.insert(answer_buttons, btn)
 		end
 		table.insert(footer_items, ui.row(answer_buttons))
@@ -45,7 +59,15 @@ local function render_preview(
 		table.insert(footer_items, reply)
 		table.insert(
 			footer_items,
-			ui.style(ui.button("Send", nav.inbox_preview({kind = "send"}), "send"), {disabled = not preview.can_send})
+			ui.style(
+				ui.row({
+					ui.style(ui.button("Send", nav.inbox_preview({kind = "send"}), "send"), {
+						disabled = not preview.can_send,
+						variant = "primary",
+					}),
+				}),
+				{justify = "end"}
+			)
 		)
 	end
 	local content = ui.with_header(header, body)
@@ -76,12 +98,12 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		icon = "plus",
 		variant = "secondary",
 	})
-	local header = if compact then tabs else ui.row({tabs, new_run})
+	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
 	local source: heiko.VirtualSource = {
 		key = if inbox.showing_done then "inbox-done" else "inbox-waiting",
 		count = inbox.count,
 		revision = inbox.revision,
-		row_height = 112,
+		row_height = 64,
 		locate = function(_) return inbox.anchor_index end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}

@@ -110,16 +110,21 @@ local function render_cancel(steer: heiko.RunSteer, nav: heiko.Navigation): heik
 		return nil
 	end
 	return ui.style(
-		ui.button(
-			"Stop run",
-			nav.run_steer({
-				kind = "cancel_run",
-				run = steer.run,
-				revision = steer.revision,
-			}),
-			"run-steer-cancel"
-		),
-		{ tone = "bad", accessible_name = "Cancel run" }
+		ui.row({
+			ui.style(
+				ui.button(
+					"Stop run",
+					nav.run_steer({
+						kind = "cancel_run",
+						run = steer.run,
+						revision = steer.revision,
+					}),
+					"run-steer-cancel"
+				),
+				{ variant = "danger", accessible_name = "Cancel run" }
+			),
+		}),
+		{ justify = "end", spacing = "small" }
 	)
 end
 
@@ -133,14 +138,17 @@ local function render_ended(steer: heiko.RunSteer, nav: heiko.Navigation): heiko
 	if ended.parent_run ~= nil then
 		table.insert(
 			actions,
-			ui.button(
-				"Open parent run",
-				nav.run_steer({
-					kind = "open_parent_run",
-					run = ended.parent_run,
-					revision = steer.revision,
-				}),
-				"run-ended-open-parent-btn"
+			ui.style(
+				ui.button(
+					"Open parent run",
+					nav.run_steer({
+						kind = "open_parent_run",
+						run = ended.parent_run,
+						revision = steer.revision,
+					}),
+					"run-ended-open-parent-btn"
+				),
+				{ variant = "secondary" }
 			)
 		)
 	end
@@ -155,7 +163,7 @@ local function render_ended(steer: heiko.RunSteer, nav: heiko.Navigation): heiko
 				}),
 				"run-ended-new-run-btn"
 			),
-			{ selected = true }
+			{ variant = "primary", selected = true }
 		)
 	)
 

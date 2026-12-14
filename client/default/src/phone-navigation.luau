@@ -30,8 +30,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			mark = "project-filled:" .. initials(project_name),
 			variant = "ghost",
 		})
-	local primary: {heiko.Piece} = {
-		leading,
+	local actions = ui.style(ui.row({
 		ui.style(ui.button("", nav.phone("search"), "phone-search"), {
 			accessible_name = "Search",
 			icon = "search",
@@ -42,7 +41,8 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "plus",
 			variant = "ghost",
 		}),
-	}
+	}), {spacing = "small"})
+	local primary_row = ui.style(ui.row({leading, actions}), {justify = "between"})
 	local secondary: {heiko.Piece} = {}
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
@@ -59,8 +59,8 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", nav.phone("outbox"), "phone-outbox"))
 	end
 	local header_bar = if #secondary > 0
-		then ui.style(ui.stack({ui.row(primary), ui.row(secondary)}), {spacing = "small"})
-		else ui.row(primary)
+		then ui.style(ui.stack({primary_row, ui.row(secondary)}), {spacing = "small"})
+		else primary_row
 
 	local tabs: {heiko.Piece} = {}
 	local labels: {heiko.Tab} = {"inbox", "issues", "runs", "more"}

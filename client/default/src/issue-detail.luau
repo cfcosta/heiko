@@ -34,7 +34,7 @@ local function render_dep(
 			nav.issue_detail({ kind = "open_dep", project = project, issue = dep.id }),
 			"issue-dep-" .. dep.id
 		),
-		{ accessible_name = dep.title }
+		{ accessible_name = dep.title, variant = "ghost" }
 	)
 	if compact then
 		return ui.style(
@@ -42,16 +42,21 @@ local function render_dep(
 				ui.style(ui.text(relation .. " · " .. dep.id), { text = "caption" }),
 				btn,
 			}),
-			{ spacing = "none" }
+			{ surface = "inset", spacing = "none" }
 		)
 	end
 	return ui.style(
 		ui.row({
-			ui.style(ui.text(relation), { text = "caption" }),
-			btn,
+			ui.style(
+				ui.row({
+					ui.style(ui.text(relation), { text = "caption" }),
+					btn,
+				}),
+				{ spacing = "small", align = "center" }
+			),
 			ui.badge(dep.id, false),
 		}),
-		{ spacing = "small", align = "center" }
+		{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 	)
 end
 
@@ -74,7 +79,10 @@ local function render(
 	end
 
 	local meta_items: { heiko.Piece } = {
-		ui.button("← Issues", nav.issue_detail({ kind = "back" }), "issue-back-btn"),
+		ui.style(
+			ui.button("← Issues", nav.issue_detail({ kind = "back" }), "issue-back-btn"),
+			{ variant = "ghost" }
+		),
 		ui.style(ui.text(detail.issue), { text = "caption" }),
 	}
 	if detail.column ~= "" then
@@ -88,10 +96,13 @@ local function render(
 	if detail.can_edit and not uses_native_triage then
 		table.insert(
 			action_items,
-			ui.button(
-				"Edit",
-				nav.issue_detail({ kind = "open_edit", project = detail.project, issue = detail.issue }),
-				"issue-edit"
+			ui.style(
+				ui.button(
+					"Edit",
+					nav.issue_detail({ kind = "open_edit", project = detail.project, issue = detail.issue }),
+					"issue-edit"
+				),
+				{ variant = "secondary" }
 			)
 		)
 	end
@@ -101,10 +112,13 @@ local function render(
 		local launch_label = if detail.launch_state == "failed" then "Retry start" else "Start run"
 		table.insert(
 			action_items,
-			ui.button(
-				launch_label,
-				nav.issue_detail({ kind = "start_run", project = detail.project, issue = detail.issue }),
-				"issue-start-run"
+			ui.style(
+				ui.button(
+					launch_label,
+					nav.issue_detail({ kind = "start_run", project = detail.project, issue = detail.issue }),
+					"issue-start-run"
+				),
+				{ variant = "primary" }
 			)
 		)
 	end
@@ -116,14 +130,16 @@ local function render(
 			table.insert(header_items, ui.style(ui.row(action_items), { spacing = "small", align = "center" }))
 		end
 	else
-		local top_items: { heiko.Piece } = {}
-		for _, item in meta_items do
-			table.insert(top_items, item)
+		local meta_row = ui.style(ui.row(meta_items), { spacing = "small", align = "center" })
+		if #action_items > 0 then
+			local actions_row = ui.style(ui.row(action_items), { spacing = "small", align = "center" })
+			table.insert(
+				header_items,
+				ui.style(ui.row({ meta_row, actions_row }), { spacing = "small", align = "center", justify = "between" })
+			)
+		else
+			table.insert(header_items, meta_row)
 		end
-		for _, item in action_items do
-			table.insert(top_items, item)
-		end
-		table.insert(header_items, ui.style(ui.row(top_items), { spacing = "small", align = "center" }))
 	end
 
 	if detail.launch_error and detail.launch_error ~= "" then
@@ -177,24 +193,27 @@ local function render(
 		for _, run in detail.runs do
 			local open = ui.style(
 				ui.button(run.title, nav.issue_detail({ kind = "open_run", run = run.id }), "issue-run-" .. run.id),
-				{ accessible_name = run.title }
+				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then
 				table.insert(
 					run_items,
-					ui.style(ui.stack({ open, ui.style(ui.text(run.kind), { text = "caption" }) }), { spacing = "none" })
+					ui.style(
+						ui.stack({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
+						{ surface = "inset", spacing = "none" }
+					)
 				)
 			else
 				table.insert(
 					run_items,
 					ui.style(
 						ui.row({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
-						{ spacing = "small", align = "center" }
+						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 					)
 				)
 			end
 		end
-		table.insert(body_items, ui.style(ui.stack(run_items), { spacing = "small" }))
+		table.insert(body_items, ui.style(ui.stack(run_items), { surface = "panel", spacing = "small" }))
 	end
 
 	if #detail.waits_on > 0 or #detail.blocks > 0 then
@@ -207,7 +226,7 @@ local function render(
 		for _, dep in detail.blocks do
 			table.insert(dep_items, render_dep("Blocks", dep, detail.project, compact, nav))
 		end
-		table.insert(body_items, ui.style(ui.stack(dep_items), { spacing = "small" }))
+		table.insert(body_items, ui.style(ui.stack(dep_items), { surface = "panel", spacing = "small" }))
 	end
 
 	if #detail.prs > 0 then
@@ -221,14 +240,14 @@ local function render(
 					pr_items,
 					ui.style(
 						ui.row({ ui.text(label), ui.badge(pr.state, false) }),
-						{ spacing = "small", align = "center" }
+						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 					)
 				)
 			else
-				table.insert(pr_items, ui.text(label))
+				table.insert(pr_items, ui.style(ui.row({ ui.text(label) }), { surface = "inset", spacing = "small" }))
 			end
 		end
-		table.insert(body_items, ui.style(ui.stack(pr_items), { spacing = "small" }))
+		table.insert(body_items, ui.style(ui.stack(pr_items), { surface = "panel", spacing = "small" }))
 	end
 
 	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))

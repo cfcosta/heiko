@@ -11,17 +11,27 @@ local codemode_decisions = require("codemode-decisions")
 
 local DRAWER = "inspector-drawer"
 local DETAILS_LIST_KEY = "inspector-details"
-local ROW_HEIGHT = 44
+local ROW_HEIGHT = 32
+
+local function meta_row(label: string, value: string): heiko.Piece
+	return ui.style(
+		ui.row({
+			ui.style(ui.text(label), { text = "caption" }),
+			ui.style(ui.text(value), { text = "body" }),
+		}),
+		{ justify = "between", spacing = "small" }
+	)
+end
 
 local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heiko.VirtualRow }
 	local rows: { heiko.VirtualRow } = {}
 	local details = insp.details
 	if details ~= nil then
-		table.insert(rows, { id = "status", content = ui.text("Status · " .. details.status) })
-		table.insert(rows, { id = "turn", content = ui.text("Turn · " .. tostring(details.turns)) })
-		table.insert(rows, { id = "model", content = ui.text("Model · " .. details.model) })
-		table.insert(rows, { id = "mode", content = ui.text("Mode · " .. details.mode) })
-		table.insert(rows, { id = "agent", content = ui.text("Agent · " .. details.agent) })
+		table.insert(rows, { id = "status", content = meta_row("Status", details.status) })
+		table.insert(rows, { id = "turn", content = meta_row("Turn", tostring(details.turns)) })
+		table.insert(rows, { id = "model", content = meta_row("Model", details.model) })
+		table.insert(rows, { id = "mode", content = meta_row("Mode", details.mode) })
+		table.insert(rows, { id = "agent", content = meta_row("Agent", details.agent) })
 		if details.error ~= nil then
 			table.insert(rows, {
 				id = "error",
@@ -31,17 +41,17 @@ local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heik
 		if #details.repositories == 0 then
 			table.insert(rows, {
 				id = "repos-empty",
-				content = ui.style(ui.text("Repositories · None"), { text = "caption" }),
+				content = meta_row("Repositories", "None"),
 			})
 		else
 			for idx, repo in details.repositories do
 				table.insert(rows, {
 					id = "repo-" .. tostring(idx),
-					content = ui.text("Repo · " .. repo),
+					content = meta_row("Repo", repo),
 				})
 			end
 		end
-		table.insert(rows, { id = "context", content = ui.text("Context · " .. details.tokens .. " tokens") })
+		table.insert(rows, { id = "context", content = meta_row("Context", details.tokens .. " tokens") })
 	end
 
 	table.insert(rows, {
@@ -52,7 +62,7 @@ local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heik
 				nav.inspector({ kind = "toggle_events" }),
 				"inspector-events-toggle"
 			),
-			{ selected = insp.events_open }
+			{ selected = insp.events_open, variant = "ghost" }
 		),
 	})
 
@@ -91,12 +101,18 @@ local function render_panel(
 	if insp.placement == "drawer" then
 		table.insert(
 			header_controls,
-			ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn")
+			ui.style(
+				ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn"),
+				{ variant = "ghost" }
+			)
 		)
 	else
 		table.insert(
 			header_controls,
-			ui.button("Hide", nav.inspector({ kind = "toggle" }), "inspector-hide-btn")
+			ui.style(
+				ui.button("Hide", nav.inspector({ kind = "toggle" }), "inspector-hide-btn"),
+				{ variant = "ghost" }
+			)
 		)
 	end
 
@@ -107,7 +123,7 @@ local function render_panel(
 				nav.inspector({ kind = "select", section = "details" }),
 				"inspector-tab-details"
 			),
-			{ selected = insp.selected == "details", accessible_name = "Details" }
+			{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
 		),
 	}
 	for _, tab in insp.tabs do
@@ -119,14 +135,14 @@ local function render_panel(
 					nav.inspector({ kind = "select", section = tab.id }),
 					"inspector-tab-" .. tab.id
 				),
-				{ selected = insp.selected == tab.id, accessible_name = tab.title }
+				{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
 			)
 		)
 	end
 
 	local header = ui.style(
 		ui.stack({
-			ui.style(ui.row(header_controls), { spacing = "small" }),
+			ui.style(ui.row(header_controls), { justify = "between", spacing = "small" }),
 			ui.style(ui.row(tab_buttons), { spacing = "small" }),
 		}),
 		{ spacing = "small" }
@@ -231,6 +247,7 @@ local function render_toggle(insp: heiko.Inspector, nav: heiko.Navigation): heik
 	return ui.style(ui.button("Details", action, "inspector-toggle"), {
 		selected = insp.open,
 		accessible_name = "Details",
+		variant = "ghost",
 	})
 end
 

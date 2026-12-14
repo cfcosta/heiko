@@ -165,7 +165,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			else nil
 		local run_view = require("run-header").render(window.run_chrome, window, navigation, run_body, children, details_toggle)
 		if insp and insp.placement == "pane" and insp.open then
-			return heiko.ui.split(require("inspector").render_panel(insp, window, navigation, children), run_view, 280)
+			return heiko.ui.split(require("inspector").render_panel(insp, window, navigation, children), run_view, 280, "right")
 		end
 		return run_view
 	end

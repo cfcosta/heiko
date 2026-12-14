@@ -2,7 +2,6 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
-local direnv_contributions = require("direnv-contributions")
 
 local function initials(name: string): string
 	if #name == 0 then
@@ -53,16 +52,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 		table.insert(header_row, other)
 	end
 	table.insert(header_row, add_btn)
-	local trigger_items: {heiko.Piece} = {ui.style(ui.row(header_row), {spacing = "small"})}
-	if not create_only and window.direnv_contributions ~= nil then
-		local direnv_menu = direnv_contributions.render_project_menu(window.direnv_contributions, nav)
-		if direnv_menu ~= nil then
-			table.insert(trigger_items, direnv_menu)
-		end
-	end
-	local trigger: heiko.Piece = if #trigger_items > 1
-		then ui.style(ui.stack(trigger_items), {spacing = "small"})
-		else trigger_items[1]
+	local trigger: heiko.Piece = ui.style(ui.row(header_row), {spacing = "small"})
 
 	local content: {heiko.Piece} = {
 		ui.style(ui.text("New project"), {text = "heading"}),
@@ -75,14 +65,16 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 	elseif picker.phase == "offline" then
 		table.insert(content, ui.text("Connect to your computer to create a project."))
 	end
-	table.insert(content, ui.row({
+	table.insert(content, ui.style(ui.row({
 		ui.style(ui.button("Cancel", nav.project_picker("cancel"), "project-cancel"), {
 			disabled = picker.phase == "saving",
+			variant = "ghost",
 		}),
 		ui.style(ui.button("Create project", nav.project_picker("submit"), "project-submit"), {
 			disabled = not picker.valid_name or picker.phase == "saving" or picker.phase == "offline",
+			variant = "primary",
 		}),
-	}))
+	}), {justify = "end"}))
 	return trigger, ui.overlay({
 		id = "project-create",
 		anchor = "project-create-open",

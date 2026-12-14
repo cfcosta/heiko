@@ -68,7 +68,7 @@ local function render_filters(
 					nav.workspace_diff({ kind = "set_repo_filter" }),
 					"ws-filter-repo-all"
 				),
-				{ selected = diff.repo_filter == nil }
+				{ selected = diff.repo_filter == nil, variant = "tab" }
 			)
 		)
 		for _, repo in diff.repo_names do
@@ -80,7 +80,7 @@ local function render_filters(
 						nav.workspace_diff({ kind = "set_repo_filter", repo = repo }),
 						"ws-filter-repo-" .. repo
 					),
-					{ selected = diff.repo_filter == repo }
+					{ selected = diff.repo_filter == repo, variant = "tab" }
 				)
 			)
 		end
@@ -95,7 +95,7 @@ local function render_filters(
 					nav.workspace_diff({ kind = "set_run_filter" }),
 					"ws-filter-run-all"
 				),
-				{ selected = diff.run_filter == nil }
+				{ selected = diff.run_filter == nil, variant = "tab" }
 			)
 		)
 		for _, run in diff.runs do
@@ -109,6 +109,7 @@ local function render_filters(
 					),
 					{
 						selected = diff.run_filter == run.id,
+						variant = "tab",
 						accessible_name = "Filter by run " .. run.title,
 					}
 				)
@@ -135,7 +136,10 @@ local function render_empty_state(
 		if diff.repo_filter ~= nil or diff.run_filter ~= nil then
 			table.insert(
 				items,
-				ui.button("Clear filters", nav.workspace_diff({ kind = "clear_filters" }), "ws-btn-clear-filters")
+				ui.style(
+					ui.button("Clear filters", nav.workspace_diff({ kind = "clear_filters" }), "ws-btn-clear-filters"),
+					{ variant = "secondary" }
+				)
 			)
 		end
 		if compact then
@@ -181,10 +185,13 @@ local function render_selected_diff(
 			else "Diff preview is unavailable for this file."
 		local parts: { heiko.Piece } = {
 			ui.style(ui.text(message), { text = "caption", tone = "warn" }),
-			ui.button(
-				"Retry",
-				nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
-				"ws-combined-diff-retry"
+			ui.style(
+				ui.button(
+					"Retry",
+					nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
+					"ws-combined-diff-retry"
+				),
+				{ variant = "secondary" }
 			),
 		}
 		if compact then
@@ -194,10 +201,13 @@ local function render_selected_diff(
 	end
 	local parts: { heiko.Piece } = {
 		ui.style(ui.text("Could not load diff: " .. state.message), { text = "caption", tone = "bad" }),
-		ui.button(
-			"Retry",
-			nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
-			"ws-combined-diff-retry"
+		ui.style(
+			ui.button(
+				"Retry",
+				nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
+				"ws-combined-diff-retry"
+			),
+			{ variant = "secondary" }
 		),
 	}
 	if compact then
@@ -226,26 +236,45 @@ local function render_file_row(
 		file.removed
 	)
 
-	local row_items: { heiko.Piece } = {
-		ui.style(
-			ui.button(
-				label,
-				nav.workspace_diff({ kind = "select_file", repo = file.repo, path = file.path }),
-				row_key
-			),
-			{
-				selected = file.selected,
-				accessible_name = display_path,
-			}
+	local file_btn = ui.style(
+		ui.button(
+			label,
+			nav.workspace_diff({ kind = "select_file", repo = file.repo, path = file.path }),
+			row_key
 		),
-	}
+		{
+			selected = file.selected,
+			variant = "ghost",
+			accessible_name = display_path,
+		}
+	)
 
+	local touched_caption: heiko.Piece? = nil
 	if #file.touched_by > 0 then
 		local runs: { string } = {}
 		for _, title in file.touched_by do
 			table.insert(runs, title)
 		end
-		table.insert(row_items, ui.style(ui.text(table.concat(runs, ", ")), { text = "caption" }))
+		touched_caption = ui.style(ui.text(table.concat(runs, ", ")), { text = "caption" })
+	end
+
+	local row_items: { heiko.Piece } = {}
+	if touched_caption and not compact then
+		table.insert(
+			row_items,
+			ui.style(
+				ui.row({ file_btn, touched_caption }),
+				{ surface = "inset", spacing = "small", justify = "between", align = "center" }
+			)
+		)
+	else
+		table.insert(
+			row_items,
+			ui.style(ui.row({ file_btn }), { surface = "inset", spacing = "small", align = "center" })
+		)
+		if touched_caption then
+			table.insert(row_items, touched_caption)
+		end
 	end
 
 	if file.selected then
@@ -283,7 +312,7 @@ local function render(
 	end
 
 	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_items), { spacing = "small" }),
+		ui.style(ui.row(header_items), { spacing = "small", justify = "between", align = "center" }),
 	}
 
 	for _, line in render_filters(diff, compact, available, nav) do

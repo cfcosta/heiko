@@ -11,9 +11,10 @@ local function card(id: string, entry: heiko.DirectoryPackage, bind: (heiko.Plug
 	local toggle = if entry.can_toggle
 		then ui.style(ui.button(status, bind({kind = "set_enabled", package = id, enabled = not entry.enabled}), "toggle"), {
 			accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
+			variant = if entry.enabled then "secondary" else "ghost",
 		})
 		else ui.style(ui.text(status), {text = "caption"})
-	local pieces: {heiko.Piece} = {ui.row({open, toggle})}
+	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", spacing = "small"})}
 	local description = entry.description
 	if entry.status then
 		description = if #description > 0 then description .. " · " .. entry.status else entry.status
@@ -21,7 +22,7 @@ local function card(id: string, entry: heiko.DirectoryPackage, bind: (heiko.Plug
 	if #description > 0 then
 		table.insert(pieces, ui.style(ui.text(description), {text = "caption"}))
 	end
-	return ui.style(ui.stack(pieces), {spacing = "small"})
+	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 
 local function choice(name: string, selected: boolean, action: heiko.Action, key: string): heiko.Piece
@@ -43,20 +44,20 @@ local function row(id: string, item: heiko.DirectoryItem, bind: (heiko.PluginDir
 	elseif item.kind == "title_choice" then
 		return choice(item.package, item.preferred, bind({kind = "choose_title_policy", package = item.package}), "choose-title")
 	end
-	return ui.button("Reset to default", bind({kind = "reset_title_policy"}), "reset-title")
+	return ui.style(ui.button("Reset to default", bind({kind = "reset_title_policy"}), "reset-title"), {variant = "ghost"})
 end
 
 local function render(directory: heiko.PluginDirectory, viewport: heiko.VirtualViewport?, nav: heiko.Navigation, releases: heiko.Piece?): heiko.Piece
 	local bind = nav.plugin_directory
 	local heading: {heiko.Piece} = {ui.style(ui.text("Plugins"), {text = "heading"})}
 	if directory.can_write then
-		table.insert(heading, ui.button("Write a plugin", bind({kind = "write"}), "write"))
+		table.insert(heading, ui.style(ui.button("Write a plugin", bind({kind = "write"}), "write"), {variant = "secondary", icon = "plus"}))
 	end
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = directory.count,
 		revision = directory.revision,
-		row_height = 88,
+		row_height = 60,
 		locate = function(_) return directory.anchor_index end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
@@ -67,7 +68,7 @@ local function render(directory: heiko.PluginDirectory, viewport: heiko.VirtualV
 			return {revision = directory.revision, rows = rows}
 		end,
 	}
-	local content = ui.with_header(ui.row(heading), ui.virtual_list(source, viewport))
+	local content = ui.with_header(ui.style(ui.row(heading), {justify = "between", spacing = "normal"}), ui.virtual_list(source, viewport))
 	return if releases then ui.split(content, releases, 480) else content
 end
 

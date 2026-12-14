@@ -1,3 +1,5 @@
+--!strict
+
 local heiko = require("heiko")
 local ui = heiko.ui
 local openrouter_account = require("openrouter-account")
@@ -5,6 +7,10 @@ local google_account = require("google-account")
 local chatgpt_account = require("chatgpt-account")
 local decide_settings = require("decide-settings")
 local KEY = "models-page"
+
+local function account_card(piece: heiko.Piece): heiko.Piece
+	return ui.style(ui.stack({piece}), {surface = "card"})
+end
 
 local function model_row(model: heiko.ModelsPageRow, nav: heiko.Navigation): heiko.Piece
 	local name = model.label
@@ -26,13 +32,13 @@ end
 local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local header = ui.style(ui.row({
 		ui.style(ui.text("Models and accounts"), {text = "heading"}),
-		ui.button("Refresh models", nav.models_page({kind = "refresh"}), "refresh"),
-	}), {spacing = "normal"})
+		ui.style(ui.button("Refresh models", nav.models_page({kind = "refresh"}), "refresh"), {variant = "secondary"}),
+	}), {justify = "between", spacing = "normal"})
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = models.count,
 		revision = models.revision,
-		row_height = 72,
+		row_height = 60,
 		locate = function(_) return models.anchor_index end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
@@ -46,21 +52,21 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 	local body = if models.count == 0 then ui.text("No models are available.") else ui.virtual_list(source, window.virtual_lists[KEY])
 	local account_pieces: {heiko.Piece} = {}
 	if window.chatgpt_account and window.chatgpt_account.placement == "models" then
-		table.insert(account_pieces, chatgpt_account.render(window.chatgpt_account, window, nav, children))
+		table.insert(account_pieces, account_card(chatgpt_account.render(window.chatgpt_account, window, nav, children)))
 	end
 	if window.openrouter_account and window.openrouter_account.placement == "models" then
-		table.insert(account_pieces, openrouter_account.render(window.openrouter_account, nav, children))
+		table.insert(account_pieces, account_card(openrouter_account.render(window.openrouter_account, nav, children)))
 	end
 	if window.google_account and window.google_account.placement == "models" then
-		table.insert(account_pieces, google_account.render(window.google_account, window, nav, children))
+		table.insert(account_pieces, account_card(google_account.render(window.google_account, window, nav, children)))
 	end
 	if window.decide_settings and window.decide_settings.placement == "models" then
-		table.insert(account_pieces, decide_settings.render_card(window.decide_settings, nav, children))
+		table.insert(account_pieces, account_card(decide_settings.render_card(window.decide_settings, nav, children)))
 	end
 	if models.has_accounts then
 		local native_accounts = children["native/model-accounts"]
 		if native_accounts then
-			table.insert(account_pieces, native_accounts)
+			table.insert(account_pieces, account_card(native_accounts))
 		end
 	end
 	local accounts: heiko.Piece? = nil

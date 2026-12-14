@@ -26,15 +26,19 @@ local function render(
 		}
 	end
 
-	local title_row: { heiko.Piece } = {
-		ui.style(ui.text(chrome.title), { text = "heading" }),
-	}
+	local title_block = ui.style(
+		ui.stack({
+			ui.style(ui.text(chrome.branch), { text = "caption" }),
+			ui.style(ui.text(chrome.title), { text = "heading" }),
+		}),
+		{ spacing = "none" }
+	)
+	local header_row: { heiko.Piece } = { title_block }
 	if details_toggle ~= nil then
-		table.insert(title_row, details_toggle)
+		table.insert(header_row, details_toggle)
 	end
 	local items: { heiko.Piece } = {
-		ui.style(ui.text(chrome.branch), { text = "caption" }),
-		ui.style(ui.row(title_row), { spacing = "small" }),
+		ui.style(ui.row(header_row), { justify = "between", spacing = "small" }),
 	}
 
 	if chrome.fork_origin ~= nil then

@@ -75,20 +75,23 @@ local function render_recent_row(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local open_btn = ui.button(
-		recent.title,
-		nav.new_run({
-			kind = "open_recent_run",
-			run = recent.run,
-			revision = revision,
-		}),
-		"recent-run-" .. recent.run
+	local open_btn = ui.style(
+		ui.button(
+			recent.title,
+			nav.new_run({
+				kind = "open_recent_run",
+				run = recent.run,
+				revision = revision,
+			}),
+			"recent-run-" .. recent.run
+		),
+		{ variant = "ghost" }
 	)
 	local meta = ui.style(ui.text(recent.status_label), { text = "caption" })
 	if compact then
-		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none" })
+		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none", surface = "inset" })
 	end
-	return ui.style(ui.row({ open_btn, meta }), { spacing = "small" })
+	return ui.style(ui.row({ open_btn, meta }), { justify = "between", spacing = "small", surface = "inset" })
 end
 
 local function render(
@@ -117,7 +120,7 @@ local function render(
 					}),
 					"new-run-plan-first"
 				),
-				{ selected = view.plan_first_enabled }
+				{ selected = view.plan_first_enabled, variant = "secondary" }
 			)
 		)
 	end
@@ -138,13 +141,20 @@ local function render(
 	end
 
 	if #view.recent_runs > 0 then
-		local recent_items: { heiko.Piece } = {
-			ui.style(ui.text("Ready to pick up"), { text = "caption" }),
-		}
+		local recent_rows: { heiko.Piece } = {}
 		for _, recent in view.recent_runs do
-			table.insert(recent_items, render_recent_row(recent, view.revision, compact, nav))
+			table.insert(recent_rows, render_recent_row(recent, view.revision, compact, nav))
 		end
-		table.insert(body_items, ui.style(ui.stack(recent_items), { spacing = "small" }))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Ready to pick up"), { text = "caption" }),
+					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "none" }),
+				}),
+				{ spacing = "small" }
+			)
+		)
 	end
 
 	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))

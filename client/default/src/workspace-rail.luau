@@ -42,7 +42,7 @@ local function render_header(
 	available: number,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local items: { heiko.Piece } = {
+	local title_items: { heiko.Piece } = {
 		ui.style(ui.text("Workspace"), { text = "heading" }),
 	}
 
@@ -58,12 +58,18 @@ local function render_header(
 				table.insert(parts, "updates on main")
 			end
 		end
-		table.insert(items, ui.style(ui.text(table.concat(parts, " · ")), { text = "caption" }))
+		table.insert(title_items, ui.style(ui.text(table.concat(parts, " · ")), { text = "caption" }))
 	end
+
+	local title_block = ui.style(ui.stack(title_items), { spacing = "none" })
+	local items: { heiko.Piece } = {}
 
 	if rail.surface ~= "empty_no_repos" and rail.snapshot_loaded then
 		local actions: { heiko.Piece } = {
-			ui.button("Update from main", nav.workspace_rail({ kind = "update_from_main" }), "ws-btn-update-main"),
+			ui.style(
+				ui.button("Update from main", nav.workspace_rail({ kind = "update_from_main" }), "ws-btn-update-main"),
+				{ variant = "secondary" }
+			),
 		}
 
 		if rail.can_open_editor and rail.surface ~= "conflicts" then
@@ -72,7 +78,10 @@ local function render_header(
 				else "Open in editor"
 			table.insert(
 				actions,
-				ui.button(editor_label, nav.workspace_rail({ kind = "open_editor" }), "ws-btn-open-editor")
+				ui.style(
+					ui.button(editor_label, nav.workspace_rail({ kind = "open_editor" }), "ws-btn-open-editor"),
+					{ variant = "ghost" }
+				)
 			)
 		end
 
@@ -91,7 +100,7 @@ local function render_header(
 							nav.workspace_rail({ kind = "resolve_with_agent" }),
 							"ws-primary-resolve"
 						),
-						{ selected = true }
+						{ selected = true, variant = "primary" }
 					)
 				)
 			end
@@ -99,7 +108,10 @@ local function render_header(
 			if rail.can_open_terminal then
 				table.insert(
 					actions,
-					ui.button("Open terminal", nav.workspace_rail({ kind = "open_terminal" }), "ws-header-terminal")
+					ui.style(
+						ui.button("Open terminal", nav.workspace_rail({ kind = "open_terminal" }), "ws-header-terminal"),
+						{ variant = "secondary" }
+					)
 				)
 			end
 		elseif rail.primary_action == "open_terminal" then
@@ -112,16 +124,27 @@ local function render_header(
 							nav.workspace_rail({ kind = "open_terminal" }),
 							"ws-primary-terminal"
 						),
-						{ selected = true }
+						{ selected = true, variant = "primary" }
 					)
 				)
 			end
 		end
 
-		local per_row = if compact then 2 else math.clamp(math.floor(available / 160), 2, 4)
-		for _, line in chunk_rows(actions, per_row, "small") do
-			table.insert(items, line)
+		if not compact and available >= 640 then
+			local actions_row = ui.style(ui.row(actions), { spacing = "small", align = "center" })
+			table.insert(
+				items,
+				ui.style(ui.row({ title_block, actions_row }), { spacing = "normal", justify = "between", align = "center" })
+			)
+		else
+			table.insert(items, title_block)
+			local per_row = if compact then 2 else math.clamp(math.floor(available / 160), 2, 4)
+			for _, line in chunk_rows(actions, per_row, "small") do
+				table.insert(items, line)
+			end
 		end
+	else
+		table.insert(items, title_block)
 	end
 
 	if rail.can_open_terminal and rail.terminal_picker_open and #rail.repo_names > 1 then
@@ -131,25 +154,33 @@ local function render_header(
 		for _, repo in rail.repo_names do
 			table.insert(
 				picker_items,
-				ui.button(
-					repo,
-					nav.workspace_rail({ kind = "launch_terminal", repo = repo }),
-					"ws-terminal-repo-" .. repo
+				ui.style(
+					ui.button(
+						repo,
+						nav.workspace_rail({ kind = "launch_terminal", repo = repo }),
+						"ws-terminal-repo-" .. repo
+					),
+					{ variant = "secondary" }
 				)
 			)
 		end
 		table.insert(
 			picker_items,
-			ui.button("Workspace root", nav.workspace_rail({ kind = "launch_terminal" }), "ws-terminal-root")
+			ui.style(
+				ui.button("Workspace root", nav.workspace_rail({ kind = "launch_terminal" }), "ws-terminal-root"),
+				{ variant = "secondary" }
+			)
 		)
 		table.insert(
 			picker_items,
-			ui.button("Cancel", nav.workspace_rail({ kind = "close_terminal_picker" }), "ws-terminal-cancel")
+			ui.style(
+				ui.button("Cancel", nav.workspace_rail({ kind = "close_terminal_picker" }), "ws-terminal-cancel"),
+				{ variant = "ghost" }
+			)
 		)
 		local picker_per_row = math.clamp(math.floor(available / 130), 2, 6)
-		for _, line in chunk_rows(picker_items, picker_per_row, "small") do
-			table.insert(items, line)
-		end
+		local picker_rows = chunk_rows(picker_items, picker_per_row, "small")
+		table.insert(items, ui.style(ui.stack(picker_rows), { surface = "inset", spacing = "small" }))
 	end
 
 	return ui.style(ui.stack(items), { spacing = "small" })
@@ -171,9 +202,12 @@ local function render_banners(
 			ui.style(
 				ui.row({
 					ui.style(ui.text("Some repositories could not be refreshed"), { tone = "bad" }),
-					ui.button("Retry", nav.workspace_rail({ kind = "retry_refresh" }), "ws-btn-retry-refresh"),
+					ui.style(
+						ui.button("Retry", nav.workspace_rail({ kind = "retry_refresh" }), "ws-btn-retry-refresh"),
+						{ variant = "secondary" }
+					),
 				}),
-				{ spacing = "small" }
+				{ spacing = "small", justify = "between", align = "center" }
 			),
 		}
 		for _, err in rail.repo_errors do
@@ -182,7 +216,7 @@ local function render_banners(
 				ui.style(ui.text(string.format("%s: %s", err.repo, err.message)), { text = "caption" })
 			)
 		end
-		table.insert(banners, ui.style(ui.stack(err_items), { spacing = "none" }))
+		table.insert(banners, ui.style(ui.stack(err_items), { surface = "card", spacing = "small" }))
 	end
 
 	if #rail.omitted_large_files > 0 then
@@ -244,13 +278,16 @@ local function render_banners(
 				ui.style(
 					ui.row({
 						ui.text(string.format("Moved changes to %s.", feedback.target_title)),
-						ui.button(
-							"Open run",
-							nav.workspace_rail({ kind = "open_run", run = feedback.target_run }),
-							"ws-move-open-run"
+						ui.style(
+							ui.button(
+								"Open run",
+								nav.workspace_rail({ kind = "open_run", run = feedback.target_run }),
+								"ws-move-open-run"
+							),
+							{ variant = "secondary" }
 						),
 					}),
-					{ spacing = "small" }
+					{ surface = "inset", spacing = "small", justify = "between", align = "center" }
 				)
 			)
 		elseif feedback.kind == "failed" then
@@ -288,13 +325,16 @@ local function render_banners(
 					ui.style(
 						ui.row({
 							ui.text(detail),
-							ui.button(
-								"Open run",
-								nav.workspace_rail({ kind = "open_run", run = outcome.run }),
-								"ws-extract-open-run"
+							ui.style(
+								ui.button(
+									"Open run",
+									nav.workspace_rail({ kind = "open_run", run = outcome.run }),
+									"ws-extract-open-run"
+								),
+								{ variant = "secondary" }
 							),
 						}),
-						{ spacing = "small" }
+						{ surface = "inset", spacing = "small", justify = "between", align = "center" }
 					)
 				)
 			elseif outcome.kind == "failed" then
@@ -324,12 +364,13 @@ local function render_run_row(
 		),
 		{
 			selected = included,
+			variant = "ghost",
 			accessible_name = string.format("%s %s", toggle_label, row.title),
 		}
 	)
 	local open_btn = ui.style(
 		ui.button(row.title, nav.workspace_rail({ kind = "open_run", run = row.id }), "ws-open-run-" .. row.id),
-		{ accessible_name = row.title }
+		{ variant = "ghost", accessible_name = row.title }
 	)
 
 	local standing = if not included
@@ -370,10 +411,13 @@ local function render_run_row(
 	if included and #row.main_conflict_paths > 0 then
 		table.insert(
 			row_items,
-			ui.button(
-				"Update & resolve",
-				nav.workspace_rail({ kind = "rebase_run", run = row.id }),
-				"ws-rebase-run-" .. row.id
+			ui.style(
+				ui.button(
+					"Update & resolve",
+					nav.workspace_rail({ kind = "rebase_run", run = row.id }),
+					"ws-rebase-run-" .. row.id
+				),
+				{ variant = "secondary" }
 			)
 		)
 	end
@@ -388,14 +432,17 @@ local function render_run_row(
 						ui.text(string.format("moving %d %s after turn", row.queued_route.file_count, noun)),
 						{ text = "caption", tone = "info" }
 					),
-					ui.button("Cancel", nav.workspace_rail({ kind = "cancel_queued_route" }), "ws-cancel-queued"),
+					ui.style(
+						ui.button("Cancel", nav.workspace_rail({ kind = "cancel_queued_route" }), "ws-cancel-queued"),
+						{ variant = "ghost" }
+					),
 				}),
-				{ spacing = "small" }
+				{ spacing = "small", justify = "between", align = "center" }
 			)
 		)
 	end
 
-	return ui.style(ui.stack(row_items), { spacing = "none" })
+	return ui.style(ui.stack(row_items), { surface = "inset", spacing = "none" })
 end
 
 local function render_rail(
@@ -428,7 +475,7 @@ local function render_rail(
 					ui.text("Your changes"),
 					ui.style(ui.text(receipt), { text = "caption", tone = receipt_tone }),
 				}),
-				{ spacing = "small" }
+				{ surface = "inset", spacing = "small", justify = "between", align = "center" }
 			)
 		)
 	end
@@ -445,7 +492,7 @@ local function render_rail(
 			)
 		)
 	end
-	table.insert(items, ui.style(ui.row(head_items), { spacing = "small" }))
+	table.insert(items, ui.style(ui.row(head_items), { spacing = "small", justify = "between", align = "center" }))
 
 	if #rail.runs == 0 then
 		table.insert(items, ui.style(ui.text("No active runs."), { text = "caption" }))
@@ -469,7 +516,7 @@ local function render_main_anchor(sync: heiko.WorkspaceRailOriginSync): heiko.Pi
 			else "updates ready"
 		table.insert(parts, ui.style(ui.text(label), { text = "caption", tone = "info" }))
 	end
-	return ui.style(ui.row(parts), { spacing = "small" })
+	return ui.style(ui.row(parts), { surface = "inset", spacing = "small", justify = "between", align = "center" })
 end
 
 local function render(
@@ -496,7 +543,7 @@ local function render(
 					nav.workspace_rail({ kind = "add_repositories" }),
 					"ws-empty-add-repos"
 				),
-				{ selected = true }
+				{ selected = true, variant = "primary" }
 			)
 		)
 		return ui.with_header(header, ui.style(ui.stack(empty_items), { spacing = "normal" }))
