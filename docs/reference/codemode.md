@@ -1,10 +1,6 @@
 # Codemode (`heiko-codemode`)
 
 Related reference pages: [evaluation](codemode-evaluation.md),
-[module records](codemode-modules-records.md),
-[module loading](codemode-module-loading.md),
-[module tools](codemode-module-tools.md),
-[module tests](codemode-module-tests.md),
 [inference](codemode-inference.md),
 [inference request](codemode-inference-request.md),
 [inference budget](codemode-inference-budget.md), and
@@ -85,12 +81,14 @@ heiko differs from pi, it says so.
   A loop there still stops, because once the deadline passes or the
   run is cancelled the interrupt raises an error at every tick, which
   `pcall` cannot outrun.
-- **What a script cannot reach:** files, processes, the network,
-  timers, file-based imports, `loadstring` of bytecode. mlua adds a `require`
-  that reads files, so the engine replaces it with registered module loading
-  ([module loading](codemode-module-loading.md)). Only the globals below
-  reach outside the VM, and every one of them goes through the loop or
-  the plugin.
+- **What a script cannot reach:** arbitrary files, processes, the network,
+  timers, `loadstring` of bytecode. mlua adds an unrestricted `require`, so
+  the engine replaces it with a strict workspace loader that resolves
+  `require(name)` exclusively to `<workspace>/.heiko/lib/<name>.luau`
+  (rejecting `..`, absolute paths, NUL bytes, backslashes, and symlinks
+  escaping `.heiko/lib/`, caching values per VM, and detecting circular
+  `require`). Only the globals below reach outside the VM, and every one of
+  them goes through the loop or the plugin.
 - **Output:** at most 64 MiB of output text and images, which live
   outside the VM's memory limit; past it `text`, `print` and `image`
   raise.
@@ -319,9 +317,8 @@ Run Luau code to orchestrate and compose tool calls
 - Tool functions return a table or a string, as their signature says.
 - A tool call that fails, is blocked, or gets invalid arguments raises an error carrying the tool's error text. Use pcall to catch it.
 - Calls inside `parallel(f1, f2, ...)` run at the same time; it returns each function's result in order. `parallel_settled` returns { ok, value | error } for each instead of raising.
-- `require(name, version?)` loads a registered module from this conversation. Modules use exact dependency pins and are cached within one VM.
-- `tools.module_define`, `tools.module_list`, `tools.module_inspect`, and `tools.module_select` manage immutable module definitions and the selected version. `tools.module_test` runs isolated assertions with fake calls. See [module tools](codemode-module-tools.md) and [module tests](codemode-module-tests.md).
-- Runs plain Luau: no files, no processes, no network, no timers, or file-based imports.
+- `require(name)` loads a plain Luau module from `<workspace>/.heiko/lib/<name>.luau` (for example `require("helpers")` or `require("parsers/log")`). Path traversal (`..`), absolute paths, and symlinks escaping `.heiko/lib/` are rejected. Each VM caches module values and detects circular `require`; later scripts start fresh.
+- Runs plain Luau: no direct file I/O (other than `require` from `.heiko/lib/`), no processes, no network, and no timers.
 - Accepts raw Luau source, not JSON, quoted strings, or markdown code fences.
 - Use Luau long bracket strings `[=[ ... ]=]` (or `[==[ ... ]==]` if the text contains `]=]`) for shell commands, regexes, and multi-line strings so quotes and backslashes need no Luau escaping.
 - You may start the code with a line like `-- @options: {"max_output_tokens": 1000, "timeout_ms": 60000}`.

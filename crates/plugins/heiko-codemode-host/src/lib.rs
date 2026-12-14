@@ -10,10 +10,8 @@
 
 pub mod artifact_bridge;
 mod half;
-mod module_tests;
-mod module_tools;
 pub mod plugin;
-pub mod repository_modules;
+pub mod workspace_modules;
 
 pub use half::{CodemodeHost, FAST_TIER_DIRECT_TOOLS};
 // What a script returns, as the interface half reads it.
@@ -27,7 +25,7 @@ pub use heiko_codemode::{
     PLUGIN,
     Rendered,
 };
-use heiko_codemode::{description, inference_trace, modules, promotion, store};
+use heiko_codemode::{description, inference_trace, store};
 pub use heiko_luau::{
     ArtifactHandle,
     CancellationToken,

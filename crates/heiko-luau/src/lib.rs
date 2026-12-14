@@ -10,6 +10,7 @@ pub mod inference;
 pub mod inference_budget;
 pub mod json;
 pub mod lex;
+pub mod module;
 pub mod options;
 pub mod pure;
 pub mod search;
@@ -37,7 +38,7 @@ pub use heiko_codemode::{
     PLUGIN,
     Rendered,
 };
-use heiko_codemode::{image, inference_trace, live, modules, result, store};
+use heiko_codemode::{image, inference_trace, live, result, store};
 pub use host::{
     ArtifactHandle,
     Host,
@@ -46,6 +47,7 @@ pub use host::{
     ToolEntry,
     ToolReply,
 };
+pub use module::Definition;
 pub use options::{Options, Source, SourceError};
 pub use signature::describe;
 pub use tokio_util::sync::CancellationToken;

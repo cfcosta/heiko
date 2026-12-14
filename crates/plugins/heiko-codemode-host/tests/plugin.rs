@@ -549,13 +549,7 @@ return { tools.codemode == nil, table.concat(names, ",") }
 
         let result = only_result(&store, &outcome.run.0).await;
         let value: Value = serde_json::from_str(&items(&result)[0]).unwrap();
-        assert_eq!(
-            value,
-            json!([
-                true,
-                "echo,infer,module_define,module_inspect,module_list,module_promote,module_select,module_test"
-            ])
-        );
+        assert_eq!(value, json!([true, "echo,infer"]));
     });
 }
 
@@ -1040,15 +1034,7 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
         let mut agent = Agent::new(scripted.clone());
         let mut expected_top = Vec::new();
         let mut keep_direct = Vec::new();
-        let mut expected_script = vec![
-            "infer".to_owned(),
-            "module_define".to_owned(),
-            "module_inspect".to_owned(),
-            "module_list".to_owned(),
-            "module_promote".to_owned(),
-            "module_select".to_owned(),
-            "module_test".to_owned(),
-        ];
+        let mut expected_script = vec!["infer".to_owned()];
         for (idx, (mode, keep)) in modes.iter().enumerate() {
             let name = NAMES[idx];
             if *keep {

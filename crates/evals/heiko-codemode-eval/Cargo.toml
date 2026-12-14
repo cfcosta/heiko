@@ -18,6 +18,7 @@ heiko-ai = { path = "../../heiko-ai" }
 heiko-artifacts.workspace = true
 heiko-codemode = { path = "../../plugins/heiko-codemode" }
 heiko-codemode-host = { path = "../../plugins/heiko-codemode-host" }
+heiko-luau = { path = "../../heiko-luau" }
 heiko-store-sqlite.workspace = true
 heiko-store.workspace = true
 heiko-testing.workspace = true

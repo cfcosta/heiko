@@ -55,7 +55,7 @@ use crate::{
     host::{Host, Namespace, ToolCall, ToolEntry},
     image,
     live::DecideUpdate,
-    modules::{self, Definition},
+    module::{self, Definition},
     options::Source,
     result::{
         CallRow,
@@ -459,6 +459,7 @@ struct State {
     threads: Mutex<HashMap<usize, Thread>>,
     modules: Mutex<HashMap<String, LuaValue>>,
     module_load: tokio::sync::Mutex<HashMap<String, String>>,
+    workspace_loading: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -519,6 +520,7 @@ impl State {
             threads: Mutex::default(),
             modules: Mutex::default(),
             module_load: tokio::sync::Mutex::new(HashMap::new()),
+            workspace_loading: Mutex::default(),
         }
     }
 
@@ -854,6 +856,18 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
             lua.create_async_function(move |lua, args: MultiValue| {
                 let s = Arc::clone(&s);
                 async move {
+                    if s.host.has_workspace_modules() {
+                        let name = match workspace_require_arg(args) {
+                            Ok(name) => name,
+                            Err(message) => return fail(&lua, message),
+                        };
+                        return match load_workspace_module(&lua, &s, &name)
+                            .await
+                        {
+                            Ok(value) => Ok(ok([value])),
+                            Err(message) => fail(&lua, message),
+                        };
+                    }
                     let (name, version) = match require_args(args) {
                         Ok(args) => args,
                         Err(message) => return fail(&lua, message),
@@ -2107,6 +2121,122 @@ fn stopped(state: &State) -> Option<&'static str> {
     }
 }
 
+fn workspace_require_arg(args: MultiValue) -> Result<String, String> {
+    if args.len() != 1 {
+        return Err("require() expects a single module name".into());
+    }
+    let Some(LuaValue::String(name)) = args.into_iter().next() else {
+        return Err("require(): the name must be a string".into());
+    };
+    name.to_str()
+        .map(|s| s.to_string())
+        .map_err(|_| "require(): invalid UTF-8 name".into())
+}
+
+struct WorkspaceLoadGuard<'a> {
+    state: &'a State,
+    name: String,
+}
+
+impl Drop for WorkspaceLoadGuard<'_> {
+    fn drop(&mut self) {
+        let mut loading = self
+            .state
+            .workspace_loading
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = loading.iter().rposition(|item| item == &self.name) {
+            loading.remove(pos);
+        }
+    }
+}
+
+async fn load_workspace_module(
+    lua: &Lua,
+    state: &Arc<State>,
+    name: &str,
+) -> Result<LuaValue, String> {
+    if let Some(message) = stopped(state) {
+        return Err(message.into());
+    }
+    if let Some(cached) = state
+        .modules
+        .lock()
+        .expect("not poisoned")
+        .get(name)
+        .cloned()
+    {
+        return Ok(cached);
+    }
+    {
+        let mut loading = state.workspace_loading.lock().expect("not poisoned");
+        if let Some(pos) = loading.iter().position(|item| item == name) {
+            let mut chain = loading[pos..].to_vec();
+            chain.push(name.to_owned());
+            return Err(format!("circular require: {}", chain.join(" -> ")));
+        }
+        loading.push(name.to_owned());
+    }
+    let _guard = WorkspaceLoadGuard {
+        state,
+        name: name.to_owned(),
+    };
+    let source =
+        state.host.workspace_module(name).await?.ok_or_else(|| {
+            format!("module `{name}` not found in .heiko/lib")
+        })?;
+    if let Some(message) = stopped(state) {
+        return Err(message.into());
+    }
+    let environment = lua.create_table().map_err(|e| e.to_string())?;
+    let meta = lua.create_table().map_err(|e| e.to_string())?;
+    let globals = lua.globals();
+    let inherit = lua
+        .create_function(move |_, (_environment, key): (Table, LuaValue)| {
+            globals.get::<LuaValue>(key)
+        })
+        .map_err(|e| e.to_string())?;
+    meta.set("__index", inherit).map_err(|e| e.to_string())?;
+    meta.set("__metatable", "locked")
+        .map_err(|e| e.to_string())?;
+    environment
+        .set_metatable(Some(meta))
+        .map_err(|e| e.to_string())?;
+    environment
+        .set("_G", environment.clone())
+        .map_err(|e| e.to_string())?;
+    let chunk_name = format!("=@.heiko/lib/{name}.luau");
+    let function = lua
+        .load(&source)
+        .set_name(chunk_name)
+        .set_mode(ChunkMode::Text)
+        .set_environment(environment)
+        .into_function()
+        .map_err(|error| error_text(&error))?;
+    let thread = lua.create_thread(function).map_err(|e| e.to_string())?;
+    state.own(&thread);
+    let result = thread
+        .clone()
+        .into_async::<MultiValue>(())
+        .map_err(|error| error_text(&error))?
+        .await;
+    state.disown(&thread);
+    let values = result.map_err(|error| error_text(&error))?;
+    if values.len() != 1 {
+        return Err(format!("module `{name}` must return exactly one value"));
+    }
+    let value = values.into_iter().next().expect("one value");
+    if matches!(value, LuaValue::Nil) {
+        return Err(format!("module `{name}` must return a non-nil value"));
+    }
+    state
+        .modules
+        .lock()
+        .expect("not poisoned")
+        .insert(name.to_owned(), value.clone());
+    Ok(value)
+}
+
 fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
     if args.is_empty() || args.len() > 2 {
         return Err(
@@ -2121,7 +2251,7 @@ fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
         .to_str()
         .map_err(|_| "require(): invalid UTF-8 name")?
         .to_string();
-    modules::validate_name(&name)
+    module::validate_name(&name)
         .map_err(|error| format!("require(): {error}"))?;
     let version = match args.next() {
         None | Some(LuaValue::Nil) => None,
@@ -2130,7 +2260,7 @@ fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
                 .to_str()
                 .map_err(|_| "require(): invalid UTF-8 version")?
                 .to_string();
-            if !modules::valid_version(&version) {
+            if !module::valid_version(&version) {
                 return Err(
                     "require(): version must be 64 lowercase hex characters"
                         .into(),

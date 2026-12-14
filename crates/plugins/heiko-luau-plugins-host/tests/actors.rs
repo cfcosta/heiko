@@ -739,10 +739,7 @@ return heiko.plugin({
     /// quiet model must yield the exact same live model and waiting commands.
     struct MailboxReplayMachine {
         runtime: tokio::runtime::Runtime,
-        modules: std::collections::BTreeMap<
-            String,
-            heiko_codemode::modules::Definition,
-        >,
+        modules: std::collections::BTreeMap<String, heiko_luau::Definition>,
         decide: Arc<Held>,
         executor: Arc<Executor>,
         journal: Arc<Journal>,

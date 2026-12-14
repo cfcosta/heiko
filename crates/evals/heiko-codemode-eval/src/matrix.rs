@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, fs::File, io::Read as _, path::Path};
 use heiko_agent::agent::{Agent, Checkpoint};
 use heiko_ai::message::{InputBlock, Message, ToolResultMessage, Usage};
 use heiko_artifacts::{Bytes, Quotas};
-use heiko_codemode::modules::Definition;
 use heiko_codemode_host::Codemode;
+use heiko_luau::Definition;
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_tools_host::{
@@ -21,6 +21,8 @@ use crate::{
     fixtures::{self, Fixture},
     runner::{CaseReport, Mode, ReportedUsage, grade_case, stage_files},
 };
+
+const MAX_REGISTERED_BYTES: usize = 1024 * 1024;
 
 /// Source authored for this offline reference, before the fixture oracle is read.
 /// The function takes task parameters and reads the current staged files.
@@ -169,8 +171,7 @@ impl ExternalManifest {
             registered_bytes = registered_bytes
                 .checked_add(definition_size(&definition)?)
                 .ok_or("module definitions exceed 1 MiB")?;
-            if registered_bytes > heiko_codemode::modules::MAX_REGISTERED_BYTES
-            {
+            if registered_bytes > MAX_REGISTERED_BYTES {
                 return Err("module definitions exceed 1 MiB".into());
             }
             if definition.version() != child.version {
@@ -208,7 +209,7 @@ impl ExternalManifest {
         registered_bytes = registered_bytes
             .checked_add(definition_size(&definition)?)
             .ok_or("module definitions exceed 1 MiB")?;
-        if registered_bytes > heiko_codemode::modules::MAX_REGISTERED_BYTES {
+        if registered_bytes > MAX_REGISTERED_BYTES {
             return Err("module definitions exceed 1 MiB".into());
         }
         if definition.version() != self.version {
@@ -430,63 +431,51 @@ fn observed_calls(
     calls
 }
 
-fn compose_development_script(spec: ModuleSpec<'_>) -> String {
-    let ModuleSpec {
-        name,
-        source,
-        signatures,
-        dependencies,
-        external,
-        ..
-    } = spec;
-    let mut definitions = String::new();
-    if let Some(manifest) = external {
+fn stage_workspace_modules(
+    root: &Path,
+    spec: &ModuleSpec<'_>,
+) -> Result<(), String> {
+    let lib_dir = root.join(".heiko").join("lib");
+    std::fs::create_dir_all(&lib_dir).map_err(|error| error.to_string())?;
+    if let Some(manifest) = spec.external {
         for dependency in &manifest.dependency_sources {
-            let definition = json!({"name":&dependency.name,"source":&dependency.source,"signatures":&dependency.signatures,"dependencies":&dependency.dependencies});
-            definitions.push_str(&format!(
-                "tools.module_define(json.decode({}))\n",
-                json!(definition.to_string())
-            ));
+            std::fs::write(
+                lib_dir.join(format!("{}.luau", dependency.name)),
+                &dependency.source,
+            )
+            .map_err(|error| error.to_string())?;
         }
     }
+    std::fs::write(lib_dir.join(format!("{}.luau", spec.name)), spec.source)
+        .map_err(|error| error.to_string())
+}
+
+fn compose_development_script(name: &str, version: &str) -> String {
     let command = "printf 'probe-v1\\n'";
-    let config = json!({"test_command": command}).to_string();
-    let test_code = format!(
-        "assert(require({})({{kind='workflow',path='commands.json'}}).result.command == {})",
-        json!(name),
-        json!(command)
-    );
-    let test = json!({"name":name,"code":test_code,"tools":[{"name":"read","args":{"path":"commands.json"},"value":{"text":config,"complete":true}}]});
-    let define = json!({"name":name,"source":source,"signatures":signatures,"dependencies":dependencies});
     format!(
-        "{definitions}local d=tools.module_define(json.decode({}))\nlocal t=tools.module_test(json.decode({}))\nlocal s=tools.module_select({{name=d.name,version=d.version}})\nreturn {{version=d.version,passed=t.passed,error=t.error,selected=s.version}}",
-        json!(define.to_string()),
-        json!(test.to_string())
+        "local ok, err = pcall(function() assert(require({})({{kind='workflow',path='commands.json'}}).result.command == {}) end)\nreturn {{version={},passed=ok,error=if ok then nil else tostring(err),selected={}}}",
+        json!(name),
+        json!(command),
+        json!(version),
+        json!(version),
     )
 }
 
-fn compose_maintenance_script(name: &str, changed: bool) -> String {
+fn compose_maintenance_script(
+    name: &str,
+    version: &str,
+    changed: bool,
+) -> String {
     let command = if changed {
         "printf 'probe-v2\\n'"
     } else {
         "printf 'probe-v1\\n'"
     };
-    let config = if changed {
-        json!({"verify_command": command})
-    } else {
-        json!({"test_command": command})
-    }
-    .to_string();
-    let code = format!(
-        "assert(require({})({{kind='workflow',path='commands.json'}}).result.command == {})",
-        json!(name),
-        json!(command)
-    );
-    let test = json!({"name":name,"code":code,"tools":[{"name":"read","args":{"path":"commands.json"},"value":{"text":config,"complete":true}}]});
     format!(
-        "local t=tools.module_test(json.decode({}))\nlocal d=tools.module_inspect({{name={}}})\nlocal s=tools.module_select({{name=d.name,version=d.version}})\nreturn {{passed=t.passed,error=t.error,selected=s.version}}",
-        json!(test.to_string()),
-        json!(name)
+        "local ok, err = pcall(function() assert(require({})({{kind='workflow',path='commands.json'}}).result.command == {}) end)\nreturn {{passed=ok,error=if ok then nil else tostring(err),selected={}}}",
+        json!(name),
+        json!(command),
+        json!(version),
     )
 }
 
@@ -714,17 +703,22 @@ async fn run_module(
     let store = heiko_store_sqlite::memory()
         .await
         .map_err(|error| error.to_string())?;
+    let dev_workspace =
+        tempfile::tempdir().map_err(|error| error.to_string())?;
+    stage_workspace_modules(dev_workspace.path(), &spec)?;
+    std::fs::write(
+        dev_workspace.path().join("commands.json"),
+        json!({"test_command": "printf 'probe-v1\\n'"}).to_string(),
+    )
+    .map_err(|error| error.to_string())?;
     let development_model =
-        scripted_codemode_model(compose_development_script(ModuleSpec {
-            source,
-            name,
-            signatures,
-            dependencies,
-            origin,
-            external,
-        }));
+        scripted_codemode_model(compose_development_script(name, &version));
     let development = Agent::new(development_model.clone())
-        .plugin(Codemode::new(None))
+        .plugin(Codemode::new(None).with_workspace(dev_workspace.path()))
+        .plugin(
+            CodingTools::new(Root::new(dev_workspace.path()))
+                .only(&[Tool::Read]),
+        )
         .run("define and test offline module", &store)
         .await
         .map_err(|error| error.to_string())?;
@@ -751,10 +745,20 @@ async fn run_module(
     let mut maintenance_calls = StageCalls::default();
     let mut maintenance_passed = false;
     if development_passed {
-        let model =
-            scripted_codemode_model(compose_maintenance_script(name, true));
+        std::fs::write(
+            dev_workspace.path().join("commands.json"),
+            json!({"verify_command": "printf 'probe-v2\\n'"}).to_string(),
+        )
+        .map_err(|error| error.to_string())?;
+        let model = scripted_codemode_model(compose_maintenance_script(
+            name, &version, true,
+        ));
         let maintenance = Agent::new(model.clone())
-            .plugin(Codemode::new(None))
+            .plugin(Codemode::new(None).with_workspace(dev_workspace.path()))
+            .plugin(
+                CodingTools::new(Root::new(dev_workspace.path()))
+                    .only(&[Tool::Read]),
+            )
             .resume(&development.run)
             .run("test changed module input", &store)
             .await
@@ -785,11 +789,12 @@ async fn run_module(
             let staged =
                 tempfile::tempdir().map_err(|error| error.to_string())?;
             stage_files(staged.path(), fixture)?;
+            stage_workspace_modules(staged.path(), &spec)?;
             let model = scripted_codemode_model(compose_module_case_script(
                 name, fixture,
             ));
             let run = Agent::new(model.clone())
-                .plugin(Codemode::new(None))
+                .plugin(Codemode::new(None).with_workspace(staged.path()))
                 .plugin(
                     CodingTools::new(Root::new(staged.path()))
                         .only(&[Tool::Read, Tool::Grep])

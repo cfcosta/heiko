@@ -102,11 +102,9 @@ pub struct Writes {
 /// What heiko-codemode publishes: a script's store writes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum Record {
     Store(Writes),
-    Module(crate::modules::Record),
-    RepositoryPin(crate::modules::RepositoryPin),
-    Promotion(crate::promotion::Record),
     Inference(crate::inference_trace::Record),
     Artifact(ArtifactGrantRecord),
     Context {
@@ -135,10 +133,7 @@ impl Writes {
 pub fn fold(records: &[Value]) -> Snapshot {
     let mut snapshot = Snapshot::new();
     for record in records.iter().filter(|record| {
-        matches!(
-            record.get("kind").and_then(Value::as_str),
-            Some("store" | "module")
-        )
+        record.get("kind").and_then(Value::as_str) == Some("store")
     }) {
         if let Some(Record::Store(writes)) =
             heiko_agent::plugin::read_record(crate::PLUGIN, record)

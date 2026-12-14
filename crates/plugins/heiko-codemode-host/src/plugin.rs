@@ -69,12 +69,11 @@ use crate::{
     inference::InferRequest,
     inference_budget::{Budget, Limits, Permit},
     inference_trace::{self, Attempt, AttemptOutcome, UsageProvenance},
-    modules,
     options,
-    repository_modules::RepositoryModules,
     run,
     signature::{self, CATALOG_BUDGET_TOKENS},
     store,
+    workspace_modules::WorkspaceModules,
 };
 
 /// Why a codemode call that no plugin added cannot run.
@@ -91,11 +90,8 @@ too: find them with `search_tools(query)`.";
 /// direct tools' signatures in its context.
 pub struct Codemode {
     tool: Arc<CodemodeTool>,
-    module_writes: Arc<tokio::sync::Mutex<()>>,
     inference_limits: Limits,
     inference_model: Option<String>,
-    module_test_slots: Arc<tokio::sync::Semaphore>,
-    repository: Option<RepositoryModules>,
     keep_direct: Vec<String>,
 }
 
@@ -104,12 +100,9 @@ impl Codemode {
     /// `decide` is nil and the description says so.
     pub fn new(decide: Option<Arc<dyn Decider>>) -> Self {
         Self {
-            tool: Arc::new(CodemodeTool::new(decide, false)),
-            module_writes: Arc::new(tokio::sync::Mutex::new(())),
+            tool: Arc::new(CodemodeTool::new(decide, None)),
             inference_limits: Limits::default(),
             inference_model: None,
-            module_test_slots: Arc::new(tokio::sync::Semaphore::new(2)),
-            repository: None,
             keep_direct: Vec::new(),
         }
     }
@@ -137,12 +130,11 @@ impl Codemode {
         self
     }
 
-    /// Use heiko's private per-repository module directory, outside the checkout.
-    pub fn with_repository(mut self, path: impl Into<PathBuf>) -> Self {
-        self.repository = Some(RepositoryModules::new(path));
+    /// Resolve `require(name)` from `<workspace>/.heiko/lib/<name>.luau`.
+    pub fn with_workspace(mut self, path: impl Into<PathBuf>) -> Self {
         self.tool = Arc::new(CodemodeTool::new_with(
             self.tool.decide.clone(),
-            true,
+            Some(WorkspaceModules::new(path)),
             self.tool.artifacts.clone(),
             self.tool.store_inline_threshold,
         ));
@@ -154,7 +146,7 @@ impl Codemode {
     pub fn with_artifacts(mut self, bytes: heiko_artifacts::Bytes) -> Self {
         self.tool = Arc::new(CodemodeTool::new_with(
             self.tool.decide.clone(),
-            self.tool.repository_required,
+            self.tool.workspace.clone(),
             Some(bytes),
             self.tool.store_inline_threshold,
         ));
@@ -166,7 +158,7 @@ impl Codemode {
     pub fn with_store_inline_threshold(mut self, bytes: usize) -> Self {
         self.tool = Arc::new(CodemodeTool::new_with(
             self.tool.decide.clone(),
-            self.tool.repository_required,
+            self.tool.workspace.clone(),
             self.tool.artifacts.clone(),
             bytes,
         ));
@@ -634,37 +626,10 @@ impl Plugin for Codemode {
         plan: &mut RunPlan,
         ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        for name in crate::module_tools::NAMES {
-            if plan.tools().iter().any(|tool| tool.name() == name) {
-                return Err(
-                    format!("codemode reserves tool name `{name}`").into()
-                );
-            }
-        }
         if plan.tools().iter().any(|tool| tool.name() == "infer") {
             return Err("codemode cannot add infer: a tool with that name already exists".into());
         }
         let records = ctx.records().await.map_err(PluginError::from)?;
-        if let Some(repository) = &self.repository
-            && modules::pin_for_run(&records, &ctx.run.0)
-                .map_err(PluginError::from)?
-                .is_none()
-        {
-            let scratch = modules::fold(&records);
-            let repository = repository.clone();
-            let run_id = ctx.run.0.to_string();
-            let pin = tokio::task::spawn_blocking(move || {
-                repository.snapshot(&run_id, &scratch)
-            })
-            .await
-            .map_err(|error| PluginError::from(error.to_string()))?
-            .map_err(PluginError::from)?;
-            let record = store::Record::RepositoryPin(pin);
-            ctx.record(&record).await.map_err(PluginError::from)?;
-            ctx.report(
-                serde_json::to_value(&record).map_err(PluginError::from)?,
-            );
-        }
         let restored = inference_trace::restore_budget(&records, &ctx.run)
             .map_err(PluginError::from)?;
         let budget = Budget::restored(self.inference_limits, restored)
@@ -696,16 +661,6 @@ impl Plugin for Codemode {
                     .record(&json!({ "kind": "context", "digest": digest }))
                     .await;
             }
-        }
-        for name in crate::module_tools::NAMES {
-            plan.add_tool(Arc::new(crate::module_tools::ModuleTool::new(
-                name,
-                self.module_writes.clone(),
-                self.module_test_slots.clone(),
-                self.repository
-                    .as_ref()
-                    .map(|repo| (repo.scope(), repo.key())),
-            )));
         }
         Ok(Box::new(CodemodeRun))
     }
@@ -791,7 +746,7 @@ pub struct CodemodeTool {
     decide: Option<Arc<dyn Decider>>,
     description: String,
     parameters: Value,
-    repository_required: bool,
+    workspace: Option<WorkspaceModules>,
     artifacts: Option<heiko_artifacts::Bytes>,
     store_inline_threshold: usize,
 }
@@ -799,11 +754,11 @@ pub struct CodemodeTool {
 impl CodemodeTool {
     fn new(
         decide: Option<Arc<dyn Decider>>,
-        repository_required: bool,
+        workspace: Option<WorkspaceModules>,
     ) -> Self {
         Self::new_with(
             decide,
-            repository_required,
+            workspace,
             None,
             store::INLINE_VALUE_BYTES,
         )
@@ -811,14 +766,14 @@ impl CodemodeTool {
 
     fn new_with(
         decide: Option<Arc<dyn Decider>>,
-        repository_required: bool,
+        workspace: Option<WorkspaceModules>,
         artifacts: Option<heiko_artifacts::Bytes>,
         store_inline_threshold: usize,
     ) -> Self {
         Self {
             description: description::description(decide.is_some()),
             decide,
-            repository_required,
+            workspace,
             artifacts,
             store_inline_threshold,
             parameters: json!({
@@ -896,7 +851,7 @@ impl AgentTool for CodemodeTool {
             ctx: ctx.clone(),
             decide: self.decide.clone(),
             plugin: plugin.clone(),
-            repository_required: self.repository_required,
+            workspace: self.workspace.clone(),
             artifacts: bridge.clone(),
         });
         let mut outcome = run(
@@ -1128,29 +1083,25 @@ struct LoopHost {
     catalog: Catalog,
     decide: Option<Arc<dyn Decider>>,
     plugin: PluginCtx,
-    repository_required: bool,
+    workspace: Option<WorkspaceModules>,
     artifacts: crate::artifact_bridge::ArtifactBridge,
 }
 
 #[async_trait]
 impl Host for LoopHost {
-    async fn module(
+    fn has_workspace_modules(&self) -> bool {
+        true
+    }
+
+    async fn workspace_module(
         &self,
         name: &str,
-        version: Option<&str>,
-    ) -> Result<Option<modules::Definition>, String> {
-        let records = self.plugin.records().await.map_err(|error| {
-            format!("codemode could not read its modules: {error}")
-        })?;
-        let library = modules::fold(&records);
-        let pin = modules::pin_for_run(&records, &self.plugin.run.0)?;
-        if self.repository_required && pin.is_none() {
-            return Err("repository pin is missing for this run".into());
-        }
-        Ok(
-            modules::resolve_visible(&library, pin.as_ref(), name, version)
-                .cloned(),
-        )
+    ) -> Result<Option<String>, String> {
+        let Some(workspace) = &self.workspace else {
+            WorkspaceModules::validate_name(name)?;
+            return Ok(None);
+        };
+        workspace.load(name).await
     }
     fn tools(&self) -> Vec<ToolEntry> {
         let namespaces = self.catalog.namespaces();

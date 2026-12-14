@@ -61,9 +61,8 @@ that adds tools in its own `start`, such as heiko-mcp, must come before it.
 cargo nextest run --release -p heiko-codemode
 ```
 
-`tests/store.rs`, `tests/modules.rs` and `tests/repository_pins.rs` are
-Hegel property tests. They check the folds against an independent model
-at every prefix of generated record histories. The workspace's
+`tests/store.rs` is a Hegel property test. It checks the fold against an
+independent model at every prefix of generated record histories. The workspace's
 `hegel.toml` sets the case counts. `tests/format.rs` checks that
 formatting keeps every token of generated scripts and of every shipped
 Luau file, and that it is idempotent. Nothing needs network or credentials.
@@ -71,9 +70,6 @@ Luau file, and that it is idempotent. Nothing needs network or credentials.
 ## Further reading
 
 - [Codemode reference](../../../docs/reference/codemode.md)
-- [Module records](../../../docs/reference/codemode-modules-records.md)
-- [Modules in the run inspector](../../../docs/reference/codemode-modules-ui.md)
-- [Module promotion](../../../docs/reference/codemode-module-promotion.md)
 - [Inference traces](../../../docs/reference/codemode-inference-traces.md)
 - [0017: Plugins bring their own UI](../../../docs/decisions/0017-plugins-bring-their-ui.md)
 - [0018: MCP servers and Codemode, as two plugins](../../../docs/decisions/0018-codemode-and-mcp.md)

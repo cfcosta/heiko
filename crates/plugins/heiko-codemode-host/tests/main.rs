@@ -6,7 +6,6 @@ mod common;
 
 mod decide;
 mod http;
-mod inbox;
 mod infer_tool;
 mod inference;
 mod inference_budget;
@@ -15,9 +14,6 @@ mod json;
 mod map;
 mod mapping;
 mod module_loading;
-mod module_promotion;
-mod module_tests;
-mod module_tools;
 mod options;
 mod plugin;
 mod sandbox;

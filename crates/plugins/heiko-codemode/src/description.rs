@@ -25,11 +25,8 @@ pub const INTRO: &str = r#"Run Luau code to orchestrate and compose tool calls
 - A tool call that fails, is blocked, or gets invalid arguments raises an error carrying the tool's error text. Use pcall to catch it.
 - Calls inside `parallel(f1, f2, ...)` run at the same time; it returns each function's result in order. `parallel_settled` returns { ok, value | error } for each instead of raising.
 - `map(items, fn, concurrency?)` maps an array (plain list or `array(...)`) with at most `concurrency` running callbacks (default 4, range 1..32), passing `(item, index)`. It returns ordered `{ ok = true, value = ... }` or `{ ok = false, error = string }` records. `nil` becomes `json.null`; only the first callback return is used. At most 10000 items.
-- `require(name, version?)` loads a registered Luau module from this conversation. Omit `version` for the selected version; an explicit version is its 64-character digest. Modules may import only declared dependencies at their pinned versions. Each VM caches module values; later scripts start fresh.
-- `tools.module_define({ name, source, signatures?, dependencies? })` compiles and registers a module, then selects its content version. `tools.module_list({})` lists selected metadata; `tools.module_inspect({ name, version? })` includes source; `tools.module_select({ name, version })` selects an older registered version. Definition does not execute source or run tests.
-- `tools.module_test({ name, version?, code, tools? })` runs assertions in a fresh VM for a registered scratch root, with exact repository dependencies and only ordered fake tool calls. It saves a version-bound report. A pass is evidence for those inputs, not an independent evaluation on changed inputs.
-- `tools.module_promote({ name, version })` creates a durable pending request for trusted approval of that exact scratch version and its dependency closure. It requires this run's repository configuration and pin; it does not approve or activate a repository alias.
-- Runs plain Luau: no files, no processes, no network, no timers, or file-based imports.
+- `require(name)` loads a plain Luau module from `<workspace>/.heiko/lib/<name>.luau` (for example `require("helpers")` or `require("parsers/log")`). Path traversal (`..`), absolute paths, and symlinks escaping `.heiko/lib/` are rejected. Each VM caches module values and detects circular `require`; later scripts start fresh.
+- Runs plain Luau: no direct file I/O (other than `require` from `.heiko/lib/`), no processes, no network, and no timers.
 - Accepts raw Luau source, not JSON, quoted strings, or markdown code fences.
 - Use Luau long bracket strings `[=[ ... ]=]` (or `[==[ ... ]==]` if the text contains `]=]`) for shell commands, regexes, and multi-line strings so quotes and backslashes need no Luau escaping. Never use backticks (`` `...` ``) for raw text: Luau backticks interpolate `{expr}` and interpret `\`.
 - You may start the code with a line like `-- @options: {"max_output_tokens": 1000, "timeout_ms": 60000}`.
@@ -49,7 +46,7 @@ Globals:
 - `artifacts.write(data, label?)`: writes a string or JSON value to `heiko-artifacts` and returns `{ handle = "art:<id>", id, digest, size_bytes, lines }`.
 - `artifacts.read_range(handle, offset?, limit?, encoding?)`: reads a bounded byte range (`utf8` or `base64`) from an authorized `art:<id>` handle.
 - `final_artifact(handle)`: designates an authorized `art:<id>` handle as the script's symbolic final output without regenerating its bytes inline.
-- `require(name, version?)`: returns one function or table from a registered module.
+- `require(name)`: loads `<workspace>/.heiko/lib/<name>.luau` and returns its value (cached per VM).
 - `ALL_TOOLS`: `{ name, description }` for every callable tool.
 - `search_tools(query, { limit?, namespace? })`: the callable tools that best match the query (default limit 8), as `ALL_TOOLS` entries.
 - `describe_tool(name)`: a tool's description and Luau signature, or `nil`.

@@ -11,7 +11,7 @@ use heiko_ai::message::Usage;
 use heiko_decide::Decider;
 use serde_json::Value;
 
-use crate::{modules::Definition, result::Returned};
+use crate::{module::Definition, result::Returned};
 
 /// A callable tool, as scripts see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +111,21 @@ pub trait Host: Send + Sync + 'static {
         _name: &str,
         _version: Option<&str>,
     ) -> Result<Option<Definition>, String> {
+        Ok(None)
+    }
+
+    /// Whether `require(name)` resolves plain workspace `.luau` files via
+    /// [`Host::workspace_module`] instead of pinned [`Definition`]s.
+    fn has_workspace_modules(&self) -> bool {
+        false
+    }
+
+    /// Resolves and reads a plain workspace `.luau` module by name (e.g.
+    /// `"foo"` or `"sub/bar"` from `<workspace>/.heiko/lib/<name>.luau`).
+    async fn workspace_module(
+        &self,
+        _name: &str,
+    ) -> Result<Option<String>, String> {
         Ok(None)
     }
 

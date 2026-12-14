@@ -1,509 +1,471 @@
-//! Registered module loading through a controlled host; no provider calls.
+//! Workspace `.luau` module loading (`<workspace>/.heiko/lib/<name>.luau`):
+//! resolution, per-VM caching, circular-require detection, and strict path /
+//! symlink-escape validation.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
-
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
 use async_trait::async_trait;
-use common::{FakeHost, error, texts, tool};
-use hegel::{TestCase, generators as gs};
-use heiko_codemode::{
-    modules::{Definition, Library, Record},
-    store::Snapshot,
-};
+use hegel::generators as gs;
+use heiko_agent::agent::Agent;
+use heiko_ai::message::{Message, ToolResultMessage};
 use heiko_codemode_host::{
     CancellationToken,
+    Codemode,
     Failure,
     Host,
-    Namespace,
-    Outcome,
+    Item,
     Request,
     ToolCall,
     ToolEntry,
     ToolReply,
     options,
     run,
+    workspace_modules::{MAX_MODULE_BYTES, WorkspaceModules},
 };
-use serde_json::json;
+use heiko_store::Entry;
+use heiko_testing::{block_on_io, scripted::ScriptedModel};
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
-use crate::common;
-
-struct ModuleHost {
-    tools: FakeHost,
-    library: Library,
-    lookups: AtomicUsize,
-    initializations: Mutex<Vec<(String, String)>>,
+struct WorkspaceHost {
+    modules: WorkspaceModules,
 }
 
-impl ModuleHost {
-    fn new(definitions: &[Definition]) -> Arc<Self> {
-        let mut library = Library::default();
-        for definition in definitions {
-            library
-                .apply(&Record::Define {
-                    definition: definition.clone(),
-                })
-                .unwrap();
-        }
+impl WorkspaceHost {
+    fn new(root: &Path) -> Arc<Self> {
         Arc::new(Self {
-            tools: FakeHost::default(),
-            library,
-            lookups: AtomicUsize::new(0),
-            initializations: Mutex::new(Vec::new()),
+            modules: WorkspaceModules::new(root),
         })
-    }
-
-    async fn script(self: &Arc<Self>, source: &str) -> Outcome {
-        self.script_with(source, CancellationToken::new()).await
-    }
-
-    async fn script_with(
-        self: &Arc<Self>,
-        source: &str,
-        cancel: CancellationToken,
-    ) -> Outcome {
-        run(
-            self.clone(),
-            Request {
-                call_id: "module_test".into(),
-                source: options::parse(source).unwrap(),
-                store: Snapshot::new(),
-                cancel,
-                inputs: Vec::new(),
-            },
-        )
-        .await
     }
 }
 
 #[async_trait]
-impl Host for ModuleHost {
+impl Host for WorkspaceHost {
     fn tools(&self) -> Vec<ToolEntry> {
-        let mut tools = self.tools.tools();
-        tools.push(tool("init", "Records a module source initialization."));
-        tools
+        Vec::new()
     }
-    fn namespaces(&self) -> Vec<Namespace> {
-        self.tools.namespaces()
+
+    fn has_workspace_modules(&self) -> bool {
+        true
     }
-    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
-        if call.name == "init" {
-            let name = call.args["name"]
-                .as_str()
-                .ok_or("init requires a name")?
-                .to_owned();
-            let label = call.args["label"]
-                .as_str()
-                .ok_or("init requires a label")?
-                .to_owned();
-            self.initializations.lock().unwrap().push((name, label));
-            return Ok(ToolReply {
-                value: call.args,
-                error: None,
-                usage: None,
-                usage_complete: None,
-                returned: None,
-            });
-        }
-        self.tools.call_tool(call).await
-    }
-    async fn module(
+
+    async fn workspace_module(
         &self,
         name: &str,
-        version: Option<&str>,
-    ) -> Result<Option<Definition>, String> {
-        self.lookups.fetch_add(1, Ordering::SeqCst);
-        let version = version
-            .or_else(|| self.library.selected().get(name).map(String::as_str));
-        Ok(version
-            .and_then(|version| self.library.versions().get(version))
-            .filter(|definition| definition.name() == name)
-            .cloned())
+    ) -> Result<Option<String>, String> {
+        self.modules.load(name).await
+    }
+
+    async fn call_tool(&self, _call: ToolCall) -> Result<ToolReply, String> {
+        Err("no tools".into())
     }
 }
 
-fn definition(
-    name: &str,
-    source: &str,
-    dependencies: &[(&str, &str)],
-) -> Definition {
-    Definition::new(
-        name.into(),
-        source.into(),
-        json!({}),
-        dependencies
-            .iter()
-            .map(|(name, version)| ((*name).into(), (*version).into()))
-            .collect::<BTreeMap<_, _>>(),
-    )
-    .unwrap()
-}
-
-#[tokio::test]
-async fn dependencies_use_pins_even_after_selection_changes() {
-    let old = definition("base", "return { n = 1 }", &[]);
-    let new = definition("base", "return { n = 9 }", &[]);
-    let parent = definition(
-        "parent",
-        "return { n = require('base').n }",
-        &[("base", old.version())],
-    );
-    let host = ModuleHost::new(&[old.clone(), new, parent]);
-    let output = host
-        .script("return require('parent').n, require('base').n")
-        .await;
-    assert_eq!(texts(&output), ["1", "9"]);
-    assert_eq!(output.failure, None);
-}
-
-#[tokio::test]
-async fn rejects_missing_names_paths_cycles_and_mismatched_pins() {
-    let missing_pin = "0".repeat(64);
-    let missing =
-        definition("missing_dep", "return {}", &[("other", &missing_pin)]);
-    let base = definition("base", "return {}", &[]);
-    let mismatch = definition(
-        "mismatch",
-        &format!("return require('base', '{}')", missing_pin),
-        &[("base", base.version())],
-    );
-    let host = ModuleHost::new(&[missing, base, mismatch]);
-    for (code, expected) in [
-        ("require('unknown')", "not registered"),
-        ("require('../secret')", "module name"),
-        ("require('missing_dep')", "not registered"),
-        ("require('mismatch')", "version mismatch"),
-    ] {
-        let output = host.script(&format!("local ok, message = pcall(function() {code} end); return ok, message")).await;
-        assert_eq!(output.failure, None, "{output:?}");
-        assert_eq!(texts(&output)[0], "false");
-        assert!(texts(&output)[1].contains(expected), "{output:?}");
+fn write_lib(root: &Path, rel: &str, source: &str) {
+    let path = root.join(".heiko").join("lib").join(rel);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
     }
-    // The digest includes dependency pins, so a real cyclic pair cannot be
-    // constructed from Definition::new without solving a hash fixed point,
-    // and a forged one fails its digest first.
+    fs::write(path, source).unwrap();
 }
 
-/// A host that hands back a definition whose version is not the digest
-/// of its content (here, one forged to depend on itself) is refused
-/// before any of its source runs.
-#[tokio::test]
-async fn a_module_whose_version_does_not_match_its_content_never_runs() {
-    struct ForgedHost(Definition);
-    #[async_trait]
-    impl Host for ForgedHost {
-        fn tools(&self) -> Vec<ToolEntry> {
-            Vec::new()
-        }
-        async fn call_tool(&self, _: ToolCall) -> Result<ToolReply, String> {
-            unreachable!("the forged source must not run")
-        }
-        async fn module(
-            &self,
-            _: &str,
-            _: Option<&str>,
-        ) -> Result<Option<Definition>, String> {
-            Ok(Some(self.0.clone()))
-        }
-    }
-    let mut forged =
-        serde_json::to_value(definition("cycle", "error('ran')", &[])).unwrap();
-    let pin = "a".repeat(64);
-    forged["version"] = json!(pin);
-    forged["dependencies"] = json!({ "cycle": pin });
-    let host: Arc<dyn Host> =
-        Arc::new(ForgedHost(serde_json::from_value(forged).unwrap()));
-    let output = run(
-        host,
+async fn eval(root: &Path, code: &str) -> heiko_codemode_host::Outcome {
+    run(
+        WorkspaceHost::new(root),
         Request {
-            call_id: "forged_cycle".into(),
-            source: options::parse("require('cycle')").unwrap(),
-            store: Snapshot::new(),
+            call_id: "call-1".into(),
+            source: options::parse(code).unwrap(),
+            store: BTreeMap::new(),
             cancel: CancellationToken::new(),
             inputs: Vec::new(),
         },
     )
-    .await;
-    assert!(
-        error(&output).contains("version does not match its content"),
-        "{output:?}"
-    );
+    .await
 }
 
-#[tokio::test]
-async fn syntax_errors_and_invalid_exports_are_string_catchable() {
-    let syntax = definition("syntax", "return function(", &[]);
-    let nil = definition("nil_export", "return nil", &[]);
-    let many = definition("many", "return {}, {}", &[]);
-    let host = ModuleHost::new(&[syntax, nil, many]);
-    for (name, expected) in [
-        ("syntax", "module:syntax@"),
-        ("nil_export", "function or table"),
-        ("many", "exactly one"),
-    ] {
-        let output = host
-            .script(&format!(
-                "local ok, e = pcall(require, '{name}'); return ok, e"
-            ))
-            .await;
-        assert_eq!(output.failure, None, "{output:?}");
-        assert_eq!(texts(&output)[0], "false");
-        assert!(texts(&output)[1].contains(expected), "{output:?}");
+fn first_text(outcome: &heiko_codemode_host::Outcome) -> String {
+    match outcome.items.first().expect("one output item") {
+        Item::Text(text) => text.clone(),
+        Item::Json(value) => value.to_string(),
+        Item::Image(_) => panic!("expected text output"),
     }
 }
 
-#[tokio::test]
-async fn modules_cannot_import_files_or_undeclared_modules() {
-    let other = definition("other", "return {}", &[]);
-    let module = definition(
-        "guard",
-        "return { io = io, package = package, require_other = function() return require('other') end }",
-        &[],
-    );
-    let host = ModuleHost::new(&[other, module]);
-    let output = host.script("local g = require('guard'); local ok, e = pcall(g.require_other); return g.io == nil, g.package == nil, ok, e, loadfile == nil").await;
-    assert_eq!(output.failure, None);
-    assert_eq!(texts(&output)[..3], ["true", "true", "false"]);
-    assert!(texts(&output)[3].contains("not declared"));
-    assert_eq!(texts(&output)[4], "true");
+fn failure_text(failure: &Failure) -> String {
+    match failure {
+        Failure::Error(msg) => msg.clone(),
+        other => format!("{other:?}"),
+    }
 }
 
-#[tokio::test]
-async fn deleting_environment_fields_cannot_restore_caller_introspection() {
-    let module = definition(
-        "guard",
-        "getfenv = nil; rawset(_G, 'setfenv', nil); return { get = getfenv, set = setfenv }",
-        &[],
-    );
-    let host = ModuleHost::new(&[module]);
-    let output = host
-        .script(
-            "local g = require('guard'); return g.get == false, g.set == false",
+#[test]
+fn require_loads_plain_and_nested_workspace_modules() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        write_lib(
+            dir.path(),
+            "math_ext.luau",
+            "return { double = function(n) return n * 2 end }",
+        );
+        write_lib(
+            dir.path(),
+            "parsers/kv.luau",
+            r#"
+local math_ext = require("math_ext")
+return function(n)
+    return { doubled = math_ext.double(n) }
+end
+"#,
+        );
+
+        let outcome = eval(
+            dir.path(),
+            r#"
+local kv = require("parsers/kv")
+return kv(21)
+"#,
         )
         .await;
-    assert_eq!(output.failure, None);
-    assert_eq!(texts(&output), ["true", "true"]);
-}
-
-#[tokio::test]
-async fn timeout_and_cancellation_stop_module_sources_and_calls() {
-    let loop_module = definition("loop_module", "while true do end", &[]);
-    let call_module = definition(
-        "call_module",
-        "return function() return tools.sleep({ ms = 10000 }) end",
-        &[],
-    );
-    let host = ModuleHost::new(&[loop_module, call_module]);
-    let timeout = host
-        .script("-- @options: {\"timeout_ms\": 100}\nrequire('loop_module')")
-        .await;
-    assert_eq!(timeout.failure, Some(Failure::TimedOut { timeout_ms: 100 }));
-    let cancel = CancellationToken::new();
-    let trigger = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        trigger.cancel();
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_text(&outcome)).unwrap(),
+            json!({ "doubled": 42 })
+        );
     });
-    let cancelled = host.script_with("require('call_module')()", cancel).await;
-    assert_eq!(cancelled.failure, Some(Failure::Cancelled));
-    assert_eq!(host.tools.dropped.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn repeated_and_concurrent_require_share_one_module_value() {
-    let module = definition(
-        "shared",
-        "local n = 0; return function() n += 1; return n end",
-        &[],
-    );
-    let host = ModuleHost::new(&[module]);
-    let output = host.script("local a, b = parallel(function() return require('shared') end, function() return require('shared') end); return a == b, a(), b(), require('shared')()").await;
-    assert_eq!(output.failure, None, "{output:?}");
-    assert_eq!(texts(&output), ["true", "1", "2", "3"]);
+#[test]
+fn require_caches_per_vm_and_reloads_in_fresh_vm() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        write_lib(
+            dir.path(),
+            "counter.luau",
+            r#"
+local state = { calls = 0 }
+function state.bump()
+    state.calls += 1
+    return state.calls
+end
+return state
+"#,
+        );
+
+        let first = eval(
+            dir.path(),
+            r#"
+local a = require("counter")
+local b = require("counter")
+local same = (a == b)
+local c1 = a.bump()
+local c2 = b.bump()
+return { same = same, c1 = c1, c2 = c2 }
+"#,
+        )
+        .await;
+        assert!(first.failure.is_none(), "{:?}", first.failure);
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_text(&first)).unwrap(),
+            json!({ "same": true, "c1": 1, "c2": 2 })
+        );
+
+        // A later VM starts fresh and re-reads the updated file from disk.
+        write_lib(dir.path(), "counter.luau", "return { version = 2 }");
+        let second = eval(dir.path(), r#"return require("counter")"#).await;
+        assert!(second.failure.is_none(), "{:?}", second.failure);
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_text(&second)).unwrap(),
+            json!({ "version": 2 })
+        );
+    });
 }
 
-fn graph_edges(optional_edges: u8) -> Vec<Vec<usize>> {
-    // Indices 0..4 are leaves. Nodes 5 and 6 share leaf 0; root 7
-    // requires both, so every generated graph contains a diamond.
-    let mut edges = vec![Vec::new(); 8];
-    edges[5] = vec![0, 1];
-    edges[6] = vec![0, 2];
-    edges[7] = vec![5, 6];
-    for (bit, parent, child) in [
-        (0, 5, 2),
-        (1, 5, 3),
-        (2, 5, 4),
-        (3, 6, 1),
-        (4, 6, 3),
-        (5, 6, 4),
-        (6, 7, 3),
-        (7, 7, 4),
-    ] {
-        if optional_edges & (1 << bit) != 0 {
-            edges[parent].push(child);
+#[test]
+fn require_detects_direct_and_indirect_circular_dependencies() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        write_lib(
+            dir.path(),
+            "self_loop.luau",
+            r#"return require("self_loop")"#,
+        );
+        write_lib(dir.path(), "a.luau", r#"return { b = require("b") }"#);
+        write_lib(dir.path(), "b.luau", r#"return { c = require("c") }"#);
+        write_lib(dir.path(), "c.luau", r#"return { a = require("a") }"#);
+        write_lib(dir.path(), "ok.luau", "return { ok = true }");
+
+        let direct = eval(dir.path(), r#"return require("self_loop")"#).await;
+        let err =
+            failure_text(&direct.failure.expect("self cycle should fail"));
+        assert!(
+            err.contains("circular require")
+                && err.contains("self_loop -> self_loop"),
+            "unexpected error: {err}"
+        );
+
+        let indirect = eval(dir.path(), r#"return require("a")"#).await;
+        let err =
+            failure_text(&indirect.failure.expect("3-node cycle should fail"));
+        assert!(
+            err.contains("circular require")
+                && err.contains("a -> b -> c -> a"),
+            "unexpected error: {err}"
+        );
+
+        // Catching a cycle via pcall does not poison subsequent valid requires.
+        let recovered = eval(
+            dir.path(),
+            r#"
+local ok_cycle, cycle_err = pcall(require, "a")
+local ok_mod = require("ok")
+return { ok_cycle = ok_cycle, has_cycle = string.find(cycle_err, "circular require", 1, true) ~= nil, ok = ok_mod.ok }
+"#,
+        )
+        .await;
+        assert!(recovered.failure.is_none(), "{:?}", recovered.failure);
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_text(&recovered)).unwrap(),
+            json!({ "ok_cycle": false, "has_cycle": true, "ok": true })
+        );
+    });
+}
+
+#[test]
+fn require_rejects_path_traversal_absolute_paths_and_nul_bytes() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("secret.luau"), "return { secret = true }")
+            .unwrap();
+        write_lib(dir.path(), "legit.luau", "return { ok = true }");
+
+        let bad_names = [
+            "",
+            ".",
+            "..",
+            "../secret",
+            "../../secret",
+            "sub/../../secret",
+            "a/./b",
+            "/etc/passwd",
+            "/legit",
+            "legit/",
+            "a//b",
+            "a\\b",
+            "..\\secret",
+            "foo\0bar",
+            "C:foo",
+        ];
+        for bad in bad_names {
+            assert!(
+                WorkspaceModules::validate_name(bad).is_err(),
+                "expected validate_name to reject {bad:?}"
+            );
+            let script = format!("return require({})", json!(bad));
+            let outcome = eval(dir.path(), &script).await;
+            assert!(
+                outcome.failure.is_some(),
+                "expected VM require({bad:?}) to fail"
+            );
         }
-    }
-    edges
-}
 
-fn graph_module(
-    name: &str,
-    label: &str,
-    base: i32,
-    children: &[usize],
-    definitions: &[Definition],
-) -> Definition {
-    let mut source = format!(
-        "local init = tools.init({{ name = '{name}', label = '{label}' }})\nlocal value = {base}"
-    );
-    let mut dependencies = Vec::new();
-    for &child in children {
-        let dependency = &definitions[child];
-        let dependency_name = dependency.name();
-        source.push_str(&format!(
-            "\nvalue += require('{dependency_name}').value"
-        ));
-        dependencies.push((dependency_name, dependency.version()));
-    }
-    source.push_str(
-        "\nlocal calls = 0\n\
-         return { value = value, label = init.label, again = function()\n\
-         calls += 1\n\
-         return tools.echo({ n = value + calls }).n\n\
-         end }",
-    );
-    definition(name, &source, &dependencies)
-}
-
-fn expected_graph_values(edges: &[Vec<usize>], bases: &[i32; 8]) -> [i32; 8] {
-    let mut values = [0; 8];
-    for node in 0..8 {
-        values[node] = bases[node]
-            + edges[node].iter().map(|&child| values[child]).sum::<i32>();
-    }
-    values
-}
-
-fn expected_initializations(
-    edges: &[Vec<usize>],
-) -> BTreeMap<(String, String), usize> {
-    let mut reachable = BTreeSet::new();
-    let mut pending = vec![7];
-    while let Some(node) = pending.pop() {
-        if reachable.insert(node) {
-            pending.extend(edges[node].iter().copied());
+        // Extra / wrong arguments are also rejected.
+        for script in [
+            "return require()",
+            r#"return require("legit", "extra")"#,
+            "return require(123)",
+        ] {
+            let outcome = eval(dir.path(), script).await;
+            assert!(outcome.failure.is_some(), "expected `{script}` to fail");
         }
-    }
-    let mut counts = BTreeMap::new();
-    for node in reachable {
-        if node != 7 {
-            let name = format!("node{node}");
-            counts.insert((name.clone(), name), 1);
-        }
-    }
-    counts.insert(("root".into(), "old".into()), 1);
-    counts.insert(("root".into(), "new".into()), 1);
-    counts
+    });
 }
 
-fn count_initializations(
-    events: &[(String, String)],
-) -> BTreeMap<(String, String), usize> {
-    let mut counts = BTreeMap::new();
-    for event in events {
-        *counts.entry(event.clone()).or_insert(0) += 1;
-    }
-    counts
+#[cfg(unix)]
+#[test]
+fn require_rejects_symlinks_escaping_lib_dir() {
+    use std::os::unix::fs::symlink;
+
+    block_on_io(async {
+        let outside = TempDir::new().unwrap();
+        let outside_file = outside.path().join("escape.luau");
+        fs::write(&outside_file, "return { escaped = true }").unwrap();
+
+        let dir = TempDir::new().unwrap();
+        let lib_dir = dir.path().join(".heiko").join("lib");
+        fs::create_dir_all(&lib_dir).unwrap();
+
+        // 1. File symlink escaping .heiko/lib/
+        symlink(&outside_file, lib_dir.join("link_file.luau")).unwrap();
+        let outcome = eval(dir.path(), r#"return require("link_file")"#).await;
+        let err = failure_text(
+            &outcome.failure.expect("escaping file symlink must fail"),
+        );
+        assert!(err.contains("escapes"), "unexpected error: {err}");
+
+        // 2. Directory symlink escaping .heiko/lib/
+        symlink(outside.path(), lib_dir.join("link_dir")).unwrap();
+        let outcome =
+            eval(dir.path(), r#"return require("link_dir/escape")"#).await;
+        let err = failure_text(
+            &outcome.failure.expect("escaping dir symlink must fail"),
+        );
+        assert!(err.contains("escapes"), "unexpected error: {err}");
+
+        // 3. Symlink inside .heiko/lib/ pointing to another file inside .heiko/lib/ is allowed.
+        write_lib(dir.path(), "real.luau", "return { internal = true }");
+        symlink(lib_dir.join("real.luau"), lib_dir.join("alias.luau")).unwrap();
+        let outcome = eval(dir.path(), r#"return require("alias")"#).await;
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_text(&outcome)).unwrap(),
+            json!({ "internal": true })
+        );
+
+        // 4. .heiko/lib itself pointing outside the workspace root is rejected.
+        let escaped_ws = TempDir::new().unwrap();
+        fs::create_dir_all(escaped_ws.path().join(".heiko")).unwrap();
+        symlink(outside.path(), escaped_ws.path().join(".heiko").join("lib"))
+            .unwrap();
+        let outcome =
+            eval(escaped_ws.path(), r#"return require("escape")"#).await;
+        let err = failure_text(
+            &outcome
+                .failure
+                .expect(".heiko/lib symlink outside workspace must fail"),
+        );
+        assert!(err.contains("outside"), "unexpected error: {err}");
+    });
 }
 
-// Property inventory: exact imports and a later bare import return the
-// independently summed graph values, while each reachable exact version
-// executes once per VM, and a module's function calls a tool with state that
-// starts afresh in each VM. Five fixed leaves, a forced diamond, two root versions,
-// and eight optional earlier-node edges construct valid DAGs without filtering;
-// the edge mask shrinks toward the minimal diamond and bases toward one.
-#[hegel::test(test_cases = 24)]
-fn generated_exact_definition_graphs_preserve_values_pins_and_vm_cache(
-    tc: TestCase,
-) {
-    let optional_edges: u8 = tc.draw(gs::integers());
-    let left_base: i32 = tc.draw(gs::integers().min_value(1).max_value(8));
-    let right_base: i32 = tc.draw(gs::integers().min_value(1).max_value(8));
-    let old_root_base: i32 = tc.draw(gs::integers().min_value(1).max_value(8));
-    let edges = graph_edges(optional_edges);
-    let bases = [0, 1, 2, 3, 4, left_base, right_base, old_root_base];
-    let values = expected_graph_values(&edges, &bases);
-    let new_root_value = values[7] + 1;
+#[test]
+fn require_handles_missing_and_oversized_and_nil_modules() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
 
-    let mut definitions = Vec::new();
-    for node in 0..7 {
-        let name = format!("node{node}");
-        definitions.push(graph_module(
-            &name,
-            &name,
-            bases[node],
-            &edges[node],
-            &definitions,
-        ));
+        // No .heiko/lib directory at all.
+        let missing = eval(dir.path(), r#"return require("nope")"#).await;
+        let err =
+            failure_text(&missing.failure.expect("missing module must fail"));
+        assert!(err.contains("not found"), "unexpected error: {err}");
+
+        // Module returning nil.
+        write_lib(dir.path(), "empty.luau", "return nil");
+        let empty = eval(dir.path(), r#"return require("empty")"#).await;
+        assert!(empty.failure.is_some());
+
+        // Oversized module.
+        let huge = format!("return \"{}\"", "a".repeat(MAX_MODULE_BYTES));
+        write_lib(dir.path(), "huge.luau", &huge);
+        let oversized = eval(dir.path(), r#"return require("huge")"#).await;
+        let err = failure_text(
+            &oversized.failure.expect("oversized module must fail"),
+        );
+        assert!(err.contains("exceeds"), "unexpected error: {err}");
+    });
+}
+
+#[test]
+fn codemode_plugin_loads_workspace_modules_end_to_end() {
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        write_lib(
+            dir.path(),
+            "greet.luau",
+            r#"return function(who) return "hello, " .. who end"#,
+        );
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "codemode",
+                    json!({ "code": r#"return require("greet")("heiko")"# }),
+                )
+            })
+            .turn(|t| t.text("done"));
+        let agent = Agent::new(llm)
+            .plugin(Codemode::new(None).with_workspace(dir.path()));
+        let outcome = agent.run("go", &store).await.unwrap();
+
+        let result = store
+            .transcript(&outcome.run.0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find_map(|entry| match entry {
+                Entry::Message { body, .. } => {
+                    match serde_json::from_str::<Message>(&body).unwrap() {
+                        Message::ToolResult(ToolResultMessage {
+                            content,
+                            is_error,
+                            ..
+                        }) => Some((content, is_error)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("tool result");
+        assert!(!result.1, "expected success: {:?}", result.0);
+        assert!(
+            format!("{:?}", result.0).contains("hello, heiko"),
+            "unexpected output: {:?}",
+            result.0
+        );
+    });
+}
+
+#[hegel::test(test_cases = 150)]
+fn valid_workspace_module_names_round_trip(tc: hegel::TestCase) {
+    let seg_count: usize = tc.draw(gs::integers().min_value(1).max_value(3));
+    let mut segments = Vec::with_capacity(seg_count);
+    for _ in 0..seg_count {
+        let seg: String = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789_-")
+                .min_size(1)
+                .max_size(12),
+        );
+        segments.push(seg);
     }
-    let old_root =
-        graph_module("root", "old", old_root_base, &edges[7], &definitions);
-    let new_root =
-        graph_module("root", "new", old_root_base + 1, &edges[7], &definitions);
-    let script = format!(
-        "local old = require('root', '{}')\n\
-         local newer = require('root', '{}')\n\
-         local current = require('root')\n\
-         return old.value, newer.value, current.value, old.label, newer.label, current.label, \
-         old == require('root', '{}'), current == require('root'), newer == require('root', '{}'), \
-         current == newer, old ~= newer, old.again(), old.again()",
-        old_root.version(),
-        new_root.version(),
-        old_root.version(),
-        new_root.version(),
+    let name = segments.join("/");
+    let expected: i64 =
+        tc.draw(gs::integers().min_value(-10_000).max_value(10_000));
+
+    block_on_io(async {
+        let dir = TempDir::new().unwrap();
+        write_lib(
+            dir.path(),
+            &format!("{name}.luau"),
+            &format!("return {{ v = {expected} }}"),
+        );
+        let script = format!("return require({}).v", json!(name));
+        let outcome = eval(dir.path(), &script).await;
+        assert!(
+            outcome.failure.is_none(),
+            "name={name:?} failed: {:?}",
+            outcome.failure
+        );
+        assert_eq!(first_text(&outcome), expected.to_string());
+    });
+}
+
+#[hegel::test(test_cases = 200)]
+fn traversal_and_unsafe_module_names_are_always_rejected(tc: hegel::TestCase) {
+    let kind: u8 = tc.draw(gs::integers().min_value(0).max_value(5));
+    let prefix: String =
+        tc.draw(gs::text().alphabet("abc_").min_size(0).max_size(6));
+    let suffix: String =
+        tc.draw(gs::text().alphabet("xyz_").min_size(0).max_size(6));
+    let bad = match kind {
+        0 => format!("/{prefix}"),
+        1 => format!("{prefix}/../{suffix}"),
+        2 => format!("{prefix}\0{suffix}"),
+        3 => format!("{prefix}\\{suffix}"),
+        4 => format!("{prefix}//{suffix}"),
+        _ => format!("{prefix}:{suffix}"),
+    };
+    assert!(
+        WorkspaceModules::validate_name(&bad).is_err(),
+        "unsafe module name was accepted: {bad:?}"
     );
-    definitions.push(old_root);
-    definitions.push(new_root);
-    let host = ModuleHost::new(&definitions);
-    let expected_counts = expected_initializations(&edges);
-    let expected_text = [
-        values[7].to_string(),
-        new_root_value.to_string(),
-        new_root_value.to_string(),
-        "old".into(),
-        "new".into(),
-        "new".into(),
-        "true".into(),
-        "true".into(),
-        "true".into(),
-        "true".into(),
-        "true".into(),
-        // A module's function calls a tool, and its own state starts
-        // afresh in each VM: the same two answers every run.
-        (values[7] + 1).to_string(),
-        (values[7] + 2).to_string(),
-    ];
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    for _ in 0..2 {
-        let previous = host.initializations.lock().unwrap().len();
-        let output = runtime.block_on(host.script(&script));
-        assert_eq!(output.failure, None, "{output:?}");
-        assert_eq!(texts(&output), expected_text);
-        let events = host.initializations.lock().unwrap();
-        assert_eq!(count_initializations(&events[previous..]), expected_counts);
-    }
 }

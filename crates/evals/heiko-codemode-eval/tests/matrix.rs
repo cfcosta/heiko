@@ -3,7 +3,6 @@
 
 use std::{collections::BTreeMap, process::Command};
 
-use heiko_codemode::modules::Definition;
 use heiko_codemode_eval::{
     fixtures,
     matrix::{
@@ -16,6 +15,7 @@ use heiko_codemode_eval::{
     },
     runner::ReportedUsage,
 };
+use heiko_luau::Definition;
 use serde_json::{Value, json};
 
 #[test]
@@ -101,9 +101,7 @@ fn production_agent_matrix_matches_golden_and_independent_oracles() {
             && scope.unrelated_run_denied
             && scope.foreign_store_denied
     );
-    assert_eq!(module.development.nested.get("module_define"), Some(&1));
-    assert_eq!(module.development.nested.get("module_test"), Some(&1));
-    assert_eq!(module.development.nested.get("module_select"), Some(&1));
+    assert_eq!(module.development.nested.get("read"), Some(&1));
     assert!(module.development.simulated_sdk_usage.as_ref().is_some_and(
         |usage| usage.uncached_input_tokens.is_some()
             && usage.cached_input_tokens.is_some()
@@ -111,8 +109,7 @@ fn production_agent_matrix_matches_golden_and_independent_oracles() {
             && usage.output_tokens.is_some()
             && usage.usd.is_none()
     ));
-    assert_eq!(module.maintenance.nested.get("module_test"), Some(&1));
-    assert_eq!(module.maintenance.nested.get("module_select"), Some(&1));
+    assert_eq!(module.maintenance.nested.get("read"), Some(&1));
     assert_eq!(module.amortization.successful_reuse_runs, 8);
     assert_eq!(module.amortization.attempted_reuse_runs, 8);
     let all_reuse: usize =

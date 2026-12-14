@@ -15,12 +15,9 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use heiko_ai::message::Usage;
-use heiko_codemode::{
-    modules::Definition,
-    result::{Failure, Item},
-};
+use heiko_codemode::result::{Failure, Item};
 use heiko_decide::Decider;
-use heiko_luau::{Host, Options, Request, Source, ToolEntry};
+use heiko_luau::{Definition, Host, Options, Request, Source, ToolEntry};
 pub use heiko_luau::{ToolCall, ToolReply};
 use heiko_luau_plugins::{
     HEIKO_CLIENT_TEST_MODULE,

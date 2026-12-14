@@ -18,26 +18,20 @@
 //! Plugins' verdicts on a nested call
 //! ([`heiko_ui_plugin::CallData::nested_marks`]) mark its row in both.
 //!
-//! Each is a view tree (ADR 0045): the script, what it printed, a
-//! trace, a module's source and tests and a promotion's exact request
-//! open and close as the interface keeps them.
+//! Each is a view tree (ADR 0045): the script, what it printed, and a
+//! trace open and close as the interface keeps them.
 
-mod inbox;
 mod model;
 
 use heiko_ui_data::theme;
 use heiko_ui_plugin::{
-    Handle,
     Manifest,
     PluginStatus,
     UiPlugin,
     ViewCx,
     points::{self, AtRun},
 };
-pub use inbox::{inbox, inbox_items, promotion_item_id};
 pub use model::{
-    Action,
-    ActionReply,
     Calls,
     OPEN,
     Row,
@@ -48,7 +42,6 @@ pub use model::{
     code_key,
     compact_json_preview,
     counts,
-    decide_promotion,
     description,
     failure,
     inference_traces,
@@ -57,11 +50,9 @@ pub use model::{
     printed_key,
     receipt,
     script,
-    select_version,
     stored_rows,
     subject,
     trace_sections,
-    validate_selection,
     wall,
 };
 use serde_json::Value;
@@ -80,17 +71,6 @@ impl UiPlugin for CodemodeUi {
 
     fn name(&self) -> &'static str {
         PLUGIN
-    }
-
-    fn reply(&self, reply: Value, handle: &Handle) {
-        if let Ok(reply) = serde_json::from_value::<ActionReply>(reply) {
-            let title = if reply.error.starts_with("Promotion:") {
-                "Module promotion failed"
-            } else {
-                "Module selection failed"
-            };
-            handle.alert(title, reply.error);
-        }
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -113,55 +93,43 @@ impl UiPlugin for CodemodeUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new()
-            .contribute_many(points::INBOX, inbox)
-            .contribute(points::STATUS, |at: &AtRun, view| {
-                let scripts = view
-                    .cards(&at.run.id)
-                    .iter()
-                    .filter(|card| card.tool == NAME)
-                    .count();
-                let keys = view.state.map_or(0, |state| state.store.len());
-                let state = match (scripts, keys) {
-                    (0, 0) => "no scripts yet".to_owned(),
-                    (n, keys) => format!(
-                        "{} · {keys} stored",
-                        heiko_ui_data::format::counted(n, "script")
-                    ),
-                };
-                Some(PluginStatus {
-                    name: PLUGIN.into(),
-                    state,
-                    tone: theme::Tone::Quiet,
-                })
+        Manifest::new().contribute(points::STATUS, |at: &AtRun, view| {
+            let scripts = view
+                .cards(&at.run.id)
+                .iter()
+                .filter(|card| card.tool == NAME)
+                .count();
+            let keys = view.state.map_or(0, |state: &State| state.store.len());
+            let state = match (scripts, keys) {
+                (0, 0) => "no scripts yet".to_owned(),
+                (n, keys) => format!(
+                    "{} · {keys} stored",
+                    heiko_ui_data::format::counted(n, "script")
+                ),
+            };
+            Some(PluginStatus {
+                name: PLUGIN.into(),
+                state,
+                tone: theme::Tone::Quiet,
             })
+        })
     }
 
-    /// What a tree's buttons ask: the [`Action`] in their arguments,
-    /// or the script or an output item opened or closed.
+    /// What a tree's buttons ask: the script or an output item opened or
+    /// closed.
     fn on_action(
         &self,
         action: &str,
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        match action {
-            model::ACT => {
-                if let Ok(action) =
-                    serde_json::from_value::<Action>(args.clone())
-                {
-                    view.handle.act(action);
-                }
-            }
-            OPEN => {
-                if let (Some(key), Some(open)) = (
-                    args.get("key").and_then(Value::as_str),
-                    args.get("open").and_then(Value::as_bool),
-                ) {
-                    view.handle.set_ui(key, Some(Value::Bool(open)));
-                }
-            }
-            _ => {}
+        if action == OPEN
+            && let (Some(key), Some(open)) = (
+                args.get("key").and_then(Value::as_str),
+                args.get("open").and_then(Value::as_bool),
+            )
+        {
+            view.handle.set_ui(key, Some(Value::Bool(open)));
         }
     }
 }

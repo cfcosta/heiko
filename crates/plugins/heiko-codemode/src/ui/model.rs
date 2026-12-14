@@ -3,13 +3,11 @@
 
 use std::{collections::BTreeMap, io::Write};
 
-use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     CallData,
     CallResult,
     CardMark,
     Fold,
-    Handle,
     NestedMark,
     RunCx,
     step::{Call, Receipt, Went},
@@ -20,102 +18,12 @@ use serde_json::Value;
 use crate::{
     CallStatus,
     live::{DecideUpdate, InferUpdate},
-    modules,
-    promotion,
     result::{MAX_ARGS_CHARS, MAX_ERROR_CHARS, Returned, preview},
     store::{Record, Snapshot},
 };
 
-/// A button's action: carry out the [`Action`] its arguments hold.
-pub(super) const ACT: &str = "act";
-
 /// The action of the card's buttons: set the UI state `key` to `open`.
 pub const OPEN: &str = "open";
-
-/// A user request to select an already persisted immutable version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Action {
-    Select {
-        run: RunId,
-        name: String,
-        version: String,
-    },
-    Promote {
-        run: RunId,
-        request_id: String,
-        decision: promotion::Decision,
-    },
-}
-
-/// What the host half answers an [`Action`] it could not carry out.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActionReply {
-    pub error: String,
-}
-
-/// Validate against the run's persisted fork records, never the view state.
-pub fn validate_selection(
-    records: &[Value],
-    name: &str,
-    version: &str,
-) -> Result<modules::Record, String> {
-    for value in records {
-        if value.get("kind").and_then(Value::as_str) == Some("module")
-            && value.get("op").and_then(Value::as_str) == Some("define")
-            && value.pointer("/definition/version").and_then(Value::as_str)
-                == Some(version)
-            && value.pointer("/definition/name").and_then(Value::as_str)
-                == Some(name)
-        {
-            let record: Record = serde_json::from_value(value.clone())
-                .map_err(|_| {
-                    "The saved module definition is corrupt".to_owned()
-                })?;
-            if let Record::Module(modules::Record::Define { definition }) =
-                record
-            {
-                definition.verify().map_err(|error| {
-                    format!("The saved module definition is corrupt: {error}")
-                })?;
-            }
-        }
-    }
-    let library = modules::fold(records);
-    match library.versions().get(version) {
-        Some(definition) if definition.name() == name => {
-            Ok(modules::Record::Select {
-                name: name.to_owned(),
-                version: version.to_owned(),
-            })
-        }
-        Some(_) => Err("That version belongs to another module".into()),
-        None => Err("That module version is missing from this run".into()),
-    }
-}
-
-/// The inspector's button sends only run, name, and exact version.
-pub fn select_version(run: &RunId, name: &str, version: &str, handle: &Handle) {
-    handle.act(Action::Select {
-        run: run.clone(),
-        name: name.to_owned(),
-        version: version.to_owned(),
-    });
-}
-
-/// The button sends only the persisted request identity and decision.
-pub fn decide_promotion(
-    run: &RunId,
-    request_id: &str,
-    decision: promotion::Decision,
-    handle: &Handle,
-) {
-    handle.act(Action::Promote {
-        run: run.clone(),
-        request_id: request_id.to_owned(),
-        decision,
-    });
-}
 
 /// What a run's scripts kept in the store, as its records leave it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -125,14 +33,6 @@ pub struct State {
     pub store: Snapshot,
     /// The writes folded: one per script that wrote something.
     pub writes: usize,
-    /// Immutable module versions and the current version of each name.
-    pub modules: modules::Library,
-    /// Full immutable repository source snapshots, keyed by owning run ID.
-    pub repository_pins: BTreeMap<String, modules::RepositoryPin>,
-    /// Durable promotion requests and terminal decisions, suitable for phones.
-    pub promotions: Vec<promotion::Record>,
-    /// Serialized size of the folded promotion records.
-    pub promotion_bytes: usize,
     /// Private inference records; a start without a finish is interrupted.
     pub inference: Vec<crate::inference_trace::Record>,
 }
@@ -146,36 +46,6 @@ impl Fold for State {
             Record::Store(writes) => {
                 writes.apply(&mut self.store);
                 self.writes += 1;
-            }
-            Record::Module(record) => {
-                let _ = self.modules.apply(&record);
-            }
-            Record::RepositoryPin(pin) => {
-                if pin.verify().is_ok() {
-                    self.repository_pins.insert(pin.owner.clone(), pin);
-                }
-            }
-            Record::Promotion(record) => {
-                if self.promotion_bytes == 0 && !self.promotions.is_empty() {
-                    self.promotion_bytes = self
-                        .promotions
-                        .iter()
-                        .map(|item| {
-                            serde_json::to_vec(item)
-                                .map_or(0, |bytes| bytes.len())
-                        })
-                        .sum();
-                }
-                if self.promotions.len() < promotion::MAX_REQUESTS * 2 {
-                    let size = serde_json::to_vec(&record)
-                        .map_or(usize::MAX, |bytes| bytes.len());
-                    if self.promotion_bytes.saturating_add(size)
-                        <= promotion::MAX_FOLDED_BYTES
-                    {
-                        self.promotion_bytes += size;
-                        self.promotions.push(record);
-                    }
-                }
             }
             Record::Inference(record) => self.inference.push(record),
             Record::Artifact(_) | Record::Context { .. } => {}
@@ -624,46 +494,6 @@ pub fn description(decide: bool) -> String {
          single step — add a TypeSafe key in Models for in-script decisions."
             .to_owned()
     }
-}
-
-/// How the request `request` was decided in `records`: each decision
-/// of this exact request, by its id, its owner and its digest. None
-/// while it waits on the person.
-pub(super) fn decisions(
-    records: &[promotion::Record],
-    request: &promotion::Request,
-) -> Vec<promotion::Decision> {
-    records
-        .iter()
-        .filter_map(|record| match record {
-            promotion::Record::Decided(terminal)
-                if terminal.request_id == request.id
-                    && terminal.owner == request.owner
-                    && terminal.digest == request.digest =>
-            {
-                Some(terminal.decision)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// The promotion requests `run` made, in `records`' order.
-pub(super) fn requests_of<'a>(
-    records: &'a [promotion::Record],
-    run: &RunId,
-) -> Vec<&'a promotion::Request> {
-    records
-        .iter()
-        .filter_map(|record| match record {
-            promotion::Record::Requested(request)
-                if request.owner == run.0.as_ref() =>
-            {
-                Some(request.as_ref())
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// Compact JSON written into a byte cap; a large fake fixture never gets
