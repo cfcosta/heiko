@@ -18,43 +18,18 @@
 //! `Sequential` tool called by both may run alongside the other
 //! script's calls, as two tools that call tools would.
 
-use std::{
-    collections::BTreeSet,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use heiko_agent::{
     error::{PluginError, ToolError},
-    plugin::{
-        AskAttemptEnd,
-        AskObserver,
-        AskPermit,
-        Plugin,
-        PluginCtx,
-        PluginRun,
-        RunPlan,
-    },
+    plugin::{Plugin, PluginCtx, PluginRun, RunPlan},
     tool::{AgentTool, Catalog, ExecutionMode, Exposure, ToolCtx, ToolOutput},
 };
-use heiko_ai::{
-    message::{
-        ImageContent,
-        InputBlock,
-        Message,
-        StopReason,
-        Usage,
-        UserContent,
-        UserMessage,
-    },
-    responses::request::{ReasoningEffort, Settings},
-};
+use heiko_ai::message::{ImageContent, InputBlock, Usage};
 use heiko_decide::Decider;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     Host,
@@ -66,9 +41,8 @@ use crate::{
     ToolEntry,
     ToolReply,
     description::{self, NAME},
-    inference::InferRequest,
-    inference_budget::{Budget, Limits, Permit},
-    inference_trace::{self, Attempt, AttemptOutcome, UsageProvenance},
+    inference_budget::{Budget, Limits},
+    inference_trace,
     options,
     run,
     signature::{self, CATALOG_BUDGET_TOKENS},
@@ -92,6 +66,7 @@ pub struct Codemode {
     tool: Arc<CodemodeTool>,
     inference_limits: Limits,
     inference_model: Option<String>,
+    fast_model: Option<String>,
     keep_direct: Vec<String>,
 }
 
@@ -103,6 +78,7 @@ impl Codemode {
             tool: Arc::new(CodemodeTool::new(decide, None)),
             inference_limits: Limits::default(),
             inference_model: None,
+            fast_model: None,
             keep_direct: Vec::new(),
         }
     }
@@ -127,6 +103,13 @@ impl Codemode {
     /// Override the host model for inference calls.
     pub fn with_inference_model(mut self, model: impl Into<String>) -> Self {
         self.inference_model = Some(model.into());
+        self
+    }
+
+    /// Set the default fast-tier model used for leaf (`depth = 0`) inference
+    /// calls when neither a per-call `model` nor `with_inference_model` is set.
+    pub fn with_fast_model(mut self, model: impl Into<String>) -> Self {
+        self.fast_model = Some(model.into());
         self
     }
 
@@ -177,436 +160,6 @@ impl Default for Codemode {
     }
 }
 
-fn infer_output_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "ok": {"type": "boolean"},
-            "value": {},
-            "trace_id": {"type": "string"},
-            "usage": {"type": "object"},
-            "error": {"type": ["string", "null"]}
-        },
-        "required": ["ok", "value", "trace_id", "usage", "error"],
-        "additionalProperties": false
-    })
-}
-
-/// Store before reporting so a failed write never looks terminal in the UI.
-async fn publish_inference(
-    plugin: &PluginCtx,
-    record: inference_trace::Record,
-) -> Result<(), String> {
-    let record = store::Record::Inference(record);
-    plugin
-        .record(&record)
-        .await
-        .map_err(|error| error.to_string())?;
-    let body =
-        serde_json::to_value(&record).map_err(|error| error.to_string())?;
-    plugin.report(body);
-    Ok(())
-}
-
-/// This tool exists only in one run's plan, so its budget cannot leak to
-/// another run that shares the Codemode plugin.
-struct InferTool {
-    budget: Arc<Budget>,
-    model: String,
-    reasoning: Option<ReasoningEffort>,
-    parameters: Value,
-    output_schema: Value,
-}
-
-struct InferObserver {
-    budget: Arc<Budget>,
-    plugin: PluginCtx,
-    trace_id: String,
-    attempts: Arc<Mutex<Vec<Attempt>>>,
-    reservations: Arc<Mutex<Vec<u32>>>,
-    updates: heiko_agent::tool::ToolUpdates,
-}
-
-struct InferAttempt {
-    permit: Permit,
-    number: u32,
-    attempts: Arc<Mutex<Vec<Attempt>>>,
-    reported: bool,
-    updates: heiko_agent::tool::ToolUpdates,
-}
-
-#[async_trait]
-impl AskObserver for InferObserver {
-    async fn admit(
-        &self,
-        attempt: u32,
-        cancel: &CancellationToken,
-    ) -> Result<Box<dyn AskPermit>, String> {
-        let permit = self.budget.admit(cancel).await?;
-        // Noted before its record is written: a cancel during the write
-        // leaves it listed as interrupted, whether or not the write landed.
-        self.reservations.lock().unwrap().push(attempt);
-        publish_inference(
-            &self.plugin,
-            inference_trace::Record::Attempt {
-                trace_id: self.trace_id.clone(),
-                owner: self.plugin.run.clone(),
-                number: attempt,
-            },
-        )
-        .await
-        .map_err(|error| {
-            format!("cannot reserve inference attempt: {error}")
-        })?;
-        self.updates
-            .send(ToolOutput::text(format!("attempt {attempt} started")));
-        Ok(Box::new(InferAttempt {
-            permit,
-            number: attempt,
-            attempts: self.attempts.clone(),
-            reported: false,
-            updates: self.updates.clone(),
-        }))
-    }
-}
-
-impl AskPermit for InferAttempt {
-    fn report(&mut self, usage: &Usage, end: AskAttemptEnd) {
-        if self.reported {
-            return;
-        }
-        self.reported = true;
-        if end != AskAttemptEnd::Finished {
-            self.permit.block_incomplete();
-        }
-        self.permit.report(usage);
-        let outcome = match end {
-            AskAttemptEnd::Finished => AttemptOutcome::Finished,
-            AskAttemptEnd::Cancelled => AttemptOutcome::Cancelled,
-            AskAttemptEnd::BrokeGrammar => AttemptOutcome::BrokeGrammar,
-            AskAttemptEnd::NoTerminal => AttemptOutcome::NoTerminal,
-            AskAttemptEnd::OpenFailed => AttemptOutcome::OpenFailed,
-        };
-        let usage_provenance = if end != AskAttemptEnd::Finished {
-            UsageProvenance::Unknown
-        } else if *usage == Usage::default() {
-            UsageProvenance::SdkZeroOrDefault
-        } else {
-            UsageProvenance::SdkReported
-        };
-        self.attempts.lock().unwrap().push(Attempt {
-            number: self.number,
-            outcome,
-            reported_usage: usage.clone(),
-            usage_provenance,
-        });
-        self.updates.send(ToolOutput::text(format!(
-            "attempt {} · {:?} · reported ${:.6}{}",
-            self.number,
-            outcome,
-            usage.cost.total,
-            if usage_provenance == UsageProvenance::Unknown {
-                " · final usage unknown"
-            } else {
-                ""
-            },
-        )));
-    }
-}
-
-/// A dropped tool future must not allow further admissions in this run.
-struct TraceCompletionGuard {
-    budget: Arc<Budget>,
-    terminal_stored: bool,
-}
-
-impl Drop for TraceCompletionGuard {
-    fn drop(&mut self) {
-        if !self.terminal_stored {
-            self.budget.block_incomplete();
-        }
-    }
-}
-
-impl InferTool {
-    fn output(
-        &self,
-        value: Value,
-        trace_id: &str,
-        usage: Usage,
-        error: Option<String>,
-        output_limit: bool,
-        usage_complete: bool,
-    ) -> Result<ToolOutput, ToolError> {
-        let body = json!({
-            "ok": error.is_none(),
-            "value": value,
-            "trace_id": trace_id,
-            "usage": usage,
-            "error": error,
-        });
-        let output = ToolOutput {
-            content: vec![InputBlock::text(body.to_string())],
-            details: Some(
-                json!({"provider_output_limit": output_limit, "usage": usage, "usage_complete": usage_complete}),
-            ),
-            structured: Some(body),
-        };
-        if output
-            .structured
-            .as_ref()
-            .is_some_and(|body| body["ok"] == false)
-        {
-            Err(ToolError::output(output))
-        } else {
-            Ok(output)
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for InferTool {
-    fn name(&self) -> &str {
-        "infer"
-    }
-
-    fn description(&self) -> &str {
-        "Ask an isolated model with an explicit task and JSON context. Returns {ok, value, trace_id, usage, error}."
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn output_schema(&self) -> Option<&Value> {
-        Some(&self.output_schema)
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Nested
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        let trace_id = uuid::Uuid::now_v7().to_string();
-        let Some(plugin) = ctx.plugin().cloned() else {
-            return self.output(
-                Value::Null,
-                &trace_id,
-                Usage::default(),
-                Some("infer requires its plugin context".into()),
-                false,
-                true,
-            );
-        };
-        // A script asks the run's model: it cannot pick another.
-        let parsed =
-            InferRequest::parse(args).and_then(|request| match request.model {
-                Some(_) => Err("infer here asks the run's model; `model` \
-                                is not taken"
-                    .to_owned()),
-                None => Ok(request),
-            });
-        let output_limit =
-            parsed.is_ok() && plugin.supports_output_token_limit();
-        let (task, context, schema) = match &parsed {
-            Ok(req) => {
-                (req.task.clone(), req.context.clone(), req.schema.clone())
-            }
-            Err(_) => (String::new(), Value::Null, None),
-        };
-        let started = inference_trace::Record::Started {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            task,
-            context,
-            schema,
-            model: self.model.clone(),
-            effort: self
-                .reasoning
-                .map(|effort| format!("{effort:?}").to_lowercase()),
-        };
-        if let Err(error) = publish_inference(&plugin, started).await {
-            return self.output(
-                Value::Null,
-                &trace_id,
-                Usage::default(),
-                Some(format!(
-                    "inference trace {trace_id} could not start: {error}; no provider attempt was made"
-                )),
-                output_limit,
-                true,
-            );
-        }
-        let mut completion = TraceCompletionGuard {
-            budget: self.budget.clone(),
-            terminal_stored: false,
-        };
-        let (
-            value,
-            error,
-            complete,
-            raw_output,
-            raw_output_truncated,
-            attempts,
-            reported,
-        ) = match parsed {
-            Err(error) => (
-                Value::Null,
-                Some(error),
-                true,
-                None,
-                false,
-                Vec::new(),
-                Usage::default(),
-            ),
-            Ok(request) => {
-                let settings = Settings {
-                    model: self.model.clone(),
-                    instructions: Some(crate::inference::INSTRUCTIONS.into()),
-                    tools: Vec::new(),
-                    reasoning: request.effort.or(self.reasoning),
-                    text_format: request.text_format(),
-                    max_output_tokens: output_limit.then_some(2048),
-                    ..Settings::default()
-                };
-                let input = [Message::User(UserMessage {
-                    content: UserContent::Text(request.input_text()),
-                    timestamp: plugin.now(),
-                })];
-                let attempts = Arc::new(Mutex::new(Vec::new()));
-                let reservations = Arc::new(Mutex::new(Vec::new()));
-                let observer = InferObserver {
-                    budget: self.budget.clone(),
-                    plugin: plugin.clone(),
-                    trace_id: trace_id.clone(),
-                    attempts: attempts.clone(),
-                    reservations: reservations.clone(),
-                    updates: ctx.updates.clone(),
-                };
-                let response = tokio::select! {
-                    biased;
-                    _ = ctx.cancel.cancelled() => Err("inference cancelled".to_owned()),
-                    _ = tokio::time::sleep_until(self.budget.deadline()) => Err("inference deadline reached".to_owned()),
-                    answer = plugin.ask_observed(settings, &input, &observer) => answer.map_err(|error| error.to_string()),
-                };
-                let mut attempts = attempts.lock().unwrap().clone();
-                let reservations = reservations.lock().unwrap().clone();
-                for number in reservations {
-                    if !attempts.iter().any(|attempt| attempt.number == number)
-                    {
-                        attempts.push(Attempt {
-                            number,
-                            outcome: AttemptOutcome::Interrupted,
-                            reported_usage: Usage::default(),
-                            usage_provenance: UsageProvenance::Unknown,
-                        });
-                    }
-                }
-                attempts.sort_by_key(|attempt| attempt.number);
-                let complete = attempts.iter().all(|attempt| {
-                    attempt.outcome == AttemptOutcome::Finished
-                        && attempt.usage_provenance != UsageProvenance::Unknown
-                });
-                if !complete {
-                    self.budget.block_incomplete();
-                }
-                let mut reported = Usage::default();
-                for attempt in &attempts {
-                    reported += &attempt.reported_usage;
-                }
-                let raw_output =
-                    response.as_ref().ok().map(|answer| answer.text());
-                let (raw_output, raw_output_truncated) = raw_output
-                    .as_deref()
-                    .map(inference_trace::bounded_raw_output)
-                    .map_or((None, false), |(raw, truncated)| {
-                        (Some(raw), truncated)
-                    });
-                let result = response.and_then(|answer| {
-                    if ctx.cancel.is_cancelled() {
-                        return Err("inference cancelled".into());
-                    }
-                    if tokio::time::Instant::now() >= self.budget.deadline() {
-                        return Err("inference deadline reached".into());
-                    }
-                    if answer.tool_calls().next().is_some() {
-                        return Err(
-                            "inference returned tool calls that cannot be executed"
-                                .into(),
-                        );
-                    }
-                    match answer.stop_reason {
-                        StopReason::Stop => request.decode_answer(&answer.text()),
-                        StopReason::Length => {
-                            Err("inference output was truncated".into())
-                        }
-                        StopReason::ToolUse => Err(
-                            "inference requested a tool that cannot be executed"
-                                .into(),
-                        ),
-                        StopReason::Error | StopReason::Aborted => {
-                            Err(answer.error_message.unwrap_or_else(|| {
-                                format!(
-                                    "inference stopped: {:?}",
-                                    answer.stop_reason
-                                )
-                            }))
-                        }
-                    }
-                });
-                let (mut value, mut error) = match result {
-                    Ok(value) => (value, None),
-                    Err(error) => (Value::Null, Some(error)),
-                };
-                if !complete {
-                    value = Value::Null;
-                    error = Some(format!(
-                        "inference trace {trace_id} has incomplete attempt usage; use a new run or fork"
-                    ));
-                }
-                (
-                    value,
-                    error,
-                    complete,
-                    raw_output,
-                    raw_output_truncated,
-                    attempts,
-                    reported,
-                )
-            }
-        };
-        let finished = inference_trace::Record::Finished {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            complete,
-            selected: error.is_none().then(|| value.clone()),
-            raw_output,
-            raw_output_truncated,
-            error: error.clone(),
-            attempts,
-            total_usage: reported.clone(),
-        };
-        if let Err(publish_error) = publish_inference(&plugin, finished).await {
-            return self.output(
-                Value::Null,
-                &trace_id,
-                reported,
-                Some(format!(
-                    "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
-                )),
-                output_limit,
-                false,
-            );
-        }
-        completion.terminal_stored = true;
-        self.output(value, &trace_id, reported, error, output_limit, complete)
-    }
-}
-
 #[async_trait]
 impl Plugin for Codemode {
     fn name(&self) -> &str {
@@ -634,14 +187,13 @@ impl Plugin for Codemode {
             .map_err(PluginError::from)?;
         let budget = Budget::restored(self.inference_limits, restored)
             .map_err(PluginError::from)?;
-        let model = self.inference_model.as_deref().unwrap_or(plan.model());
-        let infer = Arc::new(InferTool {
+        let infer = Arc::new(crate::infer_recursive::InferTool::new(
             budget,
-            model: model.to_owned(),
-            reasoning: plan.reasoning,
-            parameters: InferRequest::parameters(),
-            output_schema: infer_output_schema(),
-        });
+            plan.model().to_owned(),
+            self.inference_model.clone(),
+            self.fast_model.clone(),
+            plan.reasoning,
+        ));
         plan.add_tool(infer);
         let tools: Vec<ToolEntry> = plan
             .tools()
@@ -986,7 +538,7 @@ struct InferDetails {
 
 /// Only the reserved infer tool may supply display usage. Neither the
 /// readable JSON value nor another tool's details can set it.
-fn script_reply_with_usage(
+pub(crate) fn script_reply_with_usage(
     has_output_schema: bool,
     infer: bool,
     result: Result<ToolOutput, ToolError>,

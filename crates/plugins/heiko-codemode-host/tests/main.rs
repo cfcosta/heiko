@@ -6,6 +6,7 @@ mod common;
 
 mod decide;
 mod http;
+mod infer_recursive;
 mod infer_tool;
 mod inference;
 mod inference_budget;

@@ -311,7 +311,9 @@ impl Host {
         choice: &ModelChoice,
         others: &[RepoSlot],
     ) -> RunCtx {
-        let services = self.provided(Services::default());
+        let services = self.provided(
+            Services::default().offer(names::MODEL, self.plugin_model()),
+        );
         RunCtx {
             kind,
             project: self.project_ctx_of(repo),
@@ -504,7 +506,10 @@ impl Host {
             models: self.models(),
             // A plugin that runs others leaves out those the kind names.
             provided: self
-                .provided(Services::default())
+                .provided(
+                    Services::default()
+                        .offer(names::MODEL, self.plugin_model()),
+                )
                 .with(heiko_ui_plugin::LeftOut(without)),
             repo_launcher,
         }

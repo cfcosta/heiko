@@ -164,6 +164,11 @@ impl Budget {
         }
     }
 
+    /// The configured limits for this budget.
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
     /// Shared deadline for admission, provider work, and answer validation.
     pub fn deadline(&self) -> Instant {
         self.deadline

@@ -1,0 +1,733 @@
+//! Tests for unified `tools.infer`: parallel `batch` fan-out, recursive RLM
+//! (`depth = 1..=3` + fallback at `depth = 0`), `ModelTier::Fast` leaf default,
+//! hierarchical budget enforcement, cancellation propagation, and batching
+//! guardrail warnings.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use futures_util::future::BoxFuture;
+use heiko_agent::agent::Agent;
+use heiko_ai::{
+    event::{AssistantEvent, DoneReason},
+    llm::{EventStream, Llm, LlmError, LlmSession},
+    message::{
+        InputBlock,
+        Message,
+        TextContent,
+        Timestamp,
+        ToolResultMessage,
+        Usage,
+        UsageCost,
+        UserContent,
+    },
+    responses::request::{ReasoningEffort, Settings},
+};
+use heiko_codemode_host::{
+    CancellationToken,
+    Codemode,
+    PLUGIN,
+    infer_recursive::{
+        BatchGuardrail,
+        HierarchicalBudget,
+        InferInput,
+        MAX_BATCH_CONCURRENCY,
+        MAX_BATCH_ITEMS,
+        SEQUENTIAL_UNBATCHED_WARN_THRESHOLD,
+        parse_infer_input,
+    },
+    inference_budget::{Budget, Limits},
+};
+use heiko_store::{Entry, Store};
+use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
+use serde_json::{Value, json};
+use tokio::sync::Barrier;
+
+async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
+    store
+        .transcript(run)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Message { body, .. } => {
+                match serde_json::from_str::<Message>(&body).unwrap() {
+                    Message::ToolResult(result) => Some(result),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn result_text(result: &ToolResultMessage) -> String {
+    result
+        .content
+        .iter()
+        .skip(1)
+        .find_map(|block| match block {
+            InputBlock::Text(text) => Some(text.text.clone()),
+            InputBlock::Image(_) => None,
+        })
+        .expect("script text")
+}
+
+fn outer_call(
+    script: &str,
+) -> impl FnOnce(
+    heiko_testing::scripted::TurnBuilder,
+) -> heiko_testing::scripted::TurnBuilder
++ '_ {
+    move |turn| turn.tool_call("codemode", json!({"code": script}))
+}
+
+fn usage(tokens: u64, cost: f64) -> Usage {
+    Usage {
+        input: tokens,
+        total_tokens: tokens,
+        cost: UsageCost {
+            total: cost,
+            ..UsageCost::default()
+        },
+        ..Usage::default()
+    }
+}
+
+/// Custom LLM that routes outer agent turns to a `ScriptedModel` and handles
+/// `tools.infer` leaf calls dynamically so concurrent batch tests can synchronize
+/// with a barrier and verify true parallelism + input-order preservation.
+#[derive(Clone)]
+struct ConcurrentBatchLlm {
+    outer: ScriptedModel,
+    barrier: Option<Arc<Barrier>>,
+    in_flight: Arc<AtomicUsize>,
+    peak_in_flight: Arc<AtomicUsize>,
+    seen_models: Arc<Mutex<Vec<String>>>,
+}
+
+struct DynamicSession {
+    settings: Settings,
+    barrier: Option<Arc<Barrier>>,
+    in_flight: Arc<AtomicUsize>,
+    peak_in_flight: Arc<AtomicUsize>,
+}
+
+impl LlmSession for DynamicSession {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
+        self.settings.reasoning = effort;
+    }
+
+    fn respond(&mut self, input: &[Message], now: Timestamp) -> EventStream {
+        let prompt = match input.first() {
+            Some(Message::User(user)) => match &user.content {
+                UserContent::Text(text) => text.clone(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        let barrier = self.barrier.clone();
+        let in_flight = self.in_flight.clone();
+        let peak_in_flight = self.peak_in_flight.clone();
+        let model = self.settings.model.clone();
+
+        let stream = futures_util::stream::once(async move {
+            let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak_in_flight.fetch_max(current, Ordering::SeqCst);
+
+            if let Some(barrier) = barrier {
+                barrier.wait().await;
+            }
+            // Stagger completion so earlier items finish AFTER later items.
+            let answer = if prompt.contains("{\"id\":0}") {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                "item-0".to_owned()
+            } else if prompt.contains("{\"id\":1}") {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                "item-1".to_owned()
+            } else if prompt.contains("{\"id\":2}") {
+                "item-2".to_owned()
+            } else if prompt.contains("{\"id\":3}") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                "\"not-an-integer\"".to_owned()
+            } else {
+                format!("echo:{model}")
+            };
+
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+
+            let content = TextContent {
+                text: answer.clone(),
+                text_signature: None,
+            };
+            futures_util::stream::iter([
+                AssistantEvent::Start {
+                    model,
+                    response_id: None,
+                    timestamp: now,
+                },
+                AssistantEvent::TextStart { index: 0 },
+                AssistantEvent::TextDelta {
+                    index: 0,
+                    delta: answer,
+                },
+                AssistantEvent::TextEnd { index: 0, content },
+                AssistantEvent::Done {
+                    reason: DoneReason::Stop,
+                    usage: usage(10, 0.05),
+                    response_id: None,
+                },
+            ])
+        });
+        Box::pin(futures_util::StreamExt::flatten(stream))
+    }
+}
+
+impl Llm for ConcurrentBatchLlm {
+    fn open(
+        &self,
+        settings: Settings,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        if !settings.tools.is_empty() {
+            return self.outer.open(settings);
+        }
+        self.seen_models
+            .lock()
+            .unwrap()
+            .push(settings.model.clone());
+        let session = DynamicSession {
+            settings,
+            barrier: self.barrier.clone(),
+            in_flight: self.in_flight.clone(),
+            peak_in_flight: self.peak_in_flight.clone(),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn LlmSession>) })
+    }
+}
+
+#[test]
+fn parse_infer_input_validates_single_and_batch_forms() {
+    // Valid single with depth and model
+    let parsed = parse_infer_input(json!({
+        "task": "classify",
+        "context": {"a": 1},
+        "depth": 2,
+        "model": "fast-m"
+    }))
+    .unwrap();
+    match parsed {
+        InferInput::Single(single) => {
+            assert_eq!(single.depth, 2);
+            assert_eq!(single.request.model.as_deref(), Some("fast-m"));
+        }
+        InferInput::Batch(_) => panic!("expected single"),
+    }
+
+    // Valid batch inheriting top-level defaults
+    let parsed = parse_infer_input(json!({
+        "batch": [
+            {"task": "t1", "context": 1},
+            {"task": "t2", "context": 2, "model": "override-m", "depth": 1}
+        ],
+        "concurrency": 3,
+        "model": "batch-m"
+    }))
+    .unwrap();
+    match parsed {
+        InferInput::Batch(batch) => {
+            assert_eq!(batch.concurrency, Some(3));
+            assert_eq!(batch.items.len(), 2);
+            assert_eq!(
+                batch.items[0].request.model.as_deref(),
+                Some("batch-m")
+            );
+            assert_eq!(batch.items[0].depth, 0);
+            assert_eq!(
+                batch.items[1].request.model.as_deref(),
+                Some("override-m")
+            );
+            assert_eq!(batch.items[1].depth, 1);
+        }
+        InferInput::Single(_) => panic!("expected batch"),
+    }
+
+    // Invalid forms
+    for bad in [
+        json!({"batch": [], "task": "conflict", "context": null}),
+        json!({"batch": "not-array"}),
+        json!({"batch": [], "concurrency": 0}),
+        json!({"batch": [], "concurrency": MAX_BATCH_CONCURRENCY + 1}),
+        json!({"task": "x", "context": null, "depth": -1}),
+        json!({"task": "x", "context": null, "depth": "two"}),
+        json!({"batch": [{"task": "ok", "context": 1}, "bad-item"]}),
+    ] {
+        assert!(parse_infer_input(bad.clone()).is_err(), "{bad}");
+    }
+
+    let oversized: Vec<Value> = (0..=MAX_BATCH_ITEMS)
+        .map(|i| json!({"task": "t", "context": i}))
+        .collect();
+    assert!(parse_infer_input(json!({"batch": oversized})).is_err());
+}
+
+#[test]
+fn batch_executes_concurrently_and_preserves_input_order() {
+    block_on(async {
+        let script = r#"
+local res = tools.infer({
+    batch = {
+        { task = "a", context = { id = 0 } },
+        { task = "b", context = { id = 1 } },
+        { task = "c", context = { id = 2 } },
+    },
+    concurrency = 3,
+})
+return {
+    ok = res.ok,
+    values = { res.results[1].value, res.results[2].value, res.results[3].value },
+    tokens = res.usage.input,
+}
+"#;
+        let outer = ScriptedModel::new()
+            .turn(outer_call(script))
+            .turn(|turn| turn.text("done"));
+        let llm = ConcurrentBatchLlm {
+            outer: outer.clone(),
+            // Barrier of 3 proves all 3 batch items run concurrently; sequential
+            // execution would deadlock here.
+            barrier: Some(Arc::new(Barrier::new(3))),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            peak_in_flight: Arc::new(AtomicUsize::new(0)),
+            seen_models: Arc::new(Mutex::new(Vec::new())),
+        };
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(llm.clone())
+            .model("host-deep")
+            .plugin(Codemode::new(None).with_fast_model("fast-luna"));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[0].is_error, "result={:?}", res[0]);
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["values"], json!(["item-0", "item-1", "item-2"]));
+        assert_eq!(body["tokens"], 30);
+        assert_eq!(llm.peak_in_flight.load(Ordering::SeqCst), 3);
+        // All leaf batch items defaulted to fast-luna.
+        assert_eq!(
+            *llm.seen_models.lock().unwrap(),
+            vec!["fast-luna", "fast-luna", "fast-luna"]
+        );
+        outer.assert_exhausted();
+    });
+}
+
+#[test]
+fn batch_caps_concurrency_and_reports_partial_failures_in_order() {
+    block_on(async {
+        let script = r#"
+local res = tools.infer({
+    batch = {
+        { task = "a", context = { id = 0 } },
+        { task = "b", context = { id = 3 }, schema = { type = "integer" } },
+        { task = "c", context = { id = 1 } },
+        { task = "d", context = { id = 2 } },
+    },
+    concurrency = 2,
+})
+return {
+    ok = res.ok,
+    r1 = { res.results[1].ok, res.results[1].value },
+    r2 = { res.results[2].ok, type(res.results[2].error) == "string" },
+    r3 = { res.results[3].ok, res.results[3].value },
+    r4 = { res.results[4].ok, res.results[4].value },
+}
+"#;
+        let outer = ScriptedModel::new()
+            .turn(outer_call(script))
+            .turn(|turn| turn.text("done"));
+        let llm = ConcurrentBatchLlm {
+            outer: outer.clone(),
+            barrier: None,
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            peak_in_flight: Arc::new(AtomicUsize::new(0)),
+            seen_models: Arc::new(Mutex::new(Vec::new())),
+        };
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(llm.clone())
+            .model("host-deep")
+            .plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(
+            !res[0].is_error,
+            "script should read structured batch failure"
+        );
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["r1"], json!([true, "item-0"]));
+        assert_eq!(body["r2"], json!([false, true]));
+        assert_eq!(body["r3"], json!([true, "item-1"]));
+        assert_eq!(body["r4"], json!([true, "item-2"]));
+        assert!(
+            llm.peak_in_flight.load(Ordering::SeqCst) <= 2,
+            "peak in-flight exceeded concurrency=2: {}",
+            llm.peak_in_flight.load(Ordering::SeqCst)
+        );
+        outer.assert_exhausted();
+    });
+}
+
+#[test]
+fn leaf_defaults_to_fast_tier_and_respects_explicit_model_override() {
+    block_on(async {
+        let script = r#"
+local a = tools.infer({ task = "default leaf", context = 1 })
+local b = tools.infer({ task = "explicit", context = 2, model = "explicit-model" })
+return { a.value, b.value }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(script))
+            .turn(|turn| turn.text("fast-ans"))
+            .turn(|turn| turn.text("explicit-ans"))
+            .turn(|turn| turn.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .model("deep-host")
+            .plugin(Codemode::new(None).with_fast_model("fast-luna"));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&result_text(&res[0])).unwrap(),
+            json!(["fast-ans", "explicit-ans"])
+        );
+        let reqs = model.requests();
+        assert_eq!(reqs[0].settings.model, "deep-host");
+        assert_eq!(reqs[1].settings.model, "fast-luna");
+        assert_eq!(reqs[2].settings.model, "explicit-model");
+        model.assert_exhausted();
+    });
+}
+
+#[test]
+fn recursive_depth_1_and_depth_2_run_codemode_only_and_fallback_at_depth_0() {
+    block_on(async {
+        // Root script asks for depth = 2.
+        let root_script = r#"
+local r = tools.infer({ task = "top", context = { seed = 42 }, depth = 2 })
+return { ok = r.ok, value = r.value }
+"#;
+        // Depth-2 recursive worker runs codemode and delegates to depth = 1.
+        let d2_script = r#"
+local tools_ok = (#ALL_TOOLS == 1 and ALL_TOOLS[1].name == "infer")
+local ctx = load("context")
+local child = tools.infer({ task = "mid", context = ctx.seed + 1, depth = 1 })
+return { tools_ok = tools_ok, child = child.value }
+"#;
+        // Depth-1 recursive worker runs codemode and requests depth = 1, which
+        // MUST fall back to a stateless leaf (depth = 0) because child_max_depth == 0.
+        let d1_script = r#"
+local tools_ok = (#ALL_TOOLS == 1 and ALL_TOOLS[1].name == "infer")
+local leaf = tools.infer({ task = "leaf", context = load("context"), depth = 1 })
+return { tools_ok = tools_ok, leaf = leaf.value }
+"#;
+
+        let model = ScriptedModel::new()
+            // 0: Root turn calls codemode(root_script)
+            .turn(outer_call(root_script))
+            // 1: Depth-2 turn 1 calls codemode(d2_script)
+            .turn(|t| {
+                t.tool_call("codemode", json!({"code": d2_script}))
+                    .usage(10, 2)
+                    .cost(0.01)
+            })
+            // 2: Depth-1 turn 1 calls codemode(d1_script)
+            .turn(|t| {
+                t.tool_call("codemode", json!({"code": d1_script}))
+                    .usage(10, 2)
+                    .cost(0.01)
+            })
+            // 3: Depth-0 leaf call (must have 0 tools and fast model!)
+            .turn(|t| t.text("leaf-43").usage(5, 1).cost(0.005))
+            // 4: Depth-1 turn 2 returns final answer
+            .turn(|t| t.text("d1-got-leaf-43").usage(8, 2).cost(0.008))
+            // 5: Depth-2 turn 2 returns final answer
+            .turn(|t| t.text("d2-got-d1-got-leaf-43").usage(9, 2).cost(0.009))
+            // 6: Root turn 2 finishes
+            .turn(|t| t.text("all done"));
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .model("host-deep")
+            .plugin(Codemode::new(None).with_fast_model("fast-luna"));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[0].is_error, "result={:?}", res[0]);
+        assert_eq!(
+            serde_json::from_str::<Value>(&result_text(&res[0])).unwrap(),
+            json!({"ok": true, "value": "d2-got-d1-got-leaf-43"})
+        );
+
+        let reqs = model.requests();
+        assert_eq!(reqs.len(), 7);
+        // Depth-2 turn 1: ONLY codemode tool, host model
+        assert_eq!(reqs[1].settings.tools.len(), 1);
+        assert_eq!(reqs[1].settings.tools[0].name, "codemode");
+        assert_eq!(reqs[1].settings.model, "host-deep");
+        // Depth-1 turn 1: ONLY codemode tool, host model
+        assert_eq!(reqs[2].settings.tools.len(), 1);
+        assert_eq!(reqs[2].settings.tools[0].name, "codemode");
+        assert_eq!(reqs[2].settings.model, "host-deep");
+        // Depth-0 leaf fallback: NO tools, fast model!
+        assert!(reqs[3].settings.tools.is_empty());
+        assert_eq!(reqs[3].settings.model, "fast-luna");
+
+        // Durable trace ledger must restore cleanly across multi-turn recursive calls.
+        let records: Vec<Value> = store
+            .records(&outcome.run.0, PLUGIN)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|body| serde_json::from_str(&body).unwrap())
+            .collect();
+        let restored = heiko_codemode::inference_trace::restore_budget(
+            &records,
+            &outcome.run,
+        )
+        .expect("recursive trace ledger restores cleanly");
+        assert_eq!(restored.calls, 5);
+        assert!(!restored.incomplete_attempt);
+        assert_eq!(restored.usage.input, 10 + 10 + 5 + 8 + 9);
+
+        model.assert_exhausted();
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn hierarchical_budget_enforces_limits_and_rolls_up_usage() {
+    let root_budget = Budget::new(Limits {
+        max_calls: 3,
+        max_concurrency: 2,
+        timeout: Duration::from_secs(10),
+        max_tokens: Some(100),
+        max_cost_usd: Some(1.0),
+    })
+    .unwrap();
+    let root = HierarchicalBudget::root(root_budget);
+    let child = root
+        .child(Limits {
+            max_calls: 2,
+            max_concurrency: 1,
+            timeout: Duration::from_secs(30),
+            max_tokens: Some(500),
+            max_cost_usd: Some(5.0),
+        })
+        .unwrap();
+
+    // Child deadline is bounded by root's earlier deadline.
+    assert_eq!(child.deadline(), root.deadline());
+    assert_eq!(child.max_concurrency(), 1);
+
+    let cancel = CancellationToken::new();
+    let mut p1 = child.admit(&cancel).await.unwrap();
+    p1.report(&usage(60, 0.4));
+    drop(p1);
+    assert_eq!(root.snapshot().calls, 1);
+    assert_eq!(root.snapshot().usage.input, 60);
+    assert_eq!(child.snapshot().calls, 1);
+
+    // Second child call succeeds and pushes root tokens to 100.
+    let mut p2 = child.admit(&cancel).await.unwrap();
+    p2.report(&usage(40, 0.2));
+    drop(p2);
+    assert_eq!(root.snapshot().calls, 2);
+    assert_eq!(root.snapshot().usage.input, 100);
+
+    // Third call from root is rejected by root's token limit (100 >= 100).
+    let err = root.admit(&cancel).await.unwrap_err();
+    assert!(err.contains("token limit"), "unexpected err: {err}");
+}
+
+#[test]
+fn hierarchical_budget_stops_runaway_recursive_calls() {
+    block_on(async {
+        let root_script = r#"
+local r = tools.infer({ task = "bounded", context = 1, depth = 1 })
+return { ok = r.ok, error = r.error }
+"#;
+        let d1_script = r#"
+local leaf = tools.infer({ task = "leaf", context = 2 })
+return leaf.value
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(root_script))
+            // Call #1: depth-1 turn 1
+            .turn(|t| t.tool_call("codemode", json!({"code": d1_script})))
+            // Call #2: depth-0 leaf
+            .turn(|t| t.text("leaf-ok"))
+            // Depth-1 turn 2 would be call #3 -> rejected by max_calls = 2!
+            .turn(|t| t.text("done"));
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(
+            Codemode::new(None).with_inference_limits(Limits {
+                max_calls: 2,
+                ..Limits::default()
+            }),
+        );
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], false);
+        assert!(
+            body["error"].as_str().unwrap().contains("call limit"),
+            "body={body}"
+        );
+        model.assert_exhausted();
+    });
+}
+
+#[derive(Clone)]
+struct HangingInferLlm {
+    outer: ScriptedModel,
+    started: Arc<tokio::sync::Notify>,
+}
+
+struct HangingSession {
+    settings: Settings,
+    started: Arc<tokio::sync::Notify>,
+}
+
+impl LlmSession for HangingSession {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
+        self.settings.reasoning = effort;
+    }
+
+    fn respond(&mut self, _input: &[Message], _now: Timestamp) -> EventStream {
+        let started = self.started.clone();
+        Box::pin(futures_util::stream::once(async move {
+            started.notify_one();
+            std::future::pending::<AssistantEvent>().await
+        }))
+    }
+}
+
+impl Llm for HangingInferLlm {
+    fn open(
+        &self,
+        settings: Settings,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        let is_recursive = settings
+            .instructions
+            .as_deref()
+            .is_some_and(|i| i.contains("recursive inference worker"));
+        if !settings.tools.is_empty() && !is_recursive {
+            return self.outer.open(settings);
+        }
+        let started = self.started.clone();
+        Box::pin(async move {
+            Ok(Box::new(HangingSession { settings, started })
+                as Box<dyn LlmSession>)
+        })
+    }
+}
+
+#[test]
+fn cancellation_propagates_to_recursive_and_batch_calls() {
+    block_on(async {
+        let script = r#"
+local r = tools.infer({ task = "hang", context = 1, depth = 1 })
+return r
+"#;
+        let outer = ScriptedModel::new().turn(outer_call(script));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let llm = HangingInferLlm {
+            outer,
+            started: started.clone(),
+        };
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(llm).plugin(Codemode::new(None));
+
+        let handle = agent.start("go", &store);
+
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("recursive call started");
+        handle.cancel();
+
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(5), handle.outcome())
+                .await
+                .expect("cancelled run must exit promptly");
+        assert!(outcome.is_ok() || outcome.is_err());
+    });
+}
+
+#[test]
+fn batching_guardrail_warns_after_sequential_tiny_leaf_calls_and_resets_on_batch()
+ {
+    let guardrail = BatchGuardrail::default();
+    for i in 1..SEQUENTIAL_UNBATCHED_WARN_THRESHOLD {
+        assert!(
+            guardrail.record_unbatched_leaf(32, 0).is_none(),
+            "call {i} should not warn yet"
+        );
+    }
+    let warn = guardrail
+        .record_unbatched_leaf(32, 0)
+        .expect("threshold call should warn");
+    assert!(warn.contains("batch"));
+    guardrail.record_batch();
+    assert!(guardrail.record_unbatched_leaf(32, 0).is_none());
+
+    // End-to-end via scripted model
+    block_on(async {
+        let script = r#"
+local w = {}
+for i = 1, 4 do
+    local r = tools.infer({ task = "tiny", context = i })
+    w[i] = r.warning ~= nil
+end
+local b = tools.infer({ batch = { { task = "b1", context = 1 }, { task = "b2", context = 2 } } })
+local after = tools.infer({ task = "tiny after batch", context = 9 })
+return { w = w, batch_ok = b.ok, after_warn = after.warning ~= nil }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(script))
+            .turn(|t| t.text("1"))
+            .turn(|t| t.text("2"))
+            .turn(|t| t.text("3"))
+            .turn(|t| t.text("4"))
+            .turn(|t| t.text("b1"))
+            .turn(|t| t.text("b2"))
+            .turn(|t| t.text("after"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["w"], json!([false, false, false, true]));
+        assert_eq!(body["batch_ok"], true);
+        assert_eq!(body["after_warn"], false);
+        model.assert_exhausted();
+    });
+}

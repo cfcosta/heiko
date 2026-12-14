@@ -10,6 +10,7 @@
 
 pub mod artifact_bridge;
 mod half;
+pub mod infer_recursive;
 pub mod plugin;
 pub mod workspace_modules;
 

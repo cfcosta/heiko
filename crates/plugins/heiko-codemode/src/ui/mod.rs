@@ -89,7 +89,10 @@ impl UiPlugin for CodemodeUi {
                 heiko_ui_plugin::Seam::Tools,
                 heiko_ui_plugin::Seam::Start,
             ])
-            .services(&[heiko_decide::SERVICE])
+            .services(&[
+                heiko_decide::SERVICE,
+                heiko_ui_plugin::services::names::MODEL,
+            ])
     }
 
     fn manifest(&self) -> Manifest<Self> {

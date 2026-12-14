@@ -42,6 +42,22 @@ impl HostHalf for CodemodeHost {
         if let Some(dir) = run.services.get::<WorkspaceDir>() {
             codemode = codemode.with_workspace(dir.0.clone());
         }
+        if let Some(fast_model) = run
+            .services
+            .get::<heiko_ui_plugin::Model>()
+            .and_then(|model| {
+                model
+                    .models()
+                    .into_iter()
+                    .find(|option| {
+                        option.tier
+                            == Some(heiko_ui_plugin::provider::ModelTier::Fast)
+                    })
+                    .map(|option| option.id)
+            })
+        {
+            codemode = codemode.with_fast_model(fast_model);
+        }
         if run.tier == Some(heiko_ui_plugin::provider::ModelTier::Fast) {
             codemode = codemode.with_direct_tools(FAST_TIER_DIRECT_TOOLS);
         }
