@@ -193,6 +193,7 @@ impl Plugin for Codemode {
             self.inference_model.clone(),
             self.fast_model.clone(),
             plan.reasoning,
+            self.tool.artifacts.clone(),
         ));
         plan.add_tool(infer);
         let tools: Vec<ToolEntry> = plan

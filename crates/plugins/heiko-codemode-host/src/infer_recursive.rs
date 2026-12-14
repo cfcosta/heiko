@@ -79,6 +79,12 @@ pub const SEQUENTIAL_UNBATCHED_WARN_THRESHOLD: usize = 4;
 /// Maximum output tokens rendered per nested recursive codemode script.
 const RECURSIVE_SCRIPT_OUTPUT_TOKENS: u64 = 4000;
 
+/// Serialized JSON byte threshold above which `execute_recursive` passes
+/// constant-size metadata in the child's Turn-1 user message instead of
+/// inlining the full `context` JSON (RLM Choice #1). The full value is always
+/// preloaded in `load("context")`.
+pub const RECURSIVE_INLINE_CONTEXT_BYTES: usize = 2048;
+
 /// Hierarchical budget tree sharing total calls, concurrency, tokens,
 /// reported USD cost, wall-time deadline, and incomplete-attempt state across
 /// nested recursive inference calls.
@@ -641,6 +647,7 @@ struct InferEngine {
     reasoning: Option<ReasoningEffort>,
     max_depth: u8,
     guardrail: Arc<BatchGuardrail>,
+    artifacts: Option<heiko_artifacts::Bytes>,
 }
 
 impl InferEngine {
@@ -668,6 +675,7 @@ impl InferEngine {
             reasoning: self.reasoning,
             max_depth: child_max_depth,
             guardrail: self.guardrail.clone(),
+            artifacts: self.artifacts.clone(),
         })
     }
 
@@ -927,9 +935,14 @@ impl InferEngine {
         let child_usage = Arc::new(Mutex::new(Usage::default()));
         let child_complete = Arc::new(Mutex::new(true));
 
-        let codemode_tool = recursive_codemode_tool_def(child_max_depth);
-        let instructions =
-            recursive_instructions(effective_depth, child_max_depth);
+        let has_artifacts = self.artifacts.is_some();
+        let codemode_tool =
+            recursive_codemode_tool_def(child_max_depth, has_artifacts);
+        let instructions = recursive_instructions(
+            effective_depth,
+            child_max_depth,
+            has_artifacts,
+        );
         let settings = Settings {
             model,
             instructions: Some(instructions),
@@ -941,7 +954,7 @@ impl InferEngine {
         };
 
         let mut transcript = vec![Message::User(UserMessage {
-            content: UserContent::Text(request.input_text()),
+            content: UserContent::Text(recursive_input_text(&request)),
             timestamp: plugin.now(),
         })];
         let mut local_store: BTreeMap<String, Value> = BTreeMap::new();
@@ -1307,19 +1320,82 @@ fn finalize_attempts(
     (attempts, complete, reported)
 }
 
-fn recursive_codemode_tool_def(child_max_depth: u8) -> ToolDefinition {
-    let description = if child_max_depth == 0 {
-        "Run Luau code in an isolated sandbox with `tools.infer` (leaf-only, depth = 0), \
-         `store`/`load` (initial input is in `load(\"context\")`), `parallel`, `map`, and `json`. \
-         Prefer `tools.infer({ batch = { ... } })` for parallel fan-out. No filesystem, shell, or spawn tools exist."
+/// Builds the Turn-1 user message for a recursive (`depth > 0`) call.
+///
+/// Small contexts (`<= RECURSIVE_INLINE_CONTEXT_BYTES`) are inlined directly;
+/// larger contexts are replaced with constant-size metadata + bounded previews
+/// so the child's root window is never blown up (RLM Choice #1). The full value
+/// is always preloaded in `load("context")`.
+pub(crate) fn recursive_input_text(request: &InferRequest) -> String {
+    let serialized = serde_json::to_string(&request.context)
+        .unwrap_or_else(|_| "null".to_owned());
+    if serialized.len() <= RECURSIVE_INLINE_CONTEXT_BYTES {
+        return request.input_text();
+    }
+    let kind = match &request.context {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    let shape_hint = match &request.context {
+        Value::Array(items) => format!(", items={}", items.len()),
+        Value::Object(map) => format!(", keys={}", map.len()),
+        Value::String(text) => {
+            format!(", lines={}", heiko_agent::symbolic_io::line_count(text))
+        }
+        _ => String::new(),
+    };
+    let preview_source = match &request.context {
+        Value::String(text) => text.as_str(),
+        _ => serialized.as_str(),
+    };
+    let head = heiko_agent::symbolic_io::preview_head(
+        preview_source,
+        heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
+    );
+    let tail = heiko_agent::symbolic_io::preview_tail(
+        preview_source,
+        heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
+    );
+    format!(
+        "Task:\n{}\n\n\
+         Context metadata: kind={kind}, size_bytes={}{shape_hint}\n\
+         The full context is preloaded in codemode via `load(\"context\")` (not inlined here).\n\n\
+         --- head preview ---\n{head}\n\
+         --- tail preview ---\n{tail}",
+        request.task,
+        serialized.len(),
+    )
+}
+
+fn recursive_codemode_tool_def(
+    child_max_depth: u8,
+    has_artifacts: bool,
+) -> ToolDefinition {
+    let artifacts_note = if has_artifacts {
+        " `artifacts.read_range`/`artifacts.write`/`final_artifact` are also available for `art:<id>` handles."
     } else {
-        "Run Luau code in an isolated sandbox with `tools.infer` (supports single, `batch`, and `depth` up to child max), \
-         `store`/`load` (initial input is in `load(\"context\")`), `parallel`, `map`, and `json`. \
-         Prefer `tools.infer({ batch = { ... } })` for parallel fan-out. No filesystem, shell, or spawn tools exist."
+        ""
+    };
+    let description = if child_max_depth == 0 {
+        format!(
+            "Run Luau code in an isolated sandbox with `tools.infer` (leaf-only, depth = 0), \
+             `store`/`load` (initial input is in `load(\"context\")`), `parallel`, `map`, and `json`.{artifacts_note} \
+             Prefer `tools.infer({{ batch = {{ ... }} }})` for parallel fan-out. No filesystem, shell, or spawn tools exist."
+        )
+    } else {
+        format!(
+            "Run Luau code in an isolated sandbox with `tools.infer` (supports single, `batch`, and `depth` up to child max), \
+             `store`/`load` (initial input is in `load(\"context\")`), `parallel`, `map`, and `json`.{artifacts_note} \
+             Prefer `tools.infer({{ batch = {{ ... }} }})` for parallel fan-out. No filesystem, shell, or spawn tools exist."
+        )
     };
     ToolDefinition {
         name: "codemode".into(),
-        description: description.into(),
+        description,
         parameters: json!({
             "type": "object",
             "properties": {
@@ -1335,13 +1411,22 @@ fn recursive_codemode_tool_def(child_max_depth: u8) -> ToolDefinition {
     }
 }
 
-fn recursive_instructions(effective_depth: u8, child_max_depth: u8) -> String {
+fn recursive_instructions(
+    effective_depth: u8,
+    child_max_depth: u8,
+    has_artifacts: bool,
+) -> String {
+    let artifacts_note = if has_artifacts {
+        ", `artifacts.read_range`, `artifacts.write`, and `final_artifact`"
+    } else {
+        ""
+    };
     format!(
         "You are an isolated recursive inference worker (depth={effective_depth}, \
          sub-call max_depth={child_max_depth}). You have only the `codemode` tool, \
-         whose Luau sandbox exposes only `tools.infer` (single or `batch`), `load(\"context\")`, \
-         `store`/`load`, `parallel`, `map`, and `json`. You have no filesystem, shell, \
-         version-control, or spawn tools. Prefer `tools.infer({{ batch = {{ ... }} }})` \
+         whose Luau sandbox exposes `tools.infer` (single or `batch`), `load(\"context\")`, \
+         `store`/`load`, `parallel`, `map`, `json`{artifacts_note}. You have no filesystem, \
+         shell, version-control, or spawn tools. Prefer `tools.infer({{ batch = {{ ... }} }})` \
          over many sequential small calls. When finished, return only the final answer."
     )
 }
@@ -1373,6 +1458,14 @@ async fn run_recursive_codemode(
         .max_output_tokens()
         .min(RECURSIVE_SCRIPT_OUTPUT_TOKENS);
     let timeout = source.options.timeout_ms.map(Duration::from_millis);
+    let artifacts = child_engine.artifacts.clone().map(|bytes| {
+        crate::artifact_bridge::ArtifactBridge::new(
+            bytes,
+            plugin.clone(),
+            cancel.clone(),
+            heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
+        )
+    });
     let host = Arc::new(RecursiveHost {
         engine: child_engine.clone(),
         plugin: plugin.clone(),
@@ -1380,6 +1473,7 @@ async fn run_recursive_codemode(
         updates: updates.clone(),
         child_usage: child_usage.clone(),
         child_complete: child_complete.clone(),
+        artifacts: artifacts.clone(),
     });
     let request = Request {
         call_id: call_id.to_owned(),
@@ -1398,13 +1492,26 @@ async fn run_recursive_codemode(
         None => run(host, request).await,
     };
     let store_writes = outcome.store.take();
-    let rendered =
-        tokio::task::spawn_blocking(move || outcome.render(max_output_tokens))
-            .await;
-    let rendered = match rendered {
-        Ok(rendered) => rendered,
-        Err(error) => {
-            return (format!("failed to render script output: {error}"), true);
+    let rendered = if let Some(bridge) = artifacts {
+        crate::artifact_bridge::render_outcome(
+            &outcome,
+            max_output_tokens,
+            &bridge,
+        )
+        .await
+    } else {
+        match tokio::task::spawn_blocking(move || {
+            outcome.render(max_output_tokens)
+        })
+        .await
+        {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return (
+                    format!("failed to render script output: {error}"),
+                    true,
+                );
+            }
         }
     };
     if !rendered.is_error
@@ -1424,7 +1531,8 @@ async fn run_recursive_codemode(
     (text, rendered.is_error)
 }
 
-/// Isolated Luau host for recursive `depth > 0` loops: exposes ONLY `tools.infer`.
+/// Isolated Luau host for recursive `depth > 0` loops: exposes ONLY `tools.infer`
+/// (and optional `heiko-artifacts` bridge for `art:<id>` handles).
 struct RecursiveHost {
     engine: Arc<InferEngine>,
     plugin: PluginCtx,
@@ -1432,6 +1540,7 @@ struct RecursiveHost {
     updates: ToolUpdates,
     child_usage: Arc<Mutex<Usage>>,
     child_complete: Arc<Mutex<bool>>,
+    artifacts: Option<crate::artifact_bridge::ArtifactBridge>,
 }
 
 #[async_trait]
@@ -1530,6 +1639,61 @@ impl Host for RecursiveHost {
     }
 
     fn update(&self, _details: Value) {}
+
+    fn has_artifact_store(&self) -> bool {
+        self.artifacts.is_some()
+    }
+
+    fn store_inline_threshold(&self) -> usize {
+        self.artifacts.as_ref().map_or(
+            heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
+            crate::artifact_bridge::ArtifactBridge::store_inline_threshold,
+        )
+    }
+
+    async fn write_artifact(
+        &self,
+        bytes: Vec<u8>,
+        source: &str,
+    ) -> Result<crate::ArtifactHandle, String> {
+        let Some(bridge) = &self.artifacts else {
+            return Err("artifact store is not configured".into());
+        };
+        bridge.write_artifact(bytes, source).await
+    }
+
+    async fn read_artifact_range(
+        &self,
+        handle: &str,
+        offset: u64,
+        limit: u32,
+        encoding: &str,
+    ) -> Result<Value, String> {
+        let Some(bridge) = &self.artifacts else {
+            return Err("artifact store is not configured".into());
+        };
+        bridge.read_range(handle, offset, limit, encoding).await
+    }
+
+    async fn read_artifact_bytes(
+        &self,
+        artifact: &Value,
+    ) -> Result<Vec<u8>, String> {
+        let Some(bridge) = &self.artifacts else {
+            return Err("artifact store is not configured".into());
+        };
+        bridge.read_bytes(artifact).await
+    }
+
+    async fn resolve_artifact(
+        &self,
+        handle: &str,
+    ) -> Result<crate::ArtifactHandle, String> {
+        let Some(bridge) = &self.artifacts else {
+            return Err("artifact store is not configured".into());
+        };
+        bridge.resolve_handle(handle).await
+    }
 }
 
 /// The per-run `tools.infer` tool: supports single calls, concurrent `batch`
@@ -1552,6 +1716,7 @@ impl InferTool {
         inference_model: Option<String>,
         fast_model: Option<String>,
         reasoning: Option<ReasoningEffort>,
+        artifacts: Option<heiko_artifacts::Bytes>,
     ) -> Self {
         Self {
             engine: Arc::new(InferEngine {
@@ -1562,6 +1727,7 @@ impl InferTool {
                 reasoning,
                 max_depth: MAX_DEPTH,
                 guardrail: Arc::new(BatchGuardrail::default()),
+                artifacts,
             }),
             parameters: infer_parameters(),
             output_schema: infer_output_schema(),

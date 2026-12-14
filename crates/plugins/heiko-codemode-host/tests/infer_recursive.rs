@@ -731,3 +731,106 @@ return { w = w, batch_ok = b.ok, after_warn = after.warning ~= nil }
         model.assert_exhausted();
     });
 }
+
+#[test]
+fn recursive_large_context_uses_metadata_and_load_context() {
+    block_on(async {
+        let script = r#"
+local big = string.rep("needle_payload_", 300)
+local res = tools.infer({
+    task = "Measure context length via load",
+    context = big,
+    depth = 1,
+})
+return { ok = res.ok, value = res.value }
+"#;
+        let child_code = r#"
+local ctx = load("context")
+return { len = #ctx }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text("4500"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["value"], "4500");
+
+        // Verify the recursive child's Turn-1 prompt received compact metadata
+        // instead of the full 4500-byte payload.
+        let calls = model.requests();
+        let child_turn1 = format!("{:?}", calls[1].transcript);
+        assert!(
+            child_turn1.contains("Context metadata: kind=string, size_bytes="),
+            "{child_turn1}"
+        );
+        assert!(
+            child_turn1.len() < 2500,
+            "child prompt should stay bounded, got {} bytes",
+            child_turn1.len()
+        );
+        model.assert_exhausted();
+    });
+}
+
+#[test]
+fn recursive_worker_can_read_parent_artifacts_and_emit_final_artifact() {
+    block_on(async {
+        let art_dir = tempfile::tempdir().unwrap();
+        let bytes = heiko_artifacts::Bytes::new(
+            art_dir.path().to_path_buf(),
+            heiko_artifacts::Quotas::default(),
+        )
+        .unwrap();
+
+        let parent_script = r#"
+local src = artifacts.write("alpha\nbeta\ngamma\n", "parent_input")
+local res = tools.infer({
+    task = "Read parent artifact and write a derived final artifact",
+    context = { handle = src.handle },
+    depth = 1,
+})
+return { ok = res.ok, value = res.value }
+"#;
+        let child_code = r#"
+local ctx = load("context")
+local slice = artifacts.read_range(ctx.handle, 0, 64)
+local out = artifacts.write("DERIVED:" .. slice.data, "child_out")
+final_artifact(out.handle)
+return { read = slice.data }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text("artifact_ready"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .plugin(Codemode::new(None).with_artifacts(bytes));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["value"], "artifact_ready");
+
+        // Confirm the child's codemode tool result contained both the read data
+        // and the `[Final artifact: art:...]` notice.
+        let calls = model.requests();
+        let child_turn2 = format!("{:?}", calls[2].transcript);
+        assert!(child_turn2.contains("alpha"), "{child_turn2}");
+        assert!(
+            child_turn2.contains("[Final artifact: art:"),
+            "{child_turn2}"
+        );
+        model.assert_exhausted();
+    });
+}
