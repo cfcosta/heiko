@@ -66,34 +66,23 @@ struct PhoneRemote {
     handle: RemoteHandle,
 }
 
-/// Cross-platform Rune phone shell state bridging a `HeadlessWorkspace`-backed
-/// [`RuneShellState`], [`RemoteChannels`], and QR pairing frame decoding.
-pub struct PhoneRuneState {
-    pub shell: RuneShellState,
-    pub phone_name: String,
-    pub paired_computer: Option<String>,
-    pub connection_status: String,
-    pub last_scanned_code: Option<String>,
-    pub last_alert: Option<(String, String)>,
+/// Phone-side remote bridge state that drives a caller-owned
+/// [`RuneShellState`] without owning a duplicate shell copy.
+struct PhoneBridge {
+    phone_name: String,
+    paired_computer: Option<String>,
+    connection_status: String,
+    last_scanned_code: Option<String>,
+    last_alert: Option<(String, String)>,
     pending_ups: Vec<PhoneUp>,
     client_read: Option<(MountId, ClientReadSelection)>,
     client_release: Option<client_release::Activation>,
     remote: Option<PhoneRemote>,
 }
 
-impl PhoneRuneState {
-    /// Creates an unconnected, `HeadlessWorkspace`-backed phone state sized at
-    /// [`PHONE_VIEWPORT`].
-    pub fn new(phone_name: impl Into<String>) -> Self {
-        let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
-        shell.use_remote_legacy_pages();
-        shell.local_repo_folders_available = false;
-        shell.window_size = PHONE_VIEWPORT;
-        shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-
-        shell.take_workspace_events();
+impl PhoneBridge {
+    fn new(phone_name: impl Into<String>) -> Self {
         Self {
-            shell,
             phone_name: phone_name.into(),
             paired_computer: None,
             connection_status: "Not paired".to_owned(),
@@ -106,62 +95,15 @@ impl PhoneRuneState {
         }
     }
 
-    /// Loads a verified local Luau root provided by the platform at startup.
-    pub fn new_with_client_bundle(
-        phone_name: impl Into<String>,
-        bytes: &[u8],
-        expected_digest: &str,
-    ) -> Self {
-        let mut state = Self::new(phone_name);
-        state.shell.start_phone_client_root(bytes, expected_digest);
-        state
-    }
-
-    /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
-    pub fn sample() -> Self {
-        let mut shell = RuneShellState::sample();
-        shell.local_repo_folders_available = false;
-        shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-        shell.take_workspace_events();
-        Self {
-            shell,
-            phone_name: "Heiko Phone".to_owned(),
-            paired_computer: Some("sample-host".to_owned()),
-            connection_status: "Connected".to_owned(),
-            last_scanned_code: None,
-            last_alert: None,
-            pending_ups: Vec::new(),
-            client_read: None,
-            client_release: None,
-            remote: None,
-        }
-    }
-
-    /// Starts [`heiko_ui_state::remote::drive`] for `platform`, attaches its
-    /// [`RemoteChannels`], and drains initial cold-start updates.
-    pub fn connect(platform: Platform) -> std::io::Result<Self> {
-        Self::new(platform.name.clone()).attach(platform)
-    }
-
-    pub fn connect_with_client_bundle(
+    fn attach(
+        &mut self,
+        shell: &mut RuneShellState,
         platform: Platform,
-        bytes: &[u8],
-        expected_digest: &str,
-    ) -> std::io::Result<Self> {
-        Self::new_with_client_bundle(
-            platform.name.clone(),
-            bytes,
-            expected_digest,
-        )
-        .attach(platform)
-    }
-
-    fn attach(mut self, platform: Platform) -> std::io::Result<Self> {
+    ) -> std::io::Result<()> {
         let dir = platform.dir.clone();
         let approvals =
             heiko_ui_rune::client_consent::DiskStore::at(&platform.dir);
-        if let Err(error) =
-            self.shell.configure_client_consent(Arc::new(approvals))
+        if let Err(error) = shell.configure_client_consent(Arc::new(approvals))
         {
             eprintln!(
                 "heiko-phone: could not read local client approvals: {error}"
@@ -214,86 +156,24 @@ impl PhoneRuneState {
             handle,
         });
         for out in initial {
-            if self.shell.phone_client_root_ready()
+            if shell.phone_client_root_ready()
                 && matches!(out, RemoteOut::StartPairing(PairStep::Welcome))
             {
                 continue;
             }
-            self.apply_remote_out(out);
+            self.apply_remote_out(shell, out);
         }
-        self.poll();
-        Ok(self)
+        self.poll(shell);
+        Ok(())
     }
 
-    /// Attaches a Rune [`Waker`] so incoming [`RemoteOut`] updates immediately
-    /// wake the UI loop (critical on Android's on-demand `RuneView`).
-    pub fn attach_waker(&self, waker: Waker) {
+    fn attach_waker(&self, waker: Waker) {
         if let Some(remote) = &self.remote
             && let Ok(mut slot) = remote.waker_slot.lock()
         {
             waker();
             *slot = Some(waker);
         }
-    }
-
-    /// Whether a live [`RemoteChannels`] driver is attached.
-    pub fn is_connected(&self) -> bool {
-        self.remote.is_some()
-    }
-
-    /// Active responsive layout tier (always [`ShellLayout::Phone`] at `390×844`).
-    pub const fn layout(&self) -> ShellLayout {
-        self.shell.layout
-    }
-
-    /// Decodes a camera luminance [`Frame`] using [`crate::qr::pairing_code`].
-    ///
-    /// When a valid Heiko pairing QR code is found, records it in
-    /// `last_scanned_code` and submits a pairing request to the attached remote
-    /// driver (if any).
-    pub fn scan_frame(&mut self, frame: Frame<'_>) -> Option<String> {
-        let code_text = pairing_code(frame)?;
-        self.last_scanned_code = Some(code_text.clone());
-        if let Ok(parsed) = code_text.parse::<PairingCode>() {
-            self.connection_status = format!("Pairing with {}", parsed.host);
-            self.request_pair(PairRequest::Typed {
-                address: parsed.address,
-                secret: parsed.secret,
-            });
-        }
-        Some(code_text)
-    }
-
-    /// Sends a [`PairRequest`] to the attached remote driver, if connected.
-    pub fn request_pair(&self, request: PairRequest) {
-        if let Some(remote) = &self.remote {
-            remote.events_tx.pair(request);
-        }
-    }
-
-    /// Forgets the currently paired computer on the attached remote driver,
-    /// deleting credentials and persisted replica state.
-    pub fn forget(&self) {
-        if let Some(remote) = &self.remote {
-            remote.events_tx.forget();
-        }
-    }
-
-    pub fn client_operation_state(
-        &self,
-        id: OperationId,
-    ) -> Option<&ClientOperationState> {
-        self.shell
-            .client_operations
-            .get(&id)
-            .map(|notice| &notice.state)
-    }
-
-    /// Drains any outbound anti-entropy [`PhoneUp`] requests produced while
-    /// unconnected (when connected, [`Self::apply_remote_out`] forwards them
-    /// immediately to the attached [`RemoteEventsTx`]).
-    pub fn take_pending_ups(&mut self) -> Vec<PhoneUp> {
-        std::mem::take(&mut self.pending_ups)
     }
 
     fn emit_ups(&mut self, ups: Vec<PhoneUp>) {
@@ -306,25 +186,20 @@ impl PhoneRuneState {
         }
     }
 
-    fn persist_replica(&self) {
+    fn persist_replica(&self, shell: &RuneShellState) {
         if let Some(remote) = &self.remote {
-            let replica =
-                self.shell.with_workspace(|ws| ws.persisted_replica());
+            let replica = shell.with_workspace(|ws| ws.persisted_replica());
             remote.events_tx.save_replica(replica);
         }
     }
 
-    /// Drains all pending [`RemoteOut`] updates from `RemoteChannels::updates_rx`
-    /// and forwards queued [`WorkspaceEvent`]s to
-    /// `RemoteChannels::events_tx`.
-    ///
-    /// Returns `true` when any update mutated the state.
-    pub fn poll(&mut self) -> bool {
-        self.poll_to(RemoteEventsTx::send)
+    fn poll(&mut self, shell: &mut RuneShellState) -> bool {
+        self.poll_to(shell, RemoteEventsTx::send)
     }
 
     fn poll_to(
         &mut self,
+        shell: &mut RuneShellState,
         send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
     ) -> bool {
         let mut drained = Vec::new();
@@ -335,54 +210,59 @@ impl PhoneRuneState {
         }
         let mut changed = false;
         for out in drained {
-            if self.apply_remote_out(out) {
+            if self.apply_remote_out(shell, out) {
                 changed = true;
             }
         }
-        changed |= self.shell.poll_client_consent();
+        changed |= shell.poll_client_consent();
         if let Some(activation) = &mut self.client_release {
-            changed |= activation.poll(&mut self.shell);
+            changed |= activation.poll(shell);
         }
-        if self.forward_events(send) {
+        if self.forward_events(shell, send) {
             changed = true;
         }
         changed
     }
 
-    /// Applies one [`RemoteOut`] event from the remote driver to the
-    /// `HeadlessWorkspace`-backed phone shell, through the shared replica
-    /// reducer ([`heiko_ui_state::workspace::HeadlessWorkspace::apply_remote`]).
-    pub fn apply_remote_out(&mut self, out: RemoteOut) -> bool {
-        let changed = self.reduce_remote_out(out);
+    fn apply_remote_out(
+        &mut self,
+        shell: &mut RuneShellState,
+        out: RemoteOut,
+    ) -> bool {
+        let changed = self.reduce_remote_out(shell, out);
         let activation_changed = self
             .client_release
             .as_mut()
-            .is_some_and(|activation| activation.observe(&mut self.shell));
+            .is_some_and(|activation| activation.observe(shell));
         changed || activation_changed
     }
 
-    fn reduce_remote_out(&mut self, out: RemoteOut) -> bool {
+    fn reduce_remote_out(
+        &mut self,
+        shell: &mut RuneShellState,
+        out: RemoteOut,
+    ) -> bool {
         let now = now_nanos();
         if let RemoteOut::Host(update) = &out {
             // The shell's projection of a host update (pictures, plugin
             // replies, onboarding) wraps the same `HeadlessWorkspace::apply`.
-            self.shell.apply_host_update(update, now);
+            shell.apply_host_update(update, now);
             return true;
         }
         let reset = matches!(out, RemoteOut::ResetCrdt);
-        let applied = self.shell.update_workspace(|ws| {
+        let applied = shell.update_workspace(|ws| {
             let mut applied = ws.apply_remote(out, now);
             let events = std::mem::take(&mut applied.events);
             (applied, events)
         });
         if reset {
-            self.shell.client_scope = None;
-            self.shell.set_legacy_page_connection(false);
+            shell.client_scope = None;
+            shell.set_legacy_page_connection(false);
             self.paired_computer = None;
-            self.shell.composer_images.clear();
+            shell.composer_images.clear();
         }
         if applied.persist_replica {
-            self.persist_replica();
+            self.persist_replica(shell);
         }
         let any_ups = !applied.ups.is_empty();
         self.emit_ups(applied.ups);
@@ -391,36 +271,41 @@ impl PhoneRuneState {
             ReplicaOutcome::Unchanged
             | ReplicaOutcome::Stale
             | ReplicaOutcome::Rejected => any_ups,
-            ReplicaOutcome::Frontend(out) => self.apply_frontend_out(*out),
+            ReplicaOutcome::Frontend(out) => {
+                self.apply_frontend_out(shell, *out)
+            }
         }
     }
 
     /// What of the remote driver only the phone's frontend shows.
-    fn apply_frontend_out(&mut self, out: RemoteOut) -> bool {
+    fn apply_frontend_out(
+        &mut self,
+        shell: &mut RuneShellState,
+        out: RemoteOut,
+    ) -> bool {
         match out {
             RemoteOut::PhoneName(name) => {
                 self.phone_name = name;
             }
             RemoteOut::StartPairing(step) => {
-                self.shell.set_legacy_page_connection(false);
-                self.shell.navigate_workspace(Route::Pair(step));
+                shell.set_legacy_page_connection(false);
+                shell.navigate_workspace(Route::Pair(step));
                 self.connection_status = "Pairing required".to_owned();
             }
             RemoteOut::Pairing(update) => {
-                apply_pairing_update(self, update);
+                self.apply_pairing_update(shell, update);
             }
             RemoteOut::NavigateBack => {
-                let was_scan = self.shell.with_workspace(|ws| {
+                let was_scan = shell.with_workspace(|ws| {
                     matches!(ws.route(), Route::Pair(PairStep::Scan))
                 });
-                self.shell.apply(ShellAction::GoBack);
+                shell.apply(ShellAction::GoBack);
                 if was_scan
-                    && self.shell.with_workspace(|ws| {
+                    && shell.with_workspace(|ws| {
                         !matches!(ws.route(), Route::Pair(PairStep::Welcome))
                     })
                 {
-                    self.shell
-                        .navigate_workspace(Route::Pair(PairStep::Welcome));
+                    shell.navigate_workspace(Route::Pair(PairStep::Welcome));
                 }
             }
             RemoteOut::Alert { title, message } => {
@@ -432,55 +317,105 @@ impl PhoneRuneState {
                 }
             }
             RemoteOut::ClientScopeChanged(scope) => {
-                if self.shell.client_scope != scope {
-                    for submission in self.shell.take_client_submissions() {
-                        self.shell.report_client_command(
+                if shell.client_scope != scope {
+                    for submission in shell.take_client_submissions() {
+                        shell.report_client_command(
                             &submission.key(),
                             CommandReport::Outcome(Outcome::Denied),
                         );
                     }
                 }
-                self.shell.client_scope = scope;
-                self.shell.client_operations.clear();
+                shell.client_scope = scope;
+                shell.client_operations.clear();
                 self.client_read = None;
-                self.shell.clear_client_reads();
-                self.shell.clear_legacy_page_bindings();
+                shell.clear_client_reads();
+                shell.clear_legacy_page_bindings();
             }
             RemoteOut::LegacyPageDisconnected => {
-                self.shell.set_legacy_page_connection(false);
+                shell.set_legacy_page_connection(false);
             }
             RemoteOut::LegacyPageReply { correlation, reply } => {
-                return self.shell.apply_legacy_page_reply(correlation, *reply);
+                return shell.apply_legacy_page_reply(correlation, *reply);
             }
             RemoteOut::ClientRead { scope, notice } => {
-                return self.shell.client_scope.as_ref() == Some(&scope)
-                    && self.shell.apply_client_read(&scope, &notice);
+                return shell.client_scope.as_ref() == Some(&scope)
+                    && shell.apply_client_read(&scope, &notice);
             }
             RemoteOut::ClientOperation { origin, notice } => {
-                if !self.shell.client_scope.as_ref().is_some_and(|scope| {
+                if !shell.client_scope.as_ref().is_some_and(|scope| {
                     scope.host.to_string() == origin.host
                         && scope.pairing == origin.principal
                 }) {
                     return false;
                 }
-                self.shell.report_paired_client_command(&origin, &notice);
-                self.shell.client_operations.insert(notice.id, notice);
+                shell.report_paired_client_command(&origin, &notice);
+                shell.client_operations.insert(notice.id, notice);
             }
             RemoteOut::ClientOperationDiscarded { scope, operation } => {
-                return self.shell.client_scope.as_ref() == Some(&scope)
-                    && self
-                        .shell
-                        .client_operations
-                        .remove(&operation)
-                        .is_some();
+                return shell.client_scope.as_ref() == Some(&scope)
+                    && shell.client_operations.remove(&operation).is_some();
             }
             _ => return false,
         }
         true
     }
 
-    /// Stops the attached remote driver and flushes pending CBOR persistence.
-    pub fn stop(&mut self) {
+    fn apply_pairing_update(
+        &mut self,
+        shell: &mut RuneShellState,
+        update: PairingUpdate,
+    ) {
+        match &update {
+            PairingUpdate::Progress(progress) => {
+                self.connection_status = format!("{progress:?}");
+            }
+            PairingUpdate::Reaching { address } => {
+                shell.set_legacy_page_connection(false);
+                self.connection_status = format!("Reaching {address}");
+            }
+            PairingUpdate::Paired(computer)
+            | PairingUpdate::Connected(computer) => {
+                shell.set_legacy_page_connection(true);
+                self.paired_computer = Some(computer.name.clone());
+                self.connection_status =
+                    format!("Connected to {}", computer.name);
+            }
+            PairingUpdate::Unreachable { computer, tries } => {
+                shell.set_legacy_page_connection(false);
+                self.paired_computer = Some(computer.name.clone());
+                self.connection_status =
+                    format!("Unreachable: {} (attempt {tries})", computer.name);
+            }
+            PairingUpdate::Rejected {
+                computer, reason, ..
+            } => {
+                shell.set_legacy_page_connection(false);
+                self.paired_computer = Some(computer.name.clone());
+                self.connection_status = format!("Rejected: {reason}");
+            }
+            PairingUpdate::Unsent(waiting) => {
+                let count = waiting.len();
+                if count > 0 {
+                    self.connection_status = format!("{count} unsent");
+                }
+            }
+        }
+        let was_pairing = shell.route == ShellRoute::Pairing;
+        let connected = matches!(
+            update,
+            PairingUpdate::Paired(_) | PairingUpdate::Connected(_)
+        );
+        // The shared reducer already recorded `update` in the workspace
+        // (`HeadlessWorkspace::apply_pairing`); this is the phone's own view.
+        if connected && was_pairing {
+            shell.navigate_workspace(Route::Inbox {
+                done: false,
+                item: None,
+            });
+        }
+    }
+
+    fn stop(&mut self) {
         self.client_release = None;
         if let Some(remote) = self.remote.take() {
             remote.handle.stop();
@@ -489,42 +424,42 @@ impl PhoneRuneState {
 
     fn forward_events(
         &mut self,
+        shell: &mut RuneShellState,
         mut send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
     ) -> bool {
         let Some(remote) = &self.remote else {
             return false;
         };
-        let ws_events = self.shell.take_workspace_events();
+        let ws_events = shell.take_workspace_events();
         let mut forwarded = false;
-        for submission in self.shell.take_client_submissions() {
+        for submission in shell.take_client_submissions() {
             let key = submission.key();
-            if let Some(scope) = self.shell.paired_submission_scope(&submission)
-            {
+            if let Some(scope) = shell.paired_submission_scope(&submission) {
                 if !remote.events_tx.submit_client(
                     scope,
                     submission.origin.package,
                     submission.operation,
                 ) {
-                    self.shell.report_client_command(
+                    shell.report_client_command(
                         &key,
                         CommandReport::Outcome(Outcome::Unsupported),
                     );
                 }
             } else {
-                self.shell.report_client_command(
+                shell.report_client_command(
                     &key,
                     CommandReport::Outcome(Outcome::Denied),
                 );
             }
             forwarded = true;
         }
-        if let Some(scope) = &self.shell.client_scope {
-            let next = self.shell.active_client_read(scope);
+        if let Some(scope) = &shell.client_scope {
+            let next = shell.active_client_read(scope);
             if self.client_read != next {
                 if let Some((mount, _)) = &self.client_read
                     && next.as_ref().is_none_or(|(new, _)| new != mount)
                 {
-                    self.shell.clear_client_read(*mount);
+                    shell.clear_client_read(*mount);
                     remote.events_tx.client_read(
                         scope.clone(),
                         ClientReadInput::Select {
@@ -550,8 +485,8 @@ impl PhoneRuneState {
             send(&remote.events_tx, ev);
             forwarded = true;
         }
-        if let Some(scope) = self.shell.client_scope.clone()
-            && let Some(request) = self.shell.take_legacy_page_request()
+        if let Some(scope) = shell.client_scope.clone()
+            && let Some(request) = shell.take_legacy_page_request()
         {
             remote.events_tx.legacy_page(scope, request);
             forwarded = true;
@@ -560,19 +495,211 @@ impl PhoneRuneState {
     }
 }
 
-impl Drop for PhoneRuneState {
+impl Drop for PhoneBridge {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-struct LivePhoneBridge {
-    state: PhoneRuneState,
+/// Cross-platform Rune phone shell state bridging a `HeadlessWorkspace`-backed
+/// [`RuneShellState`], [`RemoteChannels`], and QR pairing frame decoding.
+pub struct PhoneRuneState {
+    pub shell: RuneShellState,
+    bridge: PhoneBridge,
 }
 
-static PHONE_BRIDGE: OnceLock<Mutex<Option<LivePhoneBridge>>> = OnceLock::new();
+impl PhoneRuneState {
+    /// Creates an unconnected, `HeadlessWorkspace`-backed phone state sized at
+    /// [`PHONE_VIEWPORT`].
+    pub fn new(phone_name: impl Into<String>) -> Self {
+        let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
+        shell.use_remote_legacy_pages();
+        shell.local_repo_folders_available = false;
+        shell.window_size = PHONE_VIEWPORT;
+        shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
+        shell.take_workspace_events();
+        Self {
+            shell,
+            bridge: PhoneBridge::new(phone_name),
+        }
+    }
 
-fn phone_bridge_slot() -> &'static Mutex<Option<LivePhoneBridge>> {
+    /// Loads a verified local Luau root provided by the platform at startup.
+    pub fn new_with_client_bundle(
+        phone_name: impl Into<String>,
+        bytes: &[u8],
+        expected_digest: &str,
+    ) -> Self {
+        let mut state = Self::new(phone_name);
+        state.shell.start_phone_client_root(bytes, expected_digest);
+        state
+    }
+
+    /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
+    pub fn sample() -> Self {
+        let mut shell = RuneShellState::sample();
+        shell.local_repo_folders_available = false;
+        shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
+        shell.take_workspace_events();
+        let mut bridge = PhoneBridge::new("Heiko Phone");
+        bridge.paired_computer = Some("sample-host".to_owned());
+        bridge.connection_status = "Connected".to_owned();
+        Self { shell, bridge }
+    }
+
+    /// Starts [`heiko_ui_state::remote::drive`] for `platform`, attaches its
+    /// [`RemoteChannels`], and drains initial cold-start updates.
+    pub fn connect(platform: Platform) -> std::io::Result<Self> {
+        let mut state = Self::new(platform.name.clone());
+        state.bridge.attach(&mut state.shell, platform)?;
+        Ok(state)
+    }
+
+    pub fn connect_with_client_bundle(
+        platform: Platform,
+        bytes: &[u8],
+        expected_digest: &str,
+    ) -> std::io::Result<Self> {
+        let mut state = Self::new_with_client_bundle(
+            platform.name.clone(),
+            bytes,
+            expected_digest,
+        );
+        state.bridge.attach(&mut state.shell, platform)?;
+        Ok(state)
+    }
+
+    /// Attaches a Rune [`Waker`] so incoming [`RemoteOut`] updates immediately
+    /// wake the UI loop (critical on Android's on-demand `RuneView`).
+    pub fn attach_waker(&self, waker: Waker) {
+        self.bridge.attach_waker(waker);
+    }
+
+    /// Whether a live [`RemoteChannels`] driver is attached.
+    pub fn is_connected(&self) -> bool {
+        self.bridge.remote.is_some()
+    }
+
+    /// Active responsive layout tier (always [`ShellLayout::Phone`] at `390×844`).
+    pub const fn layout(&self) -> ShellLayout {
+        self.shell.layout
+    }
+
+    pub fn phone_name(&self) -> &str {
+        &self.bridge.phone_name
+    }
+
+    pub fn paired_computer(&self) -> Option<&str> {
+        self.bridge.paired_computer.as_deref()
+    }
+
+    pub fn connection_status(&self) -> &str {
+        &self.bridge.connection_status
+    }
+
+    pub fn last_scanned_code(&self) -> Option<&str> {
+        self.bridge.last_scanned_code.as_deref()
+    }
+
+    pub fn last_alert(&self) -> Option<(&str, &str)> {
+        self.bridge
+            .last_alert
+            .as_ref()
+            .map(|(title, message)| (title.as_str(), message.as_str()))
+    }
+
+    /// Decodes a camera luminance [`Frame`] using [`crate::qr::pairing_code`].
+    ///
+    /// When a valid Heiko pairing QR code is found, records it in
+    /// [`Self::last_scanned_code`] and submits a pairing request to the
+    /// attached remote driver (if any).
+    pub fn scan_frame(&mut self, frame: Frame<'_>) -> Option<String> {
+        let code_text = pairing_code(frame)?;
+        self.bridge.last_scanned_code = Some(code_text.clone());
+        if let Ok(parsed) = code_text.parse::<PairingCode>() {
+            self.bridge.connection_status =
+                format!("Pairing with {}", parsed.host);
+            self.request_pair(PairRequest::Typed {
+                address: parsed.address,
+                secret: parsed.secret,
+            });
+        }
+        Some(code_text)
+    }
+
+    /// Sends a [`PairRequest`] to the attached remote driver, if connected.
+    pub fn request_pair(&self, request: PairRequest) {
+        if let Some(remote) = &self.bridge.remote {
+            remote.events_tx.pair(request);
+        }
+    }
+
+    /// Forgets the currently paired computer on the attached remote driver,
+    /// deleting credentials and persisted replica state.
+    pub fn forget(&self) {
+        if let Some(remote) = &self.bridge.remote {
+            remote.events_tx.forget();
+        }
+    }
+
+    pub fn client_operation_state(
+        &self,
+        id: OperationId,
+    ) -> Option<&ClientOperationState> {
+        self.shell
+            .client_operations
+            .get(&id)
+            .map(|notice| &notice.state)
+    }
+
+    /// Drains any outbound anti-entropy [`PhoneUp`] requests produced while
+    /// unconnected (when connected, [`Self::apply_remote_out`] forwards them
+    /// immediately to the attached [`RemoteEventsTx`]).
+    pub fn take_pending_ups(&mut self) -> Vec<PhoneUp> {
+        std::mem::take(&mut self.bridge.pending_ups)
+    }
+
+    /// Drains all pending [`RemoteOut`] updates from `RemoteChannels::updates_rx`
+    /// and forwards queued [`WorkspaceEvent`]s to
+    /// `RemoteChannels::events_tx`.
+    ///
+    /// Returns `true` when any update mutated the state.
+    pub fn poll(&mut self) -> bool {
+        self.bridge.poll(&mut self.shell)
+    }
+
+    #[cfg(test)]
+    fn poll_to(
+        &mut self,
+        send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
+    ) -> bool {
+        self.bridge.poll_to(&mut self.shell, send)
+    }
+
+    /// Applies one [`RemoteOut`] event from the remote driver to the
+    /// `HeadlessWorkspace`-backed phone shell, through the shared replica
+    /// reducer ([`heiko_ui_state::workspace::HeadlessWorkspace::apply_remote`]).
+    pub fn apply_remote_out(&mut self, out: RemoteOut) -> bool {
+        self.bridge.apply_remote_out(&mut self.shell, out)
+    }
+
+    /// Stops the attached remote driver and flushes pending CBOR persistence.
+    pub fn stop(&mut self) {
+        self.bridge.stop();
+    }
+
+    #[cfg(test)]
+    fn forward_events(
+        &mut self,
+        send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
+    ) -> bool {
+        self.bridge.forward_events(&mut self.shell, send)
+    }
+}
+
+static PHONE_BRIDGE: OnceLock<Mutex<Option<PhoneBridge>>> = OnceLock::new();
+
+fn phone_bridge_slot() -> &'static Mutex<Option<PhoneBridge>> {
     PHONE_BRIDGE.get_or_init(|| Mutex::new(None))
 }
 
@@ -581,7 +708,7 @@ fn setup_phone_bridge(shell: &mut RuneShellState, waker: Waker) {
     if let Ok(slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_ref()
     {
-        bridge.state.attach_waker(waker);
+        bridge.attach_waker(waker);
     }
 }
 
@@ -593,10 +720,7 @@ fn poll_phone_bridge(
     let mut changed = if let Ok(mut slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
     {
-        std::mem::swap(&mut bridge.state.shell, shell);
-        let changed = bridge.state.poll();
-        std::mem::swap(&mut bridge.state.shell, shell);
-        changed
+        bridge.poll(shell)
     } else {
         shell.poll_client_consent()
     };
@@ -611,12 +735,12 @@ fn shutdown_phone_bridge(_shell: &mut RuneShellState, _tx: &mut Tx) {
     if let Ok(mut slot) = phone_bridge_slot().lock()
         && let Some(mut bridge) = slot.take()
     {
-        bridge.state.stop();
+        bridge.stop();
     }
 }
 
 fn init_phone_shell() -> RuneShellState {
-    PhoneRuneState::sample().shell.clone()
+    PhoneRuneState::sample().shell
 }
 
 /// Builds the Rune [`AppSpec`] for Heiko's phone interface at [`PHONE_VIEWPORT`]
@@ -651,39 +775,33 @@ pub fn phone_app_with_client_bundle(
     bytes: &[u8],
     expected_digest: &str,
 ) -> std::io::Result<App<RuneShellState>> {
-    let state = PhoneRuneState::connect_with_client_bundle(
-        platform,
-        bytes,
-        expected_digest,
-    )?;
+    let PhoneRuneState { shell, bridge } =
+        PhoneRuneState::connect_with_client_bundle(
+            platform,
+            bytes,
+            expected_digest,
+        )?;
     #[cfg(target_os = "android")]
-    if state.shell.phone_client_root_ready() {
+    if shell.phone_client_root_ready() {
         log::info!(
             "heiko: phone client startup mode=luau sha256={expected_digest}"
         );
-    } else if expected_digest.is_empty() {
-        log::warn!(
-            "heiko: phone client startup mode=recovery sha256=unavailable reason={}",
-            state
-                .shell
-                .phone_client_recovery_reason()
-                .unwrap_or("unknown")
-        );
     } else {
+        let digest = if expected_digest.is_empty() {
+            "unavailable"
+        } else {
+            expected_digest
+        };
         log::warn!(
-            "heiko: phone client startup mode=recovery sha256={expected_digest} reason={}",
-            state
-                .shell
-                .phone_client_recovery_reason()
-                .unwrap_or("unknown")
+            "heiko: phone client startup mode=recovery sha256={digest} reason={}",
+            shell.phone_client_recovery_reason().unwrap_or("unknown")
         );
     }
-    let initial_shell = state.shell.clone();
     if let Ok(mut slot) = phone_bridge_slot().lock() {
-        *slot = Some(LivePhoneBridge { state });
+        *slot = Some(bridge);
     }
     Ok(App::new(phone_app_spec())
-        .init(move || initial_shell)
+        .init(move || shell)
         .on_quit(shutdown_phone_bridge))
 }
 
@@ -699,54 +817,18 @@ fn now_nanos() -> u64 {
     phone_wall_nanos_at(SystemTime::now()).as_nanos()
 }
 
-fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
-    match &update {
-        PairingUpdate::Progress(progress) => {
-            state.connection_status = format!("{progress:?}");
-        }
-        PairingUpdate::Reaching { address } => {
-            state.shell.set_legacy_page_connection(false);
-            state.connection_status = format!("Reaching {address}");
-        }
-        PairingUpdate::Paired(computer)
-        | PairingUpdate::Connected(computer) => {
-            state.shell.set_legacy_page_connection(true);
-            state.paired_computer = Some(computer.name.clone());
-            state.connection_status = format!("Connected to {}", computer.name);
-        }
-        PairingUpdate::Unreachable { computer, tries } => {
-            state.shell.set_legacy_page_connection(false);
-            state.paired_computer = Some(computer.name.clone());
-            state.connection_status =
-                format!("Unreachable: {} (attempt {tries})", computer.name);
-        }
-        PairingUpdate::Rejected {
-            computer, reason, ..
-        } => {
-            state.shell.set_legacy_page_connection(false);
-            state.paired_computer = Some(computer.name.clone());
-            state.connection_status = format!("Rejected: {reason}");
-        }
-        PairingUpdate::Unsent(waiting) => {
-            let count = waiting.len();
-            if count > 0 {
-                state.connection_status = format!("{count} unsent");
-            }
-        }
-    }
-    let was_pairing = state.shell.route == ShellRoute::Pairing;
-    let connected = matches!(
-        update,
-        PairingUpdate::Paired(_) | PairingUpdate::Connected(_)
+#[cfg(test)]
+pub(self) fn with_phone_runner<T>(
+    shell: &mut RuneShellState,
+    f: impl FnOnce(&mut heiko_ui_rune::RuneScreenRunner) -> T,
+) -> T {
+    let mut runner = heiko_ui_rune::RuneScreenRunner::new(
+        std::mem::take(shell),
+        PHONE_VIEWPORT,
     );
-    // The shared reducer already recorded `update` in the workspace
-    // (`HeadlessWorkspace::apply_pairing`); this is the phone's own view.
-    if connected && was_pairing {
-        state.shell.navigate_workspace(Route::Inbox {
-            done: false,
-            item: None,
-        });
-    }
+    let output = f(&mut runner);
+    std::mem::swap(shell, runner.state_mut());
+    output
 }
 
 #[cfg(test)]
@@ -909,7 +991,7 @@ mod tests {
             name: "Delivery fixture".into(),
         })
         .unwrap();
-        phone.remote = connected.remote.take();
+        phone.bridge.remote = connected.bridge.remote.take();
         phone
             .shell
             .navigate_workspace(Route::Run(AgentRunId("run-2".into())));
@@ -937,13 +1019,13 @@ mod tests {
         assert!(phone.is_connected());
         phone.poll();
         assert_eq!(phone.shell.route, ShellRoute::Pairing);
-        assert_eq!(phone.phone_name, "RunePhone");
+        assert_eq!(phone.phone_name(), "RunePhone");
         assert!(
             phone.apply_remote_out(RemoteOut::PhoneName(
                 "Renamed device".into()
             ))
         );
-        assert_eq!(phone.phone_name, "Renamed device");
+        assert_eq!(phone.phone_name(), "Renamed device");
 
         let run =
             test_run("bridge-run", "Persisted bridge run", "Synthetic output");
@@ -986,10 +1068,7 @@ mod tests {
             title: "Connection".into(),
             message: "Synthetic alert".into(),
         });
-        assert_eq!(
-            phone.last_alert,
-            Some(("Connection".into(), "Synthetic alert".into()))
-        );
+        assert_eq!(phone.last_alert(), Some(("Connection", "Synthetic alert")));
         phone.apply_remote_out(RemoteOut::PersistReplica);
         phone.stop();
         assert!(!phone.is_connected());
@@ -1081,7 +1160,7 @@ mod tests {
             PhoneRuneState::connect(platform).expect("connect remote driver");
         assert!(phone.is_connected());
         assert_eq!(phone.layout(), ShellLayout::Phone);
-        assert_eq!(phone.phone_name, "Pixel 9");
+        assert_eq!(phone.phone_name(), "Pixel 9");
         assert_eq!(phone.shell.route, ShellRoute::Pairing);
 
         // Render the cold-start Pairing screen headlessly at 390x844.
@@ -1104,11 +1183,8 @@ mod tests {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let decoded = phone.scan_frame(frame);
         assert_eq!(decoded.as_deref(), Some(SAMPLE_PAIRING_CODE));
-        assert_eq!(
-            phone.last_scanned_code.as_deref(),
-            Some(SAMPLE_PAIRING_CODE)
-        );
-        assert!(phone.connection_status.contains("cfcosta-desk"));
+        assert_eq!(phone.last_scanned_code(), Some(SAMPLE_PAIRING_CODE));
+        assert!(phone.connection_status().contains("cfcosta-desk"));
     }
 
     #[test]
@@ -1130,10 +1206,7 @@ mod tests {
             title: "Sync".to_owned(),
             message: "Offline".to_owned(),
         }));
-        assert_eq!(
-            phone.last_alert,
-            Some(("Sync".to_owned(), "Offline".to_owned()))
-        );
+        assert_eq!(phone.last_alert(), Some(("Sync", "Offline")));
     }
 
     /// The Rune phone adapter reaches the shared replica reducer (#86): fed
@@ -1208,10 +1281,9 @@ mod tests {
     }
 
     fn click_phone_button(phone: &mut PhoneRuneState, key: &str) {
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-        runner.click(key).expect("click phone button");
-        std::mem::swap(&mut phone.shell, runner.state_mut());
+        with_phone_runner(&mut phone.shell, |runner| {
+            runner.click(key).expect("click phone button");
+        });
     }
 
     fn poll_until(
@@ -1227,7 +1299,7 @@ mod tests {
         }
         panic!(
             "condition not reached; status={}, route={:?}",
-            phone.connection_status,
+            phone.connection_status(),
             phone.shell.with_workspace(|ws| ws.route().clone())
         );
     }
@@ -1818,7 +1890,7 @@ mod tests {
         assert!(phone.shell.runs.is_empty());
         assert!(phone.shell.inbox.is_empty());
         assert_eq!(phone.shell.composer_text(), "");
-        assert_eq!(phone.paired_computer, None);
+        assert_eq!(phone.paired_computer(), None);
 
         // Host B sends its first snapshot with a MUCH LOWER HLC timestamp (100).
         // If Host A's CRDT or HLC had survived, Host A's timestamp 999_000_000
@@ -2499,6 +2571,36 @@ mod tests {
             );
         });
         restarted.stop();
+    }
+
+    #[test]
+    fn phone_bridge_polls_borrowed_shell_directly_without_cloning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let PhoneRuneState {
+            mut shell,
+            mut bridge,
+        } = PhoneRuneState::connect(Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Split Bridge".to_owned(),
+        })
+        .expect("connect remote driver");
+        assert!(bridge.apply_remote_out(
+            &mut shell,
+            RemoteOut::Host(HostUpdate::Run(Box::new(test_run(
+                "direct-run",
+                "Direct Poll Run",
+                "borrowed shell body",
+            )))),
+        ));
+        assert!(shell.runs.iter().any(|run| run.id == "direct-run"));
+        shell.navigate_workspace(Route::Run(AgentRunId("direct-run".into())));
+        shell.set_composer_text("borrowed submit");
+        shell.take_workspace_events();
+        shell.apply(ShellAction::SubmitPrompt);
+        assert!(bridge.poll(&mut shell));
+        assert!(shell.peek_workspace_events().is_empty());
+        bridge.stop();
     }
 }
 

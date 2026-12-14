@@ -127,9 +127,9 @@ fn checkpoint(phone: &PhoneRuneState, path: &Path) {
 }
 
 fn click(phone: &mut PhoneRuneState, key: &str) {
-    let mut runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-    runner.click(key).unwrap();
-    std::mem::swap(runner.state_mut(), &mut phone.shell);
+    with_phone_runner(&mut phone.shell, |runner| {
+        runner.click(key).unwrap();
+    });
 }
 
 fn shown(phone: &PhoneRuneState, marker: &str) -> bool {
@@ -153,7 +153,7 @@ fn until(
         assert!(
             Instant::now() < deadline,
             "phone did not reach the expected state: {:?}",
-            phone.last_alert
+            phone.last_alert()
         );
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -203,11 +203,13 @@ async fn client_release_activate_restores_offline_and_rollback_keeps_submitted_i
 
     let frozen = operation("preserved-target");
     let id = frozen.request().id;
-    phone.remote.as_ref().unwrap().events_tx.submit_client(
-        scope.clone(),
-        first.package.clone(),
-        frozen.clone(),
-    );
+    phone
+        .bridge
+        .remote
+        .as_ref()
+        .unwrap()
+        .events_tx
+        .submit_client(scope.clone(), first.package.clone(), frozen.clone());
     until(&mut phone, |phone| {
         phone.shell.client_operations.contains_key(&id)
     });
@@ -411,13 +413,13 @@ async fn client_release_activate_crash_before_and_after_pointer_commit() {
     lock.try_lock().unwrap();
     announce(&mut phone, next.clone());
     until(&mut phone, |phone| {
-        phone.client_release.as_ref().unwrap().has_staged()
+        phone.bridge.client_release.as_ref().unwrap().has_staged()
     });
     assert_eq!(fs::read(&pointer).unwrap(), prior);
     assert!(shown(&phone, FIRST));
     announce(&mut phone, broken);
     checkpoint(&phone, path);
-    assert!(!phone.client_release.as_ref().unwrap().has_staged());
+    assert!(!phone.bridge.client_release.as_ref().unwrap().has_staged());
     drop(lock);
     phone.stop();
 
@@ -437,7 +439,7 @@ async fn client_release_activate_crash_before_and_after_pointer_commit() {
     announce(&mut phone, final_offer.clone());
     checkpoint(&phone, path);
     until(&mut phone, |phone| {
-        phone.client_release.as_ref().unwrap().has_staged()
+        phone.bridge.client_release.as_ref().unwrap().has_staged()
     });
     drop(lock);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -677,7 +679,7 @@ fn phone_client_submission_rejects_ineligible_offline_and_replaced_pairing() {
         let mut phone = submission_phone(root.path(), &desk, known);
         let _ = queue_from_phone_press(&mut phone, &scope, offline);
         until(&mut phone, |phone| {
-            phone.last_alert.as_ref().is_some_and(|(title, _)| {
+            phone.last_alert().is_some_and(|(title, _)| {
                 title == "Could not queue this change"
             })
         });
@@ -995,7 +997,7 @@ fn phone_client_submission_matches_scoped_outbox_across_save_retry_and_forget(
         fs::rename(&outbox, &backup).unwrap();
         fs::create_dir(&outbox).unwrap();
         until(&mut phone, |phone| {
-            phone.last_alert.as_ref().is_some_and(|(title, _)| {
+            phone.last_alert().is_some_and(|(title, _)| {
                 title == "Could not save a change on this phone"
             })
         });
@@ -1145,11 +1147,11 @@ return ui.contributions({
             );
         }
     };
-    let mut runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-    markers(&runner);
-    runner.click("composer-input").unwrap();
-    runner.ime(Ime::Commit("Keep the native draft".into()));
-    std::mem::swap(runner.state_mut(), &mut phone.shell);
+    with_phone_runner(&mut phone.shell, |runner| {
+        markers(runner);
+        runner.click("composer-input").unwrap();
+        runner.ime(Ime::Commit("Keep the native draft".into()));
+    });
     assert_eq!(phone.shell.composer_text(), "Keep the native draft");
     checkpoint(&phone, path);
     phone.stop();
@@ -1413,6 +1415,7 @@ async fn release_download(
                     }
                 }
                 if phone
+                    .bridge
                     .client_release
                     .as_ref()
                     .unwrap()
@@ -1535,7 +1538,12 @@ async fn release_download(
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             restarted.poll();
-            if restarted.client_release.as_ref().unwrap().downloaded()
+            if restarted
+                .bridge
+                .client_release
+                .as_ref()
+                .unwrap()
+                .downloaded()
                 == Some(&notice)
             {
                 break;
@@ -1774,19 +1782,19 @@ return h.ui.contributions({
         &notice
     );
     let follow_page_link = |phone: &mut PhoneRuneState| {
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-        let links = runner
-            .elements()
-            .into_iter()
-            .filter(|element| {
-                !element.exiting
-                    && element.label.as_deref() == Some("Paired project tasks")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(links.len(), 1, "one approved page in Luau navigation");
-        runner.click(links[0].key.as_deref().unwrap()).unwrap();
-        std::mem::swap(runner.state_mut(), &mut phone.shell);
+        with_phone_runner(&mut phone.shell, |runner| {
+            let links = runner
+                .elements()
+                .into_iter()
+                .filter(|element| {
+                    !element.exiting
+                        && element.label.as_deref()
+                            == Some("Paired project tasks")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(links.len(), 1, "one approved page in Luau navigation");
+            runner.click(links[0].key.as_deref().unwrap()).unwrap();
+        });
     };
     phone.shell.open_client_page(address.clone()).unwrap();
     phone.shell.navigate_workspace(Route::inbox());

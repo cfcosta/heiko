@@ -37,12 +37,9 @@ enum Phase {
 }
 
 fn click(shell: &mut RuneShellState, key: &str) -> bool {
-    let mut runner = RuneScreenRunner::new(shell.clone(), PHONE_VIEWPORT);
-    if runner.click(key).is_err() {
-        return false;
-    }
-    std::mem::swap(shell, runner.state_mut());
-    true
+    crate::rune_phone::with_phone_runner(shell, |runner| {
+        runner.click(key).is_ok()
+    })
 }
 
 fn visible(shell: &RuneShellState) -> bool {

@@ -132,49 +132,50 @@ fn client_phone_vm_boots_and_recovers_offline_in_a_registry_free_process() {
         )
         .unwrap();
         assert!(phone.is_connected());
-        assert!(phone.paired_computer.is_none());
-        assert_eq!(phone.connection_status, "Not paired");
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
-        assert!(visible(&runner, MARKER));
-        assert!(visible(&runner, "luau-window-root"));
-        assert!(runner.overflow_boxes().is_empty());
-        runner.click("phone-client-pair").unwrap();
-        assert!(!visible(&runner, MARKER));
-        assert!(visible(&runner, "Pair with your computer"));
-        assert!(runner.overflow_boxes().is_empty());
-        let address_key = runner
-            .elements()
-            .iter()
-            .find(|node| {
-                !node.exiting
-                    && node.role == "button"
-                    && node.label.as_deref() == Some("Enter address")
-            })
-            .and_then(|node| node.key.clone())
-            .expect("Enter address button");
-        runner.click(&address_key).unwrap();
-        assert!(visible(&runner, "Enter computer address"));
-        runner.click("phone-client-back").unwrap();
-        assert!(visible(&runner, "Pair with your computer"));
-        runner.click("phone-client-back").unwrap();
-        assert!(visible(&runner, MARKER));
-        assert!(!visible(&runner, "phone-client-recover"));
-        assert!(visible(&runner, "phone-client-pair"));
-        assert!(runner.state().peek_workspace_events().iter().all(|event| {
-            !matches!(
-                event,
-                WorkspaceEvent::Pair(
-                    PairRequest::Scan
-                        | PairRequest::Typed { .. }
-                        | PairRequest::Trust(_)
-                        | PairRequest::Retry
-                )
-            )
-        }));
-        std::mem::swap(&mut phone.shell, runner.state_mut());
+        assert!(phone.paired_computer().is_none());
+        assert_eq!(phone.connection_status(), "Not paired");
+        with_phone_runner(&mut phone.shell, |runner| {
+            assert!(visible(runner, MARKER));
+            assert!(visible(runner, "luau-window-root"));
+            assert!(runner.overflow_boxes().is_empty());
+            runner.click("phone-client-pair").unwrap();
+            assert!(!visible(runner, MARKER));
+            assert!(visible(runner, "Pair with your computer"));
+            assert!(runner.overflow_boxes().is_empty());
+            let address_key = runner
+                .elements()
+                .iter()
+                .find(|node| {
+                    !node.exiting
+                        && node.role == "button"
+                        && node.label.as_deref() == Some("Enter address")
+                })
+                .and_then(|node| node.key.clone())
+                .expect("Enter address button");
+            runner.click(&address_key).unwrap();
+            assert!(visible(runner, "Enter computer address"));
+            runner.click("phone-client-back").unwrap();
+            assert!(visible(runner, "Pair with your computer"));
+            runner.click("phone-client-back").unwrap();
+            assert!(visible(runner, MARKER));
+            assert!(!visible(runner, "phone-client-recover"));
+            assert!(visible(runner, "phone-client-pair"));
+            assert!(runner.state().peek_workspace_events().iter().all(
+                |event| {
+                    !matches!(
+                        event,
+                        WorkspaceEvent::Pair(
+                            PairRequest::Scan
+                                | PairRequest::Typed { .. }
+                                | PairRequest::Trust(_)
+                                | PairRequest::Retry
+                        )
+                    )
+                }
+            ));
+        });
         phone.poll();
-        assert_eq!(phone.connection_status, "Not paired");
+        assert_eq!(phone.connection_status(), "Not paired");
         assert!(phone.take_pending_ups().is_empty());
         phone.stop();
         assert!(!directory.path().join("remote.cbor").exists());
