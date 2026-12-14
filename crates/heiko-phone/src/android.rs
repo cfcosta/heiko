@@ -5,12 +5,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        Mutex,
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use heiko_ui_state::remote::Platform;
@@ -28,7 +23,7 @@ use jni::{
         JString,
         JValue,
     },
-    sys::{JNI_TRUE, jboolean, jint},
+    sys::jint,
 };
 
 use crate::qr::{self, Frame};
@@ -37,7 +32,6 @@ static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
 static SCANNER_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 static NOTICES_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
-static CLIENT_ROOT: AtomicBool = AtomicBool::new(false);
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 
 rune::android_main!(start);
@@ -64,27 +58,16 @@ fn start() {
         scan: Arc::new(scan),
         name: device_name(),
     };
-    let app = if CLIENT_ROOT.load(Ordering::Acquire) {
-        match crate::android_client::load(read_client_asset) {
-            Ok((archive, digest)) => {
-                crate::rune_phone::phone_app_with_client_bundle(
-                    platform, &archive, &digest,
-                )
-            }
-            Err(error) => {
-                log::error!(
-                    "heiko: cannot read the optional client root: {error}"
-                );
-                crate::rune_phone::phone_app_with_client_bundle(
-                    platform,
-                    &[],
-                    "",
-                )
-            }
+    let app = match crate::android_client::load(read_client_asset) {
+        Ok((archive, digest)) => {
+            crate::rune_phone::phone_app_with_client_bundle(
+                platform, &archive, &digest,
+            )
         }
-    } else {
-        log::info!("heiko: phone client startup mode=native");
-        crate::rune_phone::phone_app(platform)
+        Err(error) => {
+            log::error!("heiko: cannot read the bundled client root: {error}");
+            crate::rune_phone::phone_app_with_client_bundle(platform, &[], "")
+        }
     };
     match app {
         Ok(app) => app.run(),
@@ -103,9 +86,7 @@ pub extern "system" fn Java_dev_cfcosta_heiko_HeikoActivity_nativeAttach<
     _class: JClass<'caller>,
     activity: JObject<'caller>,
     files_dir: JString<'caller>,
-    client_root: jboolean,
 ) {
-    CLIENT_ROOT.store(client_root == JNI_TRUE, Ordering::Release);
     let _ = env
         .with_env(|env| -> jni::errors::Result<()> {
             if let Ok(vm) = env.get_java_vm() {

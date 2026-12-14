@@ -1,34 +1,17 @@
 //! Bounded loading of the APK's optional Luau root.
 
-use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
+use heiko_ui_rune::shell::packaged_root::load_bounded_archive;
 
 pub(crate) fn load(
-    mut read: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
+    read: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
 ) -> Result<(Vec<u8>, String), String> {
-    let digest = read("client/default.sha256", 65)?;
-    if digest.len() > 65 {
-        return Err("invalid Android client digest".into());
-    }
-    let digest = std::str::from_utf8(&digest)
-        .map_err(|_| "invalid Android client digest")?
-        .trim_end_matches('\n');
-    if digest.len() != 64
-        || !digest
-            .as_bytes()
-            .iter()
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err("invalid Android client digest".into());
-    }
-    let bytes = read("client/default.bundle", MAX_BUNDLE_BYTES)?;
-    if bytes.is_empty() || bytes.len() > MAX_BUNDLE_BYTES {
-        return Err("invalid Android client archive size".into());
-    }
-    Ok((bytes, digest.to_owned()))
+    load_bounded_archive("client/default.sha256", "client/default.bundle", read)
 }
 
 #[cfg(test)]
 mod tests {
+    use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
+
     use super::*;
 
     #[test]

@@ -12,23 +12,16 @@ use super::root::ActiveRoot;
 use crate::{RuneShellState, ShellAction};
 
 impl RuneShellState {
-    /// Validates the platform-provided opt-in root and keeps native recovery
-    /// and pairing available independently of its layout.
+    /// Validates the platform-provided root and keeps pairing and automatic
+    /// recovery available independently of its layout.
     pub fn start_phone_client_root(&mut self, bytes: &[u8], digest: &str) {
-        self.phone_client_opt_in = true;
         self.window_root = ActiveRoot::Bundled;
-        match Verified::verify(bytes, digest)
-            .and_then(|archive| self.install_default_luau_root(&archive))
-        {
-            Ok(()) => {
-                self.packaged_root_recovery = false;
-                self.phone_client_recovery_reason = None;
-            }
-            Err(error) => {
-                self.packaged_root_recovery = true;
-                self.phone_client_recovery_reason = Some(error);
-            }
-        }
+        self.phone_client_recovery_reason =
+            super::packaged_root::activate_verified(
+                self,
+                Verified::verify_outer_only(bytes, digest),
+            )
+            .err();
     }
 
     pub fn phone_client_recovery_reason(&self) -> Option<&str> {
@@ -36,17 +29,12 @@ impl RuneShellState {
     }
 
     pub fn phone_client_root_ready(&self) -> bool {
-        self.phone_client_opt_in
-            && matches!(self.window_root, ActiveRoot::Installed { .. })
-    }
-
-    pub fn take_phone_native_request(&mut self) -> bool {
-        std::mem::take(&mut self.phone_native_requested)
+        matches!(self.window_root, ActiveRoot::Installed { .. })
     }
 }
 
 pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
-    if !s.phone_client_opt_in {
+    if s.local_repo_folders_available {
         return None;
     }
     let (pairing, unpaired) = s.with_workspace(|ws| {
@@ -72,23 +60,7 @@ pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
                     state.navigate_workspace(Route::Pair(PairStep::Welcome))
                 }),
         );
-    }
-    if s.phone_client_root_ready() {
-        controls = controls.child(
-            pieces::btn(
-                "Use native interface",
-                BtnKind::Secondary,
-                BtnSize::Touch,
-                t,
-            )
-            .key("phone-client-recover")
-            .on_press(|state: &mut RuneShellState| {
-                state.window_root = ActiveRoot::Bundled;
-                state.packaged_root_recovery = false;
-                state.phone_native_requested = true;
-            }),
-        );
-    } else if !unpaired && !pairing {
+    } else {
         return None;
     }
     Some(controls)

@@ -255,7 +255,7 @@ async fn client_release_activate_restores_offline_and_rollback_keeps_submitted_i
         restarted.shell.client_operations[&id].target,
         submitted.target
     );
-    click(&mut restarted, "phone-client-recover");
+    click(&mut restarted, "phone-release-revert");
     until(&mut restarted, |_| {
         fs::read(path.join("client-active.json"))
             .is_ok_and(|bytes| bytes == b"null")
@@ -1163,7 +1163,7 @@ return ui.contributions({
     markers(&restored);
     assert_eq!(restored.state().composer_text(), "Keep the native draft");
 
-    click(&mut restarted, "phone-client-recover");
+    click(&mut restarted, "phone-release-revert");
     until(&mut restarted, |phone| !shown(phone, "Matched root"));
     assert!(!shown(&restarted, "Matched status"));
     assert!(!shown(&restarted, "Matched composer"));

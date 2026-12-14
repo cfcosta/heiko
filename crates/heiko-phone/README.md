@@ -32,17 +32,17 @@ the interface and runs approved client Luau locally through
 on the paired computer. The phone sends scoped requests to that computer for
 authorization and execution.
 
-Android starts the native interface by default. For a debug launch with the
-bundled Luau root, set the activity's `heiko_luau_root` boolean extra:
+Android boots the bundled Luau root by default:
 
 ```sh
-adb shell am start -n dev.cfcosta.heiko/.HeikoActivity --ez heiko_luau_root true
+adb shell am start -n dev.cfcosta.heiko/.HeikoActivity
 ```
 
 The bundled package can render before pairing. Android loads it from
 `assets/client/default.bundle` and verifies it against
-`assets/client/default.sha256`. The native pairing and recovery controls
-remain available if the bundle fails to load.
+`assets/client/default.sha256`. If the bundle fails to load, Android falls back
+to recovery mode (`mode=recovery`), keeping the native pairing and recovery
+controls available.
 
 A paired computer can publish a phone-compatible client release. The phone
 downloads and checks the archive, then applies the approved follow or pin

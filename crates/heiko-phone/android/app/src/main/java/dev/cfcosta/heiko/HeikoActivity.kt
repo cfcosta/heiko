@@ -17,7 +17,7 @@ import java.io.IOException
 class HeikoActivity : RuneActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         System.loadLibrary(nativeLibraryName())
-        nativeAttach(this, filesDir.absolutePath, intent.getBooleanExtra(CLIENT_ROOT_EXTRA, false))
+        nativeAttach(this, filesDir.absolutePath)
         HeikoNotices.heard(intent)
         super.onCreate(savedInstanceState)
     }
@@ -48,10 +48,8 @@ class HeikoActivity : RuneActivity() {
         }
 
     companion object {
-        private const val CLIENT_ROOT_EXTRA = "heiko_luau_root"
-
         @JvmStatic
-        private external fun nativeAttach(activity: Activity, filesDir: String, clientRoot: Boolean)
+        private external fun nativeAttach(activity: Activity, filesDir: String)
 
         @JvmStatic
         private external fun nativeDetach()

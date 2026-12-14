@@ -331,7 +331,7 @@ fn client_default_gate_boots_fresh_and_upgraded_desktop_phone_and_headless_on_bu
     assert!(!has_key(&upgraded_runner, RECOVERY_BANNER_KEY));
     assert_no_overflow(&upgraded_runner, "gate-415 upgraded desktop");
 
-    // 3. Fresh phone boot on bundled Luau root with native escape hatch available.
+    // 3. Fresh phone boot on bundled Luau root (no manual native opt-out toggle).
     let mut fresh_phone = seeded_state(PHONE.0);
     fresh_phone.start_phone_client_root(&bundle_bytes, &digest);
     assert!(fresh_phone.phone_client_root_ready());
@@ -343,8 +343,8 @@ fn client_default_gate_boots_fresh_and_upgraded_desktop_phone_and_headless_on_bu
     );
     assert!(!has_key(&phone_runner, RECOVERY_BANNER_KEY));
     assert!(
-        has_key(&phone_runner, "phone-client-recover"),
-        "phone boot must keep the trusted native recovery control accessible"
+        !has_key(&phone_runner, "phone-client-recover"),
+        "phone boot must not expose a manual native opt-out toggle"
     );
     assert_no_overflow(&phone_runner, "gate-415 fresh phone");
 
@@ -505,20 +505,14 @@ return ui.root {
     assert_eq!(desktop_runner.state().root_archive_digest(), None);
     assert!(!has_key(&desktop_runner, RECOVERY_BANNER_KEY));
 
-    // 3. Explicit phone native override via trusted control switches cleanly
-    //    without marking a startup failure.
+    // 3. Healthy phone boot stays on the bundled Luau root without a manual
+    //    native opt-out button.
     let mut phone_state = seeded_state(PHONE.0);
     phone_state.start_phone_client_root(&bundle_bytes, &digest);
-    let mut phone_runner = RuneScreenRunner::new(phone_state, PHONE);
+    let phone_runner = RuneScreenRunner::new(phone_state, PHONE);
     assert_eq!(phone_runner.root(), expected_default);
     assert!(phone_runner.state().phone_client_root_ready());
-
-    phone_runner
-        .click("phone-client-recover")
-        .expect("click trusted native recovery control");
-    assert_eq!(phone_runner.root(), Choice::Bundled);
-    assert!(!phone_runner.state().phone_client_root_ready());
-    assert!(phone_runner.state_mut().take_phone_native_request());
+    assert!(!has_key(&phone_runner, "phone-client-recover"));
     assert!(!has_key(&phone_runner, RECOVERY_BANNER_KEY));
 
     // 4. Persisted explicit device override (ReleaseChoice::Bundled) survives

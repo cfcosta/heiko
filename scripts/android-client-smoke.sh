@@ -25,7 +25,7 @@ Options:
   --serial <serial>       Explicit adb target serial (required)
   --healthy-apk <path>    Path to the healthy debug APK (required)
   --broken-apk <path>     Path to the broken-layout debug APK for recovery check
-  --samples <n>           Alternating cold-start samples per mode (default: 5)
+  --samples <n>           Cold-start samples for the default Luau root (default: 5)
   --out <dir>             Output artifact directory (default: mktemp -d)
   -h, --help              Show this help
 EOF
@@ -110,17 +110,16 @@ if [ -n "$BROKEN_APK" ]; then
 fi
 
 run_sample() {
-  local mode="$1"      # luau | native | recovery
-  local enabled="$2"   # true | false
-  local expected_marker="$3"
-  local tag="$4"
+  local mode="$1"      # luau | recovery
+  local expected_marker="$2"
+  local tag="$3"
 
   adb_s shell am force-stop "$PACKAGE"
   adb_s logcat -c
   adb_s shell dumpsys gfxinfo "$PACKAGE" reset >/dev/null 2>&1 || true
 
   local start_out
-  start_out=$(adb_s shell am start -W -n "$ACTIVITY" --ez heiko_luau_root "$enabled" | tr -d '\r')
+  start_out=$(adb_s shell am start -W -n "$ACTIVITY" | tr -d '\r')
   printf '%s\n' "$start_out" > "$OUT_DIR/${tag}.start.txt"
 
   local total_time
@@ -157,17 +156,16 @@ echo "Installing healthy APK on $SERIAL..."
 adb_s install -r "$HEALTHY_APK" >/dev/null
 
 for i in $(seq 1 "$SAMPLES"); do
-  run_sample "native" "false" "phone client startup mode=native" "native-${i}"
-  run_sample "luau" "true" "phone client startup mode=luau sha256=${HEALTHY_BUNDLE_SHA}" "luau-${i}"
+  run_sample "luau" "phone client startup mode=luau sha256=${HEALTHY_BUNDLE_SHA}" "luau-${i}"
 done
 
 if [ -n "$BROKEN_APK" ]; then
   echo "Installing broken APK on $SERIAL for offline recovery check..."
   adb_s install -r "$BROKEN_APK" >/dev/null
-  run_sample "recovery" "true" "phone client startup mode=recovery sha256=${BROKEN_BUNDLE_SHA}" "recovery-1"
+  run_sample "recovery" "phone client startup mode=recovery sha256=${BROKEN_BUNDLE_SHA}" "recovery-1"
   echo "Reinstalling healthy APK on $SERIAL..."
   adb_s install -r "$HEALTHY_APK" >/dev/null
-  run_sample "luau" "true" "phone client startup mode=luau sha256=${HEALTHY_BUNDLE_SHA}" "luau-restored"
+  run_sample "luau" "phone client startup mode=luau sha256=${HEALTHY_BUNDLE_SHA}" "luau-restored"
 fi
 
 echo "Android offline smoke complete. Artifacts written to: $OUT_DIR"

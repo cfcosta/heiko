@@ -205,46 +205,6 @@ impl Activation {
     // Invalidate before handling completions, including when multiple remote
     // changes arrive in a single UI tick.
     pub(super) fn observe(&mut self, shell: &mut RuneShellState) -> bool {
-        if shell.take_phone_native_request() {
-            self.native_requested = true;
-            self.choice = Some(Choice::Bundled);
-            self.selecting = false;
-            self.rollback = None;
-            self.cancel_download();
-            shell.clear_client_release_download_failure();
-            self.active = None;
-            self.staged = None;
-            let ticket = self.epoch.advance();
-            let store = self.store.clone();
-            let dir = self.dir.clone();
-            let scope = shell.client_scope.clone().or_else(|| {
-                self.input
-                    .as_ref()
-                    .and_then(|previous| previous.scope.clone())
-            });
-            let write_ticket = ticket.clone();
-            self.spawn(ticket, async move {
-                let result = async {
-                    let mut preference =
-                        Preference::load(&dir).await.unwrap_or_default();
-                    preference.choice = Choice::Bundled;
-                    preference.store(&dir).await?;
-                    if let Some(scope) = scope
-                        && let Err(error) = Cache::at(&dir)
-                            .reconcile_phone_download(
-                                DownloadChoice::Stop(scope), write_ticket.clone(),
-                            )
-                            .await
-                    {
-                        eprintln!("heiko-phone: could not retire the selected download: {error}");
-                    }
-                    store.recover(write_ticket).await
-                }
-                .await;
-                Update::Recovered(result)
-            });
-            return true;
-        }
         let mut input = Input::capture(
             shell,
             self.active.as_ref(),

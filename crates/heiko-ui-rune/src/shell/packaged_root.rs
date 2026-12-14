@@ -16,12 +16,51 @@ use heiko_ui_client::{
 
 pub const BUNDLE_ENV: &str = "HEIKO_CLIENT_BUNDLE";
 
+/// Maximum size in bytes of a `.sha256` sidecar (64 hex chars + optional `\n`).
+pub const MAX_DIGEST_SIDECAR_BYTES: usize = 65;
+
 pub(super) fn identity() -> ClientContribution {
     ClientContribution {
         api: ApiVersion::V1,
         package: PackageId::new("heiko-default-root"),
         contribution: ContributionId::new("window"),
     }
+}
+
+/// Validates a bounded `.sha256` sidecar payload (at most 65 bytes, 64 ASCII
+/// hex digits after stripping a trailing `\n`).
+pub fn parse_sha256_sidecar(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_DIGEST_SIDECAR_BYTES {
+        return Err("invalid client bundle digest".into());
+    }
+    let digest = std::str::from_utf8(bytes)
+        .map_err(|_| "invalid client bundle digest")?
+        .trim_end_matches('\n');
+    if digest.len() != 64
+        || !digest
+            .as_bytes()
+            .iter()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("invalid client bundle digest".into());
+    }
+    Ok(digest.to_owned())
+}
+
+/// Loads a bounded `(bundle_bytes, sha256_hex)` pair using a caller-supplied
+/// bounded reader for the `.sha256` sidecar and `.bundle` archive.
+pub fn load_bounded_archive<K>(
+    digest_key: K,
+    bundle_key: K,
+    mut read: impl FnMut(K, usize) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<u8>, String), String> {
+    let digest =
+        parse_sha256_sidecar(&read(digest_key, MAX_DIGEST_SIDECAR_BYTES)?)?;
+    let bytes = read(bundle_key, MAX_BUNDLE_BYTES)?;
+    if bytes.is_empty() || bytes.len() > MAX_BUNDLE_BYTES {
+        return Err("invalid client bundle archive size".into());
+    }
+    Ok((bytes, digest))
 }
 
 /// Loads only the absolute archive path supplied by the launcher or explicitly
@@ -49,18 +88,90 @@ pub fn read_archive(path: &Path) -> Result<Verified, String> {
         }
         Ok(bytes)
     };
-    let expected = read(&path.with_extension("sha256"), 65)?;
-    let expected = std::str::from_utf8(&expected)
-        .map_err(|_| "invalid client bundle digest")?;
-    Verified::verify(&read(path, MAX_BUNDLE_BYTES)?, expected.trim())
+    let sha256_path = path.with_extension("sha256");
+    let (bytes, expected) =
+        load_bounded_archive(sha256_path.as_path(), path, read)?;
+    Verified::verify_outer_only(&bytes, &expected)
 }
 
-/// Tries the opt-in root and leaves native recovery active if it fails.
-pub fn activate(state: &mut crate::RuneShellState) -> Result<String, String> {
-    let result = read().and_then(|archive| {
+/// Installs a verified default root archive (or marks native recovery active
+/// if verification or installation fails) and returns its digest on success.
+pub(super) fn activate_verified(
+    state: &mut crate::RuneShellState,
+    archive: Result<Verified, String>,
+) -> Result<String, String> {
+    let result = archive.and_then(|archive| {
         state.install_default_luau_root(&archive)?;
         Ok(archive.digest().to_owned())
     });
     state.packaged_root_recovery = result.is_err();
     result
+}
+
+/// Tries the opt-in root and leaves native recovery active if it fails.
+pub fn activate(state: &mut crate::RuneShellState) -> Result<String, String> {
+    activate_verified(state, read())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_sha256_sidecar_accepts_64_hex_with_optional_newline() {
+        let hex = "a1b2c3d4".repeat(8);
+        assert_eq!(parse_sha256_sidecar(hex.as_bytes()).unwrap(), hex);
+        assert_eq!(
+            parse_sha256_sidecar(format!("{hex}\n").as_bytes()).unwrap(),
+            hex
+        );
+    }
+
+    #[test]
+    fn parse_sha256_sidecar_rejects_malformed_or_oversized_inputs() {
+        let hex = "a".repeat(64);
+        assert!(parse_sha256_sidecar(b"").is_err());
+        assert!(parse_sha256_sidecar(b"short").is_err());
+        assert!(parse_sha256_sidecar(format!("{hex}\n\n").as_bytes()).is_err());
+        assert!(parse_sha256_sidecar(&[b'g'; 64]).is_err());
+        assert!(parse_sha256_sidecar(&[0xff; 64]).is_err());
+    }
+
+    #[test]
+    fn load_bounded_archive_enforces_digest_and_bundle_bounds() {
+        let digest = format!("{}\n", "0".repeat(64));
+        let (bytes, parsed) = load_bounded_archive(
+            "default.sha256",
+            "default.bundle",
+            |key, limit| match key {
+                "default.sha256" => {
+                    assert_eq!(limit, MAX_DIGEST_SIDECAR_BYTES);
+                    Ok(digest.as_bytes().to_vec())
+                }
+                "default.bundle" => {
+                    assert_eq!(limit, MAX_BUNDLE_BYTES);
+                    Ok(b"bundle".to_vec())
+                }
+                other => panic!("unexpected key {other}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(bytes, b"bundle");
+        assert_eq!(parsed, digest.trim());
+
+        let empty_err = load_bounded_archive("d", "b", |key, _| match key {
+            "d" => Ok(digest.as_bytes().to_vec()),
+            _ => Ok(Vec::new()),
+        })
+        .unwrap_err();
+        assert!(empty_err.contains("archive size"));
+
+        let oversized_err =
+            load_bounded_archive("d", "b", |key, _| match key {
+                "d" => Ok(digest.as_bytes().to_vec()),
+                _ => Ok(vec![1; MAX_BUNDLE_BYTES + 1]),
+            })
+            .unwrap_err();
+        assert!(oversized_err.contains("archive size"));
+    }
 }

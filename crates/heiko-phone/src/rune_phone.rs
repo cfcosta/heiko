@@ -106,7 +106,7 @@ impl PhoneRuneState {
         }
     }
 
-    /// Opts into a local root provided by the platform at startup.
+    /// Loads a verified local Luau root provided by the platform at startup.
     pub fn new_with_client_bundle(
         phone_name: impl Into<String>,
         bytes: &[u8],
@@ -645,13 +645,7 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
     })
 }
 
-/// Connects [`heiko_ui_state::remote::drive`] for `platform` and returns a
-/// runnable Rune [`App`] configured for phone geometry.
-pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
-    Ok(app_with_state(PhoneRuneState::connect(platform)?))
-}
-
-/// Builds the phone app with an opt-in verified startup root.
+/// Builds the phone app with a verified startup Luau root.
 pub fn phone_app_with_client_bundle(
     platform: Platform,
     bytes: &[u8],
@@ -684,17 +678,13 @@ pub fn phone_app_with_client_bundle(
                 .unwrap_or("unknown")
         );
     }
-    Ok(app_with_state(state))
-}
-
-fn app_with_state(phone_state: PhoneRuneState) -> App<RuneShellState> {
-    let initial_shell = phone_state.shell.clone();
+    let initial_shell = state.shell.clone();
     if let Ok(mut slot) = phone_bridge_slot().lock() {
-        *slot = Some(LivePhoneBridge { state: phone_state });
+        *slot = Some(LivePhoneBridge { state });
     }
-    App::new(phone_app_spec())
+    Ok(App::new(phone_app_spec())
         .init(move || initial_shell)
-        .on_quit(shutdown_phone_bridge)
+        .on_quit(shutdown_phone_bridge))
 }
 
 /// Converts an injected [`SystemTime`] to the nanosecond HLC wall-clock unit

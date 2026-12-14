@@ -315,7 +315,14 @@ pub(super) fn controls(state: &RuneShellState, theme: &Theme) -> Option<El> {
             }),
         );
     }
-    if !state.phone_client_opt_in
+    let has_phone_releases = state
+        .client_consent
+        .phone_releases
+        .as_ref()
+        .is_some_and(|options| {
+            state.client_scope.as_ref() == Some(&options.scope)
+        });
+    if !has_phone_releases
         && matches!(state.window_root, root::ActiveRoot::Installed { .. })
     {
         controls = controls.child(

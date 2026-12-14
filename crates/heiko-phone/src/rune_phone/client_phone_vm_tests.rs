@@ -159,9 +159,7 @@ fn client_phone_vm_boots_and_recovers_offline_in_a_registry_free_process() {
         assert!(visible(&runner, "Pair with your computer"));
         runner.click("phone-client-back").unwrap();
         assert!(visible(&runner, MARKER));
-        runner.click("phone-client-recover").unwrap();
-        assert!(!visible(&runner, MARKER));
-        assert!(!visible(&runner, "luau-window-root"));
+        assert!(!visible(&runner, "phone-client-recover"));
         assert!(visible(&runner, "phone-client-pair"));
         assert!(runner.state().peek_workspace_events().iter().all(|event| {
             !matches!(

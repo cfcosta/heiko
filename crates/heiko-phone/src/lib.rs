@@ -40,11 +40,12 @@
 //! `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.
 //!
 //! `heiko-ui-rune` runs approved client Luau on the phone through
-//! `heiko-ui-client-luau`. The native root starts by default. The
-//! `heiko_luau_root` Android launch extra selects the bundled archive, which
-//! can render offline before pairing. Complete, approved client releases
-//! can restore from the phone's private cache on reconnect or offline.
-//! Host plugins, agent turns and service execution stay on the computer.
+//! `heiko-ui-client-luau`. Android boots the bundled client archive by
+//! default, which can render offline before pairing, and falls back to the
+//! native recovery interface only if the bundle fails to load. Complete,
+//! approved client releases can restore from the phone's private cache on
+//! reconnect or offline. Host plugins, agent turns and service execution
+//! stay on the computer.
 //!
 //! The APK also carries the NDK's `libc++_shared.so`. The
 //! [phone guide](https://github.com/cfcosta/heiko/blob/main/crates/heiko-phone/README.md)

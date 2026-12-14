@@ -238,7 +238,7 @@ fn client_release_download_rejects_retired_attempts_and_retry_controls(
             });
         }
         3 => announce(&mut shell, &notice),
-        4 => assert!(click(&mut shell, "phone-client-recover")),
+        4 => assert!(click(&mut shell, "phone-release-revert")),
         5 => {
             drop(owner);
             shell = state(dir, &scope, &old);
