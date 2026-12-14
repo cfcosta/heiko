@@ -83,6 +83,7 @@ fn start() {
             }
         }
     } else {
+        log::info!("heiko: phone client startup mode=native");
         crate::rune_phone::phone_app(platform)
     };
     match app {

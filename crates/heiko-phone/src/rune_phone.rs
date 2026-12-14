@@ -657,11 +657,26 @@ pub fn phone_app_with_client_bundle(
     bytes: &[u8],
     expected_digest: &str,
 ) -> std::io::Result<App<RuneShellState>> {
-    Ok(app_with_state(PhoneRuneState::connect_with_client_bundle(
+    let state = PhoneRuneState::connect_with_client_bundle(
         platform,
         bytes,
         expected_digest,
-    )?))
+    )?;
+    #[cfg(target_os = "android")]
+    if state.shell.phone_client_root_ready() {
+        log::info!(
+            "heiko: phone client startup mode=luau sha256={expected_digest}"
+        );
+    } else if expected_digest.is_empty() {
+        log::warn!(
+            "heiko: phone client startup mode=recovery sha256=unavailable"
+        );
+    } else {
+        log::warn!(
+            "heiko: phone client startup mode=recovery sha256={expected_digest}"
+        );
+    }
+    Ok(app_with_state(state))
 }
 
 fn app_with_state(phone_state: PhoneRuneState) -> App<RuneShellState> {
