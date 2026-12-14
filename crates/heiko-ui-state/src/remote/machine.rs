@@ -2176,6 +2176,7 @@ impl RemoteMachine {
                 if self.outbox.note_client_services(&scope, services) {
                     self.request_save(&mut step);
                 }
+                self.flush(&mut step);
             }
             MachineEvent::SessionConnectFailed { from, failure } => {
                 self.run_session(
