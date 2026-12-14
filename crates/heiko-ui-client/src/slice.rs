@@ -188,5 +188,4 @@ client_slices! {
     VcsCards(vcs_cards, "vcs-cards", "this VCS card action is unavailable"),
     VcsLanded(vcs_landed, "vcs-landed", "this VCS landed changes action is unavailable"),
     CodemodeCard(codemode_card, "codemode-card", "this Codemode card action is unavailable"),
-    CodemodeDecisions(codemode_decisions, "codemode-decisions", "this Codemode decision action is unavailable"),
 }

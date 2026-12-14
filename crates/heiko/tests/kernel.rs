@@ -58,11 +58,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root ChatGPT account adapter binds heiko-chatgpt settings",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/codemode_decisions.rs",
-        "heiko_codemode",
-        "Luau root codemode decisions adapter binds heiko-codemode state",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/direnv_contributions.rs",
         "heiko_direnv",
         "Luau root direnv contributions adapter binds heiko-direnv state",

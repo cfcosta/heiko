@@ -314,7 +314,6 @@ fn destination(
         | Effect::VcsCards(_)
         | Effect::VcsLanded(_)
         | Effect::CodemodeCard(_)
-        | Effect::CodemodeDecisions(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

@@ -31,7 +31,6 @@ use super::{
     ActiveRoot,
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::catalog_plugin_data_raw,
 };
 use crate::{
     ShellRoute,
@@ -40,110 +39,45 @@ use crate::{
 
 pub(super) const COMPOSER_SLOT: &str = heiko_ui_client::new_run::COMPOSER_SLOT;
 
-const LUAU_PLUGINS: &str = "heiko-luau-plugins";
-const PLAN_PLUGIN: &str = "heiko-plan";
-const PLAN_COMMAND: &str = "/plan";
-
 #[derive(PartialEq)]
 pub(super) struct NewRun {
     pub(super) project: Option<ProjectId>,
     pub(super) view: View,
 }
 
-fn plan_first_offered(workspace: &HeadlessWorkspace) -> bool {
-    let in_catalog = workspace
-        .synced
-        .catalog
-        .plugins
-        .iter()
-        .any(|info| info.name == PLAN_PLUGIN);
-    if in_catalog {
-        return true;
-    }
-    let in_luau_data = catalog_plugin_data_raw(workspace, LUAU_PLUGINS)
-        .and_then(|value| value.get("plugins"))
-        .and_then(|plugins| plugins.get(PLAN_PLUGIN))
-        .is_some_and(|entry| entry.get("off").is_none_or(|off| off.is_null()));
-    if in_luau_data {
-        return true;
-    }
-    workspace.synced.catalog.plugins.is_empty()
-        && heiko_ui_state::plugins::registry()
-            .get(PLAN_PLUGIN)
-            .is_some()
-}
-
-fn has_plan_prefix(text: &str) -> bool {
-    let trimmed = text.trim_start();
-    trimmed == PLAN_COMMAND
-        || trimmed
-            .strip_prefix(PLAN_COMMAND)
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-}
-
-fn strip_plan_prefix(text: &str) -> String {
-    let trimmed = text.trim_start();
-    if trimmed == PLAN_COMMAND {
-        return String::new();
-    }
-    if let Some(rest) = trimmed.strip_prefix(PLAN_COMMAND)
-        && rest.starts_with(char::is_whitespace)
-    {
-        return rest.trim_start().to_owned();
-    }
-    text.to_owned()
-}
-
-fn add_plan_prefix(text: &str) -> String {
-    if has_plan_prefix(text) {
-        return text.to_owned();
-    }
-    let trimmed = text.trim_start();
-    if trimmed.is_empty() {
-        format!("{PLAN_COMMAND} ")
-    } else {
-        format!("{PLAN_COMMAND} {trimmed}")
-    }
-}
-
 impl NewRun {
     pub(super) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (project, offered, launches) =
-            state.with_workspace(|workspace| {
-                if !matches!(workspace.route(), Route::NewRun) {
-                    return None;
-                }
-                let project = workspace.active_project_id();
-                let offered =
-                    project.is_some() && plan_first_offered(workspace);
-                let launches: Vec<LaunchRow> = project
-                    .as_ref()
-                    .map(|project| {
-                        workspace
-                            .launches
-                            .of_project(project)
-                            .take(MAX_LAUNCHES)
-                            .map(|launch| LaunchRow {
-                                request: launch.request.clone(),
-                                project: launch.project.0.clone(),
-                                headline: display(&launch.headline(), 200),
-                                model: display(&launch.model.model, 120),
-                                status: match &launch.state {
-                                    LaunchState::Pending => {
-                                        LaunchStatus::Pending
+        let (project, launches) = state.with_workspace(|workspace| {
+            if !matches!(workspace.route(), Route::NewRun) {
+                return None;
+            }
+            let project = workspace.active_project_id();
+            let launches: Vec<LaunchRow> = project
+                .as_ref()
+                .map(|project| {
+                    workspace
+                        .launches
+                        .of_project(project)
+                        .take(MAX_LAUNCHES)
+                        .map(|launch| LaunchRow {
+                            request: launch.request.clone(),
+                            project: launch.project.0.clone(),
+                            headline: display(&launch.headline(), 200),
+                            model: display(&launch.model.model, 120),
+                            status: match &launch.state {
+                                LaunchState::Pending => LaunchStatus::Pending,
+                                LaunchState::Failed(reason) => {
+                                    LaunchStatus::Failed {
+                                        reason: display(reason, 320),
                                     }
-                                    LaunchState::Failed(reason) => {
-                                        LaunchStatus::Failed {
-                                            reason: display(reason, 320),
-                                        }
-                                    }
-                                },
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Some((project, offered, launches))
-            })?;
+                                }
+                            },
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some((project, launches))
+        })?;
 
         let recent_runs: Vec<RecentRunRow> = if project.is_some() {
             state
@@ -160,25 +94,15 @@ impl NewRun {
             Vec::new()
         };
 
-        let plan_first_enabled =
-            offered && has_plan_prefix(state.composer_text());
         let has_composer_slot = true;
         let project_id = project.as_ref().map_or("", |id| id.0.as_str());
-        let revision = digest((
-            project_id,
-            offered,
-            plan_first_enabled,
-            &launches,
-            &recent_runs,
-        ));
+        let revision = digest((project_id, &launches, &recent_runs));
 
         let view = View {
             project: project_id.to_owned(),
             revision,
             headline: HEADLINE.to_owned(),
             has_composer_slot,
-            plan_first_offered: offered,
-            plan_first_enabled,
             launches,
             recent_runs,
         };
@@ -272,23 +196,6 @@ impl NewRun {
                         run.clone(),
                     )));
                 }
-            }
-            Action::TogglePlanFirst { enabled, .. } => {
-                let offered = state.with_workspace(|ws| {
-                    matches!(ws.route(), Route::NewRun)
-                        && self.project.is_some()
-                        && ws.active_project_id() == self.project
-                        && plan_first_offered(ws)
-                });
-                if !offered {
-                    return;
-                }
-                let updated = if *enabled {
-                    add_plan_prefix(state.composer_text())
-                } else {
-                    strip_plan_prefix(state.composer_text())
-                };
-                state.set_composer_text(updated);
             }
         }
     }

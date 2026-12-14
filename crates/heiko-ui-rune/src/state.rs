@@ -1340,9 +1340,6 @@ impl RuneShellState {
                 crate::shell::luau_root::agent_wakes::finish_action(
                     self, plugin, request, err,
                 );
-                crate::shell::luau_root::codemode_decisions::finish_action(
-                    self, plugin, request, err,
-                );
             }
             HostUpdate::PluginFetched { plugin, key, reply }
                 if crate::shell::accepts_scoped_plugin_fetch(

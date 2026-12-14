@@ -124,7 +124,7 @@ define_effect! {
         PluginChats => plugin_chats, McpContributions => mcp_contributions,
         ToolOutput => tool_output, ToolArtifacts => tool_artifacts,
         VcsCards => vcs_cards, VcsLanded => vcs_landed,
-        CodemodeCard => codemode_card, CodemodeDecisions => codemode_decisions,
+        CodemodeCard => codemode_card,
     }
 }
 

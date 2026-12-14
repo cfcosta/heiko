@@ -57,7 +57,6 @@ mod agents_overview;
 mod beads_page;
 mod chatgpt_account;
 mod codemode_card;
-pub(crate) mod codemode_decisions;
 mod compare_forks;
 pub(crate) mod composer_context;
 pub(crate) mod composer_media;
@@ -639,7 +638,6 @@ struct Input {
     vcs_cards: Option<vcs_cards::VcsCards>,
     vcs_landed: Option<vcs_landed::VcsLanded>,
     codemode_card: Option<codemode_card::CodemodeCard>,
-    codemode_decisions: Option<codemode_decisions::CodemodeDecisions>,
     active_work: Option<active_work::ActiveWork>,
     history: Option<heiko_ui_client::history::View>,
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
@@ -989,7 +987,6 @@ impl Input {
                 tool_output = tool_output::ToolOutput,
                 vcs_cards = vcs_cards::VcsCards,
                 codemode_card = codemode_card::CodemodeCard,
-                codemode_decisions = codemode_decisions::CodemodeDecisions,
             ],
             compact: [
                 inbox_preview = inbox_preview::Preview,
@@ -1223,7 +1220,6 @@ impl Input {
                 vcs_cards,
                 vcs_landed,
                 codemode_card,
-                codemode_decisions,
                 active_work,
                 history,
                 workspace_repositories,
@@ -1354,7 +1350,6 @@ impl Input {
                 chatgpt_account.has_signin_slot => chatgpt_account::SIGNIN_SLOT,
                 outputs_destination.has_confirm_slot => outputs_destination::CONFIRM_SLOT,
                 direnv_contributions.has_review_slot => direnv_contributions::REVIEW_SLOT,
-                codemode_decisions.has_review_slot => codemode_decisions::PROMOTION_REVIEW_SLOT,
             ],
             pred: [
                 settings => settings::Page::native_child => settings::SLOT,
@@ -1422,7 +1417,7 @@ impl Input {
                 agents_overview, agents_notices, agent_panel, agent_wakes,
                 agent_settings, plugin_details, plugin_chats,
                 mcp_contributions, tool_output, tool_artifacts, vcs_cards,
-                vcs_landed, codemode_card, codemode_decisions, active_work,
+                vcs_landed, codemode_card, active_work,
                 search, inbox, inbox_preview, setup, settings,
             ],
             direct: [
@@ -2725,7 +2720,6 @@ impl Live {
                                 inbox_preview::BODY => inbox_preview.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
                                 issues_board::MOVES_SLOT => issues_board.draw_moves(frame.theme),
                                 settings::SLOT => settings.draw(state, &child_frame, self.settings.as_ref()),
-                                codemode_decisions::PROMOTION_REVIEW_SLOT => codemode_decisions.draw_review(frame.theme),
                                 run_header::BANNERS_SLOT => run_chrome.draw_banners(state, frame.layout),
                             ),
                         };
@@ -3498,7 +3492,6 @@ impl Live {
                 ToolOutput => tool_output::ToolOutput,
                 VcsCards => vcs_cards::VcsCards,
                 CodemodeCard => codemode_card::CodemodeCard,
-                CodemodeDecisions => codemode_decisions::CodemodeDecisions,
             ],
             compact: [
                 WorkspaceRail => workspace_rail::WorkspaceRail,
@@ -5483,7 +5476,6 @@ end}
     mod beads_page;
     mod chatgpt_account;
     mod codemode_card;
-    mod codemode_decisions;
     mod compare_forks;
     mod composer_context;
     mod composer_media;

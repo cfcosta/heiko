@@ -5,7 +5,6 @@ local ui = heiko.ui
 local direnv_contributions = require("direnv-contributions")
 local agents_notices = require("agents-notices")
 local mcp_contributions = require("mcp-contributions")
-local codemode_decisions = require("codemode-decisions")
 
 local function render_preview(
 	preview: heiko.InboxPreview,
@@ -151,18 +150,12 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	local mcp_inbox = if window.mcp_contributions ~= nil
 		then mcp_contributions.render_inbox(window.mcp_contributions, nav)
 		else nil
-	local codemode_inbox = if window.codemode_decisions ~= nil
-		then codemode_decisions.render_inbox(window.codemode_decisions, nav, children)
-		else nil
 	local inbox_banners: { heiko.Piece } = {}
 	if notices_inbox ~= nil then
 		table.insert(inbox_banners, notices_inbox)
 	end
 	if mcp_inbox ~= nil then
 		table.insert(inbox_banners, mcp_inbox)
-	end
-	if codemode_inbox ~= nil then
-		table.insert(inbox_banners, codemode_inbox)
 	end
 	if direnv_inbox ~= nil then
 		table.insert(inbox_banners, direnv_inbox)

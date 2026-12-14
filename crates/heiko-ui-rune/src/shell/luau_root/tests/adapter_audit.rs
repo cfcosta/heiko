@@ -96,13 +96,6 @@ const MIGRATED_CARD_ADAPTERS: &[MigratedAdapterRecord] = &[
         disposition: "#447 migrated to LuauPackageOwned (codemode-card.luau)",
     },
     MigratedAdapterRecord {
-        adapter: "codemode_decisions",
-        provider: "heiko-codemode",
-        point: points::CARD_BADGE.name,
-        client_module: "codemode-decisions",
-        disposition: "#448 migrated to LuauPackageOwned (codemode-decisions.luau)",
-    },
-    MigratedAdapterRecord {
         adapter: "mcp_contributions",
         provider: "heiko-mcp",
         point: points::INBOX.name,

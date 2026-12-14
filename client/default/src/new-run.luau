@@ -121,25 +121,6 @@ local function render(
 		end
 	end
 
-	if view.plan_first_offered then
-		local plan_label = if view.plan_first_enabled then "Plan first: On" else "Plan first: Off"
-		table.insert(
-			body_items,
-			ui.style(
-				ui.button(
-					plan_label,
-					nav.new_run({
-						kind = "toggle_plan_first",
-						enabled = not view.plan_first_enabled,
-						revision = view.revision,
-					}),
-					"new-run-plan-first"
-				),
-				{ selected = view.plan_first_enabled, variant = "secondary" }
-			)
-		)
-	end
-
 	if #view.launches > 0 then
 		local launch_items: { heiko.Piece } = {}
 		for _, launch in view.launches do

@@ -7,7 +7,6 @@ local agents_notices = require("agents-notices")
 local agent_wakes = require("agent-wakes")
 local agent_keys = require("agent-keys")
 local tool_artifacts = require("tool-artifacts")
-local codemode_decisions = require("codemode-decisions")
 
 local DRAWER = "inspector-drawer"
 local DETAILS_LIST_KEY = "inspector-details"
@@ -297,21 +296,6 @@ local function render_panel(
 				tool_artifacts.render_inspector(window.tool_artifacts, nav, children),
 				body
 			)
-		end
-		if
-			window.codemode_decisions ~= nil
-			and (
-				window.codemode_decisions.store_count > 0
-				or #window.codemode_decisions.modules > 0
-				or #window.codemode_decisions.promotions > 0
-				or window.codemode_decisions.has_review_slot
-				or window.codemode_decisions.last_error ~= nil
-			)
-		then
-			local cm_piece = codemode_decisions.render_inspector(window.codemode_decisions, nav, children)
-			if cm_piece ~= nil then
-				body = ui.with_header(cm_piece, body)
-			end
 		end
 	elseif insp.has_panel_body then
 		body = children["native/inspector-panel"]

@@ -29,8 +29,6 @@ pub const LUAU_TYPES: &str = concat!(
     "    read revision: string,\n",
     "    read headline: string,\n",
     "    read has_composer_slot: boolean,\n",
-    "    read plan_first_offered: boolean,\n",
-    "    read plan_first_enabled: boolean,\n",
     "    read launches: { read [number]: NewRunLaunchRow },\n",
     "    read recent_runs: { read [number]: NewRunRecentRow },\n",
     "}\n",
@@ -39,7 +37,6 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"edit_launch\", read request: string, read revision: string }\n",
     "    | { read kind: \"dismiss_launch\", read request: string, read revision: string }\n",
     "    | { read kind: \"open_recent_run\", read run: string, read revision: string }\n",
-    "    | { read kind: \"toggle_plan_first\", read enabled: boolean, read revision: string }\n",
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,8 +71,6 @@ pub struct View {
     pub revision: String,
     pub headline: String,
     pub has_composer_slot: bool,
-    pub plan_first_offered: bool,
-    pub plan_first_enabled: bool,
     pub launches: Vec<LaunchRow>,
     pub recent_runs: Vec<RecentRunRow>,
 }
@@ -87,7 +82,6 @@ pub enum Action {
     EditLaunch { request: String, revision: String },
     DismissLaunch { request: String, revision: String },
     OpenRecentRun { run: String, revision: String },
-    TogglePlanFirst { enabled: bool, revision: String },
 }
 
 pub type Binding = crate::RevisionBinding<Action>;
@@ -117,11 +111,6 @@ impl View {
                     && !run.is_empty()
                     && self.recent_runs.iter().any(|row| row.run == *run)
             }
-            Action::TogglePlanFirst { enabled, revision } => {
-                *revision == self.revision
-                    && self.plan_first_offered
-                    && *enabled != self.plan_first_enabled
-            }
         };
         allowed.then(|| Binding {
             action,
@@ -144,8 +133,6 @@ mod tests {
             revision: "rev-1".into(),
             headline: HEADLINE.into(),
             has_composer_slot: true,
-            plan_first_offered: true,
-            plan_first_enabled: false,
             launches: vec![
                 LaunchRow {
                     request: "req-pending".into(),
@@ -173,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn binds_failed_launches_recent_runs_and_plan_first_only_when_eligible() {
+    fn binds_failed_launches_and_recent_runs_only_when_eligible() {
         let view = sample_view();
 
         let retry = view
@@ -200,18 +187,11 @@ mod tests {
                 revision: "rev-1".into(),
             })
             .expect("listed recent run binds");
-        let toggle = view
-            .bind(Action::TogglePlanFirst {
-                enabled: true,
-                revision: "rev-1".into(),
-            })
-            .expect("offered plan-first toggle binds");
 
         assert!(view.admits(&retry));
         assert!(view.admits(&edit));
         assert!(view.admits(&dismiss));
         assert!(view.admits(&open));
-        assert!(view.admits(&toggle));
 
         // Pending or unknown launch requests cannot be retried, edited, or dismissed.
         for request in ["req-pending", "req-unknown", ""] {
@@ -254,26 +234,6 @@ mod tests {
             .is_none()
         );
 
-        // No-op toggle or unoffered Plan First rejected.
-        assert!(
-            view.bind(Action::TogglePlanFirst {
-                enabled: false,
-                revision: "rev-1".into(),
-            })
-            .is_none()
-        );
-        let mut unoffered = view.clone();
-        unoffered.plan_first_offered = false;
-        assert!(
-            unoffered
-                .bind(Action::TogglePlanFirst {
-                    enabled: true,
-                    revision: "rev-1".into(),
-                })
-                .is_none()
-        );
-        assert!(!unoffered.admits(&toggle));
-
         // Switching project or advancing revision rejects prior bindings.
         let mut switched = view;
         switched.project = "other-project".into();
@@ -282,7 +242,6 @@ mod tests {
         assert!(!switched.admits(&edit));
         assert!(!switched.admits(&dismiss));
         assert!(!switched.admits(&open));
-        assert!(!switched.admits(&toggle));
     }
 
     #[test]

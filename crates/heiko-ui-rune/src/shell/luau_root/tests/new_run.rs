@@ -360,28 +360,12 @@ fn new_run_renders_at_desktop_and_phone_and_gates_plan_first_toggle() {
     assert!(!has_key(&runner, "legacy-root-body"));
     assert!(has_text(&runner, "What should this run do?"));
     assert!(has_key(&runner, "composer-input"));
-    assert!(has_key(&runner, "new-run-plan-first"));
-    assert!(has_text(&runner, "Plan first: Off"));
     assert!(has_key(&runner, "recent-run-run-recent"));
-
-    // Toggle Plan First on -> prefixes composer with `/plan `.
-    click_control(&mut runner, "new-run-plan-first");
-    runner.settle();
-    assert!(has_text(&runner, "Plan first: On"));
-    assert_eq!(runner.state().composer_text(), "/plan ");
 
     // Phone width keeps controls mounted cleanly.
     runner.resize(430.0, 860.0);
     runner.settle();
     assert!(has_key(&runner, "composer-input"));
-    assert!(has_key(&runner, "new-run-plan-first"));
-    assert!(has_text(&runner, "Plan first: On"));
-
-    // Toggle Plan First off -> strips `/plan ` prefix.
-    click_control(&mut runner, "new-run-plan-first");
-    runner.settle();
-    assert!(has_text(&runner, "Plan first: Off"));
-    assert_eq!(runner.state().composer_text(), "");
 
     // Clicking a recent run opens it.
     click_control(&mut runner, "recent-run-run-recent");

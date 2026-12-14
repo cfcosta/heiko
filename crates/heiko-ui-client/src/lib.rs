@@ -15,7 +15,6 @@ pub mod binding;
 pub mod bundle;
 pub mod chatgpt_account;
 pub mod codemode_card;
-pub mod codemode_decisions;
 pub mod common;
 pub mod compare_forks;
 pub mod composer;
