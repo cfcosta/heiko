@@ -3643,29 +3643,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heiko-output-pruning-eval"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-decide",
- "heiko-luau-plugins",
- "heiko-luau-plugins-host",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-testing",
- "heiko-tools-host",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
 name = "heiko-perf"
 version = "0.1.0"
 dependencies = [

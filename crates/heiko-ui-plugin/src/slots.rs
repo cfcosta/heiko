@@ -33,13 +33,12 @@ impl<T: ?Sized> Slot<T> {
 }
 
 /// Every slot the kernel asks plugins to fill, by name.
-pub const ALL: [&str; 11] = [
+pub const ALL: [&str; 10] = [
     crate::store::STORE.name(),
     crate::loop_::LOOP.name(),
     crate::vcs::VCS.name(),
     crate::forge::FORGE.name(),
     crate::provider::PROVIDER.name(),
-    crate::compaction::COMPACTION.name(),
     crate::title::TITLE.name(),
     crate::notify::NOTIFY.name(),
     crate::pr_draft::PR_DRAFT.name(),

@@ -435,8 +435,6 @@
                   mkdir -p "$out/share/heiko"
                   ln -s ${pluginBundle} "$out/share/heiko/plugins"
                   ln -s ${clientBundle} "$out/share/heiko/client"
-                  ln -s ${pluginBundle}/heiko-fast-compaction/THIRD_PARTY_NOTICES.md \
-                    "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
 
                   # current_exe() sees the original binary, not the join.
                   for program in heiko heiko-plugin; do

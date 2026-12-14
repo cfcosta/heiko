@@ -400,7 +400,8 @@ mod tests {
                     Trigger::Start,
                     Trigger::Overflow,
                     Trigger::Idle,
-                ][tc.draw(gs::integers::<usize>().max_value(3))],
+                    Trigger::Model,
+                ][tc.draw(gs::integers::<usize>().max_value(4))],
             },
             10 => RunEvent::Retry {
                 run,

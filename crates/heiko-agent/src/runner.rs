@@ -193,6 +193,8 @@ pub(crate) struct Runner {
     /// Context window supplied by the provider for the run's model, when
     /// known; falls back to `heiko_ai::model::find` when `None`.
     pub context_window: Option<u64>,
+    /// Live Context Mirror (`.heiko/context.md`) inside the run's working dir.
+    pub context_mirror: Option<crate::context_mirror::ContextMirror>,
 }
 
 /// How a run ended: only [`driver::BegunRun::end`] makes one.
@@ -343,6 +345,7 @@ impl Runner {
         .await;
 
         self.choose_effort(transcript, turn).await;
+        self.mirror_context(transcript).await;
         let (mut message, mut ended, mut spent) =
             self.respond(transcript, turn).await;
         let overflow = ended.class() == Class::ContextOverflow
@@ -357,6 +360,7 @@ impl Runner {
                 Ok(_) => {
                     // The response that overflowed was paid for too.
                     spent += &message.usage;
+                    self.mirror_context(transcript).await;
                     let retried;
                     (message, ended, retried) =
                         self.respond(transcript, turn).await;
@@ -381,6 +385,7 @@ impl Runner {
             }
         }
         // What the turn paid: its response and every attempt before it.
+        let base_len = transcript.len();
         let mut paid = spent;
         paid += &message.usage;
         *own += &paid;
@@ -485,6 +490,9 @@ impl Runner {
             .await;
             transcript.push(message);
         }
+        // Sync any model edit to `.heiko/context.md` before offering the
+        // transcript to turn-end compaction plugins.
+        self.sync_context_mirror(transcript, base_len).await?;
         // Failures were reported as events; the run goes on with the
         // transcript as it is.
         let _ = self
@@ -504,6 +512,7 @@ impl Runner {
         let Turns {
             own, transcript, ..
         } = turns;
+        self.mirror_context(&transcript).await;
         let total = self.total(&own);
         let text = last_text(&transcript);
         let (status, error) = match &stop {

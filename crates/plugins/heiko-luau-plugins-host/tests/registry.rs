@@ -681,37 +681,40 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 const TITLES: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin {
-  fills = { "heiko.title", "heiko.compaction" },
+  fills = { "heiko.title", "heiko.sub-agent-policy" },
   title = function(run, model, env)
     return "Asked: " .. run.task
   end,
-  compaction = { rewriters = { "heiko-tree-compaction" } },
+  sub_agent_policy = { max_running = 2 },
 }
 "#;
 
 /// A plugin that fills slots waits for the person, as any new reach does;
 /// once allowed, heiko's stand-ins ask it: a run's title from its `title`,
-/// cut to a title's length, and the rewriters it names beside the Luau
-/// plugins' own. Before, they answer as an empty filler would.
+/// cut to a title's length, and the sub-agent policy config it declares.
+/// Before, they answer as an empty filler would.
 #[test]
-fn a_plugin_fills_the_title_and_compaction_slots() {
-    use heiko_luau_plugins_host::slots::{LuauCompaction, LuauTitle};
-    use heiko_ui_plugin::{compaction::Compaction, title::Title};
+fn a_plugin_fills_the_title_and_sub_agent_policy_slots() {
+    use heiko_luau_plugins_host::slots::{LuauSubAgentPolicy, LuauTitle};
+    use heiko_ui_plugin::{
+        sub_agent_policy::{SubAgentConfig, SubAgentPolicy},
+        title::Title,
+    };
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path());
     let title = LuauTitle(registry.clone());
-    let compaction = LuauCompaction(registry.clone());
+    let sub_agent = LuauSubAgentPolicy(registry.clone());
     let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
     block_on_io(registry.reload(&v1, &trunk));
     match standing(&registry) {
         Standing::Waiting { grown } => assert_eq!(
             grown,
-            ["filling `heiko.title`", "filling `heiko.compaction`"]
+            ["filling `heiko.title`", "filling `heiko.sub-agent-policy`"]
         ),
         other => panic!("{other:?}"),
     }
     assert_eq!(block_on_io(title.write("fix it", "m")).unwrap(), None);
-    assert_eq!(compaction.rewriters(), [heiko_luau_plugins::NAME]);
+    assert_eq!(sub_agent.config(), SubAgentConfig::default());
 
     allow(&registry).unwrap();
     assert_eq!(
@@ -721,10 +724,7 @@ fn a_plugin_fills_the_title_and_compaction_slots() {
     let long = "x".repeat(100);
     let written = block_on_io(title.write(&long, "m")).unwrap().unwrap();
     assert_eq!(written.chars().count(), heiko_ui_plugin::title::MAX_CHARS);
-    assert_eq!(
-        compaction.rewriters(),
-        [heiko_luau_plugins::NAME, "heiko-tree-compaction"]
-    );
+    assert_eq!(sub_agent.config().max_running, 2);
 }
 
 const TITLE_CHOICES: [&str; 2] = ["alpha", "beta"];
@@ -734,9 +734,9 @@ fn title_package(name: &str, revision: &str) -> String {
         r#"
 local h = require("heiko")
 return h.plugin {{
-    fills = {{ "heiko.title", "heiko.compaction" }},
+    fills = {{ "heiko.title", "heiko.sub-agent-policy" }},
     title = function(run) return "{name}{revision}: " .. run.task end,
-    compaction = {{ rewriters = {{ "heiko-tree-compaction" }} }},
+    sub_agent_policy = {{ max_running = 2 }},
 }}
 "#
     )
@@ -824,8 +824,8 @@ fn check_title_policy(
 
 #[test]
 fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
-    use heiko_luau_plugins_host::slots::LuauCompaction;
-    use heiko_ui_plugin::compaction::Compaction;
+    use heiko_luau_plugins_host::slots::LuauSubAgentPolicy;
+    use heiko_ui_plugin::sub_agent_policy::SubAgentPolicy;
 
     for order in [TITLE_CHOICES, ["beta", "alpha"]] {
         let home = tempfile::tempdir().unwrap();
@@ -841,15 +841,18 @@ fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
         }
         let all = [("alpha", "alpha"), ("beta", "beta")];
         check_title_policy(&registry, &all, None);
-        let compaction = LuauCompaction(registry.clone());
-        let rewriters = compaction.rewriters();
+        let sub_agent = LuauSubAgentPolicy(registry.clone());
+        let config = sub_agent.config();
         for preferred in [Some("beta"), Some("alpha"), None] {
             registry.set_title_policy(preferred.map(str::to_owned));
             check_title_policy(&registry, &all, preferred);
-            assert_eq!(compaction.rewriters(), rewriters);
+            assert_eq!(sub_agent.config(), config);
             assert_eq!(
                 registry
-                    .filler_now(heiko_ui_plugin::compaction::COMPACTION.name())
+                    .filler_now(
+                        heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY
+                            .name()
+                    )
                     .unwrap()
                     .loaded
                     .declaration

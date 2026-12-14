@@ -16,7 +16,6 @@ use heiko_ui_plugin::{
         ScheduleEvalInput,
         ValidatedPlan,
     },
-    compaction::Compaction,
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
@@ -623,33 +622,6 @@ impl Notify for LuauNotify {
                 );
             }
         });
-    }
-}
-
-/// `heiko.compaction` from the active plugin that fills it: the Luau
-/// plugins' own rewrites, and the plugins it names.
-pub struct LuauCompaction(pub Registry);
-
-impl Compaction for LuauCompaction {
-    fn rewriters(&self) -> Vec<String> {
-        let mut rewriters = vec![heiko_luau_plugins::NAME.to_owned()];
-        let filler = self
-            .0
-            .filler_now(heiko_ui_plugin::compaction::COMPACTION.name());
-        if let Some(fill) =
-            filler.and_then(|active| active.loaded.declaration.compaction)
-        {
-            rewriters.extend(fill.rewriters);
-        }
-        rewriters
-    }
-
-    fn idle(&self) -> heiko_ui_plugin::compaction::IdlePolicy {
-        self.0
-            .filler_now(heiko_ui_plugin::compaction::COMPACTION.name())
-            .and_then(|active| active.loaded.declaration.compaction)
-            .map(|fill| fill.idle)
-            .unwrap_or_default()
     }
 }
 

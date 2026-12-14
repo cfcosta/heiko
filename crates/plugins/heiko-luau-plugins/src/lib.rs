@@ -463,9 +463,8 @@ pub const EVENTS: [&str; 12] = [
 ];
 
 /// The slots a Luau plugin may fill (ADR 0045), as `fills` names them.
-pub const SLOTS: [&str; 7] = [
+pub const SLOTS: [&str; 6] = [
     heiko_ui_plugin::title::TITLE.name(),
-    heiko_ui_plugin::compaction::COMPACTION.name(),
     heiko_ui_plugin::notify::NOTIFY.name(),
     heiko_ui_plugin::forge::FORGE.name(),
     heiko_ui_plugin::pr_draft::PR_DRAFT.name(),
@@ -561,16 +560,6 @@ pub struct ForgeFill {
     pub hooks: Vec<String>,
 }
 
-/// What a plugin that fills `heiko.compaction` says: the plugins whose
-/// rewrites run, besides the Luau plugins' own, plus idle compaction policy.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct CompactionFill {
-    #[serde(default)]
-    pub rewriters: Vec<String>,
-    #[serde(default)]
-    pub idle: heiko_ui_plugin::compaction::IdlePolicy,
-}
-
 /// What a plugin declares, read without running its hooks.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Declaration {
@@ -600,9 +589,6 @@ pub struct Declaration {
     /// The slots it fills, of [`SLOTS`].
     #[serde(default)]
     pub fills: Vec<String>,
-    /// What it fills `heiko.compaction` with.
-    #[serde(default)]
-    pub compaction: Option<CompactionFill>,
     /// What it fills `heiko.sub-agent-policy` with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_agent_policy:
@@ -1395,7 +1381,6 @@ mod tests {
             events: Vec::new(),
             repo_kinds: Vec::new(),
             fills: Vec::new(),
-            compaction: None,
             sub_agent_policy: None,
             forge: None,
             nav: None,

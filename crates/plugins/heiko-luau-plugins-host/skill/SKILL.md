@@ -249,11 +249,6 @@ heiko outside that time, with a limit of its own.
     (`{ repo, title, body, head, base, draft, reviewers }`, answering
     `{ number, url }`) and `checks` (`{ repo, head }`, answering
     `"running"`, `"passed"`, `"failed"` or `"none"`).
-  - `heiko.compaction`: which plugins' rewrites run and idle compaction
-    policy. The Luau plugins' own always do; the `compaction` table's
-    `rewriters` names the others, plugins of heiko's own, and `idle`
-    sets `{ fire_at, late_secs, min_window_fraction }` for idle
-    cache-save compaction.
   - `heiko.pr-draft`: `pr_draft` composes a pull request draft (`{ head,
     title, body, summary, tests, draft, keep_pushing }`) from `{ repo,
     base, run_id, run_title, slug, prompt, answer, turns, changed,

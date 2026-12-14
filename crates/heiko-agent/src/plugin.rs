@@ -360,6 +360,10 @@ pub enum Trigger {
     /// rewrite now reads the transcript from cache, and the next request
     /// starts from the rewrite instead of resending it all uncached.
     Idle,
+    /// The model directly edited the live context mirror (`.heiko/context.md`)
+    /// during the turn, and the validated diff was synced into the working
+    /// transcript.
+    Model,
 }
 
 impl Trigger {
@@ -370,6 +374,7 @@ impl Trigger {
             Self::Start => "start",
             Self::Overflow => "overflow",
             Self::Idle => "idle",
+            Self::Model => "model",
         }
     }
 }

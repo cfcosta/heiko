@@ -522,11 +522,6 @@ impl HostHalf for LuauPluginsHost {
                 as std::sync::Arc<dyn heiko_ui_plugin::notify::Notify>,
         );
         fills.fill(
-            &heiko_ui_plugin::compaction::COMPACTION,
-            std::sync::Arc::new(crate::slots::LuauCompaction(host.clone()))
-                as std::sync::Arc<dyn heiko_ui_plugin::compaction::Compaction>,
-        );
-        fills.fill(
             &heiko_ui_plugin::pr_draft::PR_DRAFT,
             std::sync::Arc::new(crate::slots::LuauPrDraft(host.clone()))
                 as std::sync::Arc<dyn heiko_ui_plugin::pr_draft::PrDraft>,

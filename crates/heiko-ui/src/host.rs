@@ -774,21 +774,10 @@ impl Host {
         self
     }
 
-    /// `services`, what a test gave ([`Host::with_service`]), the
-    /// rewriters `heiko.compaction` names, and what each plugin provides
-    /// now (`HostHalf::provide`).
+    /// `services`, what a test gave ([`Host::with_service`]), and what each
+    /// plugin provides now (`HostHalf::provide`).
     pub(super) fn provided(&self, services: Services) -> Services {
-        let mut services = services.and(&self.given);
-        let compaction = self
-            .slots
-            .lock()
-            .expect("not poisoned")
-            .get(&heiko_ui_plugin::compaction::COMPACTION);
-        if let Some(compaction) = compaction {
-            services = services.with(heiko_ui_plugin::compaction::Rewriters(
-                compaction.rewriters(),
-            ));
-        }
+        let services = services.and(&self.given);
         crate::hosted::provided(&self.hosted, services)
     }
 
@@ -1375,6 +1364,7 @@ impl Host {
                     ..record.clone()
                 };
                 for_model(base.clone(), choice, window, start, finding)
+                    .context_mirror_dir(workspace.dir())
             }
         };
         let repository = repo.repository().await?;

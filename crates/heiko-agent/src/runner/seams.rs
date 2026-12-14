@@ -218,6 +218,67 @@ impl Runner {
         }
     }
 
+    /// Mirrors `transcript` to `.heiko/context.md` if CLM is active for this
+    /// run. I/O failures are surfaced as a `PluginError` without stopping the
+    /// run.
+    pub(super) async fn mirror_context(&mut self, transcript: &[Message]) {
+        let Some(mirror) = self.context_mirror.as_mut() else {
+            return;
+        };
+        if let Err(err) = mirror.write(transcript).await {
+            self.emit(RunEvent::PluginError {
+                run: self.run.clone(),
+                plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
+                message: format!("failed to write context mirror: {err}"),
+            })
+            .await;
+        }
+    }
+
+    /// Checks whether `.heiko/context.md` was modified by the model during
+    /// the turn. Valid edits are synced into `transcript` via `apply_rewrite`
+    /// with `Trigger::Model`; malformed edits are rolled back on disk and
+    /// reported as a `PluginError`.
+    pub(super) async fn sync_context_mirror(
+        &mut self,
+        transcript: &mut Vec<Message>,
+        base_len: usize,
+    ) -> Result<(), StoreError> {
+        let Some(mirror) = self.context_mirror.as_mut() else {
+            return Ok(());
+        };
+        let split = base_len.min(transcript.len());
+        let outcome = mirror
+            .sync_if_modified(&transcript[..split], &transcript[split..])
+            .await;
+        match outcome {
+            crate::context_mirror::SyncOutcome::Unchanged => Ok(()),
+            crate::context_mirror::SyncOutcome::Rewritten(sync) => {
+                let tokens = estimate_context_tokens(transcript);
+                self.apply_rewrite(
+                    transcript,
+                    Arc::from(crate::context_mirror::PLUGIN_NAME),
+                    sync.rewrite,
+                    tokens,
+                    Trigger::Model,
+                )
+                .await?;
+                Ok(())
+            }
+            crate::context_mirror::SyncOutcome::RolledBack(err) => {
+                self.emit(RunEvent::PluginError {
+                    run: self.run.clone(),
+                    plugin: Arc::from(crate::context_mirror::PLUGIN_NAME),
+                    message: format!(
+                        "context mirror edit rejected and rolled back: {err}"
+                    ),
+                })
+                .await;
+                Ok(())
+            }
+        }
+    }
+
     async fn apply_rewrite(
         &mut self,
         transcript: &mut Vec<Message>,

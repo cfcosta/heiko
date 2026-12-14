@@ -1383,10 +1383,6 @@ function heiko._describe(plugin)
 			icon = plugin.project_nav.icon or "",
 		} or json.null,
 		fills = plugin.fills or array({}),
-		compaction = plugin.compaction and {
-			rewriters = plugin.compaction.rewriters or array({}),
-			idle = plugin.compaction.idle or nil,
-		} or json.null,
 		sub_agent_policy = plugin.sub_agent_policy or nil,
 		forge = plugin.forge and heiko._forge(plugin.forge) or json.null,
 		nav = plugin.nav and {

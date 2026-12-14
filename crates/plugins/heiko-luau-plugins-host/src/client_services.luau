@@ -5,7 +5,7 @@ local plugin = require("plugin")
 local hooks = {
 	actions = true, accent = true, after_tool_result = true, agent_policy = true,
 	app = true, before_request = true, before_stop = true, before_tool = true,
-	commands = true, compaction = true, continues = true, drafts = true,
+	commands = true, continues = true, drafts = true,
 	events = true, fills = true, forge = true, jobs = true, keys = true,
 	listed = true, models = true, nav = true, notify = true, on_event = true,
 	page = true, pages = true, picker_auto = true, pr_draft = true,

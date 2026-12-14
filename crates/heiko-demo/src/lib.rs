@@ -103,12 +103,6 @@ pub fn retry_after() -> RunView {
         window: Some(272_000),
         before: None,
     };
-    // fast-compaction runs with it, a Luau plugin (ADR 0050).
-    for record in
-        luau_step(heiko_luau_plugins::names::FAST_COMPACTION, "run", 0)
-    {
-        view.fold(heiko_luau_plugins::NAME, &record);
-    }
     view.plugins = plugins(["waiting", "waiting", "watching edits", "idle"]);
     view
 }
@@ -1380,14 +1374,14 @@ fn luau_records(plugin: &str, fixture: &Value) -> [Value; 2] {
 
 /// The run's plugin list: heiko-luau-plugins' line holds its plugins',
 /// heiko-reasoning's (the first state), heiko-memory's (the second),
-/// heiko-constitution's (the third) and heiko-fast-compaction's (the fourth),
+/// heiko-constitution's (the third) and heiko-compaction's (the fourth),
 /// as the app's does (ADR 0050).
 fn plugins(states: [&str; 4]) -> Vec<PluginStatus> {
     let [reasoning, memory, constitution, compaction] = states;
     let reasoning = reasoning.trim_start_matches("heiko-reasoning: ");
     let luau = format!(
         "heiko-reasoning: {reasoning}; heiko-memory: {memory}; \
-         heiko-constitution: {constitution}; heiko-fast-compaction: {compaction}"
+         heiko-constitution: {constitution}; heiko-compaction: {compaction}"
     );
     [(heiko_luau_plugins::NAME, luau.as_str())]
         .into_iter()
@@ -1567,21 +1561,11 @@ impl Script {
         ));
     }
 
-    /// What heiko-fast-compaction, a Luau plugin (ADR 0050), left at its
-    /// `n`th step of the demo run: its state and view, from its fixture.
-    fn fast_compaction(&mut self, n: usize) {
-        self.report_luau(luau_step(
-            heiko_luau_plugins::names::FAST_COMPACTION,
-            "run",
-            n,
-        ));
-    }
-
-    /// fast-compaction's rewrite at the turn's end, as the run reports
+    /// compaction's rewrite at the turn's end, as the run reports
     /// it: its name and what it did, then the rewrite.
     fn rewrote(&mut self, before: u64, after: u64) {
         let record = heiko_luau_plugins::Record::Rewrote {
-            plugin: heiko_luau_plugins::names::FAST_COMPACTION.into(),
+            plugin: heiko_luau_plugins::names::COMPACTION.into(),
             says: Some("Rewrote the context at the end of the turn".into()),
             body: None,
         };
@@ -1789,26 +1773,10 @@ impl Script {
             "exec_command",
             json!({ "cmd": "cargo nextest run --workspace" }),
         );
-        let archive = "/home/you/.local/share/heiko/repos/heiko-agent-3f2a91c0/\
-                       archive/heiko-output-41822-1790716482-0.txt";
-        self.fast_compaction(1);
         self.end_tool(
             test_ms,
             "c7",
-            term_output(
-                &workspace_tests(),
-                0,
-                310,
-                Some(format!(
-                    "{}\n    Starting 4,403 tests across 61 binaries (12 tests skipped)\n\
-                     [1960 lines omitted]\n\
-                     \x20       PASS [   1.902s] heiko-ui host::a_large_output_is_archived\n\
-                     [2634 lines omitted]\n\
-                     \x20    Summary [  88.514s] 4,391 tests run: 4,391 passed, 12 skipped\n\n\
-                     [full output: {archive} (read or grep it if needed)]",
-                    heiko_luau_plugins::names::PRUNED_HEADER
-                )),
-            ),
+            term_output(&workspace_tests(), 0, 310, None),
         );
         self.tool(
             read_ms,
@@ -2809,10 +2777,8 @@ pub fn script() -> Vec<Step> {
     s.pruned_workspace_tests_and_reads(800, 300);
     s.end_turn(96_000, 2_400, 0.063);
 
-    // fast-compaction prunes at the turn boundary: its ledger, then the
-    // rewrite, as a run reports them.
+    // compaction rewrites at the turn boundary.
     s.charged(heiko_luau_plugins::NAME, 0.0011);
-    s.fast_compaction(2);
     s.rewrote(172_000, 81_000);
     s.at(
         0,
@@ -3079,14 +3045,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), listed, "a name opens one screen");
-        for name in [
-            "inbox",
-            "run",
-            "memory",
-            "constitution",
-            "ledger",
-            "pr-opened",
-        ] {
+        for name in ["inbox", "run", "memory", "constitution", "pr-opened"] {
             assert!(names.contains(&name), "{name}");
         }
         let catalog = catalog();
@@ -3174,33 +3133,12 @@ mod tests {
         assert!(
             matches!(view.items.last(), Some(Item::Anchor { plugin, .. }) if plugin == heiko_luau_plugins::NAME)
         );
-        // The ledger lists every call before the rewrite, which it
-        // names, and marks the cards it pruned.
-        let rewrite = view
-            .items
-            .iter()
-            .position(|item| matches!(item, Item::Rewrite { .. }))
-            .unwrap();
-        let calls = view.items[..rewrite]
-            .iter()
-            .filter(|item| matches!(item, Item::Tool(_)))
-            .count();
-        let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
-        let pruning = &luau["plugins"]
-            [heiko_luau_plugins::names::FAST_COMPACTION]["state"];
-        assert_eq!(pruning["ledger"].as_array().unwrap().len(), calls);
-        let detail = pruning["passes"][0]["detail"].as_str().unwrap();
+        // The rewrite is present in the transcript, and c7 keeps its terminal.
         assert!(
-            detail.ends_with("the decider read 18k tokens of history, whole"),
-            "what the pass read, and no cost: {detail}"
+            view.items
+                .iter()
+                .any(|item| matches!(item, Item::Rewrite { .. }))
         );
-        assert_eq!(
-            view.tool("c8").and_then(|card| card.dropped),
-            Some(heiko_ui_state::view::Dropped::Result)
-        );
-        // The test run output pruning cut stays, with its terminal.
-        assert_eq!(view.tool("c7").and_then(|card| card.dropped), None);
-        assert!(view.tool("c7").is_some_and(|card| card.cut.is_some()));
         assert!(view.tool("c7").is_some_and(|card| {
             heiko_tools::ui::term::TermOutput::of(&card.data, true).is_some()
         }));

@@ -310,6 +310,7 @@ struct AgentInner {
     name: Arc<str>,
     model: String,
     context_window: Option<u64>,
+    context_mirror_dir: Option<std::path::PathBuf>,
     instructions: Option<String>,
     reasoning: Option<ReasoningEffort>,
     speed: Speed,
@@ -356,6 +357,7 @@ impl Agent {
             name: "agent".into(),
             model: "gpt-5.5".into(),
             context_window: None,
+            context_mirror_dir: None,
             instructions: None,
             reasoning: None,
             speed: Speed::Standard,
@@ -402,6 +404,16 @@ impl Agent {
     /// listed in `heiko_ai::model`.
     pub fn context_window(self, window: Option<u64>) -> Self {
         self.with(|a| a.context_window = window)
+    }
+
+    /// Enables the Live Context Mirror (`.heiko/context.md`) inside `dir`
+    /// for runs launched from this agent.
+    pub fn context_mirror_dir(
+        self,
+        dir: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        let dir = dir.into();
+        self.with(|a| a.context_mirror_dir = Some(dir))
     }
 
     pub fn tool(self, tool: impl AgentTool) -> Self {
@@ -857,6 +869,7 @@ impl Resumed {
             idle: true,
             turns_before: u32::try_from(record.turns).unwrap_or(u32::MAX),
             context_window: agent.0.context_window,
+            context_mirror: None,
         };
         Ok(agent
             .0
@@ -1383,6 +1396,11 @@ async fn run_task(
         idle: false,
         turns_before,
         context_window: agent.0.context_window,
+        context_mirror: agent
+            .0
+            .context_mirror_dir
+            .as_deref()
+            .map(crate::context_mirror::ContextMirror::new),
     };
     let result = match agent
         .0

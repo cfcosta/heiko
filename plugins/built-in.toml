@@ -1,6 +1,4 @@
 # The Luau plugins heiko comes with (ADR 0051), in the order they are active.
-# The compactions rewrite in this order, the first rewrite winning: fast
-# pruning, then the tree, then the summary.
 plugins = [
   "heiko-orchestrate",
   "heiko-agents-file",
@@ -8,7 +6,6 @@ plugins = [
   "heiko-todo",
   "heiko-titles",
   "heiko-suggestions",
-  "heiko-compaction-chain",
   "heiko-watcher",
   "heiko-reasoning",
   "heiko-goal",
@@ -25,8 +22,6 @@ plugins = [
   "heiko-memory",
   "heiko-notify",
   "heiko-test-stats",
-  "heiko-fast-compaction",
-  "heiko-tree-compaction",
   "heiko-compaction",
 ]
 
@@ -38,7 +33,6 @@ libraries = ["heiko-std"]
 # still listed on the Plugins screen and toggleable at any time.
 default_disabled = [
   "heiko-constitution",
-  "heiko-fast-compaction",
   "heiko-goal",
   "heiko-plan",
   "heiko-reasoning",

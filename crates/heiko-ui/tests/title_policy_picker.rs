@@ -16,7 +16,7 @@ use heiko_ui::host::Host;
 use heiko_ui_client::bundle::Verified;
 use heiko_ui_plugin::{
     Registry,
-    compaction::COMPACTION,
+    sub_agent_policy::SUB_AGENT_POLICY,
     title::{LUAU_TITLE_POLICY, TITLE, TitlePolicy},
     vcs::VCS,
 };
@@ -135,9 +135,9 @@ fn exercise(dir: &Path) {
                     format!("{name}/src/plugin.luau"),
                     format!(
                         r#"return require("heiko").plugin {{
-                fills = {{ "heiko.title", "heiko.compaction" }},
+                fills = {{ "heiko.title", "heiko.sub-agent-policy" }},
                 title = function(run) return "{name}: " .. run.task end,
-                compaction = {{ rewriters = {{ "heiko-tree-compaction" }} }},
+                sub_agent_policy = {{ max_running = 2 }},
             }}"#
                     ),
                 ),
@@ -182,7 +182,7 @@ fn exercise(dir: &Path) {
         let slots = slots.lock().unwrap();
         (
             slots.filler(VCS.name()),
-            slots.get(&COMPACTION).unwrap().rewriters(),
+            slots.get(&SUB_AGENT_POLICY).unwrap().config(),
         )
     };
     let choose_beta = click(
@@ -244,7 +244,7 @@ fn exercise(dir: &Path) {
         assert_eq!(
             (
                 slots.filler(VCS.name()),
-                slots.get(&COMPACTION).unwrap().rewriters()
+                slots.get(&SUB_AGENT_POLICY).unwrap().config()
             ),
             unaffected
         );

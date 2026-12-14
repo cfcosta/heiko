@@ -59,9 +59,6 @@ pub fn slot(name: &str) -> Option<Luau> {
         n if n == heiko_ui_plugin::title::TITLE.name() => {
             return Some(Luau::Hook("title"));
         }
-        n if n == heiko_ui_plugin::compaction::COMPACTION.name() => {
-            return Some(Luau::Hook("compaction"));
-        }
         n if n == heiko_ui_plugin::notify::NOTIFY.name() => {
             return Some(Luau::Hook("notify"));
         }

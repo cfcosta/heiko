@@ -345,35 +345,6 @@ fn the_store_is_opened_by_what_fills_its_slot() {
     assert!(runtime.block_on(store.recent_runs(1)).unwrap().is_empty());
 }
 
-/// `heiko.compaction` is the chain's: fast pruning, the tree and the
-/// summary rewrite, in that turn. The chain and the summary are Luau (ADR
-/// 0050): heiko-luau-plugins fills the slot, its own plugins' rewrites
-/// first, and is the slot's only filler.
-#[test]
-fn the_chain_compacts() {
-    use heiko_ui_plugin::compaction::COMPACTION;
-    let runtime = runtime();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let llm = ScriptedModel::new();
-    let (host, _events) = host_in(&own_dir(), runtime, store, Agent::new(llm));
-    let rewriters = host
-        .slots()
-        .lock()
-        .unwrap()
-        .get(&COMPACTION)
-        .expect("something fills heiko.compaction")
-        .rewriters();
-    assert_eq!(
-        rewriters,
-        [
-            heiko_luau_plugins::NAME,
-            heiko_luau_plugins::names::FAST_COMPACTION,
-            heiko_luau_plugins::names::TREE_COMPACTION,
-            heiko_luau_plugins::names::COMPACTION,
-        ]
-    );
-}
-
 /// The end of first-run setup reaches every plugin's host half, with the
 /// repositories the person picked.
 #[test]

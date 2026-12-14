@@ -216,17 +216,6 @@ fn folder() -> std::path::PathBuf {
     heiko_luau_plugins::packages::find().unwrap()
 }
 
-/// The compactions rewrite in the listed order, the first rewrite winning:
-/// fast pruning, then the tree, then the summary. A folder read in its
-/// alphabetical order would put the summary first.
-#[test]
-fn the_compactions_stay_in_their_order() {
-    let names = built_in::listed(&folder()).unwrap();
-    let at = |name: &str| names.iter().position(|n| n == name).unwrap();
-    assert!(at("heiko-fast-compaction") < at("heiko-tree-compaction"));
-    assert!(at("heiko-tree-compaction") < at("heiko-compaction"));
-}
-
 /// Each built-in's `heiko.toml` names its folder, and each loads.
 #[test]
 fn the_built_ins_read_and_load() {
@@ -396,14 +385,13 @@ fn a_nul_in_a_module_does_not_make_another() {
     assert_ne!(one.digest(), two.digest());
 }
 
-/// `built-in.toml` ships the 8 opt-in plugins disabled by default, and
+/// `built-in.toml` ships the 7 opt-in plugins disabled by default, and
 /// rejects unknown or duplicate `default_disabled` entries.
 #[test]
 fn default_disabled_built_ins_are_listed_and_validated() {
     let disabled = built_in::default_disabled_in(&folder()).unwrap();
     let expected: std::collections::BTreeSet<String> = [
         "heiko-constitution",
-        "heiko-fast-compaction",
         "heiko-goal",
         "heiko-plan",
         "heiko-reasoning",

@@ -7,6 +7,7 @@ mod common;
 mod agent_loop;
 mod compile;
 mod context;
+mod context_mirror;
 mod driver;
 mod examples;
 mod limits;

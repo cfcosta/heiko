@@ -177,9 +177,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("skills", |ws, _| {
         luau_entry(ws, heiko_luau_plugins::names::SKILLS);
     }),
-    ("ledger", |ws, _| {
-        luau_entry(ws, heiko_luau_plugins::names::FAST_COMPACTION);
-    }),
     // User plugins & Agents
     ("plugins-yours", |ws, host| yours(ws, host, None)),
     ("plugins-yours-entry", |ws, host| {

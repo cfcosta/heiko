@@ -7,7 +7,6 @@ pub const AGENTS_TOOLS: &str = "heiko-agents-tools";
 pub const ASK: &str = "heiko-ask";
 pub const COMPACTION: &str = "heiko-compaction";
 pub const CONSTITUTION: &str = "heiko-constitution";
-pub const FAST_COMPACTION: &str = "heiko-fast-compaction";
 pub const GITHUB: &str = "heiko-github";
 pub const GOAL: &str = "heiko-goal";
 pub const ISSUES: &str = "heiko-issues";
@@ -23,9 +22,4 @@ pub const SUGGESTIONS: &str = "heiko-suggestions";
 pub const TEST_STATS: &str = "heiko-test-stats";
 pub const TITLES: &str = "heiko-titles";
 pub const TODO: &str = "heiko-todo";
-pub const TREE_COMPACTION: &str = "heiko-tree-compaction";
 pub const WATCHER: &str = "heiko-watcher";
-
-/// The first line of an output heiko-fast-compaction pruned, as its Luau
-/// writes it.
-pub const PRUNED_HEADER: &str = "[fast-compaction pruned this output: kept lines are verbatim, omitted lines are marked]";

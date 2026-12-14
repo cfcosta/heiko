@@ -366,22 +366,16 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
         }
     }
 
-    /// `plugins`, called only at the seams this plugin declared, less a
-    /// rewrite the run's `heiko.compaction` does not name
-    /// ([`crate::compaction::Rewriters`]).
+    /// `plugins`, called only at the seams this plugin declared.
     fn gate(
         &self,
-        run: &RunCtx,
+        _run: &RunCtx,
         plugins: anyhow::Result<Vec<Box<dyn Plugin>>>,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        let seams = crate::compaction::Rewriters::seams(
-            run.services.get::<crate::compaction::Rewriters>(),
-            self.plugin.name(),
-            &self.declaration.reach.seams,
-        );
+        let seams = &self.declaration.reach.seams;
         Ok(plugins?
             .into_iter()
-            .map(|plugin| crate::gate::gate(plugin, &seams))
+            .map(|plugin| crate::gate::gate(plugin, seams))
             .collect())
     }
 
