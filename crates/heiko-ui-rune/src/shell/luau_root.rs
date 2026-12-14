@@ -2502,7 +2502,7 @@ impl Live {
                     "direnv settings route cannot fall back to the legacy body",
                 )
             }
-            _ => None,
+            Route::Plugin { .. } => None,
         }
     }
 

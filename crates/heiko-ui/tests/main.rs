@@ -5,6 +5,7 @@
 mod client_agent_roundtrip;
 mod client_public_bundle_fork;
 mod client_sync_effect_model;
+mod client_upgrade_gate;
 mod common;
 mod headless_workspace;
 mod phone_views;

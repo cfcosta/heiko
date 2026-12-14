@@ -88,7 +88,8 @@ options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
   --demo                open the demo workspace without starting a live host
-  --luau-root           enable the packaged Luau window layout
+  --luau-root           use the packaged Luau window layout (default)
+  --native-root         start on the trusted native window layout
   --demo-script <path>  run a custom Luau demo script (implies --demo)
   --finished            open the demo session already finished
   --steps <n>           stop the demo script after n updates
@@ -130,7 +131,7 @@ enum CliOutcome {
     Version,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Args {
     demo: bool,
     luau_root: bool,
@@ -145,6 +146,26 @@ struct Args {
     model: Option<String>,
     prompt: Option<String>,
     reduce_motion: bool,
+}
+
+impl Default for Args {
+    fn default() -> Self {
+        Self {
+            demo: false,
+            luau_root: true,
+            demo_script: None,
+            finished: false,
+            steps: None,
+            open: None,
+            phone: false,
+            frame: None,
+            snap: None,
+            scene: None,
+            model: None,
+            prompt: None,
+            reduce_motion: false,
+        }
+    }
 }
 
 impl Args {
@@ -252,6 +273,7 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
             "-V" | "--version" => return Ok(CliOutcome::Version),
             "--demo" => parsed.demo = true,
             "--luau-root" => parsed.luau_root = true,
+            "--native-root" => parsed.luau_root = false,
             "--demo-script" => {
                 let val = next("--demo-script", &mut i)?;
                 parsed.demo = true;
@@ -2169,6 +2191,10 @@ fn main() {
     };
 
     if args.luau_root
+        && matches!(
+            initial_state.selected_root(),
+            heiko_ui_rune::shell::root::Choice::Bundled
+        )
         && let Err(error) =
             heiko_ui_rune::shell::packaged_root::activate(&mut initial_state)
     {
@@ -2484,6 +2510,27 @@ mod tests {
             Ok(CliOutcome::Run(Args {
                 demo: true,
                 demo_script: Some(PathBuf::from("/tmp/demo.luau")),
+                ..Args::default()
+            }))
+        );
+        assert_eq!(
+            parse_args(&strings(&[])),
+            Ok(CliOutcome::Run(Args {
+                luau_root: true,
+                ..Args::default()
+            }))
+        );
+        assert_eq!(
+            parse_args(&strings(&["--native-root"])),
+            Ok(CliOutcome::Run(Args {
+                luau_root: false,
+                ..Args::default()
+            }))
+        );
+        assert_eq!(
+            parse_args(&strings(&["--native-root", "--luau-root"])),
+            Ok(CliOutcome::Run(Args {
+                luau_root: true,
                 ..Args::default()
             }))
         );

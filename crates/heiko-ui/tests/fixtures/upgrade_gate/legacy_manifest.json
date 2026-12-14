@@ -1,0 +1,36 @@
+{
+  "fixture_version": 1,
+  "description": "Frozen anonymized pre-migration paired state fixture for Gate #414 upgrade, rollback, and recovery rehearsals.",
+  "paired_host_byte": 5,
+  "secondary_host_byte": 7,
+  "phone_replica_byte": 9,
+  "host_name": "desk-pre-upgrade",
+  "secondary_host_name": "desk-replacement",
+  "pairing_device": "phone-pre-upgrade-0001",
+  "project_id": "garden",
+  "project_name": "Garden",
+  "run_id": "run-pre-upgrade",
+  "run_title": "Pre-upgrade paired session",
+  "legacy_delivery_id": 41,
+  "legacy_delivery_text": "legacy",
+  "editor": {
+    "workflow": "issues/edit",
+    "entity": "is-42",
+    "schema": "heiko-issues/v1",
+    "base_revision": "rev-pre-upgrade-1",
+    "initial_title": "Draft before upgrade",
+    "edited_title": "Draft before upgrade (unsaved edits)"
+  },
+  "disabled_builtin_override": {
+    "plugin": "heiko-plugin-overrides",
+    "key": "disabled.heiko-default-inbox",
+    "value": true
+  },
+  "legacy_field_upgrade": {
+    "owner": "issues",
+    "field": "card-layout",
+    "source_key": "card-layout.draft",
+    "initial_text": "compact",
+    "returning_v1_text": "review-from-old-device"
+  }
+}

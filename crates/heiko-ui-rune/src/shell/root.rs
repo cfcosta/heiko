@@ -433,6 +433,12 @@ impl RuneShellState {
             ActiveRoot::Installed { id, .. } => Choice::Installed(id.clone()),
         }
     }
+
+    /// Whether the window fell back to the native root after a packaged Luau
+    /// root failure.
+    pub const fn packaged_root_recovery(&self) -> bool {
+        self.packaged_root_recovery
+    }
 }
 
 #[cfg(test)]
