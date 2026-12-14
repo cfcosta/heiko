@@ -8,7 +8,9 @@
   [0075](0075-projects-an-inbox-issues-and-runs.md), and the edits and
   hand moves of [0079](0079-the-person-edits-and-triages-issues-without-a-run.md).
   Adds a part to the standard part of
-  [0058](0058-heiko-has-a-standard-part.md).
+  [0058](0058-heiko-has-a-standard-part.md). Amended the same day with
+  the screens (below): changes wait when GitHub cannot be reached, and
+  the inbox lists the issues assigned to the person.
 - Date: 2026-12-13
 
 ## Context
@@ -132,13 +134,26 @@ read them as before.
   repository. It also asks after each of its own writes, and when the
   Issues page opens. A row changes only when GitHub's answer changes it,
   and then `rev` moves.
-- **Writing:** a tool, an action or a hook that changes an issue sends
-  the change to GitHub first, outside a transaction, as `issue_create`
-  starts a run outside one today. A short transaction then writes
-  GitHub's answer into the row and moves `rev`. A change GitHub refuses
-  changes nothing, and the tool says why.
-- **The body** is read again before a criterion or heiko's block is
-  rewritten, and sent whole. GitHub keeps the last write.
+- **Writing:** a tool, an action or a hook that changes an issue puts
+  the change in the project's outbox (`out/<n>`) and writes it into the
+  row at once, in one transaction, so every screen shows it. A sender
+  outside any transaction sends the outbox in order; for each change
+  GitHub takes, a short transaction writes GitHub's answer into the row
+  and drops the change. While GitHub cannot be reached, changes wait in
+  the outbox, the board says how many, and the sender tries again each
+  minute and when the person asks. A change GitHub refuses (no right to
+  the repository, the issue deleted) is dropped, its row is read again,
+  and the inbox says why.
+- **Conflicts, field by field, GitHub first:** each change keeps the
+  value of each field it replaced. Before it is sent, the issue is read
+  again. A field GitHub changed since is not overwritten: the change to
+  that field waits as an inbox item that shows both values, with "Send
+  mine" and "Keep GitHub's". The change's other fields go through. A
+  criterion, heiko's block and the body are fields of their own, so a
+  ticked box on GitHub and a new line in heiko both stay.
+- **A new issue** made while GitHub cannot be reached has the id
+  `<repo>#new-<n>` until GitHub numbers it; then its row, its links and
+  its runs take the number. A run cannot start on it before that.
 - **Columns, runs and moves** are written in the store only, as today.
 
 The mirror is a cache: deleting it loses nothing but the open columns,
@@ -159,6 +174,53 @@ project's repositories (`pull_request.rs`, `PrDraftInput.closes`).
 beads' import makes GitHub issues, slowly enough for GitHub's secondary
 rate limits. beads' export reads the mirror.
 
+### The screens
+
+The boards are in [`docs/design/0087`](../design/0087/), drawn with the
+look of 0075 and one scenario throughout. Where they differ from 0075's:
+
+- **Ids are GitHub refs** (`heiko-agent#212`) everywhere: cards, the
+  list, links, tool rows, the new run's sentence. Cards show the
+  author's mark, labels, comments and each pull request with its checks.
+  An issue made by a run shows the spark mark and "from" the issue its
+  run worked on. An issue new on GitHub since the person last looked
+  has a mark, and `P–` until it has a priority.
+- **The project** has **Overview** in place of Repositories (each
+  repository with its GitHub name, the checks on its default branch,
+  its open issues and pull requests, and its runs; a repository not on
+  GitHub says "Local only") and a **Pull requests** page (from runs, or
+  all open; grouped by what they wait on).
+- **An issue's page** shows "Done when" as GitHub's task list, then the
+  GitHub thread (comments and events). Its first tab is "On GitHub",
+  beside its runs' tabs. Its panel links to GitHub and lists what it
+  blocks, its sub-issues and what was found while working on it. Priority
+  is a row of P0–P4 marks. In review, the issue leads with its set of
+  pull requests: checks, review and Merge for each, "Merge both" once
+  every one is green.
+- **New issue** is a page: the repository first, then title,
+  description, "Done when", type, priority, what blocks it and the epic
+  it is part of. "Create on GitHub", or "Create and start a run".
+- **Close** asks completed or not planned, as GitHub does, and posts the
+  reason as a comment. **Block** waits on an issue of any of the
+  project's repositories, or on something outside heiko.
+- **The new run's issue picker** lists "No issue" and the ready issues,
+  and takes a pasted link to an issue of one of the project's
+  repositories; a link to any other repository is refused. "Save for
+  later" names the repository.
+- **The inbox** lists **every open issue assigned to the person** on
+  GitHub, in the project's repositories, as one item, in place of 0075's
+  issues ready to pick up. A run's proposal to close its issue shows the
+  comment it will post. A queued change that GitHub overtook is an item
+  of its own (above).
+- **The graph** draws sub-issues, "blocked by" and "found while working
+  on" across the project's repositories.
+- **With no issues to show:** a project with no repository on GitHub
+  offers to publish one or add one; signed out of GitHub, the Issues
+  page shows the device code; when GitHub cannot be reached, the board
+  shows the mirror as of its last answer and how many changes wait.
+- **The phone** has the board by column and an issue opened on its
+  GitHub thread, with a comment box.
+
 ## Consequences
 
 - The person's issues are where their teammates are. An issue filed by
@@ -170,10 +232,10 @@ rate limits. beads' export reads the mirror.
   A pull request linked to the issue says the rest on GitHub.
 - A project without GitHub has no issues. To keep issues it needs a
   repository on GitHub.
-- Changes take a round trip. A tool that changes an issue waits for
-  GitHub, and fails when GitHub cannot be reached. The phone's queued
-  edits (`offline = "queue"`) are sent when the computer next reaches
-  GitHub.
+- Changes do not wait for GitHub: they show at once and go out in
+  order. While GitHub cannot be reached they stay in the outbox, the
+  phone's queued edits (`offline = "queue"`) join it, and a field changed
+  on both sides asks the person.
 - Any plugin can use GitHub through `heiko.github` without a secret of
   its own. Webhooks, when heiko has somewhere to receive them, would be
   a second way into the same mirror.
@@ -184,8 +246,11 @@ rate limits. beads' export reads the mirror.
   of the standard part, the task list's round trip among them.
 - heiko-issues' lifecycle model (`tests/lifecycle.luau`) gains GitHub as
   a second writer: an issue edited, closed or reopened on GitHub between
-  steps, and a request that fails halfway. Each bug it finds is pinned
-  by a plain test.
+  steps, GitHub out of reach for a while, and a request that fails
+  halfway. Its laws: the outbox is sent in order; no field GitHub
+  changed is overwritten without the person; every queued change is
+  sent, held as an inbox item, or refused with a reason. Each bug it
+  finds is pinned by a plain test.
 - heiko-issues' tests run on the shared fake GitHub. One test in
   `heiko-built-in-tests` sends a request through the host and checks that
   the token went only to GitHub.
