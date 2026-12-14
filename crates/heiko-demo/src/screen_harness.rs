@@ -176,6 +176,28 @@ impl ScreenProfile {
         }
     }
 
+    fn activate_packaged(
+        &self,
+        state: &mut RuneShellState,
+        verified: &Verified,
+    ) -> Result<(), String> {
+        if self.platform == ScreenPlatform::Phone {
+            state.start_phone_client_root(
+                verified.as_bytes(),
+                verified.digest(),
+            );
+        } else {
+            state.install_default_luau_root(verified)?;
+        }
+        if state.root_archive_digest() != Some(verified.digest()) {
+            return Err(format!(
+                "package {} did not install its packaged root",
+                verified.metadata().package.as_str()
+            ));
+        }
+        Ok(())
+    }
+
     fn activate(&self, state: &mut RuneShellState) -> Result<(), String> {
         if self.platform == ScreenPlatform::Phone {
             require_empty_registry()?;
@@ -183,23 +205,13 @@ impl ScreenProfile {
             state.local_repo_folders_available = false;
         }
         match &self.root {
-            ScreenRoot::Automatic | ScreenRoot::Native => Ok(()),
+            ScreenRoot::Native => Ok(()),
+            ScreenRoot::Automatic => {
+                let verified = client_graph::packaged()?;
+                self.activate_packaged(state, &verified)
+            }
             ScreenRoot::Packaged(verified) => {
-                if self.platform == ScreenPlatform::Phone {
-                    state.start_phone_client_root(
-                        verified.as_bytes(),
-                        verified.digest(),
-                    );
-                } else {
-                    state.install_default_luau_root(verified)?;
-                }
-                if state.root_archive_digest() != Some(verified.digest()) {
-                    return Err(format!(
-                        "package {} did not install its packaged root",
-                        verified.metadata().package.as_str()
-                    ));
-                }
-                Ok(())
+                self.activate_packaged(state, verified)
             }
             ScreenRoot::Archive {
                 verified,
@@ -423,6 +435,23 @@ fn tree_sandbox_view(
         .child(el().w(s.width).child(drawn))
 }
 
+fn build_runner(
+    profile: &ScreenProfile,
+    ws: HeadlessWorkspace,
+    pre_activate: impl FnOnce(&mut RuneShellState),
+) -> Result<RuneScreenRunner, String> {
+    let (width, height) = profile.viewport();
+    let mut state = RuneShellState::from_workspace(ws, width);
+    state.window_size = (width, height);
+    pre_activate(&mut state);
+    profile.activate(&mut state)?;
+    state.take_workspace_events();
+    state.take_events();
+    state.take_clipboard();
+    state.take_desktop_actions();
+    Ok(RuneScreenRunner::new(state, (width, height)))
+}
+
 struct RuneSession {
     runner: RuneScreenRunner,
     host: Option<Arc<crate::DemoHost>>,
@@ -470,17 +499,13 @@ impl RuneSession {
         let _ = ws.apply(&HostUpdate::History(crate::history()), 0);
         let _ = ws.apply(&HostUpdate::Catalog(Box::new((*initial).clone())), 0);
         let (width, height) = profile.viewport();
-        let mut state = RuneShellState::from_workspace(ws, width);
-        state.window_size = (width, height);
-        if profile.requires_archive() {
-            state.apply(ShellAction::Navigate(ShellRoute::Inbox));
-        }
-        profile.activate(&mut state)?;
-        state.take_workspace_events();
-        state.take_events();
-
-        let runner = RuneScreenRunner::new(state, (width, height));
-        if profile.requires_archive()
+        let requires_archive = profile.requires_archive();
+        let runner = build_runner(&profile, ws, |state| {
+            if requires_archive {
+                state.apply(ShellAction::Navigate(ShellRoute::Inbox));
+            }
+        })?;
+        if requires_archive
             && !runner.elements().iter().any(|node| {
                 !node.exiting && node.key.as_deref() == Some("luau-window-root")
             })
@@ -510,13 +535,17 @@ impl RuneSession {
         Ok(session)
     }
 
+    fn is_phone(&self) -> bool {
+        self.profile.platform == ScreenPlatform::Phone
+    }
+
     fn inspect_root(&self) -> Result<Value, String> {
         if self.in_tree {
             return Err(
                 "the tree renderer does not mount an application root".into()
             );
         }
-        if self.profile.platform == ScreenPlatform::Phone {
+        if self.is_phone() {
             require_empty_registry()?;
         }
         let elements = self.runner.elements();
@@ -800,23 +829,18 @@ impl RuneSession {
                 let screen = args["screen"]
                     .as_str()
                     .ok_or_else(|| "open requires `screen`".to_owned())?;
+                let phone = self.is_phone();
                 let opened = if let Some(scenario) =
                     client_graph::Scenario::parse(screen)
                 {
                     self.ensure_packaged_fixture_root()?;
-                    scenario.open(
-                        self.runner.state_mut(),
-                        self.profile.platform == ScreenPlatform::Phone,
-                    );
+                    scenario.open(self.runner.state_mut(), phone);
                     true
                 } else if let Some(scenario) =
                     mcp_summary::Scenario::parse(screen)
                 {
                     self.ensure_packaged_fixture_root()?;
-                    scenario.open(
-                        self.runner.state_mut(),
-                        self.profile.platform == ScreenPlatform::Phone,
-                    );
+                    scenario.open(self.runner.state_mut(), phone);
                     true
                 } else if let Some(scenario) =
                     phone_lists::Scenario::parse(screen)
@@ -834,10 +858,7 @@ impl RuneSession {
                     project_picker::Scenario::parse(screen)
                 {
                     self.ensure_packaged_fixture_root()?;
-                    scenario.open(
-                        self.runner.state_mut(),
-                        self.profile.platform == ScreenPlatform::Phone,
-                    )?;
+                    scenario.open(self.runner.state_mut(), phone)?;
                     true
                 } else if let Some(scenario) = sidebar::Scenario::parse(screen)
                 {
@@ -974,7 +995,7 @@ impl RuneSession {
                 ) {
                     self.ensure_packaged_fixture_root()?;
                     let state = self.runner.state_mut();
-                    if self.profile.platform == ScreenPlatform::Phone {
+                    if phone {
                         state.set_legacy_page_connection(true);
                     }
                     match screen {
@@ -1167,16 +1188,7 @@ impl RuneSession {
                     HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
                 let _ =
                     ws.start_setup(heiko_ui_state::setup::SetupStep::Welcome);
-                let mut state = RuneShellState::from_workspace(ws, self.width);
-                state.window_size = (self.width, self.height);
-                self.profile.activate(&mut state)?;
-                state.take_workspace_events();
-                state.take_events();
-
-                state.take_clipboard();
-                state.take_desktop_actions();
-                self.runner =
-                    RuneScreenRunner::new(state, (self.width, self.height));
+                self.runner = build_runner(&self.profile, ws, |_| {})?;
                 self.settle();
                 Ok(Value::Null)
             }
@@ -1463,33 +1475,23 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "composer_media" => {
+                let media_ids =
+                    |res: Result<Vec<String>, &'static str>| match res {
+                        Ok(ids) => json!({ "ok": true, "ids": ids }),
+                        Err(reason) => json!({ "ok": false, "reason": reason }),
+                    };
                 let action = args["action"].as_str().unwrap_or_default();
                 let result = match action {
-                    "paste_png" => {
-                        let label = args["label"].as_str();
-                        match self
-                            .runner
+                    "paste_png" => media_ids(
+                        self.runner
                             .state_mut()
-                            .composer_media_paste_png(label)
-                        {
-                            Ok(ids) => json!({ "ok": true, "ids": ids }),
-                            Err(reason) => {
-                                json!({ "ok": false, "reason": reason })
-                            }
-                        }
-                    }
-                    "paste_oversized" => {
-                        match self
-                            .runner
+                            .composer_media_paste_png(args["label"].as_str()),
+                    ),
+                    "paste_oversized" => media_ids(
+                        self.runner
                             .state_mut()
-                            .composer_media_paste_oversized()
-                        {
-                            Ok(ids) => json!({ "ok": true, "ids": ids }),
-                            Err(reason) => {
-                                json!({ "ok": false, "reason": reason })
-                            }
-                        }
-                    }
+                            .composer_media_paste_oversized(),
+                    ),
                     "capture_target" => {
                         match self
                             .runner
@@ -1506,29 +1508,23 @@ impl RuneSession {
                     }
                     "complete_paste" => {
                         let target = &args["target"];
-                        let draft_key = target["draft_key"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned();
-                        let project =
-                            target["project"].as_str().map(str::to_owned);
-                        let editor_epoch =
-                            target["editor_epoch"].as_u64().unwrap_or(0);
-                        let label = args["label"].as_str();
-                        match self
-                            .runner
-                            .state_mut()
-                            .composer_media_complete_paste(
-                                draft_key,
-                                project,
-                                editor_epoch,
-                                label,
-                            ) {
-                            Ok(ids) => json!({ "ok": true, "ids": ids }),
-                            Err(reason) => {
-                                json!({ "ok": false, "reason": reason })
-                            }
-                        }
+                        media_ids(
+                            self.runner
+                                .state_mut()
+                                .composer_media_complete_paste(
+                                    target["draft_key"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    target["project"]
+                                        .as_str()
+                                        .map(str::to_owned),
+                                    target["editor_epoch"]
+                                        .as_u64()
+                                        .unwrap_or(0),
+                                    args["label"].as_str(),
+                                ),
+                        )
                     }
                     "bump_editor_epoch" => {
                         let epoch = self

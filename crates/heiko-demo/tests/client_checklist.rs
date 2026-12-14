@@ -77,17 +77,20 @@ use serde_json::{Value, json};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "root", render = function(_, nav, body)
+return ui.root { id = "root", render = function(window, nav, body)
     local function page(package)
         return nav.go({route = "plugin", address = {package = package, page = "tasks", params = {project = "garden"}}})
     end
-    return ui.stack({
+    local children = {
         ui.row({
             ui.button("Provider layout", page("garden-records"), "provider"),
             ui.button("Alternate layout", page("garden-layout"), "alternate"),
         }),
-        body,
-    })
+    }
+    if window.navigation.route.route == "plugin" then
+        table.insert(children, body)
+    end
+    return ui.stack(children)
 end }
 "#;
 
@@ -719,8 +722,24 @@ fn client_service_installed_window_executes_exact_invoice_with_default_policy()
             host.installed_client_presentations()
         )
     );
+    let default_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/default");
+    let default_files = Files::read(&default_dir, PLUGIN).unwrap();
+    let default_contracts =
+        client_bundle::standalone_contracts(&default_files).unwrap();
+    let default_bundle = client_bundle::pack_from_directory(
+        &default_dir,
+        &default_files,
+        &default_contracts,
+        &[],
+    )
+    .unwrap();
+    let default_verified =
+        Verified::verify(&default_bundle.bytes, &default_bundle.digest)
+            .unwrap();
+    state.install_default_luau_root(&default_verified).unwrap();
     let mut runner = RuneScreenRunner::new(state, (1280.0, 840.0));
-    runner.click("nav-client-page-garden-layout/tasks").unwrap();
+    click_label(&mut runner, "Alternate checklist");
     let (mount, origin, call) =
         runner.state().active_installed_client_read().unwrap();
     assert_eq!(origin.host, host_id);

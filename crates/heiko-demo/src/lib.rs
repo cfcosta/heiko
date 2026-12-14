@@ -67,8 +67,7 @@ pub fn upload_bytes() -> Vec<u8> {
 /// The base64 of the image the demo's uploads screen sent: the demo's
 /// chart, small.
 pub fn upload_data() -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(upload_bytes())
+    base64_of(&upload_bytes())
 }
 
 /// The picture the demo's uploads screen sent.
@@ -124,7 +123,7 @@ pub fn history() -> Vec<RunView> {
     // the rotation's at 02:10.
     let mut runs = vec![backoff_fork(), rotation_jitter()];
     let stop = || StopReason::Stop;
-    // (repo, title, started, stop, turns, tokens, cost); no stop is live.
+    // (repo, title, started, stop, turns, tokens, cost, prompt); no stop is live.
     // Each repository's main chat, then its chats.
     let stubs = [
         (
@@ -135,6 +134,7 @@ pub fn history() -> Vec<RunView> {
             3,
             41_000,
             0.031,
+            "Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.",
         ),
         (
             "homelab.nix",
@@ -144,6 +144,7 @@ pub fn history() -> Vec<RunView> {
             2,
             22_000,
             0.018,
+            "Audit NixOS host modules for deprecated options before the 25.05 bump.",
         ),
         (
             "heiko-agent",
@@ -153,6 +154,7 @@ pub fn history() -> Vec<RunView> {
             14,
             388_000,
             0.42,
+            "Document the Luau plugin hooks and manifest schema in docs/reference/.",
         ),
         (
             "heiko-agent",
@@ -162,6 +164,7 @@ pub fn history() -> Vec<RunView> {
             20,
             497_000,
             1.07,
+            "Run cargo-mutants on heiko-ai and add tests for every surviving mutant.",
         ),
         (
             "heiko-agent",
@@ -172,6 +175,7 @@ pub fn history() -> Vec<RunView> {
             17,
             462_000,
             2.0,
+            "Audit every WebSocket lane state transition for leaked continuations.",
         ),
         (
             "heiko-agent",
@@ -181,6 +185,7 @@ pub fn history() -> Vec<RunView> {
             5,
             96_000,
             0.112,
+            "Parallelize grep across worker threads without breaking line order.",
         ),
         (
             "docbert",
@@ -190,6 +195,7 @@ pub fn history() -> Vec<RunView> {
             5,
             131_000,
             0.094,
+            "Stream PDF page extraction so large papers do not spike memory.",
         ),
         (
             "docbert",
@@ -199,6 +205,7 @@ pub fn history() -> Vec<RunView> {
             9,
             204_000,
             0.118,
+            "Profile the ColBERT reranker and cut p99 latency under 40 ms.",
         ),
         (
             "docbert",
@@ -208,6 +215,7 @@ pub fn history() -> Vec<RunView> {
             6,
             88_000,
             0.064,
+            "Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.",
         ),
         (
             "homelab.nix",
@@ -217,10 +225,11 @@ pub fn history() -> Vec<RunView> {
             4,
             61_000,
             0.052,
+            "Add randomized delay and failure alerts to the restic systemd timer.",
         ),
     ];
     runs.extend(stubs.into_iter().map(
-        |(repo, title, started, stop, turns, tokens, cost)| {
+        |(repo, title, started, stop, turns, tokens, cost, prompt)| {
             let main = match repo {
                 "docbert" => "docbert-main",
                 "homelab.nix" => "homelab-main",
@@ -257,56 +266,17 @@ pub fn history() -> Vec<RunView> {
             view.turn = turns;
             view.usage.tokens = tokens;
             view.usage.cost = cost;
-            let prompt = match id {
-                "docbert-main" => {
-                    "Set up the hybrid BM25 + ColBERT search pipeline and index fixtures."
-                }
-                "homelab-main" => {
-                    "Audit NixOS host modules for deprecated options before the 25.05 bump."
-                }
-                "plugin-docs" => {
-                    "Document the Luau plugin hooks and manifest schema in docs/reference/."
-                }
-                "mutants-triage" => {
-                    "Run cargo-mutants on heiko-ai and add tests for every surviving mutant."
-                }
-                "lane-audit" => {
-                    "Audit every WebSocket lane state transition for leaked continuations."
-                }
-                "grep-all-cores" => {
-                    "Parallelize grep across worker threads without breaking line order."
-                }
-                "pdf-ingest" => {
-                    "Stream PDF page extraction so large papers do not spike memory."
-                }
-                "rerank-latency" => {
-                    "Profile the ColBERT reranker and cut p99 latency under 40 ms."
-                }
-                "bm25-tokenizer" => {
-                    "Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer."
-                }
-                "backup-timer" => {
-                    "Add randomized delay and failure alerts to the restic systemd timer."
-                }
-                _ => "Continue work on this repository.",
-            };
             view.push_user(prompt);
             // Goals, as history has them: their notes in the chat.
-            let goal = match title {
+            if let Some(goal) = match title {
                 "mutants-triage" => Some("triage"),
                 "lane-audit" => Some("lanes"),
                 _ => None,
-            };
-            for body in goal
-                .map(|goal| luau(heiko_luau_plugins::names::GOAL, goal))
-                .into_iter()
-                .flatten()
-            {
-                view.apply(&RunEvent::PluginReport {
-                    run: view.id.clone(),
-                    plugin: heiko_luau_plugins::NAME.into(),
-                    body,
-                });
+            } {
+                apply_luau_reports(
+                    &mut view,
+                    luau(heiko_luau_plugins::names::GOAL, goal),
+                );
             }
             // It asks the person a question, and waits for the answer
             // (ADR 0075): after it read what the project has of the
@@ -351,13 +321,10 @@ pub fn history() -> Vec<RunView> {
                     call["ask"].clone(),
                 );
                 view = play(view, s);
-                for body in luau(heiko_luau_plugins::names::ASK, "docs") {
-                    view.apply(&RunEvent::PluginReport {
-                        run: view.id.clone(),
-                        plugin: heiko_luau_plugins::NAME.into(),
-                        body,
-                    });
-                }
+                apply_luau_reports(
+                    &mut view,
+                    luau(heiko_luau_plugins::names::ASK, "docs"),
+                );
                 view.status = RunStatus::Running;
                 return view;
             }
@@ -386,6 +353,19 @@ pub fn history() -> Vec<RunView> {
     runs
 }
 
+fn apply_luau_reports(
+    view: &mut RunView,
+    records: impl IntoIterator<Item = Value>,
+) {
+    for body in records {
+        view.apply(&RunEvent::PluginReport {
+            run: view.id.clone(),
+            plugin: heiko_luau_plugins::NAME.into(),
+            body,
+        });
+    }
+}
+
 fn play(mut view: RunView, script: Script) -> RunView {
     for (_, update) in script.steps {
         view.update(update);
@@ -405,15 +385,7 @@ fn rotation_jitter() -> RunView {
                 .into(),
         ),
     );
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: id.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(0, "coder");
     for turn in 1..=5 {
         s.turn();
         if turn == 1 {
@@ -471,15 +443,7 @@ fn rotation_jitter() -> RunView {
          it with no problems.",
     );
     s.end_turn(104_000, 500, 0.033);
-    s.event(
-        0,
-        RunEvent::RunEnd {
-            run: id.clone(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.231,
-        },
-    );
+    s.end_run(0, StopReason::Stop, 0.231);
     let mut view = play(
         RunView::new(id, "rotation-jitter", "coder", MODEL)
             .in_repo("heiko-agent")
@@ -569,15 +533,7 @@ fn backoff_fork() -> RunView {
         0,
         RunUpdate::User("Try exponential backoff instead.".into()),
     );
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: id.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(0, "coder");
     s.turn();
     let (args, output) = edit(
         "crates/heiko-ai/src/ws/io/driver.rs",
@@ -591,27 +547,7 @@ fn backoff_fork() -> RunView {
     s.tool(0, "f1", "edit", args, output);
     s.end_turn(64_000, 1_100, 0.03);
     s.turn();
-    s.start_tool(
-        "f2",
-        "exec_command",
-        json!({ "cmd": "cargo nextest run -p heiko-ai ws::" }),
-    );
-    s.fail_tool(
-        0,
-        "f2",
-        term_output(
-            &format!(
-                "{RED}        FAIL{RESET} [   0.031s] heiko-ai ws::proto::continuation::tests::survives_rotation\n\
-                 {RED}        FAIL{RESET} [   0.027s] heiko-ai ws::proto::lane::tests::drain_before_rotate\n\
-                 \x20 lane 3 resumed on connection #7 after it was retired\n\
-                 {MAGENTA}     Summary{RESET} [   4.400s] 52 tests run: 50 {GREEN}passed{RESET}, 2 {RED}failed{RESET}\n"
-            ),
-            100,
-            1,
-            None,
-        ),
-    );
-    s.test_stats("f2", 50, 52);
+    s.failed_ws_tests("f2");
     s.end_turn(70_000, 700, 0.03);
     s.turn();
     s.say(
@@ -620,15 +556,7 @@ fn backoff_fork() -> RunView {
          lane can resume on a socket that already rotated.",
     );
     s.end_turn(71_000, 400, 0.028);
-    s.event(
-        0,
-        RunEvent::RunEnd {
-            run: id.clone(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.088,
-        },
-    );
+    s.end_run(0, StopReason::Stop, 0.088);
     let mut view = play(
         RunView::new(id, "backoff, fork", "coder", MODEL)
             .in_repo("heiko-agent")
@@ -656,15 +584,7 @@ pub fn fork_run(
 ) -> (RunView, Vec<Step>) {
     let mut s = Script::for_run(id.clone());
     s.turn = turn;
-    s.event(
-        300,
-        RunEvent::RunStart {
-            run: id.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(300, "coder");
     s.turn();
     s.say(&format!(
         "Starting from turn {turn} of {}, with its code as it was then.",
@@ -682,15 +602,7 @@ pub fn fork_run(
         "Done: the delay doubles with each attempt, up to 64 times the base.",
     );
     s.end_turn(42_000, 300, 0.019);
-    s.event(
-        200,
-        RunEvent::RunEnd {
-            run: id.clone(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.04,
-        },
-    );
+    s.end_run(200, StopReason::Stop, 0.04);
     let mut view = RunView::new(
         id,
         heiko_ui_state::titles::placeholder(prompt),
@@ -721,30 +633,14 @@ pub fn fork_run(
 pub fn resume_script(run: &RunView, prompt: &str) -> Vec<Step> {
     let mut s = Script::for_run(run.id.clone());
     s.turn = run.turn;
-    s.event(
-        300,
-        RunEvent::RunStart {
-            run: run.id.clone(),
-            parent: None,
-            agent: Arc::from(run.agent.as_str()),
-            call: None,
-        },
-    );
+    s.start_run(300, &run.agent);
     s.turn();
     s.say(&format!(
         "Going on from turn {}. You asked: {prompt}",
         run.turn
     ));
     s.end_turn(12_000, 200, 0.012);
-    s.event(
-        200,
-        RunEvent::RunEnd {
-            run: run.id.clone(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.012,
-        },
-    );
+    s.end_run(200, StopReason::Stop, 0.012);
     s.steps
 }
 
@@ -1129,15 +1025,19 @@ pub fn run_heads(agent: &str) -> std::collections::BTreeMap<String, String> {
     .into()
 }
 
-/// The opened pull request's state.
-pub fn opened() -> PrState {
+fn opened_state(number: u64, repo: &str) -> PrState {
     PrState::Opened {
-        number: 142,
-        url: "https://github.com/cfcosta/heiko-agent/pull/142".into(),
+        number,
+        url: format!("https://github.com/cfcosta/{repo}/pull/{number}"),
         checks: Checks::Passed,
         review: Review::Approved,
         mergeable: true,
     }
+}
+
+/// The opened pull request's state.
+pub fn opened() -> PrState {
+    opened_state(142, "heiko-agent")
 }
 
 /// The demo's multi-repository pull request set once opened on GitHub.
@@ -1146,13 +1046,7 @@ pub fn opened_pull_request() -> PullRequest {
     pr.draft = false;
     pr.state = opened();
     if let Some(sibling) = pr.siblings.first_mut() {
-        sibling.state = PrState::Opened {
-            number: 38,
-            url: "https://github.com/cfcosta/heiko-plugins/pull/38".into(),
-            checks: Checks::Passed,
-            review: Review::Approved,
-            mergeable: true,
-        };
+        sibling.state = opened_state(38, "heiko-plugins");
         sibling.draft = false;
         sibling.revisions.pushed = Some(PLUGINS_PUSHED.into());
         sibling.revisions.checks_on = Some(PLUGINS_PUSHED.into());
@@ -1189,13 +1083,7 @@ pub fn mutants_pull_request() -> PullRequest {
             removed: 6,
         }],
         keep_pushing: true,
-        state: PrState::Opened {
-            number: 143,
-            url: "https://github.com/cfcosta/heiko-agent/pull/143".into(),
-            checks: Checks::Passed,
-            review: Review::Approved,
-            mergeable: true,
-        },
+        state: opened_state(143, "heiko-agent"),
         ..PullRequest::default()
     }
 }
@@ -1543,6 +1431,36 @@ impl Script {
         self.at(millis, event);
     }
 
+    fn start_run(&mut self, millis: u64, agent: &str) {
+        self.event(
+            millis,
+            RunEvent::RunStart {
+                run: self.run.clone(),
+                parent: None,
+                agent: Arc::from(agent),
+                call: None,
+            },
+        );
+    }
+
+    fn end_run(&mut self, millis: u64, stop: StopReason, cost: f64) {
+        self.event(
+            millis,
+            RunEvent::RunEnd {
+                run: self.run.clone(),
+                parent: None,
+                stop,
+                cost,
+            },
+        );
+    }
+
+    fn report_luau(&mut self, records: impl IntoIterator<Item = Value>) {
+        for body in records {
+            self.report(heiko_luau_plugins::NAME, body);
+        }
+    }
+
     fn turn(&mut self) {
         self.turn += 1;
         let turn = self.turn;
@@ -1633,31 +1551,30 @@ impl Script {
                 }
             }
         });
-        for body in
-            luau_records(heiko_luau_plugins::names::TEST_STATS, &fixture)
-        {
-            self.report(heiko_luau_plugins::NAME, body);
-        }
+        self.report_luau(luau_records(
+            heiko_luau_plugins::names::TEST_STATS,
+            &fixture,
+        ));
     }
 
     /// What heiko-constitution, a Luau plugin (ADR 0050), left at its
     /// `n`th check of the demo run: its state and view, from its fixture.
     fn constitution(&mut self, n: usize) {
-        let records =
-            luau_step(heiko_luau_plugins::names::CONSTITUTION, "run", n);
-        for body in records {
-            self.report(heiko_luau_plugins::NAME, body);
-        }
+        self.report_luau(luau_step(
+            heiko_luau_plugins::names::CONSTITUTION,
+            "run",
+            n,
+        ));
     }
 
     /// What heiko-fast-compaction, a Luau plugin (ADR 0050), left at its
     /// `n`th step of the demo run: its state and view, from its fixture.
     fn fast_compaction(&mut self, n: usize) {
-        let records =
-            luau_step(heiko_luau_plugins::names::FAST_COMPACTION, "run", n);
-        for body in records {
-            self.report(heiko_luau_plugins::NAME, body);
-        }
+        self.report_luau(luau_step(
+            heiko_luau_plugins::names::FAST_COMPACTION,
+            "run",
+            n,
+        ));
     }
 
     /// fast-compaction's rewrite at the turn's end, as the run reports
@@ -1723,32 +1640,33 @@ impl Script {
         );
     }
 
-    fn end_tool(&mut self, millis: u64, id: &str, output: ToolOutput) {
+    fn finish_tool(
+        &mut self,
+        millis: u64,
+        id: &str,
+        output: ToolOutput,
+        is_error: bool,
+    ) {
         self.event(
             millis,
             RunEvent::ToolEnd {
                 run: self.run.clone(),
                 call_id: id.into(),
                 output: Arc::new(output),
-                is_error: false,
+                is_error,
                 parent: None,
             },
         );
     }
 
+    fn end_tool(&mut self, millis: u64, id: &str, output: ToolOutput) {
+        self.finish_tool(millis, id, output, false);
+    }
+
     /// Ends a call that failed, keeping its output (a command
     /// that exited non-zero).
     fn fail_tool(&mut self, millis: u64, id: &str, output: ToolOutput) {
-        self.event(
-            millis,
-            RunEvent::ToolEnd {
-                run: self.run.clone(),
-                call_id: id.into(),
-                output: Arc::new(output),
-                is_error: true,
-                parent: None,
-            },
-        );
+        self.finish_tool(millis, id, output, true);
     }
 
     /// A progress update of a command under a terminal: `ansi` as chunk
@@ -1788,6 +1706,124 @@ impl Script {
     ) {
         self.start_tool(id, tool, args);
         self.end_tool(millis, id, output);
+    }
+
+    fn spawn_reviewer(&mut self, millis: u64) -> RunId {
+        let reviewer = RunId(Arc::from("retry-after/reviewer"));
+        self.start_tool(
+            "c_review",
+            "spawn",
+            json!({ "task": "Review the retry-after parser" }),
+        );
+        self.event(
+            millis,
+            RunEvent::RunStart {
+                run: reviewer.clone(),
+                parent: Some(self.run.clone()),
+                agent: Arc::from("reviewer"),
+                call: Some(Arc::from("c_review")),
+            },
+        );
+        self.end_tool(
+            millis,
+            "c_review",
+            ToolOutput {
+                details: Some(json!({ "run": "retry-after/reviewer" })),
+                ..ToolOutput::text("started")
+            },
+        );
+        reviewer
+    }
+
+    fn apply_retry_loop_edit(&mut self, edit_ms: u64, status_ms: u64) {
+        self.say(
+            "Both parsers are in. Now the loop itself: when `server_hint` \
+             returns a value, it replaces the backoff for that attempt, capped \
+             at `max_delay`.",
+        );
+        let (args, output) = edit(
+            "crates/heiko-ai/src/retry.rs",
+            "let wait = ...",
+            "-let wait = self.policy.delay(attempt);\n\
+             +let wait = server_hint(&headers)\n\
+             +    .map(|hint| hint.min(self.policy.max_delay))\n\
+             +    .unwrap_or_else(|| self.policy.delay(attempt));\n",
+        );
+        self.tool(edit_ms, "c10", "edit", args, output);
+        self.tool(
+            status_ms,
+            STATUS_CALL,
+            "vcs_status",
+            json!({}),
+            change_status(),
+        );
+    }
+
+    fn failed_ws_tests(&mut self, call_id: &str) {
+        self.start_tool(
+            call_id,
+            "exec_command",
+            json!({ "cmd": "cargo nextest run -p heiko-ai ws::" }),
+        );
+        self.fail_tool(
+            0,
+            call_id,
+            term_output(
+                &format!(
+                    "{RED}        FAIL{RESET} [   0.031s] heiko-ai ws::proto::continuation::tests::survives_rotation\n\
+                     {RED}        FAIL{RESET} [   0.027s] heiko-ai ws::proto::lane::tests::drain_before_rotate\n\
+                     \x20 lane 3 resumed on connection #7 after it was retired\n\
+                     {MAGENTA}     Summary{RESET} [   4.400s] 52 tests run: 50 {GREEN}passed{RESET}, 2 {RED}failed{RESET}\n"
+                ),
+                100,
+                1,
+                None,
+            ),
+        );
+        self.test_stats(call_id, 50, 52);
+    }
+
+    fn pruned_workspace_tests_and_reads(&mut self, test_ms: u64, read_ms: u64) {
+        self.start_tool(
+            "c7",
+            "exec_command",
+            json!({ "cmd": "cargo nextest run --workspace" }),
+        );
+        let archive = "/home/you/.local/share/heiko/repos/heiko-agent-3f2a91c0/\
+                       archive/heiko-output-41822-1790716482-0.txt";
+        self.fast_compaction(1);
+        self.end_tool(
+            test_ms,
+            "c7",
+            term_output(
+                &workspace_tests(),
+                0,
+                310,
+                Some(format!(
+                    "{}\n    Starting 4,403 tests across 61 binaries (12 tests skipped)\n\
+                     [1960 lines omitted]\n\
+                     \x20       PASS [   1.902s] heiko-ui host::a_large_output_is_archived\n\
+                     [2634 lines omitted]\n\
+                     \x20    Summary [  88.514s] 4,391 tests run: 4,391 passed, 12 skipped\n\n\
+                     [full output: {archive} (read or grep it if needed)]",
+                    heiko_luau_plugins::names::PRUNED_HEADER
+                )),
+            ),
+        );
+        self.tool(
+            read_ms,
+            "c8",
+            "read",
+            json!({ "path": "crates/heiko-ai/src/client.rs" }),
+            lines(610),
+        );
+        self.tool(
+            read_ms,
+            "c9",
+            "read",
+            json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
+            lines(402),
+        );
     }
 }
 
@@ -2253,12 +2289,16 @@ diff --git a/crates/heiko-ai/src/retry.rs b/crates/heiko-ai/src/retry.rs
 /// described. jj keeps its change id through the describe.
 pub const STATUS_CALL: &str = "c15";
 
-fn change_status() -> ToolOutput {
-    let parent = vcs_change(
+fn retry_parent_change() -> Value {
+    vcs_change(
         "qzpxumwywmppokoyozvookknoxqqksqt",
         "7a8d41bed440e50454f31af3176813e02ea68ef7",
         "refactor(heiko-ai): the policy takes the parsed hint\n",
-    );
+    )
+}
+
+fn change_status() -> ToolOutput {
+    let parent = retry_parent_change();
     let mut working_copy =
         vcs_change(LOG_PICKED, "5e0c93f1b27a4d86c2f0e9b1a37d58c46f21e0b9", "");
     working_copy["working_copy"] = json!(true);
@@ -2321,11 +2361,7 @@ pub(crate) fn change_show() -> ToolOutput {
                 "28b5b7a767c76fb008f86bebb2737f6a6f0fb23c",
                 description,
             ),
-            "parents": [vcs_change(
-                "qzpxumwywmppokoyozvookknoxqqksqt",
-                "7a8d41bed440e50454f31af3176813e02ea68ef7",
-                "refactor(heiko-ai): the policy takes the parsed hint\n",
-            )],
+            "parents": [retry_parent_change()],
             "author": { "name": "heiko", "email": "heiko@localhost" },
         }),
     )
@@ -2368,11 +2404,7 @@ pub(crate) fn change_commit() -> ToolOutput {
                 "4c1f0a9e2b7d6c5a3e8f1b0d9c7a6e5f4d3c2b1a",
                 "",
             ),
-            "parent": vcs_change(
-                "qzpxumwywmppokoyozvookknoxqqksqt",
-                "7a8d41bed440e50454f31af3176813e02ea68ef7",
-                "refactor(heiko-ai): the policy takes the parsed hint\n",
-            ),
+            "parent": retry_parent_change(),
             "left": ["crates/heiko-ai/tests/retry_after.rs"],
             "left_files": diff_files(RETRY_TESTS),
             "left_diff": RETRY_TESTS,
@@ -2492,20 +2524,11 @@ pub fn stress_run(id: &str) -> RunView {
 /// [`stress`], in `run`.
 pub fn stress_for(run: RunId, rounds: usize) -> Vec<Step> {
     let mut s = Script::for_run(run);
-    let run = s.run.clone();
     s.at(
         0,
         RunUpdate::User("Go through every module and tidy it.".into()),
     );
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: run.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(0, "coder");
     for round in 0..rounds {
         s.turn();
         s.think("The module has two callers, and both pass the same delay.");
@@ -2599,24 +2622,12 @@ pub fn script() -> Vec<Step> {
          the policy's max delay, and add tests."
             .into(),
     ));
-    s.event(
-        300,
-        RunEvent::RunStart {
-            run: run.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(300, "coder");
 
     // heiko-reasoning and heiko-memory run in `start`, before the session.
-    for record in reasoning("chose") {
-        s.report(heiko_luau_plugins::NAME, record);
-    }
+    s.report_luau(reasoning("chose"));
     // heiko-memory found notes for the task as the run started.
-    for record in memory(0) {
-        s.report(heiko_luau_plugins::NAME, record);
-    }
+    s.report_luau(memory(0));
     s.at(
         0,
         RunUpdate::Plan(vec![
@@ -2795,46 +2806,7 @@ pub fn script() -> Vec<Step> {
 
     s.turn();
     // Output pruning trims the test run's log before the model sees it.
-    s.start_tool(
-        "c7",
-        "exec_command",
-        json!({ "cmd": "cargo nextest run --workspace" }),
-    );
-    let archive = "/home/you/.local/share/heiko/repos/heiko-agent-3f2a91c0/\
-                   archive/heiko-output-41822-1790716482-0.txt";
-    s.fast_compaction(1);
-    s.end_tool(
-        800,
-        "c7",
-        term_output(
-            &workspace_tests(),
-            0,
-            310,
-            Some(format!(
-                "{}\n    Starting 4,403 tests across 61 binaries (12 tests skipped)\n\
-                 [1960 lines omitted]\n\
-                 \x20       PASS [   1.902s] heiko-ui host::a_large_output_is_archived\n\
-                 [2634 lines omitted]\n\
-                 \x20    Summary [  88.514s] 4,391 tests run: 4,391 passed, 12 skipped\n\n\
-                 [full output: {archive} (read or grep it if needed)]",
-                heiko_luau_plugins::names::PRUNED_HEADER
-            )),
-        ),
-    );
-    s.tool(
-        300,
-        "c8",
-        "read",
-        json!({ "path": "crates/heiko-ai/src/client.rs" }),
-        lines(610),
-    );
-    s.tool(
-        300,
-        "c9",
-        "read",
-        json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
-        lines(402),
-    );
+    s.pruned_workspace_tests_and_reads(800, 300);
     s.end_turn(96_000, 2_400, 0.063);
 
     // fast-compaction prunes at the turn boundary: its ledger, then the
@@ -2855,44 +2827,8 @@ pub fn script() -> Vec<Step> {
     s.turn();
     // A reviewer sub-agent looks at the parser through `spawn`, so it gets a
     // real title in the sidebar instead of `Untitled`.
-    let reviewer = RunId(Arc::from("retry-after/reviewer"));
-    s.start_tool(
-        "c_review",
-        "spawn",
-        json!({ "task": "Review the retry-after parser" }),
-    );
-    s.event(
-        100,
-        RunEvent::RunStart {
-            run: reviewer.clone(),
-            parent: Some(run.clone()),
-            agent: Arc::from("reviewer"),
-            call: Some(Arc::from("c_review")),
-        },
-    );
-    s.end_tool(
-        100,
-        "c_review",
-        ToolOutput {
-            details: Some(json!({ "run": "retry-after/reviewer" })),
-            ..ToolOutput::text("started")
-        },
-    );
-    s.say(
-        "Both parsers are in. Now the loop itself: when `server_hint` \
-         returns a value, it replaces the backoff for that attempt, capped \
-         at `max_delay`.",
-    );
-    let (args, output) = edit(
-        "crates/heiko-ai/src/retry.rs",
-        "let wait = ...",
-        "-let wait = self.policy.delay(attempt);\n\
-         +let wait = server_hint(&headers)\n\
-         +    .map(|hint| hint.min(self.policy.max_delay))\n\
-         +    .unwrap_or_else(|| self.policy.delay(attempt));\n",
-    );
-    s.tool(450, "c10", "edit", args, output);
-    s.tool(150, STATUS_CALL, "vcs_status", json!({}), change_status());
+    let reviewer = s.spawn_reviewer(100);
+    s.apply_retry_loop_edit(450, 150);
     s.start_tool(
         "c11",
         "exec_command",
@@ -3010,20 +2946,10 @@ pub fn script() -> Vec<Step> {
     s.end_turn(82_600, 300, 0.012);
     s.constitution(4);
     s.charged(heiko_luau_plugins::NAME, 0.012);
-    s.event(
-        400,
-        RunEvent::RunEnd {
-            run: run.clone(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.274,
-        },
-    );
+    s.end_run(400, StopReason::Stop, 0.274);
 
     // heiko-memory distills in `finish`, after the run is stored.
-    for record in memory(1) {
-        s.report(heiko_luau_plugins::NAME, record);
-    }
+    s.report_luau(memory(1));
     s.at(
         0,
         RunUpdate::Plugins(plugins([
@@ -3044,117 +2970,14 @@ pub fn script() -> Vec<Step> {
 pub fn tool_states_script(stopped: bool) -> Vec<Step> {
     let mut s = Script::new();
     let run = s.run.clone();
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: run.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(0, "coder");
     s.turn();
     s.turn();
     s.turn();
-    let reviewer = RunId(Arc::from("retry-after/reviewer"));
-    s.start_tool(
-        "c_review",
-        "spawn",
-        json!({ "task": "Review the retry-after parser" }),
-    );
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: reviewer.clone(),
-            parent: Some(run.clone()),
-            agent: Arc::from("reviewer"),
-            call: Some(Arc::from("c_review")),
-        },
-    );
-    s.end_tool(
-        0,
-        "c_review",
-        ToolOutput {
-            details: Some(json!({ "run": "retry-after/reviewer" })),
-            ..ToolOutput::text("started")
-        },
-    );
-    s.say(
-        "Both parsers are in. Now the loop itself: when `server_hint` \
-         returns a value, it replaces the backoff for that attempt, capped \
-         at `max_delay`.",
-    );
-    let (args, output) = edit(
-        "crates/heiko-ai/src/retry.rs",
-        "let wait = ...",
-        "-let wait = self.policy.delay(attempt);\n\
-         +let wait = server_hint(&headers)\n\
-         +    .map(|hint| hint.min(self.policy.max_delay))\n\
-         +    .unwrap_or_else(|| self.policy.delay(attempt));\n",
-    );
-    s.tool(0, "c10", "edit", args, output);
-    s.tool(0, STATUS_CALL, "vcs_status", json!({}), change_status());
-    s.start_tool(
-        "c11",
-        "exec_command",
-        json!({ "cmd": "cargo nextest run -p heiko-ai ws::" }),
-    );
-    s.fail_tool(
-        0,
-        "c11",
-        term_output(
-            &format!(
-                "{RED}        FAIL{RESET} [   0.031s] heiko-ai ws::proto::continuation::tests::survives_rotation\n\
-                 {RED}        FAIL{RESET} [   0.027s] heiko-ai ws::proto::lane::tests::drain_before_rotate\n\
-                 \x20 lane 3 resumed on connection #7 after it was retired\n\
-                 {MAGENTA}     Summary{RESET} [   4.400s] 52 tests run: 50 {GREEN}passed{RESET}, 2 {RED}failed{RESET}\n"
-            ),
-            100,
-            1,
-            None,
-        ),
-    );
-    s.test_stats("c11", 50, 52);
-    s.start_tool(
-        "c7",
-        "exec_command",
-        json!({ "cmd": "cargo nextest run --workspace" }),
-    );
-    let archive = "/home/you/.local/share/heiko/repos/heiko-agent-3f2a91c0/\
-                   archive/heiko-output-41822-1790716482-0.txt";
-    s.fast_compaction(1);
-    s.end_tool(
-        0,
-        "c7",
-        term_output(
-            &workspace_tests(),
-            0,
-            310,
-            Some(format!(
-                "{}\n    Starting 4,403 tests across 61 binaries (12 tests skipped)\n\
-                 [1960 lines omitted]\n\
-                 \x20       PASS [   1.902s] heiko-ui host::a_large_output_is_archived\n\
-                 [2634 lines omitted]\n\
-                 \x20    Summary [  88.514s] 4,391 tests run: 4,391 passed, 12 skipped\n\n\
-                 [full output: {archive} (read or grep it if needed)]",
-                heiko_luau_plugins::names::PRUNED_HEADER
-            )),
-        ),
-    );
-    s.tool(
-        0,
-        "c8",
-        "read",
-        json!({ "path": "crates/heiko-ai/src/client.rs" }),
-        lines(610),
-    );
-    s.tool(
-        0,
-        "c9",
-        "read",
-        json!({ "path": "crates/heiko-testing/src/fake_openai.rs" }),
-        lines(402),
-    );
+    let reviewer = s.spawn_reviewer(0);
+    s.apply_retry_loop_edit(0, 0);
+    s.failed_ws_tests("c11");
+    s.pruned_workspace_tests_and_reads(0, 0);
     s.rewrote(172_000, 81_000);
     s.end_turn(21_000, 2_400, 0.063);
     // Stopping the run stops its sub-agent with it.
@@ -3182,16 +3005,7 @@ pub fn tool_states_script(stopped: bool) -> Vec<Step> {
 /// run's turn ended. [`background_ends`] are what came of two of them.
 pub fn background_script() -> Vec<Step> {
     let mut s = Script::new();
-    let run = s.run.clone();
-    s.event(
-        0,
-        RunEvent::RunStart {
-            run: run.clone(),
-            parent: None,
-            agent: Arc::from("coder"),
-            call: None,
-        },
-    );
+    s.start_run(0, "coder");
     s.turn();
     s.say(
         "The builds take a while. I started them in the background and \
@@ -3222,15 +3036,7 @@ pub fn background_script() -> Vec<Step> {
         );
     }
     s.end_turn(18_000, 900, 0.021);
-    s.event(
-        0,
-        RunEvent::RunEnd {
-            run,
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 0.0,
-        },
-    );
+    s.end_run(0, StopReason::Stop, 0.0);
     s.steps
 }
 

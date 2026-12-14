@@ -213,84 +213,10 @@ fn route_variant_name(route: &Route) -> &'static str {
     }
 }
 
-fn expected_screen_decision(name: &str) -> SurfaceDecision {
-    match name {
-        // Rendered natively in Luau by `client/default/src/layout.luau`.
-        "inbox"
-        | "inbox-ask"
-        | "inbox-stopped"
-        | "inbox-land"
-        | "inbox-move"
-        | "inbox-pr"
-        | "inbox-issues"
-        | "inbox-rule"
-        | "inbox-server"
-        | "inbox-done"
-        | "repositories"
-        | "repository-open"
-        | "plugins"
-        | "plugins-memory"
-        | "plugins-compaction"
-        | "plugins-yours-entry"
-        | "skills"
-        | "ledger"
-        | "models"
-        | "mcp"
-        | "mcp-add"
-        | "agents-home"
-        | "welcome"
-        | "setup"
-        | "github"
-        | "token"
-        | "github-signed-in"
-        | "model"
-        | "plan-signing-in"
-        | "model-signed-in"
-        | "plan-declined"
-        | "not-eligible"
-        | "repos"
-        | "ready"
-        | "new-project"
-        | "memory-import-setup"
-        | "pair"
-        | "pair-scan"
-        | "pair-address"
-        | "pair-paired"
-        | "pair-unreachable"
-        | "outbox"
-        | "workspace"
-        | "workspace-clean"
-        | "workspace-dirty"
-        | "workspace-queued"
-        | "workspace-conflict"
-        | "pr"
-        | "pr-opened"
-        | "ship-review"
-        | "ship-draft"
-        | "ship-outdated"
-        | "ship-stale"
-        | "ship-ready"
-        | "active"
-        | "history"
-        | "runs"
-        | "more"
-        | "phones"
-        | "issues"
-        | "issues-board"
-        | "issues-proposed"
-        | "issues-list"
-        | "issue"
-        | "issue-pr"
-        | "issue-empty"
-        | "issue-edit"
-        | "plan"
-        | "compare" => SurfaceDecision::LuauPackageOwned,
-
-        // Rendered through `legacy-root-body` compatibility adapter under `heiko-default-root`.
-        _ => compat(
-            "fixture screen body rendered through legacy-root-body adapter",
-        ),
-    }
+fn expected_screen_decision(_name: &str) -> SurfaceDecision {
+    // Post-#416: every fixture screen in `heiko-demo` is rendered natively in
+    // Luau by `client/default/src/layout.luau` with zero `legacy-root-body`.
+    SurfaceDecision::LuauPackageOwned
 }
 
 fn production_policy() -> Policy {
@@ -984,9 +910,9 @@ fn client_surface_inventory_walks_all_demo_fixtures_and_registered_providers() {
         "every demo screen must be sampled under both Bundled and Installed roots"
     );
     assert!(
-        report.entries.iter().any(|e| e.kind == "plugin_page"
+        report.entries.iter().any(|e| e.kind == "extension_point"
             && matches!(e.decision, SurfaceDecision::ComputerOnly { .. })),
-        "computer-only plugin pages must be classified ComputerOnly"
+        "computer-only extension points must be classified ComputerOnly"
     );
     assert!(
         report.entries.iter().any(|e| e.kind == "plugin_page"

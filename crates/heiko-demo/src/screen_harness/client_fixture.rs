@@ -63,6 +63,23 @@ impl ScreenRunner for ClientScreen {
     }
 }
 
+pub(super) fn project_shell(
+    project: &str,
+    viewport: (f32, f32),
+) -> RuneShellState {
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.apply_host_update(
+        &HostUpdate::catalog(Catalog {
+            projects: vec![Project::new(project, project, [])],
+            ..Default::default()
+        }),
+        0,
+    );
+    state.select_workspace_project(&project.into());
+    state.window_size = viewport;
+    state
+}
+
 pub(super) fn mount_shell(
     mounted: &Arc<Mounted>,
     project: &str,
@@ -71,15 +88,7 @@ pub(super) fn mount_shell(
     root_source: String,
 ) -> Result<RuneShellState, String> {
     let address = mounted.address();
-    let mut state = RuneShellState::new_workspace(viewport.0);
-    state.apply_host_update(
-        &HostUpdate::Catalog(Box::new(Catalog {
-            projects: vec![Project::new(project, project, [])],
-            ..Default::default()
-        })),
-        0,
-    );
-    state.select_workspace_project(&project.into());
+    let mut state = project_shell(project, viewport);
     state.mount_client_page(mounted.clone())?;
     state.navigate_workspace(Route::Plugin {
         plugin: address.package.as_str().to_owned(),
@@ -101,7 +110,6 @@ pub(super) fn mount_shell(
             "root".to_owned(),
         )
         .map_err(|error| format!("{error:?}"))?;
-    state.window_size = viewport;
     state
         .choose_root(&roots, &Choice::Installed(id))
         .map_err(|error| format!("{error:?}"))?;

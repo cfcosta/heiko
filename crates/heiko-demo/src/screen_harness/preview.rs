@@ -37,7 +37,7 @@ use rune::{App, AppSpec, Chrome, Cx, El, Tx, el, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::client_fixture::mount_shell;
+use super::client_fixture::{mount_shell, project_shell};
 
 pub const WATCH_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -221,24 +221,11 @@ fn root_shell(
     project: &str,
     viewport: (f32, f32),
 ) -> Result<RuneShellState, String> {
-    use heiko_ui_state::{
-        catalog::{Catalog, Project},
-        update::HostUpdate,
-    };
     let root =
         Root::from_collection(collection, Some(id.contribution.as_str()))
             .map_err(|error| error.safe_summary())?;
-    let mut state = RuneShellState::new_workspace(viewport.0);
-    state.apply_host_update(
-        &HostUpdate::catalog(Catalog {
-            projects: vec![Project::new(project, project, [])],
-            ..Default::default()
-        }),
-        0,
-    );
-    state.select_workspace_project(&project.into());
+    let mut state = project_shell(project, viewport);
     state.take_workspace_events();
-    state.window_size = viewport;
     state.install_local_root(root)?;
     Ok(state)
 }
@@ -257,6 +244,37 @@ end }}"#,
         connection.label()
     );
     mount_shell(mounted, project, viewport, "heiko-preview", root)
+}
+
+fn seed_fixture(
+    runtime: &tokio::runtime::Runtime,
+    package: &Package,
+    spec: &Spec,
+    connection: Connection,
+) -> Result<Fixture, String> {
+    let mut scripted = spec.clone();
+    package.set_connection(&mut scripted, connection.fixtures());
+    runtime.block_on(package.seed(scripted))
+}
+
+fn mount_page(
+    runtime: &tokio::runtime::Runtime,
+    fixture: &Fixture,
+    source: ListPage,
+    window_key: u64,
+    viewport: (f32, f32),
+    connection: Connection,
+) -> Result<(Arc<Mounted>, RuneShellState), String> {
+    let mounted = Mounted::new(
+        source,
+        fixture.origin(),
+        fixture.project().to_owned(),
+        window_key,
+    )?;
+    let read = runtime.block_on(fixture.read(mounted.query()))?;
+    mounted.publish(&read)?;
+    let state = shell(&mounted, fixture.project(), viewport, connection)?;
+    Ok((mounted, state))
 }
 
 impl Preview {
@@ -283,24 +301,16 @@ impl Preview {
                     .enable_all()
                     .build()
                     .map_err(|error| error.to_string())?;
-                let mut scripted = spec.clone();
-                package.set_connection(&mut scripted, connection.fixtures());
-                let fixture = runtime.block_on(package.seed(scripted))?;
+                let fixture =
+                    seed_fixture(&runtime, package, &spec, connection)?;
                 let source = ListPage::from_collection(
                     collection,
                     Some(selection.id.contribution.as_str()),
                 )
                 .map_err(|error| error.safe_summary())?;
-                let mounted = Mounted::new(
-                    source,
-                    fixture.origin(),
-                    fixture.project().to_owned(),
-                    1,
+                let (mounted, state) = mount_page(
+                    &runtime, &fixture, source, 1, viewport, connection,
                 )?;
-                let read = runtime.block_on(fixture.read(mounted.query()))?;
-                mounted.publish(&read)?;
-                let state =
-                    shell(&mounted, fixture.project(), viewport, connection)?;
                 (
                     Content::Page {
                         runtime,
@@ -409,6 +419,14 @@ impl Preview {
         accepted
     }
 
+    fn finish_replace(&mut self, next: u64, package: &Package, spec: Spec) {
+        self.generation = next;
+        self.approval = Approval::of(package, &spec);
+        self.spec = spec;
+        self.approved = true;
+        self.note_previewed_release(package);
+    }
+
     fn replace(
         &mut self,
         state: &mut RuneShellState,
@@ -432,19 +450,14 @@ impl Preview {
             mounted: current,
         } = &mut self.content
         else {
-            let replacement = root_shell(
+            *state = root_shell(
                 collection,
                 &selection.id,
                 &spec.project,
                 state.window_size,
             )?;
-            *state = replacement;
-            self.generation = next;
             self.window_key = next;
-            self.approval = Approval::of(package, &spec);
-            self.spec = spec;
-            self.approved = true;
-            self.note_previewed_release(package);
+            self.finish_replace(next, package, spec);
             return Ok(());
         };
         let source = ListPage::from_collection(
@@ -460,25 +473,17 @@ impl Preview {
         let fixture = if compatible {
             None
         } else {
-            let mut preview_spec = spec.clone();
-            package
-                .set_connection(&mut preview_spec, self.connection.fixtures());
-            Some(runtime.block_on(package.seed(preview_spec))?)
+            Some(seed_fixture(runtime, package, &spec, self.connection)?)
         };
         let active_fixture =
             fixture.as_ref().unwrap_or(current_fixture.as_ref());
         let viewport = state.window_size;
-        let mounted = Mounted::new(
+        let window_key = if compatible { self.window_key } else { next };
+        let (mounted, replacement) = mount_page(
+            runtime,
+            active_fixture,
             source,
-            active_fixture.origin(),
-            active_fixture.project().to_owned(),
-            if compatible { self.window_key } else { next },
-        )?;
-        let read = runtime.block_on(active_fixture.read(mounted.query()))?;
-        mounted.publish(&read)?;
-        let replacement = shell(
-            &mounted,
-            active_fixture.project(),
+            window_key,
             viewport,
             self.connection,
         )?;
@@ -500,13 +505,9 @@ impl Preview {
         } else {
             state.replace_client_page(current, mounted.clone())?;
         }
-        self.generation = next;
         self.reads += 1;
-        self.approval = Approval::of(package, &spec);
-        self.spec = spec;
         *current = mounted;
-        self.approved = true;
-        self.note_previewed_release(package);
+        self.finish_replace(next, package, spec);
         Ok(())
     }
 
