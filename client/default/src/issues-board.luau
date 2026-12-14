@@ -23,29 +23,74 @@ local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("sm
 	return rows
 end
 
-local function issue_caption(item: heiko.IssuesBoardItem, show_column: boolean): string
-	local parts: { string } = { item.id }
-	if show_column and item.column_title ~= "" then
-		table.insert(parts, item.column_title)
+local function active_project_name(board: heiko.IssuesBoard, window: heiko.Window): string
+	local target = if board.project ~= "" then board.project else window.navigation.project
+	if target ~= nil and target ~= "" then
+		for _, project in window.navigation.projects do
+			if project.id == target and project.name ~= "" then
+				return project.name
+			end
+		end
+		return target
 	end
-	if item.priority ~= "" then
-		table.insert(parts, item.priority)
+	return ""
+end
+
+local function run_status_mark(column: string): string
+	if column == "in_progress" then
+		return "working"
+	elseif column == "to_land" or column == "review" then
+		return "ready_to_land"
+	elseif column == "done" then
+		return "done"
+	elseif column == "blocked" then
+		return "held"
 	end
-	if item.runs == 1 then
-		table.insert(parts, "1 run")
-	elseif item.runs > 1 then
-		table.insert(parts, string.format("%d runs", item.runs))
-	end
-	return table.concat(parts, " · ")
+	return "idle"
 end
 
 local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, nav: heiko.Navigation): heiko.Piece
+	local top_right: { heiko.Piece } = {}
+	if show_column and item.column_title ~= "" then
+		table.insert(top_right, ui.badge(item.column_title, false))
+	end
+	if item.priority ~= "" then
+		table.insert(top_right, ui.badge(item.priority, false))
+	end
+
+	local id_text = ui.style(ui.text(item.id), { text = "mono" })
+	local top_row: heiko.Piece = if #top_right > 0
+		then ui.style(
+			ui.row({
+				id_text,
+				ui.style(ui.row(top_right), { spacing = "small", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else id_text
+
 	local open = ui.style(
 		ui.button(item.title, nav.issues_board({ kind = "open_issue", issue = item.id }), "issue-" .. item.id),
 		{ accessible_name = item.title, variant = "ghost" }
 	)
-	local meta = ui.style(ui.text(issue_caption(item, show_column)), { text = "caption" })
-	return ui.style(ui.stack({ open, meta }), { surface = "card", spacing = "small" })
+
+	local card_items: { heiko.Piece } = {
+		top_row,
+		ui.style(ui.row({ open }), { spacing = "none", align = "center" }),
+	}
+
+	if item.runs > 0 then
+		local run_label = if item.runs == 1 then "1 run" else string.format("%d runs", item.runs)
+		table.insert(
+			card_items,
+			ui.style(ui.text(run_label), {
+				text = "caption",
+				mark = run_status_mark(item.column),
+			})
+		)
+	end
+
+	return ui.style(ui.stack(card_items), { surface = "card", spacing = "small" })
 end
 
 local function virtual_issues(
@@ -61,7 +106,7 @@ local function virtual_issues(
 		key = key,
 		count = count,
 		revision = revision,
-		row_height = 84,
+		row_height = 104,
 		locate = function(_)
 			return nil
 		end,
@@ -86,10 +131,7 @@ local function render(
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
 
-	local title_items: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
-	if board.has_book then
-		table.insert(title_items, ui.badge(tostring(board.filtered_count), false))
-	end
+	local project_name = active_project_name(board, window)
 
 	local any_contrib_selected = false
 	for _, view in board.views do
@@ -119,33 +161,46 @@ local function render(
 		)
 	end
 
-	local header_items: { heiko.Piece } = {
-		ui.style(ui.row(title_items), { spacing = "small", justify = "between", align = "center" }),
-	}
-	local buttons_per_row = math.clamp(math.floor(available / 100), 2, 8)
 	local filter_buttons: { heiko.Piece } = {}
 	for _, filter in board.filters do
 		table.insert(
 			filter_buttons,
 			ui.style(
 				ui.button(filter.label, nav.issues_board({ kind = "filter", filter = filter.id }), "issues-filter-" .. filter.id),
-				{ selected = filter.active, variant = if filter.active then "tab" else "ghost" }
+				{ selected = filter.active, variant = "pill" }
 			)
 		)
 	end
 
-	if not compact and available >= 640 and #view_buttons <= buttons_per_row and #filter_buttons <= buttons_per_row then
-		local view_row = ui.style(ui.row(view_buttons), { spacing = "small", align = "center" })
+	local header_items: { heiko.Piece } = {}
+	local buttons_per_row = math.clamp(math.floor(available / 100), 2, 8)
+
+	if not compact and available >= 640 then
+		local left_items: { heiko.Piece } = {}
+		if project_name ~= "" then
+			table.insert(left_items, ui.style(ui.text(project_name), { text = "caption" }))
+			table.insert(left_items, ui.style(ui.text("/"), { text = "caption" }))
+		end
+		table.insert(left_items, ui.style(ui.text("Issues"), { text = "heading" }))
+		for _, btn in view_buttons do
+			table.insert(left_items, btn)
+		end
+		local left_row = ui.style(ui.row(left_items), { spacing = "small", align = "center" })
 		if #filter_buttons > 0 then
-			local filter_row = ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" })
+			local right_row = ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" })
 			table.insert(
 				header_items,
-				ui.style(ui.row({ view_row, filter_row }), { spacing = "normal", justify = "between", align = "center" })
+				ui.style(ui.row({ left_row, right_row }), { spacing = "normal", justify = "between", align = "center" })
 			)
 		else
-			table.insert(header_items, view_row)
+			table.insert(header_items, left_row)
 		end
 	else
+		local title_items: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
+		if board.has_book then
+			table.insert(title_items, ui.style(ui.text(tostring(board.filtered_count)), { text = "caption" }))
+		end
+		table.insert(header_items, ui.style(ui.row(title_items), { spacing = "small", align = "center" }))
 		for _, line in chunk_rows(view_buttons, buttons_per_row, "small") do
 			table.insert(header_items, line)
 		end
@@ -179,7 +234,9 @@ local function render(
 		table.insert(header_items, moves)
 	end
 
-	local header = ui.style(ui.stack(header_items), { spacing = "small" })
+	local header = if #header_items == 1
+		then header_items[1]
+		else ui.style(ui.stack(header_items), { spacing = "small" })
 
 	if not board.has_book or board.total_count == 0 then
 		return ui.with_header(header, ui.text("No issues in this project."))
@@ -216,7 +273,7 @@ local function render(
 			end
 		end
 		if #col_items == 0 then
-			return ui.with_header(header, ui.style(ui.text("No issues"), { text = "caption" }))
+			return ui.with_header(header, ui.style(ui.stack({}), { surface = "drop_zone" }))
 		end
 		return ui.with_header(
 			header,
@@ -253,23 +310,32 @@ local function render(
 					ui.button(col.title, nav.issues_board({ kind = "column", column = col.id }), "issues-column-" .. col.id),
 					{ selected = col.selected, variant = "ghost" }
 				),
-				ui.badge(tostring(col.count), false),
+				ui.style(ui.text(tostring(col.count)), { text = "caption" }),
 			}),
-			{ spacing = "small", justify = "between", align = "center" }
+			{ spacing = "small", align = "center" }
 		)
 		local children_in_col: { heiko.Piece } = { col_header }
 		local items = by_column[col.id] or {}
 		if #items == 0 then
-			table.insert(children_in_col, ui.style(ui.text("No issues"), { text = "caption" }))
+			table.insert(children_in_col, ui.style(ui.stack({}), { surface = "drop_zone" }))
 		else
 			for _, item in items do
 				table.insert(children_in_col, issue_piece(item, false, nav))
 			end
 		end
-		table.insert(sections, ui.style(ui.stack(children_in_col), { surface = "panel", spacing = "small" }))
+		table.insert(sections, ui.style(ui.stack(children_in_col), { grow = true, spacing = "small" }))
 	end
 
-	local per_row = if available >= 600 then math.clamp(math.floor(available / 190), 2, 5) else 1
+	local per_row = if available >= 760
+		then 5
+		elseif available >= 520 then 3
+		elseif available >= 360 then 2
+		else 1
+
+	if #sections <= per_row then
+		return ui.with_header(header, ui.style(ui.row(sections), { spacing = "normal", align = "start" }))
+	end
+
 	local bands: { heiko.Piece } = {}
 	local line: { heiko.Piece } = {}
 	for _, section in sections do

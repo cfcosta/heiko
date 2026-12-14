@@ -11,10 +11,11 @@ local function card(id: string, entry: heiko.DirectoryPackage, bind: (heiko.Plug
 	local toggle = if entry.can_toggle
 		then ui.style(ui.button(status, bind({kind = "set_enabled", package = id, enabled = not entry.enabled}), "toggle"), {
 			accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
-			variant = if entry.enabled then "secondary" else "ghost",
+			variant = "pill",
+			selected = entry.enabled,
 		})
 		else ui.style(ui.text(status), {text = "caption"})
-	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", spacing = "small"})}
+	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})}
 	local description = entry.description
 	if entry.status then
 		description = if #description > 0 then description .. " · " .. entry.status else entry.status
@@ -29,14 +30,18 @@ local function choice(name: string, selected: boolean, action: heiko.Action, key
 	return ui.style(ui.button(name, action, key), {
 		accessible_name = if selected then name .. ", preferred" else name,
 		selected = selected,
+		variant = "check",
 	})
 end
 
 local function row(id: string, item: heiko.DirectoryItem, bind: (heiko.PluginDirectoryAction) -> heiko.Action): heiko.Piece
 	if item.kind == "heading" then
+		if string.find(item.label, ".", 1, true) ~= nil then
+			return ui.style(ui.text(item.label), {text = "mono"})
+		end
 		return ui.style(ui.text(item.label), {text = "heading"})
 	elseif item.kind == "message" then
-		return ui.text(item.text)
+		return ui.style(ui.text(item.text), {text = "caption"})
 	elseif item.kind == "package" then
 		return card(id, item, bind)
 	elseif item.kind == "role_choice" then
@@ -57,7 +62,7 @@ local function render(directory: heiko.PluginDirectory, viewport: heiko.VirtualV
 		key = KEY,
 		count = directory.count,
 		revision = directory.revision,
-		row_height = 60,
+		row_height = 56,
 		locate = function(_) return directory.anchor_index end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
@@ -68,7 +73,7 @@ local function render(directory: heiko.PluginDirectory, viewport: heiko.VirtualV
 			return {revision = directory.revision, rows = rows}
 		end,
 	}
-	local content = ui.with_header(ui.style(ui.row(heading), {justify = "between", spacing = "normal"}), ui.virtual_list(source, viewport))
+	local content = ui.with_header(ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}), ui.virtual_list(source, viewport))
 	return if releases then ui.split(content, releases, 480) else content
 end
 

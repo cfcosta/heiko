@@ -26,39 +26,42 @@ local function render(
 		}
 	end
 
-	local title_block = ui.style(
-		ui.stack({
-			ui.style(ui.text(chrome.branch), { text = "caption" }),
-			ui.style(ui.text(chrome.title), { text = "heading" }),
-		}),
-		{ spacing = "none" }
-	)
-	local header_row: { heiko.Piece } = { title_block }
+	local title_parts: { heiko.Piece } = {}
+	if chrome.branch ~= "" then
+		table.insert(title_parts, ui.style(ui.text(chrome.branch), { text = "caption" }))
+		table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
+	end
+	table.insert(title_parts, ui.style(ui.text(chrome.title), { text = "body" }))
+	local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
+
+	local action_parts: { heiko.Piece } = {}
 	if details_toggle ~= nil then
-		table.insert(header_row, details_toggle)
+		table.insert(action_parts, details_toggle)
+	end
+	local review = chrome.review
+	if review ~= nil then
+		table.insert(
+			action_parts,
+			ui.style(
+				ui.button("Review & ship", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
+				{ variant = "primary" }
+			)
+		)
+		table.insert(action_parts, ui.style(ui.text(review.stage), { text = "caption" }))
+	end
+
+	local header_row: { heiko.Piece } = { title_block }
+	if #action_parts > 0 then
+		table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
 	end
 	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_row), { justify = "between", spacing = "small" }),
+		ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" }),
 	}
 
 	if chrome.fork_origin ~= nil then
 		table.insert(
 			items,
 			ui.style(ui.text("Forked from turn " .. tostring(chrome.fork_origin)), { text = "caption" })
-		)
-	end
-
-	local review = chrome.review
-	if review ~= nil then
-		table.insert(
-			items,
-			ui.style(
-				ui.row({
-					ui.button("Review & ship", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
-					ui.style(ui.text(review.stage), { text = "caption" }),
-				}),
-				{ spacing = "normal" }
-			)
 		)
 	end
 

@@ -17,35 +17,88 @@ local function caption(text: string): heiko.Piece
 	return ui.style(ui.text(text), {text = "caption"})
 end
 
-local function repository_list(page: heiko.RepositoryRows, window: heiko.Window, nav: heiko.Navigation): heiko.Piece
+local function table_header(): heiko.Piece
+	local left = ui.style(
+		ui.row({
+			caption("Repository"),
+			caption("Branch"),
+		}),
+		{grow = true, spacing = "large", align = "center"}
+	)
+	return ui.style(
+		ui.row({left, caption("Status / Runs")}),
+		{surface = "table_head", justify = "between", spacing = "normal", align = "center"}
+	)
+end
+
+local function repository_row(
+	repo: heiko.RepositoryRow,
+	selected_id: string,
+	compact: boolean,
+	nav: heiko.Navigation
+): heiko.Piece
+	local reviews = if repo.open_prs == 0 then "No open pull requests"
+		elseif repo.open_prs == 1 then "1 open pull request"
+		else tostring(repo.open_prs) .. " open pull requests"
+	local status_piece: heiko.Piece = if repo.error
+		then ui.style(ui.text(repo.error), {text = "caption", tone = "bad"})
+		elseif repo.pending then caption(repo.pending)
+		else caption(reviews)
+	local open = nav.repository_rows({kind = "toggle", repository = repo.id})
+	local label = ui.style(
+		ui.button(repo.name, open, "open"),
+		{selected = selected_id == repo.id, icon = "repo", variant = "ghost"}
+	)
+	if compact then
+		local meta: {heiko.Piece} = {}
+		if repo.branch ~= "" then
+			table.insert(meta, ui.style(ui.text(repo.branch), {text = "mono"}))
+		end
+		table.insert(meta, status_piece)
+		return ui.style(
+			ui.stack({label, ui.style(ui.row(meta), {spacing = "small", align = "center"})}),
+			{spacing = "none"}
+		)
+	end
+	local left_items: {heiko.Piece} = {label}
+	if repo.branch ~= "" then
+		table.insert(left_items, ui.style(ui.text(repo.branch), {text = "mono"}))
+	end
+	local left = ui.style(ui.row(left_items), {grow = true, spacing = "large", align = "center"})
+	return ui.style(
+		ui.row({left, status_piece}),
+		{justify = "between", spacing = "normal", align = "center"}
+	)
+end
+
+local function repository_list(
+	page: heiko.RepositoryRows,
+	window: heiko.Window,
+	compact: boolean,
+	nav: heiko.Navigation
+): heiko.Piece
 	local selected = page.selected
 	local selected_id = if selected then selected.id else ""
 	local source: heiko.VirtualSource = {
 		key = "repository-rows",
 		count = page.count,
 		revision = page.revision,
-		row_height = 60,
+		row_height = 52,
 		locate = function(_) return page.anchor_index end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
 				local repo = page.rows[index - page.start + 1]
-				local reviews = if repo.open_prs == 0 then "No open pull requests"
-					elseif repo.open_prs == 1 then "1 open pull request"
-					else tostring(repo.open_prs) .. " open pull requests"
-				local status = repo.pending or repo.error or reviews
-				local open = nav.repository_rows({kind = "toggle", repository = repo.id})
-				local label = ui.style(
-					ui.button(repo.name, open, "open"),
-					{selected = selected_id == repo.id, icon = "repo"}
-				)
-				local row = ui.style(ui.stack({label, caption(repo.branch .. " · " .. status)}), {spacing = "none"})
-				table.insert(rows, {id = repo.id, content = row})
+				if repo then
+					table.insert(rows, {id = repo.id, content = repository_row(repo, selected_id, compact, nav)})
+				end
 			end
 			return {revision = page.revision, rows = rows}
 		end,
 	}
-	return if page.count == 0 then ui.text("No repositories.") else ui.virtual_list(source, window.virtual_lists[source.key])
+	return if page.count == 0
+		then ui.style(ui.text("No repositories."), {text = "caption"})
+		else ui.virtual_list(source, window.virtual_lists[source.key])
 end
 
 local function destination_list(repo: heiko.RepositoryRow, page: heiko.RepositoryDestinations, window: heiko.Window, nav: heiko.Navigation): heiko.Piece
@@ -109,6 +162,7 @@ local function render_header(window: heiko.Window, nav: heiko.Navigation, childr
 end
 
 local function render(page: heiko.RepositoryRows, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local compact = window.viewport.width < 720
 	local head = render_header(window, nav, children)
 	local repo = page.selected
 	local destinations = page.destinations
@@ -123,7 +177,10 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, nav: hei
 		)
 		return ui.with_header(picker_head, destination_list(repo, destinations, window, nav))
 	end
-	local body = repository_list(page, window, nav)
+	local body = repository_list(page, window, compact, nav)
+	if not compact then
+		body = ui.with_header(table_header(), body)
+	end
 	if repo then
 		local details = {
 			ui.style(ui.text(repo.name), {text = "heading"}),
@@ -148,7 +205,7 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, nav: hei
 			table.insert(actions, ui.style(ui.button("Remove", nav.repository_rows({kind = "remove", repository = repo.id}), "remove"), {variant = "danger"}))
 			table.insert(details, ui.style(ui.row(actions), {spacing = "small"}))
 		end
-		body = ui.with_footer(body, ui.style(ui.stack(details), {spacing = "small"}))
+		body = ui.with_footer(body, ui.style(ui.stack(details), {spacing = "small", surface = "panel"}))
 	end
 	return ui.with_header(head, body)
 end

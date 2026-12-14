@@ -87,11 +87,11 @@ local function render_recent_row(
 		),
 		{ variant = "ghost" }
 	)
-	local meta = ui.style(ui.text(recent.status_label), { text = "caption" })
+	local meta = ui.style(ui.text(recent.status_label), { text = "mono" })
 	if compact then
 		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none", surface = "inset" })
 	end
-	return ui.style(ui.row({ open_btn, meta }), { justify = "between", spacing = "small", surface = "inset" })
+	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
 end
 
 local function render(
@@ -102,9 +102,24 @@ local function render(
 ): heiko.Piece
 	local compact = window.viewport.width < 720
 
-	local header = ui.style(ui.text(view.headline), { text = "heading" })
+	local top_parts: { heiko.Piece } = {}
+	if view.project ~= "" then
+		table.insert(top_parts, ui.style(ui.text(view.project), { text = "caption" }))
+		table.insert(top_parts, ui.style(ui.text("/"), { text = "caption" }))
+	end
+	table.insert(top_parts, ui.style(ui.text("New run"), { text = "body" }))
+	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
 
-	local body_items: { heiko.Piece } = {}
+	local body_items: { heiko.Piece } = {
+		ui.style(ui.text(view.headline), { text = "title" }),
+	}
+
+	if view.has_composer_slot then
+		local composer = children["composer"] or children["native/new-run-composer"]
+		if composer ~= nil then
+			table.insert(body_items, composer)
+		end
+	end
 
 	if view.plan_first_offered then
 		local plan_label = if view.plan_first_enabled then "Plan first: On" else "Plan first: Off"
@@ -123,13 +138,6 @@ local function render(
 				{ selected = view.plan_first_enabled, variant = "secondary" }
 			)
 		)
-	end
-
-	if view.has_composer_slot then
-		local composer = children["composer"] or children["native/new-run-composer"]
-		if composer ~= nil then
-			table.insert(body_items, composer)
-		end
 	end
 
 	if #view.launches > 0 then
@@ -157,7 +165,8 @@ local function render(
 		)
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	local main_column = ui.style(ui.stack(body_items), { max_width = 680, spacing = "normal" })
+	return ui.with_header(header, ui.style(ui.stack({ main_column }), { spacing = "none" }))
 end
 
 return table.freeze({ render = render })

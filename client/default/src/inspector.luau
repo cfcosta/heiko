@@ -11,26 +11,84 @@ local codemode_decisions = require("codemode-decisions")
 
 local DRAWER = "inspector-drawer"
 local DETAILS_LIST_KEY = "inspector-details"
-local ROW_HEIGHT = 32
+local ROW_HEIGHT = 42
+local CONTEXT_WINDOW_TOKENS = 272000
+local METER_TICKS = 24
 
-local function meta_row(label: string, value: string): heiko.Piece
+local function status_mark(status: string): string?
+	local lower = string.lower(status)
+	if lower == "working" or lower == "running" then
+		return "working"
+	elseif lower == "waiting" or lower == "asks" or lower == "ask" then
+		return "waiting"
+	elseif lower == "done" or lower == "met" or lower == "finished" then
+		return "done"
+	elseif lower == "failed" or lower == "error" then
+		return "failed"
+	elseif lower == "stopped" or lower == "idle" then
+		return "stopped"
+	elseif lower == "held" or lower == "paused" then
+		return "held"
+	elseif lower == "ready to land" or lower == "landed" or lower == "ready" then
+		return "ready_to_land"
+	end
+	return nil
+end
+
+local function parse_tokens(raw: string): number
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
+	local num_m = string.match(trimmed, "^([%d%.]+)[Mm]$")
+	if num_m ~= nil then
+		return (tonumber(num_m) or 0) * 1000000
+	end
+	local num_k = string.match(trimmed, "^([%d%.]+)[Kk]$")
+	if num_k ~= nil then
+		return (tonumber(num_k) or 0) * 1000
+	end
+	return tonumber(trimmed) or 0
+end
+
+local function context_meter(tokens: string): string
+	local count = parse_tokens(tokens)
+	if count <= 0 then
+		return "0/" .. tostring(METER_TICKS)
+	end
+	local filled = math.floor((count / CONTEXT_WINDOW_TOKENS) * METER_TICKS + 0.5)
+	if filled < 1 then
+		filled = 1
+	elseif filled > METER_TICKS then
+		filled = METER_TICKS
+	end
+	return tostring(filled) .. "/" .. tostring(METER_TICKS)
+end
+
+local function meta_row(label: string, value: string, value_style: heiko.Style?): heiko.Piece
+	local style: heiko.Style = value_style or { text = "body" }
 	return ui.style(
 		ui.row({
 			ui.style(ui.text(label), { text = "caption" }),
-			ui.style(ui.text(value), { text = "body" }),
+			ui.style(ui.text(value), style),
 		}),
-		{ justify = "between", spacing = "small" }
+		{ justify = "between", align = "center", spacing = "small" }
 	)
 end
 
-local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heiko.VirtualRow }
+local function detail_rows(
+	insp: heiko.Inspector,
+	window: heiko.Window,
+	nav: heiko.Navigation
+): { heiko.VirtualRow }
 	local rows: { heiko.VirtualRow } = {}
 	local details = insp.details
 	if details ~= nil then
-		table.insert(rows, { id = "status", content = meta_row("Status", details.status) })
+		local mark = status_mark(details.status)
+		local status_style: heiko.Style = if mark ~= nil
+			then { text = "body", mark = mark }
+			else { text = "body" }
+		table.insert(rows, { id = "status", content = meta_row("Status", details.status, status_style) })
 		table.insert(rows, { id = "turn", content = meta_row("Turn", tostring(details.turns)) })
-		table.insert(rows, { id = "model", content = meta_row("Model", details.model) })
-		table.insert(rows, { id = "mode", content = meta_row("Mode", details.mode) })
+		table.insert(rows, { id = "model", content = meta_row("Model", details.model, { text = "mono" }) })
+		table.insert(rows, { id = "mode", content = meta_row("Mode", details.mode, { text = "mono" }) })
 		table.insert(rows, { id = "agent", content = meta_row("Agent", details.agent) })
 		if details.error ~= nil then
 			table.insert(rows, {
@@ -44,14 +102,34 @@ local function detail_rows(insp: heiko.Inspector, nav: heiko.Navigation): { heik
 				content = meta_row("Repositories", "None"),
 			})
 		else
+			table.insert(rows, {
+				id = "repos-heading",
+				content = ui.style(ui.text("Repositories"), { text = "caption" }),
+			})
 			for idx, repo in details.repositories do
 				table.insert(rows, {
 					id = "repo-" .. tostring(idx),
-					content = meta_row("Repo", repo),
+					content = ui.style(ui.text(repo), { text = "body", icon = "repo" }),
 				})
 			end
 		end
-		table.insert(rows, { id = "context", content = meta_row("Context", details.tokens .. " tokens") })
+		if window.run_chrome ~= nil and window.run_chrome.available and window.run_chrome.branch ~= "" then
+			table.insert(rows, {
+				id = "branch",
+				content = meta_row("Branch", window.run_chrome.branch, { text = "mono" }),
+			})
+		end
+		table.insert(rows, {
+			id = "context-heading",
+			content = ui.style(ui.text("Context"), { text = "caption" }),
+		})
+		table.insert(rows, {
+			id = "context",
+			content = ui.style(ui.text(details.tokens .. " tokens"), {
+				text = "body",
+				meter = context_meter(details.tokens),
+			}),
+		})
 	end
 
 	table.insert(rows, {
@@ -142,7 +220,7 @@ local function render_panel(
 
 	local header = ui.style(
 		ui.stack({
-			ui.style(ui.row(header_controls), { justify = "between", spacing = "small" }),
+			ui.style(ui.row(header_controls), { justify = "between", align = "center", spacing = "small" }),
 			ui.style(ui.row(tab_buttons), { spacing = "small" }),
 		}),
 		{ spacing = "small" }
@@ -150,7 +228,7 @@ local function render_panel(
 
 	local body: heiko.Piece
 	if insp.selected == "details" then
-		local rows = detail_rows(insp, nav)
+		local rows = detail_rows(insp, window, nav)
 		local source: heiko.VirtualSource = {
 			key = DETAILS_LIST_KEY,
 			count = #rows,
