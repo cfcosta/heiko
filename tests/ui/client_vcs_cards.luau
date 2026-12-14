@@ -192,8 +192,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_vcs_cards preserves legacy native root opt-in boundary", function(app)
+t.screen("client_vcs_cards opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("inbox")
-	t.equal(app:root().kind, "native", "legacy screen stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

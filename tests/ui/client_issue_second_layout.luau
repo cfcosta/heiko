@@ -10,7 +10,7 @@ end
 
 local function open_editor(app, sheet)
 	app:issue_form("go", {project = "edit-work", issue = "42"})
-	app:click("issue-edit")
+	click(app, "Edit")
 	assert(app:issue_form("refresh"))
 	if sheet then click(app, "Open issue sheet") end
 	verify_owner(app, if sheet then "client-issue-sheet" else "heiko-default-root")
@@ -86,7 +86,7 @@ t.screen("client_issue_second_layout rejects a hardcoded private draft key", fun
 	app:issue_form("init")
 	app:issue_form("layout", {name = "private"})
 	app:issue_form("go", {project = "edit-work", issue = "42"})
-	app:click("issue-edit")
+	click(app, "Edit")
 	assert(app:issue_form("refresh"))
 	click(app, "Open issue sheet")
 	app:assert_text("The window layout could not be rendered")

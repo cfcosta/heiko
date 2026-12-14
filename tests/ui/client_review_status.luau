@@ -257,8 +257,9 @@ t.screen("client_review_status rejects stale green checks on shortened-revision 
 	assert_no_ship_mutations(app:take_events())
 end)
 
-t.screen("client_review_status preserves legacy native root opt-in boundary", function(app)
+t.screen("client_review_status opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("ship-draft")
-	t.equal(app:root().kind, "native", "legacy ship-draft stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

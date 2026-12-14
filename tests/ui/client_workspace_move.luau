@@ -322,8 +322,9 @@ t.screen_machine("client_workspace_move machine replays workspace move, dependen
 	},
 }, { cases = 12 })
 
-t.screen("client_workspace_move preserves legacy native root opt-in boundary", function(app)
+t.screen("client_workspace_move renders cleanly on bundled Luau root", function(app)
 	app:desktop()
 	app:open("workspace-dirty")
-	t.equal(app:root().kind, "native", "legacy workspace screen stays on native root without opt-in")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
 end)

@@ -86,8 +86,9 @@ t.screen("client_workspace_rail exercises empty no-repos destination and Add rep
 	app:assert_layout_clean()
 end)
 
-t.screen("client_workspace_rail preserves legacy native root opt-in boundary", function(app)
+t.screen("client_workspace_rail opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("workspace-clean")
-	t.equal(app:root().kind, "native", "legacy workspace screen stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

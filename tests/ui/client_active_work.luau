@@ -243,12 +243,8 @@ t.screen("client_active_work close and late status update do not resurrect close
 	app:assert_layout_clean()
 end)
 
-t.screen("client_active_work preserves empty state and legacy opt-in boundary", function(app)
+t.screen("client_active_work opens directly on bundled client root and preserves empty state", function(app)
 	app:desktop()
-	app:open("active")
-	t.equal(app:root().kind, "native", "legacy active screen stays on native root without opt-in")
-
-	app:open("client-inbox")
 	app:open("active")
 	app:host_update(make_catalog({
 		{ id = "heiko", name = "heiko", repos = empty, hidden = false },

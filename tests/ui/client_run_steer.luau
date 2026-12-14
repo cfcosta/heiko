@@ -176,8 +176,9 @@ t.screen(
 	end
 )
 
-t.screen("client_run_steer preserves legacy native root opt-in boundary", function(app)
+t.screen("client_run_steer opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("run")
-	t.equal(app:root().kind, "native", "legacy run screen stays on native root without opt-in")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
 end)

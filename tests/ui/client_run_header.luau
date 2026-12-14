@@ -157,8 +157,9 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:assert_route('Inbox { done: false, item: Some("inbox-run-vanish") }')
 end)
 
-t.screen("client_run_header preserves legacy opt-in boundary on native run screen", function(app)
+t.screen("client_run_header opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("new")
-	t.equal(app:root().kind, "native", "legacy screen stays on native root")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
 end)

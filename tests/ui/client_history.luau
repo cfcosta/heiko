@@ -132,9 +132,10 @@ t.screen("client_history renders empty state when scoped project has no runs", f
 	ui.quiet(app)
 end)
 
-t.screen("client_history preserves legacy native root opt-in boundary", function(app)
+t.screen("client_history opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("history")
-	t.equal(app:root().kind, "native", "legacy History stays on native root without opt-in")
-	assert(find_button(app, "History") ~= nil or has_text(app, "History"), "legacy History renders")
+	require_client_root(app, "History")
+	assert(find_button(app, "History") ~= nil or has_text(app, "History"), "History renders")
+	app:assert_layout_clean()
 end)

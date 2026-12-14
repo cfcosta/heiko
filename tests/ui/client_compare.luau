@@ -100,8 +100,9 @@ t.screen("client_compare invalidates open drop confirmation when fork is dropped
 	app:assert_layout_clean()
 end)
 
-t.screen("client_compare preserves legacy native root opt-in boundary", function(app)
+t.screen("client_compare opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("compare")
-	t.equal(app:root().kind, "native", "legacy compare screen stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

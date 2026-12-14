@@ -168,8 +168,9 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	t.equal(said.text, "Follow up on beta", "Say carries typed text")
 end)
 
-t.screen("client_inspector preserves legacy opt-in boundary on native screen", function(app)
+t.screen("client_inspector opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("new")
-	t.equal(app:root().kind, "native", "legacy screen stays on native root")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
 end)

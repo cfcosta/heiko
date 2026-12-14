@@ -193,7 +193,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	if window.run_chrome then
 		local run_body = if window.transcript_page and window.run_chrome.available
 			then transcript_page.render(window.transcript_page, window, navigation, children)
-			else body
+			else heiko.ui.text("This run is unavailable.")
 		if window.run_steer then
 			local steer_ui = run_steer.render(window.run_steer, navigation)
 			if steer_ui ~= nil then

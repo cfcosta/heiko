@@ -10,7 +10,9 @@ use heiko_ui_plugin::{
     Manifest,
     UiPlugin,
     ViewCx,
+    points::{self, AtSetup, SetupAt, SetupView},
     provider::{PROVIDER, handle_oauth_action},
+    tree::Node,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -66,7 +68,7 @@ impl UiPlugin for GoogleUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new()
+        Manifest::new().contribute(points::SETUP, step)
     }
 
     fn on_action(
@@ -79,4 +81,30 @@ impl UiPlugin for GoogleUi {
             url,
         });
     }
+}
+
+/// Onboarding step metadata for Google AI Ultra; Luau renders the sign-in UI.
+fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
+    let data = &view.data;
+    // Show Google as a disabled "Soon" choice in onboarding until OAuth
+    // client credentials are configured (or an account/sign-in state already
+    // exists), so people see it is on the roadmap without hitting an unusable
+    // env-var screen.
+    let disabled = (!data.configured
+        && data.accounts.is_empty()
+        && matches!(data.sign_in, SignIn::None))
+    .then(|| "Soon".into());
+
+    Some(SetupView {
+        step: STEP,
+        at: SetupAt::Model,
+        title: "Google".into(),
+        tab: None,
+        heading: "Connect Google AI Ultra".into(),
+        detail: String::new(),
+        body: Node::stack(Vec::new()),
+        required: false,
+        link: None,
+        disabled,
+    })
 }

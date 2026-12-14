@@ -134,8 +134,9 @@ t.screen("client_issue_board keeps proposed moves separate from issue selection 
 	t.equal(has_text(app, "No issues in this project.", 244), false, "board issues remain visible")
 end)
 
-t.screen("client_issue_board preserves legacy native root opt-in boundary", function(app)
+t.screen("client_issue_board opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("issues-board")
-	t.equal(app:root().kind, "native", "legacy issues screen stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

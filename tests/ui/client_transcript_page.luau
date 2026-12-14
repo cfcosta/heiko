@@ -154,8 +154,9 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:assert_layout_clean()
 end)
 
-t.screen("client_transcript_page preserves legacy opt-in boundary on native screen", function(app)
+t.screen("client_transcript_page opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("new")
-	t.equal(app:root().kind, "native", "legacy screen stays on native root")
+	require("ui").assert_default_root(app)
+	app:assert_layout_clean()
 end)

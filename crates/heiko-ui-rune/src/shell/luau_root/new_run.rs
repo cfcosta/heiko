@@ -113,7 +113,9 @@ impl NewRun {
                 if !matches!(workspace.route(), Route::NewRun) {
                     return None;
                 }
-                let project = workspace.active_project_id()?;
+                let project = workspace
+                    .active_project_id()
+                    .unwrap_or_else(|| ProjectId(String::new()));
                 let offered = plan_first_offered(workspace);
                 let launches: Vec<LaunchRow> = workspace
                     .launches

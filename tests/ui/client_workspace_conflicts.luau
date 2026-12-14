@@ -220,8 +220,9 @@ t.screen(
 	end
 )
 
-t.screen("client_workspace_conflicts preserves legacy native root opt-in boundary", function(app)
+t.screen("client_workspace_conflicts opens directly on bundled client root", function(app)
 	app:desktop()
 	app:open("workspace-conflict")
-	t.equal(app:root().kind, "native", "legacy workspace conflict screen stays on native root without opt-in")
+	require_client_root(app)
+	app:assert_layout_clean()
 end)

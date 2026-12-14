@@ -1,6 +1,7 @@
 -- Multi-screen desktop and phone journeys driven by one scripted host.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 -- Reusable pure-Luau fake host that reacts to WorkspaceEvents from the Rune UI
 -- and drives HostUpdates / RunEvents back into HeadlessWorkspace.
@@ -230,7 +231,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	host:step()
 	app:assert_route('Run(RunId("scripted-1"))')
 
-	app:click("nav-new-run")
+	ui.click_button(app, "New run")
 	app:click("composer-input")
 	app:type("Update API changelog")
 	app:click("composer-submit")
@@ -238,10 +239,10 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	app:assert_route('Run(RunId("scripted-2"))')
 
 	-- Both runs appear in the sidebar and clicking switches between them.
-	app:assert_visible("nav-run-scripted-1")
-	app:assert_visible("nav-run-scripted-2")
+	assert(ui.find_button(app, "Add rate limiting to API") ~= nil, "expected scripted-1 in sidebar")
+	assert(ui.find_button(app, "Update API changelog") ~= nil, "expected scripted-2 in sidebar")
 
-	app:click("nav-run-scripted-1")
+	ui.click_button(app, "Add rate limiting to API")
 	app:assert_route('Run(RunId("scripted-1"))')
 	app:assert_text("Working on: Add rate limiting to API")
 	app:assert_layout_clean()
@@ -254,12 +255,12 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	app:assert_text("Acknowledged: Include burst limit")
 
 	-- Cancel run 1 cleanly.
-	app:click("run-stop-btn")
+	ui.click_button(app, "Cancel run")
 	host:step()
 	app:assert_layout_clean()
 
 	-- Switch to run 2 via sidebar.
-	app:click("nav-run-scripted-2")
+	ui.click_button(app, "Update API changelog")
 	app:assert_route('Run(RunId("scripted-2"))')
 	app:assert_text("Working on: Update API changelog")
 	app:assert_layout_clean()
@@ -342,7 +343,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_route('Run(RunId("mrun-1"))')
 	app:assert_layout_clean()
 
-	app:click("phone-new-run-btn")
+	ui.click_button(app, "New run")
 	app:click("composer-input")
 	app:type("Polish touch targets")
 	app:click("composer-submit")
@@ -351,12 +352,12 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_layout_clean()
 
 	-- Open phone drawer via bottom More tab and select run 1.
-	app:click("tab-more")
-	app:assert_visible("phone-drawer-panel")
-	app:assert_visible("drawer-nav-run-mrun-1")
+	ui.click_button(app, "More")
+	assert(ui.find_button(app, "Close menu") ~= nil, "expected phone drawer open")
+	assert(ui.find_button(app, "Fix safe area inset") ~= nil, "expected mrun-1 in phone drawer")
 	app:assert_layout_clean()
 
-	app:click("drawer-nav-run-mrun-1")
+	ui.click_button(app, "Fix safe area inset")
 	app:assert_route('Run(RunId("mrun-1"))')
 	app:assert_text("Mobile reply: Fix safe area inset")
 	app:assert_layout_clean()
@@ -369,14 +370,14 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_text("Mobile steer: Check notch padding")
 	app:assert_layout_clean()
 
-	app:click("run-stop-btn")
+	ui.click_button(app, "Cancel run")
 	host:step()
 	app:assert_layout_clean()
 
 	-- Open phone drawer via bottom More tab to switch to run 2.
-	app:click("tab-more")
-	app:assert_visible("drawer-nav-run-mrun-2")
-	app:click("drawer-nav-run-mrun-2")
+	ui.click_button(app, "More")
+	assert(ui.find_button(app, "Polish touch targets") ~= nil, "expected mrun-2 in phone drawer")
+	ui.click_button(app, "Polish touch targets")
 	app:assert_route('Run(RunId("mrun-2"))')
 	app:assert_text("Mobile reply: Polish touch targets")
 	app:assert_layout_clean()
