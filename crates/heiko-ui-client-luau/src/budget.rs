@@ -29,7 +29,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             instructions: 100_000,
-            elapsed: Duration::from_millis(150),
+            elapsed: Duration::from_millis(1_500),
             memory_bytes: 8 * 1024 * 1024,
         }
     }

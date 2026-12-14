@@ -707,6 +707,7 @@ pub struct RuneShellState {
     pub(crate) packaged_root_recovery: bool,
     pub(crate) phone_native_requested: bool,
     pub(crate) phone_client_opt_in: bool,
+    pub(crate) phone_client_recovery_reason: Option<String>,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
@@ -901,6 +902,7 @@ impl RuneShellState {
             packaged_root_recovery: false,
             phone_native_requested: false,
             phone_client_opt_in: false,
+            phone_client_recovery_reason: None,
             workspace: Arc::new(Mutex::new(workspace)),
             pending_workspace_events: Vec::new(),
             remote_legacy_pages: None,

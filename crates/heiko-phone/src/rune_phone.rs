@@ -669,11 +669,19 @@ pub fn phone_app_with_client_bundle(
         );
     } else if expected_digest.is_empty() {
         log::warn!(
-            "heiko: phone client startup mode=recovery sha256=unavailable"
+            "heiko: phone client startup mode=recovery sha256=unavailable reason={}",
+            state
+                .shell
+                .phone_client_recovery_reason()
+                .unwrap_or("unknown")
         );
     } else {
         log::warn!(
-            "heiko: phone client startup mode=recovery sha256={expected_digest}"
+            "heiko: phone client startup mode=recovery sha256={expected_digest} reason={}",
+            state
+                .shell
+                .phone_client_recovery_reason()
+                .unwrap_or("unknown")
         );
     }
     Ok(app_with_state(state))

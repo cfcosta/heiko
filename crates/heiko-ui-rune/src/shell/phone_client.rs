@@ -17,9 +17,22 @@ impl RuneShellState {
     pub fn start_phone_client_root(&mut self, bytes: &[u8], digest: &str) {
         self.phone_client_opt_in = true;
         self.window_root = ActiveRoot::Bundled;
-        self.packaged_root_recovery = Verified::verify(bytes, digest)
+        match Verified::verify(bytes, digest)
             .and_then(|archive| self.install_default_luau_root(&archive))
-            .is_err();
+        {
+            Ok(()) => {
+                self.packaged_root_recovery = false;
+                self.phone_client_recovery_reason = None;
+            }
+            Err(error) => {
+                self.packaged_root_recovery = true;
+                self.phone_client_recovery_reason = Some(error);
+            }
+        }
+    }
+
+    pub fn phone_client_recovery_reason(&self) -> Option<&str> {
+        self.phone_client_recovery_reason.as_deref()
     }
 
     pub fn phone_client_root_ready(&self) -> bool {
