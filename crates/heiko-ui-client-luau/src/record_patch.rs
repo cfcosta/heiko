@@ -1,6 +1,6 @@
 //! Invokes a provider's row transformation in a VM with no effect APIs.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::{ApiVersion, PackageId};
 use mlua::{FromLua, Function, Lua, Table};
@@ -63,7 +63,7 @@ impl Patch<'_> {
         let program = Program {
             package: self.package,
             api: ApiVersion::V1,
-            modules: self.modules,
+            modules: Arc::new(self.modules),
             sdk: SDK.to_owned(),
         };
         let mut vm = ClientVm::new(program)?;

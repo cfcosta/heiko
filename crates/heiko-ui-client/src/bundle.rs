@@ -51,6 +51,24 @@ pub struct Verified {
 
 impl Verified {
     pub fn verify(bytes: &[u8], expected: &str) -> Result<Self, String> {
+        Self::verify_inner(bytes, expected, true)
+    }
+
+    /// Verifies the outer SHA-256 digest and archive structure (header,
+    /// manifest, pins, paths, UTF-8 modules, and 32-byte member hash fields)
+    /// without re-hashing each member's content bytes.
+    pub fn verify_outer_only(
+        bytes: &[u8],
+        expected: &str,
+    ) -> Result<Self, String> {
+        Self::verify_inner(bytes, expected, false)
+    }
+
+    fn verify_inner(
+        bytes: &[u8],
+        expected: &str,
+        verify_member_hashes: bool,
+    ) -> Result<Self, String> {
         if bytes.len() > MAX_BUNDLE_BYTES {
             return Err("client bundle exceeds its size limit".into());
         }
@@ -100,9 +118,15 @@ impl Verified {
             }
             let hash = reader.field()?;
             let content = reader.field()?;
-            if hash != &Sha256::digest(content)[..] {
+            if verify_member_hashes {
+                if hash != &Sha256::digest(content)[..] {
+                    return Err(format!(
+                        "client bundle file hash does not match for {path:?}"
+                    ));
+                }
+            } else if hash.len() != 32 {
                 return Err(format!(
-                    "client bundle file hash does not match for {path:?}"
+                    "invalid client bundle file hash length for {path:?}"
                 ));
             }
             if path.starts_with("src/") && std::str::from_utf8(content).is_err()
@@ -270,5 +294,92 @@ impl<'a> Reader<'a> {
             .ok_or("truncated client bundle field")?;
         self.rest = rest;
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_bundle(files: &[(&str, &[u8], &[u8])]) -> Vec<u8> {
+        let mut out = HEADER.to_vec();
+        let push_field = |buf: &mut Vec<u8>, data: &[u8]| {
+            buf.extend((data.len() as u64).to_be_bytes());
+            buf.extend(data);
+        };
+        let metadata = br#"{"package":"demo","version":"0.1.0","api":1,"entry":"src/client.luau","imports":{}}"#;
+        push_field(&mut out, metadata);
+        push_field(&mut out, b"{}");
+        push_field(&mut out, &(files.len() as u64).to_be_bytes());
+        for (path, hash, content) in files {
+            push_field(&mut out, path.as_bytes());
+            push_field(&mut out, hash);
+            push_field(&mut out, content);
+        }
+        out
+    }
+
+    #[test]
+    fn verify_outer_only_accepts_valid_bundle_and_matches_verify() {
+        let content = b"return {}";
+        let hash = Sha256::digest(content);
+        let bytes = build_bundle(&[("src/client.luau", &hash[..], content)]);
+        let digest = bundle_digest(&bytes);
+
+        let strict = Verified::verify(&bytes, &digest).unwrap();
+        let outer = Verified::verify_outer_only(&bytes, &digest).unwrap();
+
+        assert_eq!(outer.digest(), strict.digest());
+        assert_eq!(outer.metadata(), strict.metadata());
+        assert_eq!(outer.pins(), strict.pins());
+        assert_eq!(
+            outer.files().collect::<Vec<_>>(),
+            strict.files().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn verify_outer_only_skips_member_rehash_when_outer_digest_matches() {
+        let content = b"return {}";
+        let wrong_hash = [0u8; 32];
+        let bytes =
+            build_bundle(&[("src/client.luau", &wrong_hash[..], content)]);
+        let digest = bundle_digest(&bytes);
+
+        let strict_err = Verified::verify(&bytes, &digest).unwrap_err();
+        assert!(strict_err.contains("file hash does not match"));
+
+        let outer = Verified::verify_outer_only(&bytes, &digest).unwrap();
+        assert_eq!(outer.file("src/client.luau"), Some(&content[..]));
+    }
+
+    #[test]
+    fn verify_outer_only_rejects_wrong_outer_digest_and_bad_hash_length() {
+        let content = b"return {}";
+        let hash = Sha256::digest(content);
+        let valid = build_bundle(&[("src/client.luau", &hash[..], content)]);
+        let err =
+            Verified::verify_outer_only(&valid, &"0".repeat(64)).unwrap_err();
+        assert!(err.contains("digest does not match"));
+
+        for bad_len in [0usize, 31, 33] {
+            let bad_hash = vec![0u8; bad_len];
+            let bytes =
+                build_bundle(&[("src/client.luau", &bad_hash[..], content)]);
+            let digest = bundle_digest(&bytes);
+            let err = Verified::verify_outer_only(&bytes, &digest).unwrap_err();
+            assert!(
+                err.contains("file hash length")
+                    || err.contains("file count exceeds available data"),
+                "unexpected error for len {bad_len}: {err}"
+            );
+        }
+
+        let bad_utf8 =
+            build_bundle(&[("src/client.luau", &[0u8; 32], &[0xff])]);
+        let bad_utf8_digest = bundle_digest(&bad_utf8);
+        let err = Verified::verify_outer_only(&bad_utf8, &bad_utf8_digest)
+            .unwrap_err();
+        assert!(err.contains("invalid UTF-8"));
     }
 }

@@ -38,7 +38,7 @@ pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
 pub struct Program {
     pub package: PackageId,
     pub api: ApiVersion,
-    pub modules: BTreeMap<String, String>,
+    pub modules: Arc<BTreeMap<String, String>>,
     pub sdk: String,
 }
 
@@ -52,7 +52,7 @@ impl Program {
         Self {
             package,
             api: ApiVersion::V1,
-            modules,
+            modules: Arc::new(modules),
             sdk: sdk.to_owned(),
         }
     }
@@ -66,7 +66,8 @@ pub struct ClientVm {
 
 #[derive(Default)]
 struct Imports {
-    sources: BTreeMap<String, Arc<str>>,
+    sources: Arc<BTreeMap<String, String>>,
+    sdk: Arc<str>,
     loaded: BTreeMap<String, RegistryKey>,
     loading: BTreeSet<String>,
 }
@@ -94,18 +95,16 @@ impl ClientVm {
             | StdLib::MATH
             | StdLib::BIT;
         let lua = Lua::new_with(libraries, LuaOptions::default())?;
-        let mut sources = BTreeMap::new();
-        for (name, source) in program.modules {
-            if !client_module_name(&name) {
+        for name in program.modules.keys() {
+            if !client_module_name(name) {
                 return Err(Error::runtime(format!(
                     "invalid client module name {name:?}"
                 )));
             }
-            sources.insert(name, Arc::from(source));
         }
-        sources.insert("heiko".to_owned(), Arc::from(program.sdk));
         lua.set_app_data(Imports {
-            sources,
+            sources: Arc::clone(&program.modules),
+            sdk: Arc::from(program.sdk),
             ..Imports::default()
         });
         let globals = lua.globals();
@@ -194,15 +193,26 @@ fn module_name(name: &str) -> bool {
         })
 }
 
+enum ModuleSource {
+    Sdk(Arc<str>),
+    Module(Arc<BTreeMap<String, String>>),
+}
+
 fn require(lua: &Lua, name: &str) -> Result<Value> {
     let source = {
         let mut imports = lua.app_data_mut::<Imports>().expect("VM imports");
         if let Some(key) = imports.loaded.get(name) {
             return lua.registry_value(key);
         }
-        let source = imports.sources.get(name).cloned().ok_or_else(|| {
-            Error::runtime(format!("client module {name:?} is unavailable"))
-        })?;
+        let source = if name == "heiko" {
+            ModuleSource::Sdk(Arc::clone(&imports.sdk))
+        } else if imports.sources.contains_key(name) {
+            ModuleSource::Module(Arc::clone(&imports.sources))
+        } else {
+            return Err(Error::runtime(format!(
+                "client module {name:?} is unavailable"
+            )));
+        };
         if !imports.loading.insert(name.to_owned()) {
             return Err(Error::runtime(format!(
                 "cyclic client module {name:?}"
@@ -212,8 +222,12 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
     };
     budget::entering_import(lua, name);
     let result = (|| {
+        let bytes = match &source {
+            ModuleSource::Sdk(sdk) => sdk.as_bytes(),
+            ModuleSource::Module(sources) => sources[name].as_bytes(),
+        };
         let mut chunk = lua
-            .load(source.as_bytes())
+            .load(bytes)
             .set_name(format!("=src/{name}.luau"))
             .set_mode(mlua::chunk::ChunkMode::Text);
         if name == "heiko" {
@@ -237,7 +251,7 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
             environment.set_readonly(true);
             chunk = chunk.set_environment(environment);
         }
-        chunk.eval::<Value>()
+        chunk.call::<Value>(())
     })();
     lua.app_data_mut::<Imports>()
         .expect("VM imports")
@@ -263,12 +277,12 @@ mod tests {
         Program {
             package: PackageId::new("fixture"),
             api: ApiVersion::V1,
-            modules: BTreeMap::from([
+            modules: Arc::new(BTreeMap::from([
                 ("client".into(), entry.into()),
                 ("left".into(), "return require('formatter')".into()),
                 ("right".into(), "return require('formatter')".into()),
                 ("formatter".into(), formatter.into()),
-            ]),
+            ])),
             sdk: "return table.freeze({ api = 1 })".into(),
         }
     }
@@ -372,5 +386,18 @@ return left.label
                 "ready"
             );
         }
+    }
+
+    #[test]
+    fn program_modules_are_shared_via_arc_into_client_vm() {
+        let program = Program::v1(
+            PackageId::new("shared"),
+            BTreeMap::from([("client".to_owned(), "return 'ok'".to_owned())]),
+        );
+        let cloned = program.clone();
+        assert!(Arc::ptr_eq(&program.modules, &cloned.modules));
+        let vm = ClientVm::new(cloned).unwrap();
+        let imports = vm.lua.app_data_ref::<Imports>().expect("VM imports");
+        assert!(Arc::ptr_eq(&program.modules, &imports.sources));
     }
 }

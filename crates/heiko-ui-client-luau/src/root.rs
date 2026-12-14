@@ -25,6 +25,7 @@ use heiko_ui_client::{
     secret_entry,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
+use serde::Deserialize;
 use serde_json::Value as Data;
 
 use crate::{
@@ -268,23 +269,8 @@ impl Root {
             let frame = Arc::new(());
             let search_view: Option<search::View> =
                 parse_view_prop(view, "search")?;
-            let mut props = view.clone();
-            if let Some(props) = props.as_object_mut() {
-                props.insert(
-                    "virtual_lists".into(),
-                    serde_json::to_value(viewports).map_err(Error::external)?,
-                );
-                props.remove("secret_entry");
-                if let Some(secret) = secret {
-                    props.insert(
-                        "secret_entry".into(),
-                        serde_json::to_value(&secret.view)
-                            .map_err(Error::external)?,
-                    );
-                }
-            }
             let value = render.call((
-                snapshot(lua, &props)?,
+                snapshot_window_props(lua, view, viewports, secret)?,
                 navigation(
                     lua,
                     &frame,
@@ -700,12 +686,69 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
+fn snapshot_window_props(
+    lua: &Lua,
+    view: &Data,
+    viewports: &BTreeMap<NodeKey, VirtualViewport>,
+    secret: Option<&secret_entry::Offer>,
+) -> mlua::Result<Value> {
+    fn freeze(value: &Value) -> mlua::Result<()> {
+        if let Value::Table(table) = value {
+            for pair in table.pairs::<Value, Value>() {
+                freeze(&pair?.1)?;
+            }
+            table.set_readonly(true);
+        }
+        Ok(())
+    }
+
+    let Data::Object(map) = view else {
+        return snapshot(lua, view);
+    };
+
+    struct WindowProps<'a> {
+        view: &'a serde_json::Map<String, Data>,
+        virtual_lists: &'a BTreeMap<NodeKey, VirtualViewport>,
+        secret_entry: Option<&'a secret_entry::View>,
+    }
+
+    impl serde::Serialize for WindowProps<'_> {
+        fn serialize<S: serde::Serializer>(
+            &self,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = serializer.serialize_map(None)?;
+            for (key, value) in self.view {
+                if key != "virtual_lists" && key != "secret_entry" {
+                    map.serialize_entry(key, value)?;
+                }
+            }
+            map.serialize_entry("virtual_lists", self.virtual_lists)?;
+            if let Some(secret_entry) = self.secret_entry {
+                map.serialize_entry("secret_entry", secret_entry)?;
+            }
+            map.end()
+        }
+    }
+
+    let props = WindowProps {
+        view: map,
+        virtual_lists: viewports,
+        secret_entry: secret.map(|offer| &offer.view),
+    };
+    let value = lua.to_value(&props)?;
+    freeze(&value)?;
+    Ok(value)
+}
+
 fn parse_view_prop<T: serde::de::DeserializeOwned>(
     view: &Data,
     key: &str,
 ) -> mlua::Result<Option<T>> {
     view.get(key)
-        .map(|value| serde_json::from_value(value.clone()))
+        .filter(|value| !value.is_null())
+        .map(T::deserialize)
         .transpose()
         .map_err(Error::external)
 }
@@ -736,15 +779,16 @@ where
     V: Send + 'static,
     A: serde::de::DeserializeOwned,
 {
+    let Some(parsed) = parsed else {
+        return Ok(());
+    };
     let current = frame.clone();
     nav.raw_set(
         nav_name,
         lua.create_function(move |lua, value: Value| {
             let action: A = serde_json::from_value(output(lua, value)?)
                 .map_err(Error::external)?;
-            let (key, effect) = parsed
-                .as_ref()
-                .and_then(|view| bind(view, action))
+            let (key, effect) = bind(&parsed, action)
                 .ok_or_else(|| Error::runtime(unavailable))?;
             nav_effect(lua, &current, key, effect)
         })?,
@@ -769,6 +813,185 @@ fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
             Some((S::key(&binding), S::into_effect(binding)))
         },
     )
+}
+
+macro_rules! for_each_manual_prop_action {
+    ($cb:ident) => {
+        $cb!(
+            "repository_add",
+            "repository_add",
+            "repository-add",
+            "this repository add action is unavailable",
+            heiko_ui_client::repository_add::View,
+            Effect::RepositoryAdd
+        );
+        $cb!(
+            "repository_rows",
+            "repository_rows",
+            "repository-rows",
+            "this repository action is unavailable",
+            heiko_ui_client::repository_rows::View,
+            Effect::RepositoryRows
+        );
+        $cb!(
+            "inbox",
+            "inbox",
+            "inbox",
+            "this Inbox action is unavailable",
+            heiko_ui_client::inbox_list::View,
+            Effect::InboxList
+        );
+        $cb!(
+            "inbox_preview",
+            "inbox_preview",
+            "inbox-preview",
+            "this Inbox preview action is unavailable",
+            heiko_ui_client::inbox_preview::View,
+            Effect::InboxPreview
+        );
+        $cb!(
+            "run_chrome",
+            "run_header",
+            "run-header",
+            "this run header action is unavailable",
+            heiko_ui_client::run_header::Chrome,
+            Effect::RunHeader
+        );
+        $cb!(
+            "transcript_page",
+            "transcript_page",
+            "transcript-page",
+            "this transcript page action is unavailable",
+            heiko_ui_client::transcript_page::Page,
+            Effect::TranscriptPage
+        );
+        $cb!(
+            "inspector",
+            "inspector",
+            "inspector",
+            "this inspector action is unavailable",
+            heiko_ui_client::inspector::View,
+            Effect::Inspector
+        );
+        $cb!(
+            "setup",
+            "setup",
+            "setup",
+            "this setup action is unavailable",
+            heiko_ui_client::setup::View,
+            Effect::Setup
+        );
+        $cb!(
+            "setup_repos",
+            "setup_repos",
+            "setup-repos",
+            "this repository picker action is unavailable",
+            heiko_ui_client::setup_repos::View,
+            Effect::SetupRepos
+        );
+        $cb!(
+            "setup_ready",
+            "setup_ready",
+            "setup-ready",
+            "this first task action is unavailable",
+            heiko_ui_client::setup_ready::View,
+            Effect::SetupReady
+        );
+        $cb!(
+            "agent_form",
+            "agent_form",
+            "agent-form",
+            "this Agent form action is unavailable",
+            heiko_ui_client::agent_form::View,
+            Effect::AgentForm
+        );
+        $cb!(
+            "issue_form",
+            "issue_form",
+            "issue-form",
+            "this issue editor action is unavailable",
+            heiko_ui_client::issue_form::View,
+            Effect::IssueForm
+        );
+        $cb!(
+            "plugin_directory",
+            "plugin_directory",
+            "plugin-directory",
+            "this plugin directory action is unavailable",
+            heiko_ui_client::plugin_directory::View,
+            Effect::PluginDirectory
+        );
+    };
+}
+
+fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
+    macro_rules! check_registered_slice {
+        ($slice:ty) => {
+            if name == <$slice as heiko_ui_client::slice::ClientSlice>::NAV {
+                return Some(
+                    <$slice as heiko_ui_client::slice::ClientSlice>::UNAVAILABLE,
+                );
+            }
+        };
+    }
+    heiko_ui_client::for_each_client_slice!(check_registered_slice);
+
+    macro_rules! check_manual_prop_action {
+        ($prop:expr, $nav:expr, $prefix:expr, $err:expr, $view_ty:ty, $effect:path) => {
+            if name == $nav {
+                return Some($err);
+            }
+        };
+    }
+    for_each_manual_prop_action!(check_manual_prop_action);
+
+    match name {
+        "workspace_repository" => {
+            Some("repository is not available to this workspace filter")
+        }
+        "workspace_terminal" => {
+            Some("this workspace terminal action is unavailable")
+        }
+        "secret_entry" => Some("this credential prompt action is unavailable"),
+        "sidebar" => Some("this sidebar action is unavailable"),
+        "project_picker" => Some("project creation is not available"),
+        "phone" => Some("this phone navigation action is unavailable"),
+        "phone_list" => Some("this phone list row is unavailable"),
+        "search" => Some("this search action is unavailable"),
+        _ => None,
+    }
+}
+
+const NAV_FALLBACK_MT_KEY: &str = "__heiko_nav_fallback_mt";
+
+fn nav_fallback_metatable(lua: &Lua) -> mlua::Result<Table> {
+    if let Ok(mt) = lua.named_registry_value::<Table>(NAV_FALLBACK_MT_KEY) {
+        return Ok(mt);
+    }
+    let mt = lua.create_table()?;
+    mt.raw_set(
+        "__index",
+        lua.create_function(|lua, (_table, key): (Table, Value)| {
+            let Value::String(name) = key else {
+                return Ok(Value::Nil);
+            };
+            let Ok(name) = name.to_str() else {
+                return Ok(Value::Nil);
+            };
+            let Some(unavailable) = absent_nav_unavailable(&name) else {
+                return Ok(Value::Nil);
+            };
+            let reject = lua.create_function(
+                move |_lua, _value: Value| -> mlua::Result<AnyUserData> {
+                    Err(Error::runtime(unavailable))
+                },
+            )?;
+            Ok(Value::Function(reject))
+        })?,
+    )?;
+    mt.set_readonly(true);
+    lua.set_named_registry_value(NAV_FALLBACK_MT_KEY, mt.clone())?;
+    Ok(mt)
 }
 
 fn navigation(
@@ -854,30 +1077,31 @@ fn navigation(
         )?;
     }
 
-    let workspace_repositories: Option<
+    if let Some(workspace_repositories) = parse_view_prop::<
         heiko_ui_client::workspace_filter::View,
-    > = parse_view_prop(view, "workspace_repositories")?;
-    let current = frame.clone();
-    nav.raw_set(
-        "workspace_repository",
-        lua.create_function(move |lua, repository: Option<String>| {
-            let binding = workspace_repositories
-                .as_ref()
-                .and_then(|view| view.select(repository))
-                .ok_or_else(|| {
-                    Error::runtime(
-                        "repository is not available to this workspace filter",
-                    )
-                })?;
-            let key = match &binding.repository {
-                Some(repository) => {
-                    format!("workspace-repository:{repository}")
-                }
-                None => "workspace-repositories:all".to_owned(),
-            };
-            nav_effect(lua, &current, key, Effect::LocalWorkspace(binding))
-        })?,
-    )?;
+    >(view, "workspace_repositories")?
+    {
+        let current = frame.clone();
+        nav.raw_set(
+            "workspace_repository",
+            lua.create_function(move |lua, repository: Option<String>| {
+                let binding = workspace_repositories
+                    .select(repository)
+                    .ok_or_else(|| {
+                        Error::runtime(
+                            "repository is not available to this workspace filter",
+                        )
+                    })?;
+                let key = match &binding.repository {
+                    Some(repository) => {
+                        format!("workspace-repository:{repository}")
+                    }
+                    None => "workspace-repositories:all".to_owned(),
+                };
+                nav_effect(lua, &current, key, Effect::LocalWorkspace(binding))
+            })?,
+        )?;
+    }
 
     bind_view_action::<heiko_ui_client::workspace_terminal::View, _>(
         lua,
@@ -922,138 +1146,42 @@ fn navigation(
             )?;
         };
     }
+    for_each_manual_prop_action!(bind_prop_action);
 
-    bind_prop_action!(
-        "repository_add",
-        "repository_add",
-        "repository-add",
-        "this repository add action is unavailable",
-        heiko_ui_client::repository_add::View,
-        Effect::RepositoryAdd
-    );
-    bind_prop_action!(
-        "repository_rows",
-        "repository_rows",
-        "repository-rows",
-        "this repository action is unavailable",
-        heiko_ui_client::repository_rows::View,
-        Effect::RepositoryRows
-    );
-    bind_prop_action!(
-        "inbox",
-        "inbox",
-        "inbox",
-        "this Inbox action is unavailable",
-        heiko_ui_client::inbox_list::View,
-        Effect::InboxList
-    );
-    bind_prop_action!(
-        "inbox_preview",
-        "inbox_preview",
-        "inbox-preview",
-        "this Inbox preview action is unavailable",
-        heiko_ui_client::inbox_preview::View,
-        Effect::InboxPreview
-    );
-    bind_prop_action!(
-        "run_chrome",
-        "run_header",
-        "run-header",
-        "this run header action is unavailable",
-        heiko_ui_client::run_header::Chrome,
-        Effect::RunHeader
-    );
-    bind_prop_action!(
-        "transcript_page",
-        "transcript_page",
-        "transcript-page",
-        "this transcript page action is unavailable",
-        heiko_ui_client::transcript_page::Page,
-        Effect::TranscriptPage
-    );
-    bind_prop_action!(
-        "inspector",
-        "inspector",
-        "inspector",
-        "this inspector action is unavailable",
-        heiko_ui_client::inspector::View,
-        Effect::Inspector
-    );
-    bind_prop_action!(
-        "setup",
-        "setup",
-        "setup",
-        "this setup action is unavailable",
-        heiko_ui_client::setup::View,
-        Effect::Setup
-    );
-    bind_prop_action!(
-        "setup_repos",
-        "setup_repos",
-        "setup-repos",
-        "this repository picker action is unavailable",
-        heiko_ui_client::setup_repos::View,
-        Effect::SetupRepos
-    );
-    bind_prop_action!(
-        "setup_ready",
-        "setup_ready",
-        "setup-ready",
-        "this first task action is unavailable",
-        heiko_ui_client::setup_ready::View,
-        Effect::SetupReady
-    );
-    bind_prop_action!(
-        "agent_form",
-        "agent_form",
-        "agent-form",
-        "this Agent form action is unavailable",
-        heiko_ui_client::agent_form::View,
-        Effect::AgentForm
-    );
-    bind_prop_action!(
-        "issue_form",
-        "issue_form",
-        "issue-form",
-        "this issue editor action is unavailable",
-        heiko_ui_client::issue_form::View,
-        Effect::IssueForm
-    );
-
-    let current = frame.clone();
-    nav.raw_set(
-        "secret_entry",
-        lua.create_function(move |lua, action: String| {
-            let action = match action.as_str() {
-                "request" => secret_entry::Action::Request,
-                "cancel" => secret_entry::Action::Cancel,
-                _ => {
-                    return Err(Error::runtime(
-                        "unknown credential prompt action",
-                    ));
-                }
-            };
-            let binding = secret
-                .as_ref()
-                .and_then(|offer| offer.bind(action))
-                .ok_or_else(|| {
+    if let Some(secret) = secret {
+        let current = frame.clone();
+        nav.raw_set(
+            "secret_entry",
+            lua.create_function(move |lua, action: String| {
+                let action = match action.as_str() {
+                    "request" => secret_entry::Action::Request,
+                    "cancel" => secret_entry::Action::Cancel,
+                    _ => {
+                        return Err(Error::runtime(
+                            "unknown credential prompt action",
+                        ));
+                    }
+                };
+                let binding = secret.bind(action).ok_or_else(|| {
                     Error::runtime(
                         "this credential prompt action is unavailable",
                     )
                 })?;
-            nav_effect(
-                lua,
-                &current,
-                format!("secret-entry:{action:?}"),
-                Effect::SecretEntry(binding),
-            )
-        })?,
-    )?;
+                nav_effect(
+                    lua,
+                    &current,
+                    format!("secret-entry:{action:?}"),
+                    Effect::SecretEntry(binding),
+                )
+            })?,
+        )?;
+    }
 
     let sidebar: Option<heiko_ui_client::sidebar::Sidebar> = view
         .get("sidebar")
-        .or_else(|| view.get("phone_drawer"))
-        .map(|value| serde_json::from_value(value.clone()))
+        .filter(|value| !value.is_null())
+        .or_else(|| view.get("phone_drawer").filter(|value| !value.is_null()))
+        .map(heiko_ui_client::sidebar::Sidebar::deserialize)
         .transpose()
         .map_err(Error::external)?;
     bind_view_action(
@@ -1125,14 +1253,7 @@ fn navigation(
             ))
         },
     )?;
-    bind_prop_action!(
-        "plugin_directory",
-        "plugin_directory",
-        "plugin-directory",
-        "this plugin directory action is unavailable",
-        heiko_ui_client::plugin_directory::View,
-        Effect::PluginDirectory
-    );
+    nav.set_metatable(Some(nav_fallback_metatable(lua)?))?;
     nav.set_readonly(true);
     Ok(nav)
 }
@@ -1394,6 +1515,112 @@ mod route_type_tests {
         };
         assert!(
             matches!(&children[0], Node::Text { text, .. } if text == "left:right")
+        );
+    }
+
+    #[test]
+    fn absent_and_null_slices_skip_deserialization_and_reject_lazily() {
+        let script = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, nav)
+    assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
+    assert(type(nav.active_work) == "function", "absent registered slice stays callable")
+    assert(type(nav.inbox) == "function", "absent manual slice stays callable")
+    assert(type(nav.sidebar) == "function", "absent custom slice stays callable")
+    assert(type(nav.secret_entry) == "function", "absent secret_entry stays callable")
+    if window.call_absent == "active_work" then
+        nav.active_work({ kind = "close", run = "r1" })
+    elseif window.call_absent == "inbox" then
+        nav.inbox({ kind = "new_run" })
+    elseif window.call_absent == "secret_entry" then
+        nav.secret_entry("request")
+    elseif window.call_absent == "mutate_nav" then
+        nav.back = function() end
+    elseif window.call_absent == "mutate_secret" then
+        window.secret_entry.phase = "saved"
+    end
+    local has_secret = window.secret_entry ~= nil
+    local has_vl = window.virtual_lists ~= nil and window.virtual_lists.list1 ~= nil
+    return ui.text(tostring(has_secret) .. ":" .. tostring(has_vl))
+end }
+"#;
+        let root = Root::load(
+            Program::v1(
+                PackageId::new("absent-slices"),
+                BTreeMap::from([("main".into(), script.into())]),
+            ),
+            "main".into(),
+        )
+        .unwrap();
+
+        // Null slice values in view must not trigger serde deserialization errors,
+        // and spoofed `secret_entry` in `view` must be stripped when `secret` is None.
+        let view = json!({
+            "active_work": null,
+            "inbox": null,
+            "sidebar": null,
+            "phone_drawer": null,
+            "search": null,
+            "secret_entry": { "target": "spoof", "phase": "offered" },
+        });
+        let mut viewports = BTreeMap::new();
+        viewports.insert(
+            NodeKey("list1".into()),
+            VirtualViewport {
+                start: 0,
+                end_exclusive: 10,
+                anchor: None,
+                revision: "rev-1".into(),
+            },
+        );
+        let frame = root
+            .render_window(&view, &BTreeMap::new(), &viewports, None)
+            .unwrap();
+        assert!(
+            matches!(frame.plan.root(), Node::Text { text, .. } if text == "false:true"),
+            "unexpected root: {:?}",
+            frame.plan.root()
+        );
+
+        // Calling absent slice actions still rejects with the slice's unavailable error.
+        for (mode, expected) in [
+            ("active_work", "this Active work action is unavailable"),
+            ("inbox", "this Inbox action is unavailable"),
+            (
+                "secret_entry",
+                "this credential prompt action is unavailable",
+            ),
+        ] {
+            let err = root
+                .render(&json!({ "call_absent": mode }))
+                .err()
+                .expect("absent slice call must fail");
+            assert!(
+                err.to_string().contains(expected),
+                "mode={mode} expected {expected:?}, got: {err}"
+            );
+        }
+
+        // `nav` and injected `window.secret_entry` remain readonly.
+        assert!(
+            root.render(&json!({ "call_absent": "mutate_nav" }))
+                .is_err()
+        );
+        let offer = secret_entry::Offer {
+            ticket: MountId::allocate().unwrap(),
+            view: secret_entry::View {
+                target: "openai".into(),
+                phase: secret_entry::Phase::Offered,
+            },
+        };
+        assert!(
+            root.render_window(
+                &json!({ "call_absent": "mutate_secret" }),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                Some(&offer),
+            )
+            .is_err()
         );
     }
 }

@@ -241,16 +241,28 @@ pub(crate) fn initialization_failure(
     }
 }
 
+const CLOCK_POLL_INTERVAL: u64 = 32;
+const CLOCK_THROTTLE_THRESHOLD: Duration = Duration::from_millis(50);
+
 fn check(lua: &Lua, tick: bool) -> Result<()> {
     let mut runtime = lua.app_data_mut::<Runtime>().expect("client budget");
-    let now = (runtime.clock)();
-    let elapsed = runtime.limits.elapsed;
-    let Some(attempt) = &mut runtime.active else {
+    let Runtime {
+        clock,
+        limits,
+        active,
+    } = &mut *runtime;
+    let Some(attempt) = active else {
         return Ok(());
     };
+    let elapsed = limits.elapsed;
+    let check_clock = !tick
+        || elapsed < CLOCK_THROTTLE_THRESHOLD
+        || attempt.remaining.is_multiple_of(CLOCK_POLL_INTERVAL);
     let reason = if attempt.cancelled.0.load(Ordering::Relaxed) {
         Some((FailureKind::Cancelled, "client evaluation cancelled"))
-    } else if now.saturating_sub(attempt.started) >= elapsed {
+    } else if check_clock
+        && (clock)().saturating_sub(attempt.started) >= elapsed
+    {
         Some((
             FailureKind::Elapsed,
             "client evaluation exceeded its time limit",
@@ -440,10 +452,14 @@ mod tests {
         Program {
             package: PackageId::new("checklist"),
             api: ApiVersion::V1,
-            modules: modules
-                .iter()
-                .map(|(name, source)| (name.to_string(), source.to_string()))
-                .collect::<BTreeMap<_, _>>(),
+            modules: Arc::new(
+                modules
+                    .iter()
+                    .map(|(name, source)| {
+                        (name.to_string(), source.to_string())
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            ),
             sdk: "return {}".to_owned(),
         }
     }
@@ -600,5 +616,61 @@ mod tests {
             vm.load_string("healthy", Cancellation::default()).unwrap(),
             "ready"
         );
+    }
+
+    #[test]
+    fn client_vm_budget_throttles_clock_for_production_elapsed_limits() {
+        let polls = Arc::new(AtomicU64::new(0));
+        let clock: Clock = Arc::new({
+            let polls = Arc::clone(&polls);
+            move || {
+                polls.fetch_add(1, Ordering::Relaxed);
+                Duration::ZERO
+            }
+        });
+        let mut vm = ClientVm::with_limits(
+            program(&[(
+                "work",
+                "local n = 0; for i = 1, 200 do n += i end; return tostring(n)",
+            )]),
+            Limits {
+                instructions: 10_000,
+                elapsed: Duration::from_millis(50),
+                memory_bytes: 4 * 1024 * 1024,
+            },
+            clock,
+        )
+        .unwrap();
+        assert_eq!(
+            vm.load_string("work", Cancellation::default()).unwrap(),
+            "20100"
+        );
+        let calls = polls.load(Ordering::Relaxed);
+        // 1 at start + 1 pre-run + 1 post-run + ~200/32 throttled ticks (< 25).
+        assert!(calls < 25, "expected throttled clock polls, got {calls}");
+
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let clock: Clock = Arc::new({
+            let elapsed = Arc::clone(&elapsed);
+            move || {
+                Duration::from_millis(
+                    elapsed.fetch_add(1, Ordering::Relaxed) * 25,
+                )
+            }
+        });
+        let mut vm = ClientVm::with_limits(
+            program(&[("spin", "while true do end")]),
+            Limits {
+                instructions: 10_000,
+                elapsed: Duration::from_millis(50),
+                memory_bytes: 4 * 1024 * 1024,
+            },
+            clock,
+        )
+        .unwrap();
+        let error =
+            vm.load_string("spin", Cancellation::default()).unwrap_err();
+        assert_eq!(error.kind, FailureKind::Elapsed, "{error:?}");
+        assert!(elapsed.load(Ordering::Relaxed) < 10);
     }
 }

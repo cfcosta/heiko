@@ -40,23 +40,40 @@ pub struct ImportSite {
     pub source: Range<usize>,
 }
 
-/// Collect the permitted call sites before rejecting references that could
-/// pass or alias the import function. Work from the syntax tree so interpolated
-/// expressions are checked and comments or ordinary string bodies are ignored.
-pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
-    imports(source, true)
-}
-
-/// Finds valid literal imports while an editor buffer is still incomplete.
-pub fn editor_import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
-    imports(source, false)
-}
-
-fn imports(source: &str, strict: bool) -> Result<Vec<ImportSite>, String> {
+pub(crate) fn new_parser() -> Result<tree_sitter::Parser, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_luau::LANGUAGE.into())
         .map_err(|error| error.to_string())?;
+    Ok(parser)
+}
+
+/// Collect the permitted call sites before rejecting references that could
+/// pass or alias the import function. Work from the syntax tree so interpolated
+/// expressions are checked and comments or ordinary string bodies are ignored.
+pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    let mut parser = new_parser()?;
+    import_sites_with_parser(&mut parser, source)
+}
+
+pub(crate) fn import_sites_with_parser(
+    parser: &mut tree_sitter::Parser,
+    source: &str,
+) -> Result<Vec<ImportSite>, String> {
+    imports_with_parser(parser, source, true)
+}
+
+/// Finds valid literal imports while an editor buffer is still incomplete.
+pub fn editor_import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    let mut parser = new_parser()?;
+    imports_with_parser(&mut parser, source, false)
+}
+
+fn imports_with_parser(
+    parser: &mut tree_sitter::Parser,
+    source: &str,
+    strict: bool,
+) -> Result<Vec<ImportSite>, String> {
     let tree = parser.parse(source, None).ok_or("cannot parse source")?;
     let root = tree.root_node();
     if strict && root.has_error() {

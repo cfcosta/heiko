@@ -25,7 +25,7 @@ use crate::{
     },
     composer,
     contributions::Collection,
-    imports::import_sites,
+    imports::{import_sites_with_parser, new_parser},
     list_page,
     root,
     status,
@@ -58,6 +58,17 @@ pub fn load_contributions(
     Collection::load(program, module, approval.pins.clone(), cancel)
 }
 
+/// Loads contributions from a trusted, SHA-256-verified client bundle without
+/// running the `tree-sitter-luau` static import-graph AST pass.
+pub fn load_contributions_trusted(
+    verified: &Verified,
+    approval: &Approval<'_>,
+    cancel: &Cancellation,
+) -> Result<Collection, Failure> {
+    let (program, module) = program_trusted(verified, approval)?;
+    Collection::load(program, module, approval.pins.clone(), cancel)
+}
+
 pub fn stage_root(
     verified: &Verified,
     approval: &Approval<'_>,
@@ -74,6 +85,14 @@ pub fn stage_root_with_children(
 ) -> Result<(root::Root, root::Frame), Failure> {
     let collection =
         load_contributions(verified, approval, &Cancellation::default())?;
+    stage_root_from_collection(collection, view, children)
+}
+
+pub fn stage_root_from_collection(
+    collection: Collection,
+    view: &Value,
+    children: &BTreeMap<String, MountId>,
+) -> Result<(root::Root, root::Frame), Failure> {
     let root = root::Root::from_collection(collection, None)?;
     let frame = root.render_with_children(view, children)?;
     Ok((root, frame))
@@ -204,10 +223,10 @@ pub fn stage_status(
     Ok((set, lines))
 }
 
-fn program(
-    verified: &Verified,
+fn check_approval<'a>(
+    verified: &'a Verified,
     approval: &Approval<'_>,
-) -> Result<(Program, String), Failure> {
+) -> Result<&'a str, Failure> {
     let metadata = verified.metadata();
     if metadata.package != *approval.package
         || verified.digest() != approval.digest
@@ -230,9 +249,39 @@ fn program(
             "client bundle pins do not match its activation grants",
         ));
     }
-    let entry = module_name(&metadata.entry).expect("verified entry path");
+    let entry = module_name(&metadata.entry).ok_or_else(|| {
+        failure(
+            verified,
+            &metadata.entry,
+            "client bundle entry path is not a valid client module",
+        )
+    })?;
+    if !crate::client_module_name(entry) {
+        return Err(failure(
+            verified,
+            &metadata.entry,
+            "module name is reserved outside the client role",
+        ));
+    }
+    Ok(entry)
+}
+
+fn program(
+    verified: &Verified,
+    approval: &Approval<'_>,
+) -> Result<(Program, String), Failure> {
+    let metadata = verified.metadata();
+    let entry = check_approval(verified, approval)?;
+    let mut parser = new_parser()
+        .map_err(|message| failure(verified, &metadata.entry, message))?;
     let mut modules = BTreeMap::new();
-    visit(verified, entry, &mut BTreeSet::new(), &mut modules)?;
+    visit(
+        verified,
+        entry,
+        &mut parser,
+        &mut BTreeSet::new(),
+        &mut modules,
+    )?;
     for (file, _) in verified.files() {
         if let Some(name) = module_name(file)
             && !modules.contains_key(name)
@@ -250,9 +299,46 @@ fn program(
     ))
 }
 
+fn program_trusted(
+    verified: &Verified,
+    approval: &Approval<'_>,
+) -> Result<(Program, String), Failure> {
+    let metadata = verified.metadata();
+    let entry = check_approval(verified, approval)?;
+    let mut modules = BTreeMap::new();
+    for (file, bytes) in verified.files() {
+        let Some(name) = module_name(file) else {
+            continue;
+        };
+        if !crate::client_module_name(name) {
+            return Err(failure(
+                verified,
+                file,
+                "module name is reserved outside the client role",
+            ));
+        }
+        let source = std::str::from_utf8(bytes).map_err(|_| {
+            failure(verified, file, "client module source is not valid UTF-8")
+        })?;
+        modules.insert(name.to_owned(), source.to_owned());
+    }
+    if !modules.contains_key(entry) {
+        return Err(failure(
+            verified,
+            &metadata.entry,
+            "module is absent from the verified client bundle",
+        ));
+    }
+    Ok((
+        Program::v1(metadata.package.clone(), modules),
+        entry.to_owned(),
+    ))
+}
+
 fn visit(
     verified: &Verified,
     name: &str,
+    parser: &mut tree_sitter::Parser,
     active: &mut BTreeSet<String>,
     modules: &mut BTreeMap<String, String>,
 ) -> Result<(), Failure> {
@@ -274,11 +360,11 @@ fn visit(
         error("module is absent from the verified client bundle")
     })?;
     let source = std::str::from_utf8(source).expect("verified client source");
-    let imports = import_sites(source)
+    let imports = import_sites_with_parser(parser, source)
         .map_err(|message| failure(verified, &path, message))?;
     for import in imports {
         if import.name != "heiko" {
-            visit(verified, &import.name, active, modules).map_err(
+            visit(verified, &import.name, parser, active, modules).map_err(
                 |mut error| {
                     error.message = format!(
                         "{path} imports {:?}: {}",
@@ -305,4 +391,159 @@ fn failure(
         Phase::Load,
         message,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use heiko_ui_client::{
+        ApiVersion,
+        bundle::{HEADER, Metadata, bundle_digest},
+        contract::Scope,
+        resolve::Resolutions,
+    };
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+
+    fn verified_bundle(sources: &[(&str, &str)]) -> Verified {
+        fn field(bytes: &mut Vec<u8>, value: &[u8]) {
+            bytes.extend((value.len() as u64).to_be_bytes());
+            bytes.extend(value);
+        }
+        let metadata = Metadata {
+            package: PackageId::new("trusted-fixture"),
+            version: "0.1.0".into(),
+            api: ApiVersion::V1,
+            entry: "src/client.luau".into(),
+            imports: Default::default(),
+        };
+        let mut bytes = HEADER.to_vec();
+        field(&mut bytes, &serde_json::to_vec(&metadata).unwrap());
+        field(
+            &mut bytes,
+            &serde_json::to_vec(&Resolutions::new()).unwrap(),
+        );
+        field(&mut bytes, &(sources.len() as u64).to_be_bytes());
+        for (path, source) in sources {
+            field(&mut bytes, path.as_bytes());
+            field(&mut bytes, &Sha256::digest(source.as_bytes()));
+            field(&mut bytes, source.as_bytes());
+        }
+        Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
+    }
+
+    #[test]
+    fn load_contributions_trusted_loads_valid_bundle_and_enforces_checks() {
+        let entry = r#"
+local h = require("heiko")
+local helper = require("helper")
+return h.ui.root({
+    id = "root",
+    render = function()
+        return { piece = "text", text = helper }
+    end,
+})
+"#;
+        let verified = verified_bundle(&[
+            ("src/client.luau", entry),
+            ("src/helper.luau", "return 'ready'"),
+        ]);
+        let pins = BTreeMap::new();
+        let approval = Approval {
+            package: &verified.metadata().package,
+            digest: verified.digest(),
+            pins: &pins,
+        };
+        let collection = load_contributions_trusted(
+            &verified,
+            &approval,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        let (_, frame) = stage_root_from_collection(
+            collection,
+            &serde_json::json!({}),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(format!("{:?}", frame.plan.root()).contains("ready"));
+
+        let wrong_package = PackageId::new("other-pkg");
+        assert!(
+            load_contributions_trusted(
+                &verified,
+                &Approval {
+                    package: &wrong_package,
+                    digest: verified.digest(),
+                    pins: &pins,
+                },
+                &Cancellation::default(),
+            )
+            .is_err()
+        );
+
+        assert!(
+            load_contributions_trusted(
+                &verified,
+                &Approval {
+                    package: &verified.metadata().package,
+                    digest: "0000",
+                    pins: &pins,
+                },
+                &Cancellation::default(),
+            )
+            .is_err()
+        );
+
+        let mut extra_pins = BTreeMap::new();
+        extra_pins.insert(
+            "svc".to_owned(),
+            PublicPin {
+                provider: PackageId::new("prov"),
+                name: "svc".to_owned(),
+                version: NonZeroU32::new(1).unwrap(),
+                scope: Scope::Project,
+                row: BTreeMap::new(),
+                queries: BTreeMap::new(),
+                commands: BTreeMap::new(),
+                fingerprint: "deadbeef".to_owned(),
+            },
+        );
+        assert!(
+            load_contributions_trusted(
+                &verified,
+                &Approval {
+                    package: &verified.metadata().package,
+                    digest: verified.digest(),
+                    pins: &extra_pins,
+                },
+                &Cancellation::default(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn load_contributions_trusted_rejects_reserved_client_module_names() {
+        let verified = verified_bundle(&[
+            ("src/client.luau", "return {}"),
+            ("src/plugin.luau", "return {}"),
+        ]);
+        let pins = BTreeMap::new();
+        let err = match load_contributions_trusted(
+            &verified,
+            &Approval {
+                package: &verified.metadata().package,
+                digest: verified.digest(),
+                pins: &pins,
+            },
+            &Cancellation::default(),
+        ) {
+            Ok(_) => panic!("expected reserved module name error"),
+            Err(err) => err,
+        };
+        assert!(err.message.contains("reserved"), "{err:?}");
+    }
 }
