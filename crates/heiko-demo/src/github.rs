@@ -172,6 +172,8 @@ impl GitHub {
             secrets: Some(secrets),
             store: Some(StoreRef(kv.clone())),
             app_store: Some(StoreRef(kv)),
+            search: None,
+            app_search: None,
             job: None,
         };
         let files =

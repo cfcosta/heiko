@@ -139,6 +139,8 @@ struct Shared {
     decide: Option<Arc<dyn heiko_decide::Decider>>,
     /// Each plugin's store in each project.
     stores: Arc<crate::store::Stores>,
+    /// Each plugin's full-text search index in each project.
+    searches: Arc<crate::search::SearchIndexes>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
     blobs: PathBuf,
     /// The person's skills folder, as the host has it (`uses.files`'
@@ -375,6 +377,10 @@ impl PluginHost for Registry {
                 })),
         ));
         let registry =
+            registry.with_searches(Arc::new(crate::search::SearchIndexes::at(
+                cx.plugin_dir(crate::NAME).join("search"),
+            )));
+        let registry =
             registry.with_blobs(cx.plugin_dir(crate::NAME).join("blobs"));
         let registry = registry
             .with_skills(
@@ -442,6 +448,7 @@ impl Registry {
                     bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }),
             )),
+            searches: Arc::new(crate::search::SearchIndexes::in_memory()),
             blobs: std::env::temp_dir().join("heiko-luau-blobs"),
             skills: None,
             home: None,
@@ -691,6 +698,17 @@ impl Registry {
         Self(Arc::new(Shared { stores, ..shared }))
     }
 
+    /// The registry, keeping each plugin's full-text search indexes in `searches`.
+    pub fn with_searches(
+        self,
+        searches: Arc<crate::search::SearchIndexes>,
+    ) -> Self {
+        let shared = Arc::into_inner(self.0).expect(
+            "the search indexes are given before the registry is shared",
+        );
+        Self(Arc::new(Shared { searches, ..shared }))
+    }
+
     pub fn with_external_effects(
         self,
         handler: Arc<dyn external_effects::Handler>,
@@ -730,6 +748,11 @@ impl Registry {
     /// Each plugin's store in each project.
     pub fn stores(&self) -> Arc<crate::store::Stores> {
         self.0.stores.clone()
+    }
+
+    /// Each plugin's full-text search index in each project.
+    pub fn searches(&self) -> Arc<crate::search::SearchIndexes> {
+        self.0.searches.clone()
     }
 
     /// The registry, keeping each plugin's blobs under `dir`
@@ -808,6 +831,21 @@ impl Registry {
         let project = project.unwrap_or(crate::store::APP);
         let store = self.0.stores.of(&declaration.name, project).await.ok()?;
         Some(crate::runtime::StoreRef(store))
+    }
+
+    /// `plugin`'s search index in the project with the id `project`, or of the
+    /// app with none, when its declaration uses one.
+    pub fn search_of(
+        &self,
+        declaration: &crate::Declaration,
+        project: Option<&str>,
+    ) -> Option<crate::runtime::SearchRef> {
+        if !declaration.uses.search {
+            return None;
+        }
+        let project = project.unwrap_or(crate::store::APP);
+        let index = self.0.searches.of(&declaration.name, project).ok()?;
+        Some(crate::runtime::SearchRef(index))
     }
 
     /// The registry, asking `model` for `infer` in hooks outside any run.
@@ -1166,6 +1204,8 @@ impl Registry {
                 .store_of(&active.loaded.declaration, Some(project))
                 .await,
             app_store: self.store_of(&active.loaded.declaration, None).await,
+            search: self.search_of(&active.loaded.declaration, Some(project)),
+            app_search: self.search_of(&active.loaded.declaration, None),
             job: None,
         }
     }
@@ -1234,6 +1274,7 @@ impl Registry {
     async fn app_context(&self, active: &Active) -> crate::runtime::Context {
         let declaration = &active.loaded.declaration;
         let app_store = self.store_of(declaration, None).await;
+        let app_search = self.search_of(declaration, None);
         crate::runtime::Context {
             run: serde_json::json!({ "kind": "app" }),
             project: serde_json::Value::Null,
@@ -1243,6 +1284,8 @@ impl Registry {
             secrets: self.secrets_of(&declaration.name),
             store: app_store.clone(),
             app_store,
+            search: app_search.clone(),
+            app_search,
             job: None,
         }
     }
@@ -2610,6 +2653,8 @@ impl Registry {
             secrets: self.secrets_of(plugin),
             store: self.store_of(&loaded.declaration, project).await,
             app_store: self.store_of(&loaded.declaration, None).await,
+            search: self.search_of(&loaded.declaration, project),
+            app_search: self.search_of(&loaded.declaration, None),
             job: None,
         };
         let built_in = self.is_built_in(plugin);

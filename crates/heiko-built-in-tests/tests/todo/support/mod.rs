@@ -224,6 +224,8 @@ impl Plugin {
             secrets: None,
             store: Some(StoreRef(store.clone())),
             app_store: None,
+            search: None,
+            app_search: None,
             job: None,
         };
         let outcome = self

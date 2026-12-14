@@ -126,6 +126,8 @@ impl Luau {
             secrets: Some(self.secrets.clone()),
             store: Some(self.store.clone()),
             app_store: Some(self.store.clone()),
+            search: None,
+            app_search: None,
             job: None,
         };
         let outcome = block_on_io(self.loaded.call(

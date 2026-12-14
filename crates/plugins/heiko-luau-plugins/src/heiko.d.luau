@@ -215,6 +215,42 @@ type HeikoStore = StoreHandle & {
 	projects: () -> { { id: string, name: string } },
 }
 
+type SearchHit = {
+	id: string,
+	score: number,
+	snippet: string?,
+}
+
+type SearchScopeOpts = {
+	namespace: string?,
+}
+
+type SearchQueryOpts = {
+	limit: number?,
+	fields: { string }?,
+	namespace: string?,
+	filter: { [string]: string | number | boolean | { string | number | boolean } }?,
+}
+
+type SearchDoc = {
+	id: string,
+	fields: string | { [string]: any },
+}
+
+type SearchHandle = {
+	upsert: (id: string, fields: string | { [string]: any }, opts: SearchScopeOpts?) -> (),
+	delete: (id: string, opts: SearchScopeOpts?) -> (),
+	clear: (opts: (string | SearchScopeOpts)?) -> (),
+	reindex: (docs: { SearchDoc }, opts: SearchScopeOpts?) -> (),
+	query: (text: string, opts: SearchQueryOpts?) -> { SearchHit },
+	namespace: (name: string) -> SearchHandle,
+}
+
+type HeikoSearch = SearchHandle & {
+	app: SearchHandle,
+	of: (project: string) -> SearchHandle,
+}
+
 type HeikoText = {
 	is_space: (code: number) -> boolean,
 	trim: (s: string) -> string,
@@ -339,11 +375,22 @@ type CmdStore = {
 	commit: (spec: StoreCommitSpec) -> Command,
 }
 
+type CmdSearch = {
+	upsert: (id: string, fields: string | { [string]: any }, opts: SearchScopeOpts?) -> Command,
+	delete: (id: string, opts: SearchScopeOpts?) -> Command,
+	clear: (opts: (string | SearchScopeOpts)?) -> Command,
+	reindex: (docs: { SearchDoc }, opts: SearchScopeOpts?) -> Command,
+	query: (text: string, opts: SearchQueryOpts?) -> Command,
+}
+
 type HeikoCmd = {
 	store: CmdStore,
 	app_store: CmdStore,
 	stores: (project: string) -> CmdStore,
 	projects: () -> Command,
+	search: CmdSearch,
+	app_search: CmdSearch,
+	searches: (project: string) -> CmdSearch,
 	files: {
 		read: (path: string, opts: { bytes: boolean?, limit: number?, offset: number?, lossy: boolean? }?) -> Command,
 		list: (path: string) -> Command,
@@ -729,6 +776,7 @@ type Heiko = {
 	count: HeikoCount,
 	values: HeikoValues,
 	store: HeikoStore,
+	search: HeikoSearch,
 	records: {
 		list: () -> never,
 		page: () -> never,

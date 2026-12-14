@@ -68,6 +68,8 @@ fn call(
         secrets: None,
         store: Some(store.clone()),
         app_store: None,
+        search: None,
+        app_search: None,
         job: None,
     };
     let reach: Arc<dyn Reach> = match decide {

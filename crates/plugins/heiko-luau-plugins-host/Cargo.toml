@@ -26,6 +26,7 @@ heiko-codemode.workspace = true
 heiko-luau.workspace = true
 heiko-decide.workspace = true
 sqlx.workspace = true
+tantivy.workspace = true
 heiko-net.workspace = true
 # The host's local time, which `ctx.now` and `ctx.time` read (ADR 0050, gap D).
 heiko-clock.workspace = true

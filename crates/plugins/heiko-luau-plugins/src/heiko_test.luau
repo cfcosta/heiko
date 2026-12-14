@@ -696,6 +696,36 @@ function test.run(spec)
 			return app_kept
 		end)
 	end
+	local search_prefix = spec.search_scope
+	if type(search_prefix) ~= "string" or search_prefix == "" then
+		test._next_search_run = (test._next_search_run or 0) + 1
+		search_prefix = "run-" .. tostring(test._next_search_run)
+	end
+	local function install_search_fakes(prefix_op, get_scope, wrapper)
+		local wrap = wrapper or function(fn)
+			return fn
+		end
+		for _, op in ipairs({ "upsert", "delete", "clear", "reindex", "query" }) do
+			fakes[prefix_op .. "_" .. op] = wrap(function(args)
+				if tools == nil or tools.search == nil then
+					error("search test host is not available", 0)
+				end
+				return tools.search({
+					scope = get_scope(args),
+					op = op,
+					args = args or {},
+				})
+			end)
+		end
+	end
+	if plugin.uses and plugin.uses.search then
+		install_search_fakes("search", function()
+			return search_prefix .. ":project:" .. tostring(spec.project or "default")
+		end)
+		install_search_fakes("app_search", function()
+			return search_prefix .. ":app"
+		end)
+	end
 	-- What a plugin with uses.network asks of the web: `spec.http`, a
 	-- function of the request giving `{ status, json?, body? }`; `keep`
 	-- takes its field out of `json` and sets the secret in `run.secrets`.
@@ -1158,6 +1188,11 @@ function test.run(spec)
 			return array(names)
 		end)
 		install_store_fakes("project_store", store, job_only)
+		if plugin.uses.search then
+			install_search_fakes("project_search", function(args)
+				return search_prefix .. ":project:" .. tostring(args.project or "default")
+			end, job_only)
+		end
 		fakes.chat_wake = job_only(function(args)
 			table.insert(woken, { run = args.run, text = args.text })
 			local answer = spec.wake

@@ -1331,6 +1331,7 @@ function heiko._describe(plugin)
 			secrets = uses.secrets or array({}),
 			model = uses.model or json.null,
 			store = uses.store == true,
+			search = uses.search == true,
 			transcript = uses.transcript == true,
 			archive = uses.archive == true,
 			chats = uses.chats == true,
@@ -1683,7 +1684,7 @@ require("heiko_actor")(heiko, { tool_text = tool_text })
 -- `heiko.values`, `heiko.store`, `heiko.files`, `heiko.http`, `heiko.decide`,
 -- `heiko.infer`, `heiko.find_model`, `heiko.now`, `heiko.now_ms`,
 -- `heiko.time`, and `heiko.compaction`.
-for _, part in ipairs({ "text", "count", "values", "store", "files", "http", "decide", "infer", "clock", "compaction" }) do
+for _, part in ipairs({ "text", "count", "values", "store", "search", "files", "http", "decide", "infer", "clock", "compaction" }) do
 	require("heiko_" .. part)(heiko)
 end
 

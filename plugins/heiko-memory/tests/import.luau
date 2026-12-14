@@ -260,3 +260,37 @@ t.case("chat transcripts stream through model extraction using memory_search and
 	t.equal(string.find(w.requests[2].task, "busy_timeout", 1, true), nil, "already-read prefix skipped")
 	t.contains(w.requests[2].task, "foreign_keys")
 end)
+
+t.case("memory_search finds held proposals for unlisted repositories via Tantivy heiko.search", function()
+	local search_result = nil
+	local w = new_world(function(req)
+		if #req.turns == 0 then
+			return {
+				calls = {
+					{ name = "memory_search", args = { query = "port 4321 collides" } },
+				},
+			}
+		elseif #req.turns == 1 then
+			search_result = req.turns[1].results[1].text
+			return "already held"
+		end
+		return "done"
+	end)
+
+	local unlisted = w:folder("unlisted-repo", "git@github.com:acme/unlisted.git")
+	-- First seed a held proposal via Claude saved note (with `others = true`).
+	w.files[support.claude_memory_path(unlisted, "ports", HOME)] =
+		claude_note_text("Unlisted repo uses port 4321", "project", "Port 4000 collides locally.")
+	local r1 = w:runner("default")
+	w:run_import(r1, { parts = parts_only("claude_saved"), others = true }, 3)
+	t.equal(r1:app().imports.held, 1)
+
+	-- Now stream a chat for the same unlisted repo: `memory_search` must hit the held proposal via Tantivy!
+	local chat_path = HOME .. "/.claude/projects/" .. read.encode(unlisted) .. "/s-held.jsonl"
+	w.files[chat_path] = claude_chat(unlisted, { "Remember that port 4321 avoids port 4000 collision." })
+	local r2 = w:runner("default")
+	w:run_import(r2, { parts = parts_only("claude_chats"), others = true }, 3)
+
+	t.contains(search_result, "[held]")
+	t.contains(search_result, "Unlisted repo uses port 4321")
+end)

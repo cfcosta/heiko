@@ -145,6 +145,8 @@ pub async fn replay(
                     secrets: None,
                     store: None,
                     app_store: None,
+                    search: None,
+                    app_search: None,
                     job: None,
                 };
                 let call = |hook: Hook, input: Value, state: Value| {

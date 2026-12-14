@@ -224,7 +224,10 @@ impl HostHalf for LuauPluginsHost {
         .await;
         // Their HTTP requests name secrets kept for each in heiko's
         // configuration directory.
-        let luau = luau.with_stores(host.stores()).with_project(&run.project);
+        let luau = luau
+            .with_stores(host.stores())
+            .with_searches(host.searches())
+            .with_project(&run.project);
         // What they cut from the context, archived in heiko's directory
         // for the run's home repository, readable by the person alone.
         let luau = luau.with_archive(home.dir.join("archive"));
@@ -343,6 +346,7 @@ impl HostHalf for LuauPluginsHost {
                     let ticks = ticks.clone();
                     let reach = crate::runtime::JobRef {
                         stores: registry.stores(),
+                        searches: Some(registry.searches()),
                         conversations: conversations.clone(),
                     };
                     let id = format!("{}/{}", due.plugin, due.job);

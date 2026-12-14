@@ -9,6 +9,7 @@
     "secrets": [],
     "model": null,
     "store": true,
+    "search": true,
     "transcript": true,
     "archive": false,
     "chats": true,

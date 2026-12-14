@@ -67,11 +67,12 @@ pub const HEIKO_ACTOR_MODULE: &str = include_str!("heiko_actor.luau");
 pub const STD: &str = "heiko-std";
 /// Its parts: `src/<part>.luau` there, installed into `heiko` as the
 /// module `heiko_<part>`. No plugin may name a file of its own so.
-pub const STD_PARTS: [&str; 10] = [
+pub const STD_PARTS: [&str; 11] = [
     "text",
     "count",
     "values",
     "store",
+    "search",
     "files",
     "http",
     "decide",
@@ -119,6 +120,9 @@ pub struct Uses {
     /// A store of its own in each project (`ctx.store`).
     #[serde(default)]
     pub store: bool,
+    /// A full-text BM25 search index of its own (`heiko.search`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub search: bool,
     /// The run's conversation, read whole (`ctx.transcript()`).
     #[serde(default)]
     pub transcript: bool,
@@ -249,6 +253,9 @@ impl Uses {
         }
         if self.store && !before.store {
             grown.push("a store of its own".into());
+        }
+        if self.search && !before.search {
+            grown.push("a full-text search index of its own".into());
         }
         if self.transcript && !before.transcript {
             grown.push("reading the run's conversation".into());
@@ -1364,6 +1371,7 @@ mod tests {
                 secrets: Vec::new(),
                 model: None,
                 store: false,
+                search: false,
                 transcript: false,
                 archive: false,
                 chats: false,
@@ -1478,6 +1486,7 @@ mod tests {
             d.uses.decide = tc.draw(gs::booleans());
             d.uses.infer = tc.draw(gs::booleans());
             d.uses.store = tc.draw(gs::booleans());
+            d.uses.search = tc.draw(gs::booleans());
             d.uses.chats = tc.draw(gs::booleans());
             d.uses.transcript = tc.draw(gs::booleans());
             d.uses.archive = tc.draw(gs::booleans());

@@ -14,7 +14,6 @@
 --   `memory_propose`.
 
 local heiko = require("heiko")
-local bm25 = require("bm25")
 local read = require("import_read")
 local safety = require("safety")
 local tree = require("tree")
@@ -966,13 +965,24 @@ local function tools_for(env, item, proposals)
 					table.insert(mine, proposal)
 				end
 			end
-			local index = bm25.new()
-			for _, proposal in ipairs(mine) do
-				index:upsert(proposal.id, (proposal.text or "") .. " " .. (proposal.detail or ""))
-			end
-			for _, hit in ipairs(index:search(args.query, HITS)) do
+			if #mine > 0 then
+				local docs = {}
+				local by_id = {}
 				for _, proposal in ipairs(mine) do
-					if proposal.id == hit.id then
+					by_id[proposal.id] = proposal
+					table.insert(docs, {
+						id = proposal.id,
+						fields = {
+							title = proposal.text or "",
+							body = proposal.detail or "",
+						},
+					})
+				end
+				local held_search = heiko.search.app.namespace("import_held")
+				held_search.reindex(docs)
+				for _, hit in ipairs(held_search.query(args.query, { limit = HITS })) do
+					local proposal = by_id[hit.id]
+					if proposal ~= nil then
 						table.insert(lines, "- `" .. proposal.id .. "` [held] " .. (proposal.text or ""))
 					end
 				end

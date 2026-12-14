@@ -134,6 +134,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     .map_err(|error| error.to_string())??;
     let llm = model(&spec["model"])?;
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
+    let searches = Arc::new(crate::search::SearchIndexes::in_memory());
     let project = spec["project"].as_str().unwrap_or("test").to_owned();
     let looped = Looped {
         name: name.clone(),
@@ -141,6 +142,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         others,
         dir: dir.path().to_owned(),
         stores: stores.clone(),
+        searches,
         counted: Counted::new(llm.clone()),
         llm,
         decide: spec.get("decide").map(Rules::new).transpose()?,
@@ -210,6 +212,7 @@ struct Looped {
     others: Vec<(crate::runtime::Loaded, Value)>,
     dir: std::path::PathBuf,
     stores: Arc<crate::store::Stores>,
+    searches: Arc<crate::search::SearchIndexes>,
     llm: ScriptedModel,
     /// `llm`, counting the responses going on at once.
     counted: Counted,
@@ -354,6 +357,7 @@ impl Looped {
             }),
         )
         .with_stores(self.stores.clone())
+        .with_searches(self.searches.clone())
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))
         .with_skills(
             self.spec["skills"]

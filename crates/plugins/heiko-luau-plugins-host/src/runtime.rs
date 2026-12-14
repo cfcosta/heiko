@@ -872,15 +872,26 @@ impl PartialEq for StoreRef {
     }
 }
 
+/// A plugin's full-text search index, as a hook's context names it.
+#[derive(Debug, Clone)]
+pub struct SearchRef(pub Arc<crate::search::SearchIndex>);
+
+impl PartialEq for SearchRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// A hook's session with its plugin's store.
 type SessionRef = Arc<tokio::sync::Mutex<crate::store::Session>>;
 
 /// What a job reaches beyond the hook's own (ADR 0050, gap D): with
-/// `uses.chats`, its plugin's store in every project, and the host's
-/// chats to wake.
+/// `uses.chats`, its plugin's store and search index in every project, and the
+/// host's chats to wake.
 #[derive(Clone)]
 pub struct JobRef {
     pub stores: Arc<crate::store::Stores>,
+    pub searches: Option<Arc<crate::search::SearchIndexes>>,
     pub conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
 }
 
@@ -922,6 +933,14 @@ pub struct Context {
     /// uses one (`uses.store`).
     #[serde(skip)]
     pub app_store: Option<StoreRef>,
+    /// The plugin's full-text search index in the project the hook works in,
+    /// when it has one and the plugin uses it (`uses.search`).
+    #[serde(skip)]
+    pub search: Option<SearchRef>,
+    /// The plugin's app-wide full-text search index (`store::APP`), when the
+    /// plugin uses one (`uses.search`).
+    #[serde(skip)]
+    pub app_search: Option<SearchRef>,
     /// What a job reaches beyond that, when the hook is a job.
     #[serde(skip)]
     pub job: Option<JobRef>,
@@ -2552,17 +2571,27 @@ struct Failed {
 }
 
 /// Minimal `heiko_luau::Host` for plugin test/property/evaluation scripts:
-/// loads the plugin's modules and, during a property test, exposes `hegel`.
+/// loads the plugin's modules, provides RAM-backed Tantivy search indexes for
+/// `heiko.search`, and during a property/screen test exposes `hegel`/`ui`.
 struct TestHost {
     modules: Arc<Modules>,
     hegel: Option<crate::hegel::Shared>,
     screen: Option<Arc<tokio::sync::Mutex<Box<dyn ScreenSession>>>>,
+    search: Arc<crate::search::SearchIndexes>,
 }
 
 #[async_trait]
 impl Host for TestHost {
     fn tools(&self) -> Vec<ToolEntry> {
-        let mut entries = Vec::new();
+        let mut entries = vec![ToolEntry {
+            name: "search".into(),
+            description:
+                "RAM-backed Tantivy full-text search for plugin tests.".into(),
+            input_schema: json!({ "type": "object" }),
+            output_schema: None,
+            namespace: None,
+            sequential: false,
+        }];
         if self.hegel.is_some() {
             entries.push(ToolEntry {
                 name: "hegel".into(),
@@ -2605,6 +2634,19 @@ impl Host for TestHost {
     }
 
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        if call.name == "search" {
+            let scope = call.args["scope"]
+                .as_str()
+                .ok_or("`search` test tool needs `scope`")?;
+            let op = call.args["op"]
+                .as_str()
+                .ok_or("`search` test tool needs `op`")?;
+            let args = &call.args["args"];
+            let index = self.search.of("test", scope)?;
+            let call_name = format!("search_{op}");
+            return crate::search::dispatch_op(&index, op, args, &call_name)
+                .map(ToolReply::success);
+        }
         if let (Some(driver), "hegel") = (&self.hegel, call.name.as_str()) {
             return crate::hegel::call(driver, &call.args)
                 .await
@@ -2648,6 +2690,7 @@ async fn run_with_screen(
         modules,
         hegel,
         screen,
+        search: Arc::new(crate::search::SearchIndexes::in_memory()),
     });
     let request = Request {
         call_id: format!("plugin:{name}"),
@@ -2707,6 +2750,8 @@ struct PluginHost {
     network: Option<Network>,
     store: Option<SessionRef>,
     app_store: Option<SessionRef>,
+    search: Option<SearchRef>,
+    app_search: Option<SearchRef>,
     /// Whether it reads the run's conversation (`uses.transcript`).
     transcript: bool,
     /// Whether it keeps files of what it cuts (`uses.archive`).
@@ -2721,12 +2766,15 @@ struct PluginHost {
 }
 
 impl PluginHost {
+    #[allow(clippy::too_many_arguments)]
     fn from_declaration(
         declaration: &Declaration,
         secrets: Option<&std::path::Path>,
         reach: Arc<dyn Reach>,
         store: Option<SessionRef>,
         app_store: Option<SessionRef>,
+        search: Option<SearchRef>,
+        app_search: Option<SearchRef>,
         job: Option<Arc<JobReaches>>,
     ) -> Self {
         let uses = &declaration.uses;
@@ -2742,6 +2790,8 @@ impl PluginHost {
             }),
             store,
             app_store,
+            search,
+            app_search,
             transcript: uses.transcript,
             archive: uses.archive,
             files: !uses.files.is_empty(),
@@ -2959,6 +3009,25 @@ impl PluginHost {
         {
             return store_call(app_store, op, &call).await;
         }
+        if let Some(search) = &self.search
+            && let Some(op) = call.name.strip_prefix("search_")
+        {
+            return crate::search::dispatch_op(
+                &search.0, op, &call.args, &call.name,
+            )
+            .map(ToolReply::success);
+        }
+        if let Some(app_search) = &self.app_search
+            && let Some(op) = call.name.strip_prefix("app_search_")
+        {
+            return crate::search::dispatch_op(
+                &app_search.0,
+                op,
+                &call.args,
+                &call.name,
+            )
+            .map(ToolReply::success);
+        }
         match call.name.as_str() {
             "time_local" => {
                 let at = call.args["at"].as_i64().ok_or("`at` is a number")?;
@@ -2983,6 +3052,7 @@ impl PluginHost {
         }
         if let Some(job) = &self.job
             && (call.name.starts_with("project_store")
+                || call.name.starts_with("project_search_")
                 || call.name == "chat_wake")
         {
             return job.call(&call).await.map(ToolReply::success);
@@ -3029,6 +3099,12 @@ impl PluginHost {
                     || name.starts_with("app_store_") =>
                 {
                     "uses.store"
+                }
+                name if name.starts_with("search_")
+                    || name.starts_with("app_search_")
+                    || name.starts_with("project_search_") =>
+                {
+                    "uses.search"
                 }
                 name if crate::files::Files::handles(name) => "uses.files",
                 _ => "uses.tools",
@@ -3163,6 +3239,8 @@ async fn store_op(
 struct JobReaches {
     plugin: String,
     stores: Arc<crate::store::Stores>,
+    searches: Option<Arc<crate::search::SearchIndexes>>,
+    search_allowed: bool,
     conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// The plugin's own stores (`ctx.store` and `ctx.app_store`), if already
     /// acquired in this turn, so `project_store_*` targeting the same `Kv`
@@ -3174,6 +3252,7 @@ struct JobReaches {
             Arc<tokio::sync::OnceCell<SessionRef>>,
         >,
     >,
+    touched_searches: std::sync::Mutex<Vec<Arc<crate::search::SearchIndex>>>,
 }
 
 impl JobReaches {
@@ -3212,6 +3291,26 @@ impl JobReaches {
             .as_str()
             .ok_or_else(|| format!("`{}` needs its `project`", call.name))?
             .to_owned();
+        if let Some(op) = call.name.strip_prefix("project_search_") {
+            if !self.search_allowed {
+                return Err(format!(
+                    "this plugin does not use `{}`: add it to `uses.search`",
+                    call.name
+                ));
+            }
+            let searches = self
+                .searches
+                .as_ref()
+                .ok_or("this host keeps no search indexes")?;
+            let index = searches.of(&self.plugin, &project)?;
+            let out =
+                crate::search::dispatch_op(&index, op, &call.args, &call.name)?;
+            self.touched_searches
+                .lock()
+                .expect("not poisoned")
+                .push(index);
+            return Ok(out);
+        }
         let op = call.name.strip_prefix("project_store_").unwrap_or_default();
         let cell = {
             let mut sessions = self.sessions.lock().expect("not poisoned");
@@ -3241,7 +3340,7 @@ impl JobReaches {
         store_op(&mut guard, op, call).await
     }
 
-    /// Keeps what the job wrote to each store, and lets go of them.
+    /// Keeps what the job wrote to each store and search index, and lets go of them.
     async fn commit(&self) -> Result<(), String> {
         let sessions =
             std::mem::take(&mut *self.sessions.lock().expect("not poisoned"));
@@ -3249,6 +3348,12 @@ impl JobReaches {
             if let Some(session) = cell.get() {
                 session.lock().await.flush().await?;
             }
+        }
+        let searches = std::mem::take(
+            &mut *self.touched_searches.lock().expect("not poisoned"),
+        );
+        for index in searches {
+            index.commit()?;
         }
         Ok(())
     }
@@ -3263,6 +3368,8 @@ pub struct Executor {
     secrets: Option<std::path::PathBuf>,
     store: Option<StoreRef>,
     app_store: Option<StoreRef>,
+    search: Option<SearchRef>,
+    app_search: Option<SearchRef>,
     job: Option<JobRef>,
 }
 
@@ -3324,6 +3431,8 @@ impl Executor {
             secrets: context.secrets.clone(),
             store: context.store.clone(),
             app_store: context.app_store.clone(),
+            search: context.search.clone(),
+            app_search: context.app_search.clone(),
             job: context.job.clone(),
         }
     }
@@ -3448,17 +3557,46 @@ impl Executor {
                 Arc::new(JobReaches {
                     plugin: self.declaration.name.clone(),
                     stores: job.stores.clone(),
+                    searches: job.searches.clone(),
+                    search_allowed: self.declaration.uses.search,
                     conversations: job.conversations.clone(),
                     known_stores,
                     sessions: std::sync::Mutex::new(pre_sessions),
+                    touched_searches: std::sync::Mutex::new(Vec::new()),
                 })
             });
+        let search = self
+            .declaration
+            .uses
+            .search
+            .then(|| self.search.clone())
+            .flatten();
+        let app_search = if self.declaration.uses.search {
+            match &self.app_search {
+                Some(s) => Some(s.clone()),
+                None => {
+                    match self.job.as_ref().and_then(|j| j.searches.as_ref()) {
+                        Some(searches) => {
+                            Some(SearchRef(searches.of(
+                                &self.declaration.name,
+                                crate::store::APP,
+                            )?))
+                        }
+                        None => None,
+                    }
+                }
+            }
+        } else {
+            None
+        };
         let host = Arc::new(PluginHost::from_declaration(
             &self.declaration,
             self.secrets.as_deref(),
             self.reach.clone(),
             session.clone(),
             app_session.clone(),
+            search,
+            app_search,
             job.clone(),
         ));
         Ok((host, session, app_session, job))
@@ -3479,6 +3617,12 @@ impl Executor {
                 if let Some(s) = cell.get().cloned() {
                     unique.push((Arc::as_ptr(&s) as usize, s));
                 }
+            }
+            let searches = std::mem::take(
+                &mut *job.touched_searches.lock().expect("not poisoned"),
+            );
+            for index in searches {
+                index.commit()?;
             }
             drop(job);
         }
@@ -3579,6 +3723,12 @@ impl Executor {
             execute(&host, command).await?;
         }
         drop(host);
+        if let Some(search) = &self.search {
+            search.0.commit()?;
+        }
+        if let Some(app_search) = &self.app_search {
+            app_search.0.commit()?;
+        }
         Self::commit(session, app_session, job).await
     }
 }
@@ -3622,8 +3772,11 @@ mod tests {
             secrets: None,
             store: Some(StoreRef(own.clone())),
             app_store: Some(StoreRef(own)),
+            search: None,
+            app_search: None,
             job: Some(JobRef {
                 stores,
+                searches: None,
                 conversations: None,
             }),
         }

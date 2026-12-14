@@ -34,6 +34,8 @@ fn the_host_draws_its_commands_page_and_folders() {
         secrets: None,
         store: None,
         app_store: None,
+        search: None,
+        app_search: None,
         job: None,
     };
     let view = block_on_io(heiko_luau_plugins_host::registry::app_view(

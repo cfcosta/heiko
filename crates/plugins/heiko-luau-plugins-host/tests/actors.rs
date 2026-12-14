@@ -1780,6 +1780,7 @@ return heiko.plugin({{
                 let ticks = heiko_luau_plugins_host::jobs::Ticks::default();
                 let job_ref = heiko_luau_plugins_host::runtime::JobRef {
                     stores: registry.stores(),
+                    searches: Some(registry.searches()),
                     conversations: None,
                 };
                 block_on_io(heiko_luau_plugins_host::jobs::run(

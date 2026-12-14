@@ -241,6 +241,8 @@ impl Inner {
                 .map(|config| crate::runtime::secrets_of(config, name)),
             store: None,
             app_store: None,
+            search: None,
+            app_search: None,
             job: None,
         }
     }
@@ -279,6 +281,45 @@ impl Inner {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
                 eprintln!("{}'s app store: {error}", declaration.name);
+                None
+            }
+        }
+    }
+
+    /// `active`'s full-text search index in the run's project, when it uses one.
+    fn search_of(&self, active: &Active) -> Option<crate::runtime::SearchRef> {
+        let declaration = &active.loaded.declaration;
+        if !declaration.uses.search {
+            return None;
+        }
+        let project = self.project_id()?;
+        let searches = self.searches.as_ref()?;
+        match searches.of(&declaration.name, project) {
+            Ok(index) => Some(crate::runtime::SearchRef(index)),
+            Err(error) => {
+                eprintln!(
+                    "{}'s search index in {project}: {error}",
+                    declaration.name
+                );
+                None
+            }
+        }
+    }
+
+    /// `active`'s app-wide full-text search index (`store::APP`), when it uses one.
+    fn app_search_of(
+        &self,
+        active: &Active,
+    ) -> Option<crate::runtime::SearchRef> {
+        let declaration = &active.loaded.declaration;
+        if !declaration.uses.search {
+            return None;
+        }
+        let searches = self.searches.as_ref()?;
+        match searches.of(&declaration.name, crate::store::APP) {
+            Ok(index) => Some(crate::runtime::SearchRef(index)),
+            Err(error) => {
+                eprintln!("{}'s app search index: {error}", declaration.name);
                 None
             }
         }
@@ -339,6 +380,8 @@ impl Inner {
         let mut context = self.context(&ctx.run, turn, active);
         context.store = self.store_of(active).await;
         context.app_store = self.app_store_of(active).await;
+        context.search = self.search_of(active);
+        context.app_search = self.app_search_of(active);
         if let (Some(call), Some(run)) = (call, context.run.as_object_mut()) {
             run.insert("call".into(), json!(call));
         }
@@ -776,6 +819,8 @@ impl Inner {
             let mut context = self.context(&ctx.run, turn, active);
             context.store = self.store_of(active).await;
             context.app_store = self.app_store_of(active).await;
+            context.search = self.search_of(active);
+            context.app_search = self.app_search_of(active);
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,

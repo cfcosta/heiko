@@ -78,6 +78,8 @@ pub fn app_view(
         secrets: None,
         store: None,
         app_store: None,
+        search: None,
+        app_search: None,
         job: None,
     };
     let view = runtime.block_on(heiko_luau_plugins_host::registry::app_view(

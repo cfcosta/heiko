@@ -110,6 +110,8 @@ fn context(weekday: &str) -> Context {
         secrets: None,
         store: None,
         app_store: None,
+        search: None,
+        app_search: None,
         job: None,
     }
 }
@@ -137,6 +139,7 @@ async fn a_plugin_declares_what_it_is() {
             secrets: Vec::new(),
             model: None,
             store: false,
+            search: false,
             transcript: false,
             archive: false,
             chats: false,

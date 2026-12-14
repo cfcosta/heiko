@@ -191,6 +191,8 @@ pub async fn run(
     // a job carries on what they began.
     cx.store = registry.store_of(&active.loaded.declaration, None).await;
     cx.app_store = cx.store.clone();
+    cx.search = registry.search_of(&active.loaded.declaration, None);
+    cx.app_search = cx.search.clone();
     cx.state = if before.state.is_null() {
         json!({})
     } else {

@@ -9,6 +9,7 @@ local heiko = require("heiko")
 return heiko.plugin({
 	uses = {
 		store = true,
+		search = true,
 		chats = true,
 		decide = true,
 		infer = true,

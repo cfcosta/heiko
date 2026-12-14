@@ -42,6 +42,8 @@ pub(crate) fn context(
         secrets: registry.secrets_of(&active.loaded.declaration.name),
         store: None,
         app_store: None,
+        search: None,
+        app_search: None,
         job: None,
     }
 }
@@ -383,6 +385,8 @@ impl LuauAgentPolicy {
                     secrets: None,
                     store: None,
                     app_store: None,
+                    search: None,
+                    app_search: None,
                     job: None,
                 };
                 loaded
@@ -506,6 +510,8 @@ impl PrDraft for LuauPrDraft {
             let mut cx = context(&self.0, &active);
             cx.store = self.0.store_of(&active.loaded.declaration, None).await;
             cx.app_store = cx.store.clone();
+            cx.search = self.0.search_of(&active.loaded.declaration, None);
+            cx.app_search = cx.search.clone();
             let body = serde_json::to_value(&input)?;
             let outcome = active
                 .loaded
@@ -549,6 +555,8 @@ impl Title for LuauTitle {
             let mut cx = context(&self.0, &active);
             cx.store = self.0.store_of(&active.loaded.declaration, None).await;
             cx.app_store = cx.store.clone();
+            cx.search = self.0.search_of(&active.loaded.declaration, None);
+            cx.app_search = cx.search.clone();
             let outcome = active
                 .loaded
                 .call(
@@ -602,6 +610,8 @@ impl Notify for LuauNotify {
             cx.store =
                 registry.store_of(&active.loaded.declaration, None).await;
             cx.app_store = cx.store.clone();
+            cx.search = registry.search_of(&active.loaded.declaration, None);
+            cx.app_search = cx.search.clone();
             let outcome = active
                 .loaded
                 .call(
@@ -728,6 +738,8 @@ impl LuauForge {
         let mut context = context(&self.0, &active);
         context.store = self.0.store_of(&active.loaded.declaration, None).await;
         context.app_store = context.store.clone();
+        context.search = self.0.search_of(&active.loaded.declaration, None);
+        context.app_search = context.search.clone();
         let outcome = active
             .loaded
             .call(

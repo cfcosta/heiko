@@ -364,6 +364,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
         &heiko_luau_plugins_host::jobs::Ticks::default(),
         JobRef {
             stores: registry.stores(),
+            searches: Some(registry.searches()),
             conversations: None,
         },
         Default::default(),

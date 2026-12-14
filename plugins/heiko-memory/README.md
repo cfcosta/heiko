@@ -26,7 +26,7 @@ to disk.
   reference (`SCALE_280`), compression and distillation prompts (`WORTH`),
   and tool replies.
 - `src/safety.luau`: secret redaction and prompt-injection refusal.
-- `src/import_read.luau`, `src/import.luau`, and `src/bm25.luau`: read-only
+- `src/import_read.luau` and `src/import.luau`: read-only
   scanning of Claude Code, Codex, and Antigravity folders and SQLite-backed
   import checkpoints, chunk buffers, and held entries.
 - `src/ui_notes.luau`, `src/ui_import.luau`, and `src/ui_settings.luau`:

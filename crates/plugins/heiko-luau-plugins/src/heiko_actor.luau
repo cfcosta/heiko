@@ -130,6 +130,89 @@ function cmd.projects()
 	return command("project_stores")
 end
 
+local function search_query_args(text, opts, extra)
+	local args = extra or {}
+	args.query = tostring(text or "")
+	if type(opts) == "table" then
+		if opts.limit ~= nil then
+			args.limit = math.floor(tonumber(opts.limit) or 20)
+		end
+		if opts.namespace ~= nil then
+			args.namespace = tostring(opts.namespace)
+		end
+		if type(opts.fields) == "table" then
+			local list = array({})
+			for _, f in ipairs(opts.fields) do
+				table.insert(list, tostring(f))
+			end
+			args.fields = list
+		end
+		if type(opts.filter) == "table" then
+			args.filter = opts.filter
+		end
+	end
+	return args
+end
+
+local function make_search_cmds(prefix_op, base_args)
+	local function with_base(args)
+		if base_args then
+			for k, v in pairs(base_args) do
+				args[k] = v
+			end
+		end
+		return args
+	end
+	return {
+		upsert = function(id, fields, opts)
+			local args = with_base({ id = tostring(id), fields = fields })
+			if type(opts) == "table" and opts.namespace ~= nil then
+				args.namespace = tostring(opts.namespace)
+			end
+			return command(prefix_op .. "_upsert", args)
+		end,
+		delete = function(id, opts)
+			local args = with_base({ id = tostring(id) })
+			if type(opts) == "table" and opts.namespace ~= nil then
+				args.namespace = tostring(opts.namespace)
+			end
+			return command(prefix_op .. "_delete", args)
+		end,
+		clear = function(opts)
+			local args = with_base({})
+			if type(opts) == "string" then
+				args.namespace = opts
+			elseif type(opts) == "table" and opts.namespace ~= nil then
+				args.namespace = tostring(opts.namespace)
+			end
+			return command(prefix_op .. "_clear", args)
+		end,
+		reindex = function(docs, opts)
+			local list = array({})
+			for _, doc in ipairs(docs or {}) do
+				table.insert(list, { id = tostring(doc.id), fields = doc.fields })
+			end
+			local args = with_base({ docs = list })
+			if type(opts) == "table" and opts.namespace ~= nil then
+				args.namespace = tostring(opts.namespace)
+			end
+			return command(prefix_op .. "_reindex", args)
+		end,
+		query = function(text, opts)
+			return command(prefix_op .. "_query", search_query_args(text, opts, with_base({})))
+		end,
+	}
+end
+
+cmd.search = make_search_cmds("search")
+cmd.app_search = make_search_cmds("app_search")
+
+-- The plugin's search index in the project with the id `project`, in a job of
+-- a plugin with uses.chats and uses.search.
+function cmd.searches(project)
+	return make_search_cmds("project_search", { project = tostring(project) })
+end
+
 cmd.files = {
 	read = function(path, opts)
 		opts = opts or {}

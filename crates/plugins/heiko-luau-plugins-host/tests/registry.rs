@@ -1222,6 +1222,7 @@ fn a_plugins_job_runs_when_due_and_keeps_its_state() {
             &jobs::Ticks::default(),
             heiko_luau_plugins_host::runtime::JobRef {
                 stores: registry.stores(),
+                searches: Some(registry.searches()),
                 conversations: None,
             },
             Default::default(),
@@ -1312,6 +1313,7 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
             &ticks,
             heiko_luau_plugins_host::runtime::JobRef {
                 stores: registry.stores(),
+                searches: Some(registry.searches()),
                 conversations: None,
             },
             Default::default(),
@@ -1364,6 +1366,7 @@ return heiko.plugin {
     let ticks = jobs::Ticks::default();
     let job_ref = || heiko_luau_plugins_host::runtime::JobRef {
         stores: registry.stores(),
+        searches: Some(registry.searches()),
         conversations: None,
     };
     // First tick: creates VM (loads = 1, n = 1).

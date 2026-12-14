@@ -39,6 +39,7 @@ pub mod remote;
 pub mod rewrite;
 pub mod runtime;
 pub mod scaffold;
+pub mod search;
 pub mod skill;
 pub mod slots;
 pub mod source_roles;

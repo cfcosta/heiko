@@ -480,6 +480,7 @@ end
 local plugin = heiko.plugin({
 	uses = {
 		store = true,
+		search = true,
 		chats = true,
 		files = {
 			"repository",
