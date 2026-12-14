@@ -264,7 +264,8 @@ fn every_folder_is_a_skill_or_a_problem(tc: TestCase) {
         }
     }
 
-    // The instructions list exactly the skills, a line each.
+    // The instructions list every skill either in full (with its SKILL.md path)
+    // or by name in the overflow footer when past the section budget.
     match skills.section.clone() {
         None => assert!(skills.found.is_empty()),
         Some(section) => {
@@ -273,10 +274,33 @@ fn every_folder_is_a_skill_or_a_problem(tc: TestCase) {
                 .lines()
                 .filter(|line| line.starts_with("- "))
                 .collect();
-            assert_eq!(lines.len(), skills.found.len());
+            let footer_names: Vec<&str> = section
+                .lines()
+                .find(|line| line.starts_with("Also available "))
+                .and_then(|line| line.split_once(": "))
+                .map(|(_, rest)| {
+                    rest.trim_end_matches('.')
+                        .split(", ")
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(lines.len() + footer_names.len(), skills.found.len());
             for skill in &skills.found {
-                let line = format!("- {}: {}", skill.name, skill.description);
-                assert!(lines.contains(&line.as_str()), "{line}");
+                let path = skill.dir.join(SKILL_FILE);
+                let line = format!(
+                    "- {} ({}): {}",
+                    skill.name,
+                    path.display(),
+                    skill.description
+                );
+                let in_full = lines.contains(&line.as_str());
+                let in_footer = footer_names.contains(&skill.name.as_str());
+                assert!(
+                    in_full ^ in_footer,
+                    "{} must be either in full or in footer:\n{section}",
+                    skill.name
+                );
             }
         }
     }
@@ -361,10 +385,10 @@ fn a_persons_skill_replaces_a_built_in_one() {
     assert!(skills.found.iter().all(|skill| skill.builtin));
 }
 
-/// Principles and playbooks are listed apart, under their headings,
-/// after the other skills; each still on a line of its own.
+/// All skills, including principles and playbooks, are listed in a single
+/// flat alphabetical index with no subheadings.
 #[test]
-fn principles_and_playbooks_are_listed_under_their_headings() {
+fn skills_are_listed_in_a_flat_alphabetical_index() {
     let home = tempfile::tempdir().unwrap();
     for name in ["principle-b", "how", "playbook-a", "principle-a", "why"] {
         fs::create_dir_all(home.path().join(name)).unwrap();
@@ -379,16 +403,17 @@ fn principles_and_playbooks_are_listed_under_their_headings() {
         .lines()
         .filter(|line| line.starts_with("- ") || line.starts_with("## "))
         .collect();
-    assert_eq!(
-        order,
-        [
-            "- how: about how",
-            "- why: about why",
-            "## Principles",
-            "- principle-a: about principle-a",
-            "- principle-b: about principle-b",
-            "## Playbooks",
-            "- playbook-a: about playbook-a",
-        ]
-    );
+    let expected: Vec<String> =
+        ["how", "playbook-a", "principle-a", "principle-b", "why"]
+            .into_iter()
+            .map(|name| {
+                format!(
+                    "- {name} ({}): about {name}",
+                    home.path().join(name).join(SKILL_FILE).display()
+                )
+            })
+            .collect();
+    let expected_refs: Vec<&str> =
+        expected.iter().map(String::as_str).collect();
+    assert_eq!(order, expected_refs);
 }

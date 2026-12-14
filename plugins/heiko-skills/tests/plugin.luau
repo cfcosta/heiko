@@ -20,8 +20,9 @@ end
 t.case("a run lists the skills and loads one by name", function()
 	local r = run()
 	local plan = r:start({})
-	t.contains(plan.instructions, "- release-notes: Writes release notes")
-	t.contains(plan.instructions, "## Principles")
+	t.contains(plan.instructions, "- principle-small (/shipped/principle-small/SKILL.md): Keep it small")
+	t.contains(plan.instructions, "- release-notes (/mine/release-notes/SKILL.md): Writes release notes")
+	t.equal(string.find(plan.instructions, "## Principles", 1, true), nil)
 	local text, loaded = r:tool("skill", { name = "release-notes" }, "c1")
 	t.equal(
 		text,
@@ -34,13 +35,6 @@ t.case("a run lists the skills and loads one by name", function()
 		subject = "release-notes",
 		receipt = { heiko.ui.receipt.count(1, "line") },
 		body = heiko.ui.form.code("markdown", "Group the commits by kind."),
-	})
-	local found_text, found_res = r:tool("search_skills", { query = "release" }, "c2")
-	t.equal(found_text, "- release-notes: Writes release notes")
-	t.equal(found_res.matches, { { name = "release-notes", description = "Writes release notes" } })
-	t.equal(r:step("search_skills", { query = "release" }, found_res), {
-		subject = "release",
-		receipt = { heiko.ui.receipt.count(1, "skill") },
 	})
 end)
 

@@ -18,8 +18,8 @@ scan.NAME_LIMIT = 64
 scan.DESCRIPTION_LIMIT = 1024
 
 -- Maximum characters of `# Skills` text before remaining skills are listed by
--- name only (~2,000 tokens).
-scan.SECTION_BUDGET_CHARS = 8000
+-- name only (~1,000 tokens).
+scan.SECTION_BUDGET_CHARS = 4000
 
 -- How many files a skill's folder is counted up to: more say "many".
 scan.FILES_LIMIT = 1000
@@ -31,14 +31,13 @@ scan.DIRS_LIMIT = 500
 -- The heading the list goes under in a run's instructions.
 scan.HEADING = "# Skills"
 
--- The prefix of a principle's name. Principles are listed apart in a
--- run's instructions, and left out of the composer's menu: the model
--- applies them, and the person rarely asks for one by name.
+-- The prefix of a principle's name. Principles are left out of the
+-- composer's menu: the model applies them, and the person rarely asks
+-- for one by name.
 scan.PRINCIPLE = "principle-"
 
--- The tools' names, as the model calls them.
+-- The tool's name, as the model calls it.
 scan.TOOL = "skill"
-scan.SEARCH_TOOL = "search_skills"
 
 -- `text` on one line, its runs of white space one space, cut to
 -- `DESCRIPTION_LIMIT` characters and an ellipsis after them.
@@ -236,35 +235,9 @@ function scan.all(dir, builtins)
 	return skills
 end
 
--- The kinds of skill a run's instructions list apart, by the prefix of
--- their names: each kind's heading, and what it tells the model to do.
--- The rest are listed first, under none.
-scan.KINDS = {
-	{
-		prefix = scan.PRINCIPLE,
-		heading = "## Principles",
-		intro = "Engineering principles. Each line says when the principle applies and what it asks; load one with `" .. scan.TOOL .. "` when it applies.",
-	},
-	{
-		prefix = "playbook-",
-		heading = "## Playbooks",
-		intro = "Procedures for common kinds of task. Load one with `" .. scan.TOOL .. "` when useful.",
-	},
-}
-
-local function kind_of(skill)
-	for at, kind in ipairs(scan.KINDS) do
-		if heiko.text.starts_with(skill.name, kind.prefix) then
-			return at
-		end
-	end
-	return nil
-end
-
--- What a run's instructions say of `skills`: how to load one, then each
--- by name and description up to `budget_chars` (default
--- `SECTION_BUDGET_CHARS`), the kinds under their headings, and any
--- remaining skills by name after them. Nil when there are none.
+-- What a run's instructions say of `skills`: a flat, one-line-per-skill
+-- index up to `budget_chars` (default `SECTION_BUDGET_CHARS`), with any
+-- remaining skills named in a compact footer. Nil when there are none.
 function scan.section(skills, budget_chars)
 	if #skills.found == 0 then
 		return nil
@@ -272,115 +245,51 @@ function scan.section(skills, budget_chars)
 	local budget = budget_chars or scan.SECTION_BUDGET_CHARS
 	local text = scan.HEADING
 		.. "\n\n"
-		.. "Skills are instructions for particular tasks, kept in folders outside the workspace. When a task fits a skill's description, call `"
+		.. "Read a skill's `"
+		.. scan.SKILL_FILE
+		.. "` on demand (or call `"
 		.. scan.TOOL
-		.. "` with its name before you start, and follow what it says. Its folder may hold scripts and references it names: read and run them from there. A message that starts with `/name` asks for that skill: load it first, then do what the message says after the name.\n"
-	local function line(skill)
-		return "\n- " .. skill.name .. ": " .. skill.description
-	end
+		.. "`), and remove it from `.heiko/context.md` when no longer needed. A message starting with `/name` asks for that skill.\n"
 	local included = 0
 	local omitted = {}
 	local overflowed = false
-	local function try_add(prefix, entry, skill)
+	local function add(skill)
 		if overflowed then
 			table.insert(omitted, skill.name)
-			return false
+			return
 		end
-		local base = prefix ~= nil and (heiko.text.trim_end(text) .. prefix) or text
-		local candidate = base .. entry
+		local path = skill.dir and (skill.dir .. "/" .. scan.SKILL_FILE) or scan.SKILL_FILE
+		local candidate = text .. "\n- " .. skill.name .. " (" .. path .. "): " .. skill.description
 		if included > 0 and #candidate > budget then
 			overflowed = true
 			table.insert(omitted, skill.name)
-			return false
+		else
+			text = candidate
+			included += 1
 		end
-		text = candidate
-		included += 1
-		return true
+	end
+	-- List the person's own skills before built-ins so user skills are never
+	-- crowded out by the section budget.
+	for _, skill in ipairs(skills.found) do
+		if not skill.builtin then
+			add(skill)
+		end
 	end
 	for _, skill in ipairs(skills.found) do
-		if kind_of(skill) == nil then
-			try_add(nil, line(skill), skill)
-		end
-	end
-	for at, kind in ipairs(scan.KINDS) do
-		local opened = false
-		for _, skill in ipairs(skills.found) do
-			if kind_of(skill) == at then
-				local prefix = not opened and ("\n\n" .. kind.heading .. "\n\n" .. kind.intro .. "\n") or nil
-				if try_add(prefix, line(skill), skill) then
-					opened = true
-				end
-			end
+		if skill.builtin then
+			add(skill)
 		end
 	end
 	if #omitted > 0 then
 		table.sort(omitted)
 		text = heiko.text.trim_end(text)
-			.. "\n\nAlso available (use `"
-			.. scan.SEARCH_TOOL
-			.. "` to search descriptions or `"
+			.. "\n\nAlso available (call `"
 			.. scan.TOOL
-			.. "` to load by name): "
+			.. "` by name or search the skills directory): "
 			.. table.concat(omitted, ", ")
 			.. "."
 	end
 	return text
-end
-
-local function take_matches(list, cap)
-	local out = {}
-	for i = 1, math.min(#list, cap) do
-		table.insert(out, { name = list[i].name, description = list[i].description })
-	end
-	return array(out)
-end
-
--- Searches `found` skills (`{ name, description }`) by `query`, returning up
--- to `limit` (default 8, 1..50) matching entries ranked by name/description
--- match. An empty query returns the first `limit` skills in order.
-function scan.search(found, query, limit)
-	local cap = math.max(1, math.min(50, math.floor(tonumber(limit) or 8)))
-	local trimmed = string.lower(heiko.text.trim(tostring(query or "")))
-	if trimmed == "" then
-		return take_matches(found, cap)
-	end
-	local terms = {}
-	for word in string.gmatch(trimmed, "%S+") do
-		table.insert(terms, word)
-	end
-	local scored = {}
-	for _, skill in ipairs(found) do
-		local name = string.lower(skill.name)
-		local desc = string.lower(skill.description)
-		local score = 0
-		if name == trimmed then
-			score += 100
-		elseif heiko.text.starts_with(name, trimmed) then
-			score += 30
-		end
-		for _, term in ipairs(terms) do
-			if string.find(name, term, 1, true) ~= nil then
-				score += 10
-			end
-			if string.find(desc, term, 1, true) ~= nil then
-				score += 3
-			end
-		end
-		if score > 0 then
-			table.insert(scored, {
-				score = score,
-				name = skill.name,
-				description = skill.description,
-			})
-		end
-	end
-	table.sort(scored, function(a, b)
-		if a.score ~= b.score then
-			return a.score > b.score
-		end
-		return a.name < b.name
-	end)
-	return take_matches(scored, cap)
 end
 
 return scan

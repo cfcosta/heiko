@@ -22,13 +22,12 @@ A Luau package of heiko's own (ADR 0050, gap K).
 | `tests/loop.luau`     | The list and the tool in a real run                                                            |
 | `tests/fixtures.luau` | The demo's run that loaded a skill                                                             |
 
-Skills named `principle-*` and `playbook-*` are listed apart, under
-their own headings after the rest: the principles as an index the model
-reads before it applies one, the playbooks as procedures it follows
-step by step (`scan.KINDS`). A message that starts with `/name` asks for
-that skill, and each skill but the principles is a `/name` command in
-the composer. Frontmatter keys heiko does not act on, such as
-`allowed-tools`, show on the Skills page.
+Skills are listed in a flat alphabetical index (`- <name> (<path>): <description>`)
+under `# Skills`, so the model can read any `SKILL.md` on demand (or call
+`skill`) and remove it from `.heiko/context.md` when no longer needed. A
+message that starts with `/name` asks for that skill, and each skill but
+`principle-*` is a `/name` command in the composer. Frontmatter keys heiko
+does not act on, such as `allowed-tools`, show on the Skills page.
 
 ## Where skills come from
 

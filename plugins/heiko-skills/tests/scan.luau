@@ -63,45 +63,56 @@ t.case("a skill of the person's is offered over one heiko ships", function()
 	t.equal(names, { "architect:Shipped too:true", "tdd:Mine:false" })
 end)
 
-t.case("the instructions list each skill, principles and playbooks apart", function()
+t.case("the instructions list each skill in a flat index with its path", function()
 	local section = scan.section({
 		found = {
-			{ name = "playbook-feature", description = "Ship a feature" },
-			{ name = "principle-small", description = "Keep it small" },
-			{ name = "tdd", description = "Test first" },
+			{ name = "playbook-feature", dir = "/s/playbook-feature", description = "Ship a feature" },
+			{ name = "principle-small", dir = "/s/principle-small", description = "Keep it small" },
+			{ name = "tdd", dir = "/s/tdd", description = "Test first" },
 		},
 	})
 	t.starts_with(section, "# Skills\n\n")
-	t.contains(section, "\n- tdd: Test first\n\n## Principles\n\n", section)
-	t.contains(section, "\n- principle-small: Keep it small\n\n## Playbooks\n\n", section)
-	t.equal(string.find(section, "copy its steps", 1, true), nil, section)
-	t.equal(string.find(section, "changed a decision", 1, true), nil, section)
-	t.ends_with(section, "\n- playbook-feature: Ship a feature")
+	t.contains(section, ".heiko/context.md", section)
+	t.contains(section, "\n- playbook-feature (/s/playbook-feature/SKILL.md): Ship a feature", section)
+	t.contains(section, "\n- principle-small (/s/principle-small/SKILL.md): Keep it small", section)
+	t.ends_with(section, "\n- tdd (/s/tdd/SKILL.md): Test first")
+	t.equal(string.find(section, "## Principles", 1, true), nil, section)
+	t.equal(string.find(section, "## Playbooks", 1, true), nil, section)
 	t.equal(scan.section({ found = {} }), nil)
 end)
 
 t.case("skills past the section budget appear by name in the overflow footer", function()
 	local section = scan.section({
 		found = {
-			{ name = "alpha", description = string.rep("a", 120) },
-			{ name = "beta", description = string.rep("b", 120) },
-			{ name = "gamma", description = "Deploy gamma service safely" },
+			{ name = "alpha", dir = "/s/alpha", description = string.rep("a", 120) },
+			{ name = "beta", dir = "/s/beta", description = string.rep("b", 120) },
+			{ name = "gamma", dir = "/s/gamma", description = "Deploy gamma service safely" },
 		},
-	}, 480)
-	t.contains(section, "- alpha: ", section)
-	t.equal(string.find(section, "- beta: ", 1, true), nil, section)
-	t.equal(string.find(section, "- gamma: ", 1, true), nil, section)
+	}, 400)
+	t.contains(section, "- alpha (/s/alpha/SKILL.md): ", section)
+	t.equal(string.find(section, "- beta (", 1, true), nil, section)
+	t.equal(string.find(section, "- gamma (", 1, true), nil, section)
 	t.contains(
 		section,
-		"Also available (use `search_skills` to search descriptions or `skill` to load by name): beta, gamma.",
+		"Also available (call `skill` by name or search the skills directory): beta, gamma.",
 		section
 	)
-	local matches = scan.search({
-		{ name = "alpha", description = "First" },
-		{ name = "beta", description = "Second" },
-		{ name = "gamma", description = "Deploy gamma service safely" },
-	}, "deploy service", 5)
-	t.equal(matches, { { name = "gamma", description = "Deploy gamma service safely" } })
+end)
+
+t.case("the person's skills appear before built-in skills under a tight budget", function()
+	local section = scan.section({
+		found = {
+			{ name = "alpha", dir = "/shipped/alpha", description = string.rep("a", 160), builtin = true },
+			{ name = "zebra", dir = "/mine/zebra", description = "My own skill", builtin = false },
+		},
+	}, 320)
+	t.contains(section, "- zebra (/mine/zebra/SKILL.md): My own skill", section)
+	t.equal(string.find(section, "- alpha (", 1, true), nil, section)
+	t.contains(
+		section,
+		"Also available (call `skill` by name or search the skills directory): alpha.",
+		section
+	)
 end)
 
 t.property("every skill is either listed in full or named in the overflow footer", function(draw)
@@ -109,17 +120,18 @@ t.property("every skill is either listed in full or named in the overflow footer
 	local budget = draw(g.integers({ min = 100, max = 1600 }))
 	local found = {}
 	for i = 1, count do
+		local name = string.format("skill-%02d", i)
 		table.insert(found, {
-			name = string.format("skill-%02d", i),
+			name = name,
+			dir = "/s/" .. name,
 			description = draw(g.from_regex("[a-z ]{10,80}")),
 		})
 	end
 	local section = scan.section({ found = found }, budget)
 	t.equal(section ~= nil, true)
 	for _, item in ipairs(found) do
-		local full = string.find(section, "\n- " .. item.name .. ": ", 1, true) ~= nil
-		local footer = string.find(section, ": ", 1, true) ~= nil
-			and string.find(section, "Also available", 1, true) ~= nil
+		local full = string.find(section, "\n- " .. item.name .. " (/s/" .. item.name .. "/SKILL.md): ", 1, true) ~= nil
+		local footer = string.find(section, "Also available", 1, true) ~= nil
 			and string.find(section, item.name, (string.find(section, "Also available", 1, true)), true) ~= nil
 		t.equal(full ~= footer, true, item.name .. " in:\n" .. section)
 	end
