@@ -35,6 +35,12 @@ pub struct Style {
     pub justify: Option<Justify>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +58,9 @@ pub enum Surface {
     Card,
     Panel,
     Inset,
+    Segmented,
+    DropZone,
+    TableHead,
 }
 
 #[derive(
@@ -73,6 +82,9 @@ pub enum ButtonVariant {
     Danger,
     Chip,
     Tab,
+    Segment,
+    Pill,
+    Check,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +93,8 @@ pub enum TextHierarchy {
     Caption,
     Body,
     Heading,
+    Title,
+    Mono,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

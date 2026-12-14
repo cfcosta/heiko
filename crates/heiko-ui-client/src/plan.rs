@@ -664,6 +664,9 @@ impl Budget {
             ("variant", style.variant.is_none() || button),
             ("justify", style.justify.is_none() || layout),
             ("surface", style.surface.is_none() || layout),
+            ("grow", style.grow.is_none() || layout || text || button),
+            ("max_width", style.max_width.is_none() || layout),
+            ("meter", style.meter.is_none() || text),
         ] {
             if !valid {
                 return Err(error(
@@ -677,6 +680,7 @@ impl Budget {
             ("mark", style.mark.as_deref()),
             ("kbd", style.kbd.as_deref()),
             ("badge", style.badge.as_deref()),
+            ("meter", style.meter.as_deref()),
         ] {
             if let Some(text) = value {
                 self.charge(text, &format!("{path}.{field}"))?;

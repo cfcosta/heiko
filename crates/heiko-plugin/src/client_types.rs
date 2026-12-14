@@ -450,7 +450,7 @@ export type ClientComponent<Props, Inputs, Model> = {
     read migrate: ((unknown, number?) -> Model)?,
 }
 export type Style = {
-    text: ("caption" | "body" | "heading")?,
+    text: ("caption" | "body" | "heading" | "title" | "mono")?,
     tone: ("neutral" | "good" | "warn" | "bad" | "info")?,
     spacing: ("none" | "small" | "normal" | "large")?,
     align: ("start" | "center" | "end")?,
@@ -461,9 +461,12 @@ export type Style = {
     mark: string?,
     kbd: string?,
     badge: string?,
-    variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab")?,
+    variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check")?,
     justify: ("start" | "between" | "end")?,
-    surface: ("none" | "card" | "panel" | "inset")?,
+    surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head")?,
+    grow: boolean?,
+    max_width: number?,
+    meter: string?,
 }
 type function ExactRowEditorInputs(projection, inputs)
     if projection:is("table") and inputs:is("table") then

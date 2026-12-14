@@ -159,8 +159,26 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 return Err("nested client styles are invalid".to_owned());
             }
             Node::Text { text: label, .. } => {
+                let theme = Theme::heiko();
                 let hierarchy = style.text.unwrap_or(TextHierarchy::Body);
-                match (hierarchy, chrome) {
+                let mut view = match (hierarchy, chrome) {
+                    (TextHierarchy::Title, _) => text_wrapped(
+                        label.clone(),
+                        Type::TITLE,
+                        tint(to_rune_color(palette.bright))
+                            .unwrap_or_else(|| to_rune_color(palette.bright)),
+                    )
+                    .role("heading")
+                    .level(1),
+                    (TextHierarchy::Mono, _) => {
+                        let quiet = to_rune_color(palette.text_soft);
+                        text_styled(
+                            label.clone(),
+                            Type::CODE,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                        .shrink_by(0.0)
+                    }
                     (TextHierarchy::Heading, Chrome::Rail) => text_styled(
                         label.clone(),
                         Type::CAPTION,
@@ -211,7 +229,43 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             tint(quiet).unwrap_or(quiet),
                         )
                     }
+                };
+                if style.mark.is_some() || style.icon.is_some() {
+                    let mut r = row().center_y().gap(sp(1.75)).min_w(0.0);
+                    if let Some(mark) = style
+                        .mark
+                        .as_deref()
+                        .and_then(|name| named_mark(name, &theme))
+                    {
+                        r = r.child(mark);
+                    }
+                    if let Some(glyph) =
+                        style.icon.as_deref().and_then(named_icon)
+                    {
+                        r = r.child(kit_icon(
+                            glyph,
+                            IconSize::BASE,
+                            tint(to_rune_color(palette.text_soft))
+                                .unwrap_or_else(|| {
+                                    to_rune_color(palette.text_soft)
+                                }),
+                        ));
+                    }
+                    view = r.child(view);
                 }
+                if let Some(spec) = style.meter.as_deref() {
+                    let bar = draw_tick_meter(
+                        spec,
+                        tint(to_rune_color(palette.accent))
+                            .unwrap_or_else(|| to_rune_color(palette.accent)),
+                        to_rune_color(palette.bar_idle),
+                    );
+                    view = col().w_full().gap(sp(1.25)).child(view).child(bar);
+                }
+                if style.grow == Some(true) {
+                    view = view.grow(1.0).w(0.0).min_w(0.0);
+                }
+                view
             }
             Node::Badge { text, hot, .. } => draw_badge_with_ink(
                 text,
@@ -503,6 +557,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let is_tab = variant == Some(ButtonVariant::Tab);
                 let is_secondary = variant == Some(ButtonVariant::Secondary);
                 let is_ghost = variant == Some(ButtonVariant::Ghost);
+                let is_segment = variant == Some(ButtonVariant::Segment);
+                let is_pill = variant == Some(ButtonVariant::Pill);
+                let is_check = variant == Some(ButtonVariant::Check);
                 let quiet = to_rune_color(if disabled {
                     palette.muted
                 } else if is_primary || selected {
@@ -552,8 +609,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .map(|count| pieces::badge(count, true, &theme));
                 let trailing_kbd =
                     style.kbd.as_deref().map(|keys| pieces::kbd(keys, &theme));
-                let label_text =
-                    text_styled(label.clone(), Type::LABEL, ink).truncate();
+                let label_text = if is_ghost
+                    && matches!(chrome, Chrome::Main | Chrome::MainAligned)
+                {
+                    text_wrapped(label.clone(), Type::LABEL, ink)
+                } else {
+                    text_styled(label.clone(), Type::LABEL, ink).truncate()
+                };
                 let body = if is_chip {
                     pieces::project_square(
                         label.clone(),
@@ -564,6 +626,34 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         },
                         &theme,
                     )
+                } else if is_check {
+                    let check_box = if selected {
+                        row()
+                            .center()
+                            .size(16.0, 16.0)
+                            .radius(radius::SMALL)
+                            .fill(to_rune_color(palette.accent))
+                            .child(kit_icon(
+                                Icon::Check,
+                                IconSize::SMALL,
+                                to_rune_color(palette.bright),
+                            ))
+                    } else {
+                        row()
+                            .center()
+                            .size(16.0, 16.0)
+                            .radius(radius::SMALL)
+                            .border(
+                                size::LINE,
+                                to_rune_color(palette.border_strong),
+                            )
+                    };
+                    row()
+                        .center_y()
+                        .gap(sp(2.0))
+                        .min_w(0.0)
+                        .child(check_box)
+                        .child(label_text)
                 } else if chrome == Chrome::Footer
                     && self.compact
                     && leading_icon.is_some()
@@ -687,6 +777,37 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     } else {
                         b
                     };
+                } else if is_segment {
+                    let b = button
+                        .px(sp(2.5))
+                        .min_h(size::BUTTON_SMALL)
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::SMALL);
+                    button = if selected {
+                        b.fill(to_rune_color(palette.raised))
+                    } else {
+                        b
+                    };
+                } else if is_pill {
+                    button = button
+                        .px(sp(2.0))
+                        .min_h(22.0)
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::SMALL)
+                        .fill(to_rune_color(if selected {
+                            palette.selected
+                        } else {
+                            palette.card
+                        }))
+                        .border(size::LINE, to_rune_color(palette.border));
+                } else if is_check {
+                    button = button
+                        .px(sp(1.5))
+                        .center_y()
+                        .justify_start()
+                        .radius(radius::CONTROL);
                 } else if is_ghost {
                     button = button
                         .px(sp(2.0))
@@ -805,6 +926,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     );
                 } else {
                     button = button.disabled(true).opacity(0.45);
+                }
+                if style.grow == Some(true) {
+                    button = button.grow(1.0).w(0.0).min_w(0.0);
                 }
                 button
             }
@@ -1010,9 +1134,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 rendered.push(spacer());
             }
         }
-        Ok(apply_surface(
+        Ok(apply_layout_style(
             base.gap(sp(gap)).min_w(0.0).children(rendered),
-            style.surface,
+            style,
             self.palette,
         ))
     }
@@ -1050,16 +1174,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 self.node(node, child_chrome, controls, input, shortcuts)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(apply_surface(
+        Ok(apply_layout_style(
             layout.gap(sp(gap)).min_w(0.0).children(children),
-            style.surface,
+            style,
             self.palette,
         ))
     }
 }
 
-fn apply_surface(el: El, surface: Option<Surface>, palette: &Palette) -> El {
-    match surface {
+fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
+    el = match style.surface {
         Some(Surface::Card) => el
             .fill(to_rune_color(palette.card))
             .border(size::LINE, to_rune_color(palette.border))
@@ -1076,8 +1200,64 @@ fn apply_surface(el: El, surface: Option<Surface>, palette: &Palette) -> El {
             [0.0, 0.0, size::LINE, 0.0],
             to_rune_color(palette.hairline),
         ),
+        Some(Surface::Segmented) => el
+            .fill(to_rune_color(palette.well))
+            .border(size::LINE, to_rune_color(palette.border))
+            .radius(radius::CONTROL)
+            .px(2.0)
+            .py(2.0)
+            .gap(2.0),
+        Some(Surface::DropZone) => el
+            .w_full()
+            .min_h(80.0)
+            .border(size::LINE, to_rune_color(palette.border))
+            .radius(radius::BOX)
+            .px(sp(3.0))
+            .py(sp(3.0)),
+        Some(Surface::TableHead) => {
+            el.w_full().px(sp(4.0)).py(sp(2.0)).border_sides(
+                [0.0, 0.0, size::LINE, 0.0],
+                to_rune_color(palette.border),
+            )
+        }
         Some(Surface::None) | None => el,
+    };
+    if style.grow == Some(true) {
+        el = el.grow(1.0).w(0.0).min_w(0.0);
     }
+    if let Some(max_w) = style.max_width {
+        el = el.max_w(f32::from(max_w)).w_full().self_center();
+    }
+    el
+}
+
+fn draw_tick_meter(
+    spec: &str,
+    filled_color: rune::Color,
+    idle_color: rune::Color,
+) -> El {
+    let (filled, total) = spec
+        .split_once('/')
+        .and_then(|(a, b)| {
+            Some((
+                a.trim().parse::<usize>().ok()?,
+                b.trim().parse::<usize>().ok()?,
+            ))
+        })
+        .unwrap_or((0, 24));
+    let total = total.clamp(1, 32);
+    let filled = filled.min(total);
+    let mut ticks = row().w_full().gap(2.0);
+    for i in 0..total {
+        ticks = ticks.child(
+            el().grow(1.0)
+                .w(0.0)
+                .h(6.0)
+                .radius(radius::BAR)
+                .fill(if i < filled { filled_color } else { idle_color }),
+        );
+    }
+    ticks
 }
 
 fn is_button_node(node: &Node) -> bool {
