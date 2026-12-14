@@ -11,11 +11,7 @@ use heiko_agent::{
 use heiko_tools_host::{ABORTED, edit::Edit, path::Root};
 use serde_json::{Value, json};
 
-fn cancelled_ctx() -> ToolCtx {
-    let ctx = ToolCtx::detached();
-    ctx.cancel.cancel();
-    ctx
-}
+use crate::common::{self, cancelled_ctx};
 
 fn new_edit(dir: &std::path::Path) -> Edit {
     Edit::new(Root::new(dir))
@@ -25,8 +21,7 @@ fn call(
     edit: &Edit,
     args: Value,
 ) -> Result<heiko_agent::tool::ToolOutput, ToolError> {
-    let args = edit.prepare_arguments(args);
-    heiko_testing::block_on(edit.call(args, ToolCtx::detached()))
+    common::call_tool(edit, edit.prepare_arguments(args))
 }
 
 /// A naive reference: splices each `(old, new)` pair into `original` at

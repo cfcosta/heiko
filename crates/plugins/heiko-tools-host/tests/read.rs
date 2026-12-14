@@ -25,7 +25,7 @@ use image::{DynamicImage, ImageFormat, RgbImage};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::common;
+use crate::common::{self, text_of};
 
 /// Calls `read` on a normal runtime: it does blocking I/O on the
 /// blocking pool, which paused time would treat as idle.
@@ -38,13 +38,6 @@ fn call(root: &Root, args: Value) -> Result<ToolOutput, ToolError> {
             args,
             ToolCtx::detached().cancelled_by(CancellationToken::new()),
         ))
-}
-
-fn text_of(output: &ToolOutput) -> String {
-    match &output.content[0] {
-        InputBlock::Text(text) => text.text.clone(),
-        other => panic!("expected text, got {other:?}"),
-    }
 }
 
 /// pi's `formatSize` (`truncate.ts`): `toFixed(1)` takes the nearest
@@ -224,7 +217,7 @@ fn assert_reads_as_pi(bytes: &[u8], offset: Option<u64>, limit: Option<u64>) {
     if let Ok(output) = &got {
         assert_matches_output_schema(output);
     }
-    let got = got.map(|o| text_of(&o));
+    let got = got.map(|o| text_of(&o).to_owned());
     assert_eq!(got, pi_read(&content, "f.txt", offset, limit));
 }
 
@@ -426,11 +419,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     let image = RgbImage::from_fn(width, height, |x, y| {
         image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 239) as u8])
     });
-    let mut out = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(image)
-        .write_to(&mut out, ImageFormat::Png)
-        .unwrap();
-    out.into_inner()
+    common::encode_image(DynamicImage::ImageRgb8(image), ImageFormat::Png)
 }
 
 fn image_of(output: &ToolOutput) -> (String, DynamicImage) {

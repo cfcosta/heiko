@@ -1,17 +1,11 @@
 //! Image detection and processing (`heiko_tools_host::image`), ported from
 //! pi's `mime.ts` and `image-resize-core.ts`.
 
-use std::io::Cursor;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use heiko_tools_host::image::{MAX_BASE64_BYTES, detect, process};
 use image::{DynamicImage, ImageFormat, RgbImage};
 
-fn encoded(image: DynamicImage, format: ImageFormat) -> Vec<u8> {
-    let mut out = Cursor::new(Vec::new());
-    image.write_to(&mut out, format).unwrap();
-    out.into_inner()
-}
+use crate::common::encode_image as encoded;
 
 /// A PNG chunk: length, type, data, and a (here meaningless) CRC.
 fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {

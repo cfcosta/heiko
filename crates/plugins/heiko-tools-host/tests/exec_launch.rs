@@ -22,9 +22,8 @@ use std::{
 use async_trait::async_trait;
 use heiko_agent::{
     launch::{Launch, Launcher},
-    tool::{AgentTool, RunId, ToolCtx, ToolOutput, ToolUpdates},
+    tool::{AgentTool, ToolOutput},
 };
-use heiko_ai::message::InputBlock;
 use heiko_tools_host::{
     exec::{ExecCommand, Processes},
     path::Root,
@@ -32,6 +31,8 @@ use heiko_tools_host::{
 use serde_json::json;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::{self, tool_ctx as ctx};
 
 /// A launcher that answers `launch`, once `open` lets it, keeps the
 /// directories it was asked about, and says it was asked through
@@ -83,16 +84,8 @@ fn probing() -> Launch {
     }
 }
 
-fn ctx(cancel: CancellationToken) -> ToolCtx {
-    let (updates, _) = ToolUpdates::channel("call_1");
-    ToolCtx::new(cancel, updates, RunId("run_1".into()))
-}
-
 fn text_of(output: &ToolOutput) -> String {
-    match &output.content[0] {
-        InputBlock::Text(text) => text.text.replace("\r\n", "\n"),
-        InputBlock::Image(_) => panic!("expected a text block"),
-    }
+    common::text_of(output).replace("\r\n", "\n")
 }
 
 const ECHO: &str = "echo \"${PROBE:-none} ${EXTRA:-none} $(pwd)\"";

@@ -8,11 +8,7 @@ use heiko_agent::tool::{AgentTool, ToolCtx};
 use heiko_tools_host::{ABORTED, path::Root, write::Write};
 use serde_json::json;
 
-fn cancelled_ctx() -> ToolCtx {
-    let ctx = ToolCtx::detached();
-    ctx.cancel.cancel();
-    ctx
-}
+use crate::common::cancelled_ctx;
 
 fn new_write(dir: &std::path::Path) -> Write {
     Write::new(Root::new(dir))

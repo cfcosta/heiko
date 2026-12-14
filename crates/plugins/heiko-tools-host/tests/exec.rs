@@ -18,7 +18,6 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, RunId, ToolCtx, ToolOutput, ToolUpdates},
 };
-use heiko_ai::message::InputBlock;
 use heiko_tools_host::{
     exec::{Ended, ExecCommand, Processes, WriteStdin},
     path::Root,
@@ -26,6 +25,8 @@ use heiko_tools_host::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::{self, text_of};
 
 struct Tools {
     exec: ExecCommand,
@@ -46,8 +47,7 @@ fn tools() -> Tools {
 }
 
 fn ctx() -> ToolCtx {
-    let (updates, _) = ToolUpdates::channel("call_1");
-    ToolCtx::new(CancellationToken::new(), updates, RunId("run_1".into()))
+    common::tool_ctx(CancellationToken::new())
 }
 
 fn ctx_with_updates() -> (
@@ -61,16 +61,9 @@ fn ctx_with_updates() -> (
     (ctx, cancel, receiver)
 }
 
-fn text_of(output: &ToolOutput) -> String {
-    match &output.content[0] {
-        InputBlock::Text(text) => text.text.clone(),
-        InputBlock::Image(_) => panic!("expected a text block"),
-    }
-}
-
 fn failed(error: &ToolError) -> String {
     match error {
-        ToolError::Output(output) => text_of(output),
+        ToolError::Output(output) => text_of(output).to_owned(),
         other => other.to_string(),
     }
 }

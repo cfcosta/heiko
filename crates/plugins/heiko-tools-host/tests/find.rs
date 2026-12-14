@@ -8,10 +8,8 @@ use globset::GlobBuilder;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{AgentTool, ToolOutput},
 };
-use heiko_ai::message::InputBlock;
-use heiko_testing::block_on;
 use heiko_tools_host::{
     find::Find,
     path::Root,
@@ -19,35 +17,17 @@ use heiko_tools_host::{
 };
 use serde_json::json;
 
-use crate::common;
-
-fn text_of(output: &ToolOutput) -> &str {
-    match &output.content[0] {
-        InputBlock::Text(t) => &t.text,
-        other => panic!("expected a text block, got {other:?}"),
-    }
-}
+use crate::common::{self, exclude_globally, structured_of, text_of};
 
 fn call_output(
     root: &Root,
     args: serde_json::Value,
 ) -> Result<ToolOutput, ToolError> {
-    block_on(async {
-        Find::new(root.clone())
-            .call(args, ToolCtx::detached())
-            .await
-    })
+    common::call_tool(&Find::new(root.clone()), args)
 }
 
 fn call(root: &Root, args: serde_json::Value) -> Result<String, ToolError> {
-    call_output(root, args).map(|out| text_of(&out).to_owned())
-}
-
-fn structured_of(output: &ToolOutput) -> &serde_json::Value {
-    output
-        .structured
-        .as_ref()
-        .expect("find returns structured output")
+    common::call_tool_text(&Find::new(root.clone()), args)
 }
 
 /// The tool's identity and pinned description string, verbatim from
@@ -446,24 +426,6 @@ fn global_gitignore_is_not_consulted() {
     let root = Root::new(dir.path());
     let output = call(&root, json!({"pattern": "*"})).unwrap();
     assert_eq!(output, "global-excluded.txt");
-}
-
-/// Makes the process's global Git configuration name an excludes file
-/// that lists `global-excluded.txt`, as a person's `core.excludesFile`
-/// would. Nextest runs each test in a process of its own, and no other
-/// test uses that name.
-fn exclude_globally(config_dir: &std::path::Path) {
-    let excludes = config_dir.join("ignore");
-    std::fs::write(&excludes, "global-excluded.txt\n").unwrap();
-    let config = config_dir.join("gitconfig");
-    std::fs::write(
-        &config,
-        format!("[core]\n\texcludesFile = {}\n", excludes.display()),
-    )
-    .unwrap();
-    // SAFETY: set before this test starts any thread that reads the
-    // environment.
-    unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", &config) };
 }
 
 /// A zero limit lists nothing and says the limit was reached, keeping

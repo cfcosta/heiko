@@ -10,9 +10,8 @@
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{AgentTool, ToolCtx},
 };
-use heiko_ai::message::InputBlock;
 use heiko_testing::block_on;
 use heiko_tools_host::{
     details::{EntryKind, Listing},
@@ -22,34 +21,21 @@ use heiko_tools_host::{
 };
 use serde_json::json;
 
-use crate::common;
-
-fn text_of(output: &ToolOutput) -> &str {
-    match &output.content[0] {
-        InputBlock::Text(t) => &t.text,
-        other => panic!("expected a text block, got {other:?}"),
-    }
-}
+use crate::common::{self, text_of};
 
 fn call(root: &Root, args: serde_json::Value) -> Result<String, ToolError> {
-    block_on(async {
-        Ls::new(root.clone())
-            .call(args, ToolCtx::detached())
-            .await
-            .map(|out| text_of(&out).to_owned())
-    })
+    common::call_tool_text(&Ls::new(root.clone()), args)
 }
 
 fn listing(root: &Root, args: serde_json::Value) -> Listing {
     let output =
-        block_on(Ls::new(root.clone()).call(args, ToolCtx::detached()))
-            .expect("ls runs");
+        common::call_tool(&Ls::new(root.clone()), args).expect("ls runs");
     serde_json::from_value(output.details.expect("a listing"))
         .expect("the details are a listing")
 }
 
 fn structured(root: &Root, args: serde_json::Value) -> serde_json::Value {
-    block_on(Ls::new(root.clone()).call(args, ToolCtx::detached()))
+    common::call_tool(&Ls::new(root.clone()), args)
         .expect("ls runs")
         .structured
         .expect("a structured listing")
