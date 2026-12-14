@@ -116,7 +116,7 @@ const LEGACY: &[Entry] = &[
         CHANGES,
         "Landing preview and transcript card for the active VCS",
         First,
-        Native,
+        Unmounted,
     ),
     entry(
         REPO_KIND,
@@ -491,6 +491,7 @@ mod tests {
         assert_eq!(
             unpopulated().collect::<BTreeSet<_>>(),
             [
+                CHANGES.name,
                 CONTEXT.name,
                 CONTEXT_TRIGGER.name,
                 SEARCH.name,

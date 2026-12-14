@@ -12,22 +12,11 @@ use heiko_ui_plugin::waiting::{Alert, Watch};
 
 fn agent(status: Status, notices: Vec<Notice>) -> Agent {
     Agent {
-        name: "triage".into(),
-        purpose: String::new(),
         status,
-        triggers: Vec::new(),
-        versions: Vec::new(),
         used_today: 500_000,
-        cap_today: 1_000_000,
-        queued: 0,
-        last: None,
-        model: "gpt-6-luna".into(),
-        effort: "low".into(),
         chat: Some("chat-of-triage".into()),
-        secrets: Vec::new(),
-        sandbox: None,
         notices,
-        scheduled: Vec::new(),
+        ..crate::common::stub_agent("triage")
     }
 }
 

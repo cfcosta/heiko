@@ -666,11 +666,11 @@ fn sidebar(
         ))
         .child({
             let phones_plugin = if !in_drawer
-                && let Some(erased) =
-                    heiko_ui_state::plugins::registry().get("heiko-phones")
-                && let Some(first_page) = erased.pages().first()
+                && heiko_ui_state::plugins::registry()
+                    .get("heiko-phones")
+                    .is_some()
             {
-                Some(first_page.name.to_owned())
+                Some("phones".to_owned())
             } else {
                 None
             };

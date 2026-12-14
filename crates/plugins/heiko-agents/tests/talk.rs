@@ -7,15 +7,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{path::Path, sync::Arc};
 
 use heiko_agents::{
     Act,
@@ -24,28 +16,15 @@ use heiko_agents::{
     Settings,
     Status,
     clock::FakeClock,
-    env::Env,
     event::{Batch, Event, Kind, Message},
     message_data,
 };
-use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
 use heiko_tools::artifact_grant::ArtifactMetadata;
-use heiko_ui_plugin::{
-    Conversations,
-    HostHalf,
-    RepoCtx,
-    RunCtx,
-    RunKind,
-    Services,
-    Turn,
-    registry::HostFuture,
-};
-use heiko_vcs::{CheckoutRepo, Identity};
+use heiko_ui_plugin::{HostHalf, RepoCtx, RunCtx, RunKind, Services, Turn};
 use serde_json::{Value, json};
 
-/// 2026-10-12T08:00:00Z.
-const NOW: i64 = 1_791_792_000;
+use crate::common::{self, MONDAY_EIGHT as NOW, SimpleHost};
 
 /// An agent that hears messages, in its `inbox`.
 const LISTENS: &str = r#"
@@ -61,123 +40,10 @@ return heiko.agent { triggers = { morning = { at = "09:00" } },
 }
 "#;
 
-#[derive(Default)]
-struct Host {
-    running: AtomicBool,
-    turns: Mutex<Vec<Turn>>,
-    /// The tokens each agent used today.
-    used: Mutex<BTreeMap<String, u64>>,
-    secrets: std::sync::OnceLock<SecretStore>,
-}
-
-impl Conversations for Host {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn chat(
-        &self,
-        repo: &str,
-        _run: Option<&str>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let chat = format!("chat-of-{repo}");
-        Box::pin(async move { Ok(chat) })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        self.turns.lock().unwrap().push(turn);
-        Box::pin(async { Ok(()) })
-    }
-}
-
-/// The host as the agents reach it, its conversations its own.
-struct HostEnv(Arc<Host>);
-
-impl Env for HostEnv {
-    fn refresh(&self) {}
-
-    fn settings(&self, _agent: &str) -> Settings {
-        Settings::default()
-    }
-
-    fn save_settings(
-        &self,
-        _agent: &str,
-        _settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn used_since(
-        &self,
-        agent: &str,
-        _since: i64,
-    ) -> HostFuture<'_, anyhow::Result<u64>> {
-        let used = self.0.used.lock().unwrap().get(agent).copied();
-        Box::pin(async move { Ok(used.unwrap_or(0)) })
-    }
-
-    fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        Some(self.0.clone())
-    }
-
-    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        Some(Arc::new(heiko_vcs::JjVcs {
-            identity: Identity::default(),
-        }))
-    }
-
-    fn luau_packages(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
-    }
-
-    fn agent_policy(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
-        Some(crate::built_in_policy())
-    }
-
-    fn secrets(&self, agent: &str) -> SecretStore {
-        let store = self.0.secrets.get().expect("the fixture sets it").clone();
-        SecretStore::of_agent(
-            store.path().parent().expect("a directory"),
-            agent,
-        )
-    }
-
-    fn call_tool<'a>(
-        &'a self,
-        _checkout: &'a Path,
-        name: &'a str,
-        _args: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        let error = format!("no {name} here");
-        Box::pin(async move { Err(error) })
-    }
-
-    fn fetch<'a>(
-        &'a self,
-        _agent: &'a str,
-        _spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async { Err("offline".into()) })
-    }
-}
-
 struct Fixture {
     home: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    host: Arc<Host>,
+    host: Arc<SimpleHost>,
     agents: Agents,
 }
 
@@ -187,22 +53,14 @@ impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         for (name, source) in [("triage", LISTENS), ("digest", DEAF)] {
-            CheckoutRepo::init(
-                home.path().join("agents").join(name),
-                Identity::default(),
-                &heiko_agents::package(name, source),
-            )
-            .unwrap();
+            common::init_agent_repo(home.path(), name, source);
         }
         let clock = Arc::new(FakeClock::new(NOW, 0));
-        let host = Arc::new(Host::default());
-        host.secrets
-            .set(SecretStore::in_dir(&home.path().join("config")))
-            .unwrap();
+        let host = SimpleHost::new(&home.path().join("config"));
         let agents = Agents::at(
             home.path().join("agents"),
             home.path().join("state"),
-            Arc::new(HostEnv(host.clone())),
+            host.clone(),
             clock.clone(),
         );
         block_on_io(agents.registry().scan());
@@ -229,7 +87,7 @@ impl Fixture {
     fn tick_past_window(&self) -> Vec<Turn> {
         self.clock.advance(Settings::default().window_secs as i64);
         block_on_io(self.agents.tick());
-        std::mem::take(&mut *self.host.turns.lock().unwrap())
+        std::mem::take(&mut *self.host.conversation.turns.lock().unwrap())
     }
 }
 

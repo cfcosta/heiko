@@ -62,7 +62,7 @@ fn each_tools_details_read_as_its_own_card() {
         change_diff::ChangeDiff,
         change_log::ChangeLog,
         change_status::ChangeStatus,
-        commit_card::Commit,
+        commit::Commit,
     };
     let repo = Repo::new();
     repo.write("a.txt", "a\n");

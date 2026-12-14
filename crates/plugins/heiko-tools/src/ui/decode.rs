@@ -61,23 +61,11 @@ pub fn artifact_status(data: &CallData) -> Option<ArtifactStatus> {
     Some(ArtifactStatus::Unavailable(reason.to_owned()))
 }
 
-/// Why a finished call's artifact was not kept, when the tool said so.
-/// Provenance is the inspector's; a card mentions the artifact only
-/// when keeping it failed.
-pub(crate) fn artifact_error(data: &CallData) -> Option<ArtifactStatus> {
-    data.result
-        .as_ref()
-        .and_then(|result| result.details.as_ref())
-        .and_then(|details| details.get("artifact_error"))
-        .and_then(Value::as_str)
-        .map(|error| ArtifactStatus::Unavailable(error.to_owned()))
-}
-
 /// Compact title and quiet metadata for one artifact in the narrow inspector.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ArtifactSummary {
-    pub(crate) title: String,
-    pub(crate) meta: String,
+pub struct ArtifactSummary {
+    pub title: String,
+    pub meta: String,
 }
 
 fn short_prefix(text: &str, max_chars: usize) -> &str {
@@ -179,7 +167,7 @@ fn parse_source_path(source: &str) -> Option<(String, Option<String>)> {
     Some((basename.to_owned(), parent))
 }
 
-pub(crate) fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
+pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
     let short_id = short_prefix(&grant.artifact.id, 8);
     let short_digest = short_prefix(&grant.artifact.digest, 8);
     let source = grant.source.trim();

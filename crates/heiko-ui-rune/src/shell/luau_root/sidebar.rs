@@ -209,12 +209,11 @@ impl Index {
         index.shell(state, "nav-plugins", "Plugins", None, ShellRoute::Plugins);
         index.shell(state, "nav-history", "History", None, ShellRoute::History);
         if !compact
-            && let Some(page) = heiko_ui_state::plugins::registry()
+            && heiko_ui_state::plugins::registry()
                 .get("heiko-phones")
-                .and_then(|plugin| {
-                    plugin.pages().first().map(|page| page.name.to_owned())
-                })
+                .is_some()
         {
+            let page = "phones".to_owned();
             index.link("nav-pairing", "Phones", None, matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones"), Target::Workspace(Route::Plugin {
                 plugin: "heiko-phones".into(),
                 page,

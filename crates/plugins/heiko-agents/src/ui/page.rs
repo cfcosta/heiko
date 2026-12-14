@@ -1,5 +1,5 @@
-//! The Agents page and the New agent form, each a view tree (ADR 0045)
-//! in the frame the interface gives a page.
+//! The Agents page, as a view tree (ADR 0045) in the frame the
+//! interface gives a page.
 
 use heiko_ui_plugin::{
     ViewCx,
@@ -9,30 +9,18 @@ use serde_json::{Value, json};
 
 use super::{
     AgentsUi,
-    CAP,
-    Form,
     GO,
     KEYS,
-    MCP,
-    MODEL,
-    NAME_INPUT,
     NEW,
     OPEN,
-    OVERVIEW,
-    PURPOSE_INPUT,
     SECTION,
-    SERVERS,
-    SET,
-    START,
     WAKES,
-    WINDOW,
     act_button,
     allowance,
     allowance_bars,
     allowance_share,
     events,
     gap,
-    segments,
     small,
     state_mark,
     told,
@@ -453,170 +441,4 @@ fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
         Node::Stack { children: column },
         Node::Stack { children: foot },
     ]
-}
-
-/// The New agent form: a name, what it should do, its model, cap and
-/// window. Once the host made it, its conversation opens.
-pub(super) fn new_agent(view: &mut ViewCx<'_, AgentsUi>) -> Node {
-    let form = Form::of(view);
-    let servers = super::mcp_servers(view.data_of(MCP));
-    let taken = {
-        let name = form.chosen_name();
-        view.data.agent(&name).is_some()
-            && form.making.as_deref() != Some(name.as_str())
-    };
-    new_agent_tree(&form, &servers, taken, view.data)
-}
-
-/// The form's tree: `servers` are the person's MCP servers, and `taken`
-/// whether an agent has the name it would take.
-fn new_agent_tree(
-    form: &Form,
-    servers: &[String],
-    taken: bool,
-    overview: &crate::Overview,
-) -> Node {
-    // A setting of the form: what it decides, and its choices, the one
-    // chosen raised. A click keeps the choice under `key`.
-    let set = |text: &str, choices: Vec<(String, Value)>, on: Value, key| {
-        Node::Setting {
-            label: text.into(),
-            children: vec![segments(choices, on, SET, json!({ "key": key }))],
-        }
-    };
-    let suggested = form.suggested();
-    let name = form.chosen_name();
-    let mut page = vec![
-        Node::Header {
-            title: "New agent".into(),
-            meta: vec![],
-            actions: vec![],
-        },
-        Node::heading("Name"),
-        Node::Input {
-            id: NAME_INPUT.into(),
-            placeholder: Some(if suggested.is_empty() {
-                "pr-triage".into()
-            } else {
-                suggested.clone()
-            }),
-            multiline: false,
-            submit: None,
-            keep: true,
-            secret: false,
-            local: false,
-            focus: None,
-        },
-    ];
-    if form.name.trim().is_empty() && !suggested.is_empty() {
-        page.push(Node::rich(format!(
-            "Left empty, it is named `{suggested}`."
-        )));
-    }
-    if !name.is_empty() && !crate::valid_name(&name) {
-        page.push(told(
-            State::Stopped,
-            "Lower-case letters, digits and dashes, starting with a letter.",
-        ));
-    }
-    if taken {
-        page.push(told(State::Stopped, "An agent has this name already."));
-    }
-    page.push(Node::heading("What it should do"));
-    page.push(Node::Input {
-        id: PURPOSE_INPUT.into(),
-        placeholder: Some(
-            "Watch new pull requests on heiko-agent, label them, and tell me \
-             when one touches auth."
-                .into(),
-        ),
-        multiline: true,
-        submit: None,
-        keep: true,
-        secret: false,
-        local: false,
-        focus: None,
-    });
-    // The model is kept by its id, the default's too, so the choice
-    // shown is the one the agent is made with.
-    let default_model = overview.default_model();
-    page.push(set(
-        "Model",
-        overview
-            .available_models()
-            .into_iter()
-            .map(|id| (id.clone(), json!(id)))
-            .collect(),
-        json!(form.model.as_deref().unwrap_or(&default_model)),
-        MODEL,
-    ));
-    page.push(set(
-        "Most it may use a day",
-        [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000]
-            .into_iter()
-            .map(|cap: u64| (super::cap_label(cap), json!(cap)))
-            .collect(),
-        json!(form.daily_cap),
-        CAP,
-    ));
-    page.push(set(
-        "Gather events for",
-        [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "5 min")]
-            .into_iter()
-            .map(|(seconds, text): (u64, &str)| {
-                (text.to_owned(), json!(seconds))
-            })
-            .collect(),
-        json!(form.window_secs),
-        WINDOW,
-    ));
-    if !servers.is_empty() {
-        page.push(Node::heading("MCP servers it starts with"));
-        page.extend(servers.iter().map(|server| {
-            let on = form.servers.contains(server);
-            let mut next = form.servers.clone();
-            if on {
-                next.remove(server);
-            } else {
-                next.insert(server.clone());
-            }
-            let next = if next.is_empty() {
-                Value::Null
-            } else {
-                json!(next)
-            };
-            // A click keeps the servers with this one put in or taken
-            // out.
-            Node::Switch {
-                label: server.clone(),
-                detail: None,
-                on,
-                action: SET.into(),
-                args: json!({ "key": SERVERS, "value": next }),
-            }
-        }));
-    }
-    if let Some(error) = &form.error {
-        page.push(told(State::Stopped, error));
-    }
-    page.push(Node::row([
-        Node::Spacer,
-        Node::ghost_button(
-            "Cancel",
-            ButtonSize::default(),
-            GO,
-            json!({ "page": OVERVIEW }),
-        ),
-        Node::primary_button(
-            if form.making.is_some() {
-                "Starting it…"
-            } else {
-                "Start it"
-            },
-            ButtonSize::default(),
-            START,
-            Value::Null,
-        ),
-    ]));
-    Node::Stack { children: page }
 }

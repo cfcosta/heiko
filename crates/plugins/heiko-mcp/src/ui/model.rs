@@ -1,9 +1,7 @@
-//! Pure UI model and state logic for `heiko-mcp`, separated from `Node`
-//! and `Step` layout rendering (`page` and `card`).
+//! Pure UI model and state logic for `heiko-mcp`.
 
 use std::collections::BTreeSet;
 
-use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{CallData, Handle, ViewCx, tree::draft_key};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -392,20 +390,6 @@ pub fn shorten_path(path: &str) -> String {
     path.to_owned()
 }
 
-/// Extracts the repository directory name from a `.heiko/mcp.json` path.
-pub(super) fn repo_label(path: &str) -> String {
-    let trimmed = path
-        .strip_suffix("/.heiko/mcp.json")
-        .or_else(|| path.strip_suffix("\\.heiko\\mcp.json"));
-    if let Some(dir) = trimmed
-        && let Some(name) = dir.rsplit(['/', '\\']).next()
-        && !name.is_empty()
-    {
-        return name.to_owned();
-    }
-    "repo".to_owned()
-}
-
 /// Classifies a server transport string as `"http"` or `"stdio"`.
 pub fn transport_kind(transport: &str) -> &'static str {
     if transport.starts_with("http://") || transport.starts_with("https://") {
@@ -424,24 +408,6 @@ pub fn scope_label(server: &ServerRow) -> &str {
     } else {
         "global"
     }
-}
-
-/// Summary label for a server's collapsible tools/capabilities section.
-pub(super) fn capabilities_summary(server: &ServerRow) -> String {
-    let mut parts = Vec::new();
-    if !server.tools.is_empty() {
-        parts.push(counted(server.tools.len(), "tool"));
-    }
-    if !server.resources.is_empty() {
-        parts.push(counted(server.resources.len(), "resource"));
-    }
-    if !server.templates.is_empty() {
-        parts.push(counted(server.templates.len(), "template"));
-    }
-    if !server.prompts.is_empty() {
-        parts.push(counted(server.prompts.len(), "prompt"));
-    }
-    parts.join(" · ")
 }
 
 /// A state as the page says it.
@@ -478,26 +444,6 @@ pub fn sign_in_line(server: &ServerRow) -> Option<String> {
         parts.push("refreshes".to_owned());
     }
     Some(parts.join(" · "))
-}
-
-/// Where a server comes from and whether its connection is shared:
-/// `settings · shared` or `user file · per repository`.
-pub(super) fn origin(server: &ServerRow) -> String {
-    let mut parts = vec![server.defined.label()];
-    if server.shared {
-        parts.push("shared");
-    }
-    if per_repo(server) {
-        parts.push("per repository");
-    }
-    parts.join(" · ")
-}
-
-/// Whether `server` is one of the user's that is on and runs once per
-/// repository: its `cwd` is relative, or a project turned it off for
-/// itself alone.
-fn per_repo(server: &ServerRow) -> bool {
-    !server.shared && server.defined != Defined::Repo && server.enabled
 }
 
 /// Why the page cannot turn `server` on here, when it cannot: its
@@ -538,18 +484,6 @@ pub fn hints(annotations: &Annotations) -> Vec<&'static str> {
         hints.push("open world");
     }
     hints
-}
-
-/// Whether the server offers resources, templates or prompts.
-pub(super) fn has_more(server: &ServerRow) -> bool {
-    !server.resources.is_empty()
-        || !server.templates.is_empty()
-        || !server.prompts.is_empty()
-}
-
-/// A description's first line.
-pub(super) fn first_line(text: &str) -> String {
-    text.lines().next().unwrap_or_default().to_owned()
 }
 
 /// What a card shows of a call to an MCP tool.

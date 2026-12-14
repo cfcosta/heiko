@@ -188,3 +188,23 @@ pub(super) fn run_command(
         view,
     );
 }
+
+/// `/plugin <what>`: a chat in the plugins repository, with the skill
+/// loaded and the person's words as its task.
+pub(super) fn start_plugin_chat(
+    args: &str,
+    view: &mut ViewCx<'_, LuauPluginsUi>,
+) {
+    if args.is_empty() {
+        view.handle.composer("/plugin ");
+        return;
+    }
+    // Its project's id is given by the host, never made from its name.
+    let Some(project) = view.data.own_project.clone() else {
+        view.handle
+            .note("The plugins repository is not listed yet.");
+        return;
+    };
+    view.handle
+        .start(project, format!("/{} {args}", crate::SKILL));
+}

@@ -14,150 +14,29 @@
 )]
 
 use std::{
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use futures_util::{SinkExt, StreamExt};
-use heiko_agents::{
-    Agents,
-    Settings,
-    Trigger,
-    clock::FakeClock,
-    env::Env,
-    event::Message,
-};
+use heiko_agents::{Agents, Trigger, clock::FakeClock};
 use heiko_net::secrets::SecretStore;
-use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
 use heiko_vcs::{Checkout, CheckoutRepo, Identity};
-use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+use crate::common::{self, MONDAY_EIGHT, SimpleHost};
+
 /// The secret the streams' headers name, and its value.
 const SECRET: &str = "ci";
 const VALUE: &str = "s3cr3t-stream-token";
 
-#[derive(Default)]
-struct Conversation {
-    turns: Mutex<Vec<Turn>>,
-}
-
-impl Conversations for Conversation {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn chat(
-        &self,
-        repo: &str,
-        _run: Option<&str>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let chat = format!("chat-of-{repo}");
-        Box::pin(async move { Ok(chat) })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        false
-    }
-
-    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        self.turns.lock().unwrap().push(turn);
-        Box::pin(async { Ok(()) })
-    }
-}
-
-struct Host {
-    conversation: Arc<Conversation>,
-    secrets: SecretStore,
-}
-
-impl Env for Host {
-    fn refresh(&self) {}
-
-    fn settings(&self, _agent: &str) -> Settings {
-        // Every event goes to a turn at the next tick.
-        Settings {
-            window_secs: 0,
-            ..Settings::default()
-        }
-    }
-
-    fn save_settings(
-        &self,
-        _agent: &str,
-        _settings: Settings,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn used_since(
-        &self,
-        _agent: &str,
-        _since: i64,
-    ) -> HostFuture<'_, anyhow::Result<u64>> {
-        Box::pin(async { Ok(0) })
-    }
-
-    fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        Some(self.conversation.clone())
-    }
-
-    fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        Some(Arc::new(heiko_vcs::JjVcs {
-            identity: Identity::default(),
-        }))
-    }
-
-    fn luau_packages(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
-    }
-
-    fn agent_policy(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::agent_policy::AgentPolicy>> {
-        Some(crate::built_in_policy())
-    }
-
-    fn secrets(&self, agent: &str) -> SecretStore {
-        let store = self.secrets.clone();
-        SecretStore::of_agent(
-            store.path().parent().expect("a directory"),
-            agent,
-        )
-    }
-
-    fn call_tool<'a>(
-        &'a self,
-        _checkout: &'a Path,
-        _name: &'a str,
-        _args: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async { Err("no tools here".into()) })
-    }
-
-    fn fetch<'a>(
-        &'a self,
-        _agent: &'a str,
-        _spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async { Err("no requests here".into()) })
-    }
-}
-
 struct Fixture {
     home: tempfile::TempDir,
-    host: Arc<Host>,
+    host: Arc<SimpleHost>,
     agents: Agents,
 }
 
@@ -166,26 +45,18 @@ impl Fixture {
     /// in the store.
     async fn new(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        CheckoutRepo::init(
-            home.path().join("agents").join("watch"),
-            Identity::default(),
-            &heiko_agents::package("watch", source),
-        )
-        .unwrap();
-        let secrets = SecretStore::in_dir(&home.path().join("config"));
-        SecretStore::of_agent(&home.path().join("config"), "watch")
+        common::init_agent_repo(home.path(), "watch", source);
+        let config_dir = home.path().join("config");
+        SecretStore::of_agent(&config_dir, "watch")
             .set(SECRET, VALUE)
             .await
             .unwrap();
-        let host = Arc::new(Host {
-            conversation: Arc::default(),
-            secrets,
-        });
+        let host = SimpleHost::immediate(&config_dir);
         let agents = Agents::at(
             home.path().join("agents"),
             home.path().join("state"),
             host.clone(),
-            Arc::new(FakeClock::new(1_791_792_000, 0)),
+            Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
         )
         .with_stream_waits(
             Duration::from_millis(20),
@@ -197,39 +68,21 @@ impl Fixture {
 
     /// The events every turn heard so far, by id.
     fn heard(&self) -> Vec<(String, String)> {
-        self.host
-            .conversation
-            .turns
-            .lock()
-            .unwrap()
-            .iter()
-            .flat_map(|turn| Message::parse(&turn.text).unwrap().events)
-            .map(|event| (event.id, event.data))
-            .collect()
+        self.host.conversation.heard_ids()
     }
 
     async fn trigger(&self, name: &str) -> Option<Trigger> {
-        self.agents.overview().await.agents[0]
-            .triggers
-            .iter()
-            .find(|trigger| trigger.name == name)
-            .cloned()
+        common::find_trigger(&self.agents, name).await
     }
 
     /// Ticks until `done` holds, for at most ten seconds.
     async fn until<F: Future<Output = bool>>(
         &self,
         what: &str,
-        mut done: impl FnMut() -> F,
+        done: impl FnMut() -> F,
     ) {
-        for _ in 0..500 {
-            self.agents.tick().await;
-            if done().await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("never: {what}; heard {:?}", self.heard());
+        common::tick_until(&self.agents, &self.host.conversation, what, done)
+            .await;
     }
 }
 

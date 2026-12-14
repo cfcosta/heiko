@@ -40,8 +40,7 @@ use heiko_ui_plugin::{
 use heiko_vcs::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
-/// 2026-10-12T08:00:00Z, a Monday, in UTC.
-const MONDAY_EIGHT: i64 = 1_791_792_000;
+use crate::common::{self, MONDAY_EIGHT};
 
 const AGENT: &str = r#"
 local heiko = require("heiko")
@@ -293,15 +292,13 @@ impl Env for Host {
     }
 
     fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        Some(Arc::new(heiko_vcs::JjVcs {
-            identity: Identity::default(),
-        }))
+        common::default_vcs()
     }
 
     fn luau_packages(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+        common::default_luau_packages()
     }
 
     fn agent_policy(
@@ -328,10 +325,7 @@ impl Env for Host {
 
     fn secrets(&self, agent: &str) -> SecretStore {
         let store = self.secrets.get().expect("the fixture sets it").clone();
-        SecretStore::of_agent(
-            store.path().parent().expect("a directory"),
-            agent,
-        )
+        common::agent_secrets(&store, agent)
     }
 
     fn call_tool<'a>(
@@ -385,12 +379,7 @@ impl Fixture {
     /// The agent `greet` with `source` as its `src/agent.luau`.
     fn with(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        CheckoutRepo::init(
-            home.path().join("agents").join("greet"),
-            Identity::default(),
-            &heiko_agents::package("greet", source),
-        )
-        .unwrap();
+        common::init_agent_repo(home.path(), "greet", source);
         // Made as `Agents::create` makes one: with the chat it talks in.
         let kept = home.path().join("state").join("agents");
         std::fs::create_dir_all(&kept).unwrap();

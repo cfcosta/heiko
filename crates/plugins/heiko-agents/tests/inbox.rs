@@ -30,18 +30,7 @@ const KEY_NAMES: [&str; 4] = ["github", "linear", "sentry", "slack"];
 
 fn agent(name: &str, status: Status, keys: &[Option<bool>]) -> Agent {
     Agent {
-        name: name.into(),
-        purpose: String::new(),
         status,
-        triggers: Vec::new(),
-        versions: Vec::new(),
-        used_today: 0,
-        cap_today: 1_000_000,
-        queued: 0,
-        last: None,
-        model: "gpt-6-luna".into(),
-        effort: "low".into(),
-        chat: None,
         secrets: KEY_NAMES
             .iter()
             .zip(keys)
@@ -52,9 +41,7 @@ fn agent(name: &str, status: Status, keys: &[Option<bool>]) -> Agent {
                 })
             })
             .collect(),
-        sandbox: None,
-        notices: Vec::new(),
-        scheduled: Vec::new(),
+        ..crate::common::stub_agent(name)
     }
 }
 

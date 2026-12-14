@@ -7,9 +7,7 @@
 //! The connections behind them are `heiko-mcp-host`'s (ADR 0030). What
 //! it draws is a view tree (ADR 0045).
 
-pub mod card;
 pub mod model;
-pub mod page;
 
 use std::collections::BTreeSet;
 
@@ -20,7 +18,6 @@ use heiko_ui_plugin::{
     ListedCommand,
     Manifest,
     NavEntry,
-    Page,
     PluginStatus,
     UiPlugin,
     ViewCx,
@@ -493,15 +490,8 @@ impl UiPlugin for McpUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .settings(page::settings_pane)
-            .page(
-                Page::new("servers", page::render)
-                    .framed()
-                    .title(|_| "MCP servers".to_owned()),
-            )
             .contribute(points::SIDEBAR_PROJECT, sidebar)
             .contribute_many(points::INBOX, inbox)
-            .contribute(points::CARD, card::card)
             .contribute(points::STATUS, status)
             .listed_commands(commands, run_prompt)
     }

@@ -1,10 +1,5 @@
-//! heiko-direnv's UI (ADR 0017): the question in the composer's place
-//! ([`points::COMPOSER`]), the loading and failure lines above the
-//! transcript ([`points::RUN_BANNER`]), and a toggle for each
-//! repository with an `.envrc` on its project's menu
-//! ([`points::PROJECT_MENU`]), each a view tree (ADR 0045); and the
-//! question again as an item of the project's inbox
-//! ([`points::INBOX`]), answered there.
+//! heiko-direnv's UI (ADR 0017): `.envrc` questions as items of the
+//! project's inbox ([`points::INBOX`]), answered there.
 
 pub mod view;
 
@@ -56,15 +51,10 @@ impl UiPlugin for DirenvUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new()
-            .contribute(points::COMPOSER, view::question)
-            .contribute(points::RUN_BANNER, view::card)
-            .contribute(points::PROJECT_MENU, view::menu_entry)
-            .contribute_many(points::INBOX, view::inbox)
-            .settings(view::settings_pane)
+        Manifest::new().contribute_many(points::INBOX, view::inbox)
     }
 
-    /// Every tree's buttons and switches carry the act they ask for.
+    /// Carry out the act an inbox action asks for.
     fn on_action(
         &self,
         action: &str,

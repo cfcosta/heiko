@@ -26,22 +26,9 @@ fn trigger(kind: TriggerKind) -> Trigger {
 
 fn agent(name: &str, triggers: Vec<Trigger>) -> Agent {
     Agent {
-        name: name.into(),
-        purpose: String::new(),
-        status: Status::Waiting,
         triggers,
-        versions: Vec::new(),
         used_today: 500_000,
-        cap_today: 1_000_000,
-        queued: 0,
-        last: None,
-        model: "gpt-6-luna".into(),
-        effort: "low".into(),
-        chat: None,
-        secrets: Vec::new(),
-        sandbox: None,
-        notices: Vec::new(),
-        scheduled: Vec::new(),
+        ..crate::common::stub_agent(name)
     }
 }
 

@@ -49,7 +49,6 @@ mod actions;
 mod chrome;
 mod commands;
 mod embed;
-mod manager;
 mod pages;
 mod run;
 mod state;
@@ -77,11 +76,10 @@ use chrome::{
     setup_steps,
 };
 pub use commands::read_command;
-use commands::{command_popover, commands, run_command};
+use commands::{command_popover, commands, run_command, start_plugin_chat};
 pub(crate) use embed::rewrite;
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
-use manager::start_plugin_chat;
 use pages::page;
 pub use pages::{app_page_link, entry_link, project_page_link};
 use run::{

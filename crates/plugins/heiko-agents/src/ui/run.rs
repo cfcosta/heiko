@@ -1,197 +1,27 @@
-//! What an agent's conversation shows around it: a banner with where it
-//! stands, a panel in the inspector, and its events as cards. Each is a
-//! view tree (ADR 0045).
+//! What wakes an agent and the keys it needs, as view tree rows
+//! (ADR 0045) for the Agents page sections.
 
-use heiko_ui_plugin::{
-    ViewCx,
-    points::{AtMessage, AtRun},
-    tree::{ButtonSize, Kind, Node, State, Tone},
-};
-use serde_json::Value;
+use heiko_ui_plugin::tree::{Kind, Node, State, Tone};
 
 use super::{
-    AgentsUi,
-    DETAILS,
     SAVE_SECRET,
     SECRET_NAME_INPUT,
     SECRET_VALUE_INPUT,
     act_button,
-    allowance_bars,
-    allowance_share,
-    events,
-    gap,
     small,
-    state_mark,
-    told,
 };
-use crate::{Act, Agent, Status, event::Message};
-
-/// Above an agent's conversation: the agent, where it stands, its model,
-/// and the way to pause it or let it go on.
-pub(super) fn banner(
-    at: &AtRun,
-    view: &mut ViewCx<'_, AgentsUi>,
-) -> Option<Node> {
-    let agent = super::agent_of_run(&at.run, view)?;
-    Some(banner_tree(agent, view.compact))
-}
-
-/// The banner's tree: one line, where it stands said by its icon. On a
-/// phone the panel is in the run's sheet: what the agent left the
-/// person opens it from here.
-pub fn banner_tree(agent: &Agent, compact: bool) -> Node {
-    let paused = agent.status == Status::Paused;
-    let name = agent.name.clone();
-    let mut line = format!("{} · {} effort", agent.model, agent.effort);
-    if agent.queued > 0 {
-        line.push_str(&format!(" · {} waiting", events(agent.queued)));
-    }
-    let mut head = vec![
-        state_mark(&agent.status),
-        Node::mono(agent.name.clone()),
-        Node::quiet_mono(line),
-        Node::Spacer,
-    ];
-    let waits = agent.waits_on_you();
-    if compact && waits > 0 {
-        head.push(Node::primary_button(
-            format!("{waits} for you"),
-            ButtonSize::default(),
-            DETAILS,
-            Value::Null,
-        ));
-    }
-    head.push(if paused {
-        act_button("Resume", Kind::Ghost, &Act::Resume { agent: name })
-    } else {
-        act_button("Pause", Kind::Ghost, &Act::Pause { agent: name })
-    });
-    Node::Row { children: head }
-}
-
-/// The agent's panel in the inspector: what it left the person, how
-/// much of the day's allowance it used, what wakes it, its keys and its
-/// versions.
-pub(super) fn panel(
-    at: &AtRun,
-    view: &mut ViewCx<'_, AgentsUi>,
-) -> Option<Node> {
-    let agent = super::agent_of_run(&at.run, view)?;
-    let draft = |key: &str| {
-        view.ui_value(key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
-    Some(panel_tree(agent, &draft))
-}
-
-/// The panel's tree, its fields' drafts read with `draft`.
-pub fn panel_tree(
-    agent: &Agent,
-    draft: &dyn Fn(&str) -> Option<String>,
-) -> Node {
-    // A section: its head, with `meta` at its end, over its rows.
-    let headed = |title: &str, meta: Option<Node>, children: Vec<Node>| {
-        let mut section = vec![Node::Header {
-            title: title.to_owned(),
-            meta: meta.into_iter().collect(),
-            actions: vec![],
-        }];
-        section.extend(children);
-        Node::Stack { children: section }
-    };
-    // The same, with a count when there is one.
-    let section = |title: &str, count: usize, children: Vec<Node>| {
-        headed(
-            title,
-            (count > 0).then(|| Node::num(count.to_string())),
-            children,
-        )
-    };
-    let mut panel = Vec::new();
-    let left = super::notices::rows(agent, false, draft);
-    if !left.is_empty() {
-        // What waits on the person is counted hot.
-        let count = Node::Badge {
-            text: left.len().to_string(),
-            hot: true,
-        };
-        panel.push(headed("For you", Some(count), Node::ruled(left)));
-        panel.push(gap());
-    }
-    // Today: the share of the allowance at the head's end, over its
-    // bars.
-    let mut today = vec![
-        Node::Header {
-            title: "Today".into(),
-            meta: vec![Node::num(format!(
-                "{} of today's allowance",
-                allowance_share(agent)
-            ))],
-            actions: vec![],
-        },
-        allowance_bars(agent),
-    ];
-    if agent.status == Status::AtCap {
-        today.push(Node::row([small(act_button(
-            super::ALLOW_MORE,
-            Kind::Primary,
-            &Act::AllowMore {
-                agent: agent.name.clone(),
-            },
-        ))]));
-    }
-    panel.push(Node::Stack { children: today });
-    let wakes = wakes(agent, PANEL_ROOM);
-    panel.push(gap());
-    panel.push(section(
-        "What wakes it",
-        agent.triggers.len() + agent.scheduled.len(),
-        wakes,
-    ));
-    panel.push(gap());
-    panel.push(section("Keys", agent.secrets.len(), secrets(agent)));
-    if !agent.versions.is_empty() {
-        panel.push(gap());
-        panel.push(section(
-            "Versions",
-            0,
-            Node::ruled(agent.versions.iter().map(version_row)),
-        ));
-    }
-    if let Some(problem) = &agent.sandbox {
-        panel.push(gap());
-        panel.push(section("Commands", 0, vec![told(State::Flagged, problem)]));
-    }
-    if let Status::Broken { error } = &agent.status {
-        panel.push(gap());
-        panel.push(section(
-            "Broken",
-            0,
-            vec![Node::toned_mono(error.clone(), Tone::Bad)],
-        ));
-    }
-    Node::Stack { children: panel }
-}
+use crate::{Act, Agent};
 
 /// How many characters wide the kind of a thing that wakes the agent
 /// is set: the longest, `schedule`.
 const KIND_WIDTH: usize = 8;
 
-/// How many characters of what wakes it a row of the narrow panel has
+/// How many characters of what wakes it a row on a page of its own has
 /// room for, beside its kind and when.
-const PANEL_ROOM: usize = 22;
-
-/// The same on a page of its own.
 pub(super) const PAGE_ROOM: usize = 96;
 
 /// How many of those characters a row's "drop" takes.
 const DROP_ROOM: usize = 6;
-
-/// What kind of thing wakes it, in mono: bad when it is `failing`.
-fn kind(label: &str, failing: bool) -> Node {
-    Node::toned_mono(label, if failing { Tone::Bad } else { Tone::Info })
-}
 
 /// The kind at the head of a row of what wakes the agent: on one line,
 /// filled to [`KIND_WIDTH`] so every row's text starts in one column.
@@ -392,82 +222,4 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
         focus: None,
     });
     rows
-}
-
-/// A version of its `src/agent.luau`, which its icon says is live,
-/// failed and was never live, or one before.
-fn version_row(version: &crate::Version) -> Node {
-    let passed = version.tests.iter().filter(|test| test.passed).count();
-    let state = if version.live {
-        Node::status(State::Met, "live")
-    } else if version.error.is_some() {
-        Node::status(State::Stopped, "never live")
-    } else {
-        Node::status(State::Done, "one before")
-    };
-    let short: String = version.commit.chars().take(8).collect();
-    let mut row = vec![Node::row([
-        state,
-        Node::text(version.summary.clone()),
-        Node::quiet_mono(short),
-    ])];
-    if !version.tests.is_empty() {
-        row.push(Node::toned_mono(
-            format!("{passed} of {} tests", version.tests.len()),
-            if passed == version.tests.len() {
-                Tone::Good
-            } else {
-                Tone::Bad
-            },
-        ));
-    }
-    Node::Stack { children: row }
-}
-
-/// An event message, drawn as the batch it is: how many came and when,
-/// then a ruled row each: its kind, what came with its data, and when.
-pub(super) fn event_card(
-    at: &AtMessage,
-    _view: &mut ViewCx<'_, AgentsUi>,
-) -> Option<Node> {
-    Some(event_tree(&Message::parse(&at.text)?))
-}
-
-/// The shares of the card's width an event gives its kind, what came,
-/// and when.
-const EVENT: [f32; 3] = [1., 7., 1.4];
-
-/// The event card's tree.
-pub fn event_tree(message: &Message) -> Node {
-    let head = Node::row([
-        Node::rich(format!("**{}**", events(message.events.len()))),
-        Node::Spacer,
-        Node::quiet_mono(message.span.clone()),
-    ]);
-    let rows = message
-        .events
-        .iter()
-        .map(|event| {
-            let mut what = vec![
-                Node::mono(event.trigger.clone()),
-                Node::quiet_mono(event.id.clone()),
-            ];
-            if !event.data.is_empty() && event.data != "null" {
-                what.push(Node::mono(event.data.clone()));
-            }
-            vec![
-                kind(event.kind.as_str(), false),
-                Node::Row { children: what },
-                Node::row([Node::Spacer, Node::quiet_mono(event.time.clone())]),
-            ]
-        })
-        .collect();
-    Node::stack([
-        head,
-        Node::Table {
-            head: vec![],
-            rows,
-            widths: EVENT.to_vec(),
-        },
-    ])
 }

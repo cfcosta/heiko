@@ -23,7 +23,6 @@
 //! open and close as the interface keeps them.
 
 mod inbox;
-mod layout;
 mod model;
 
 use heiko_ui_data::theme;
@@ -36,7 +35,6 @@ use heiko_ui_plugin::{
     points::{self, AtRun},
 };
 pub use inbox::{inbox, inbox_items, promotion_item_id};
-pub use layout::{Opened, body, card, inspector, inspector_tree, step};
 pub use model::{
     Action,
     ActionReply,
@@ -116,8 +114,6 @@ impl UiPlugin for CodemodeUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .contribute(points::CARD, card)
-            .contribute(points::INSPECTOR, inspector)
             .contribute_many(points::INBOX, inbox)
             .contribute(points::STATUS, |at: &AtRun, view| {
                 let scripts = view

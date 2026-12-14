@@ -3326,7 +3326,7 @@ mod tests {
         assert_eq!(status.files.len(), show.files.len());
         assert!(status.files.iter().all(|file| !file.hunks.is_empty()));
         let commit =
-            heiko_vcs::ui::commit_card::Commit::parse(&details(COMMIT_CALL))
+            heiko_vcs::ui::commit::Commit::parse(&details(COMMIT_CALL))
                 .expect("a commit");
         assert_eq!(commit.files.len(), show.files.len());
         assert_eq!(commit.left[0].path, DIFF_FILE);

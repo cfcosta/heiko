@@ -1,51 +1,15 @@
-//! heiko-vcs's UI (ADR 0017): the cards of its tools in a run's
-//! transcript (`vcs_status`, `vcs_diff`, `vcs_show`, `vcs_log`,
-//! `vcs_commit`, the tools that only confirm, each a line with its
-//! result's word, and `spawn`, which says its task), and
-//! the pieces heiko's landings draw changes with.
-//!
-//! The host builds the plugin's tools with the run's workspace, which
-//! they act on (`heiko-vcs-host`); this UI draws what they return. Each
-//! card is a view tree (ADR 0045): which of a diff card's files show
-//! their hunks and the change picked in a log are the plugin's UI state,
-//! under [`Card::file_key`] and [`pick_key`].
+//! heiko-vcs's UI data and state keys (ADR 0017, ADR 0045): change
+//! parsing for `vcs_status`, `vcs_diff`, `vcs_show`, `vcs_log`, and
+//! `vcs_commit`, plus UI state keys under [`file_id`] and [`pick_key`].
 
 pub mod change_diff;
 pub mod change_log;
 pub mod change_status;
 pub mod commit;
-pub mod commit_card;
-pub mod diff_card;
-pub(crate) mod landed;
-pub(crate) mod log_card;
-pub(crate) mod status_card;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::{
-    CallData,
-    Manifest,
-    UiPlugin,
-    ViewCx,
-    points::{self, AtCard},
-    step::{Body, Receipt, Step},
-    tree::{self, Node, Tone, open_key},
-    vcs::{LAND, spawned},
-};
+use heiko_ui_plugin::{Manifest, UiPlugin, ViewCx};
 use serde_json::Value;
-
-use self::{
-    change_diff::{ChangeDiff, FileDiff},
-    change_log::{Change, ChangeLog},
-    change_status::ChangeStatus,
-};
-use crate::{ChangeInfo, ChangeKind, details};
-
-/// The names the model calls the tools that only confirm by.
-const DESCRIBE: &str = "vcs_describe";
-const NEW: &str = "vcs_new";
-const RESTORE: &str = "vcs_restore";
-const RESOLVE: &str = "vcs_resolve";
-const UNDO: &str = "vcs_undo";
 
 /// The name heiko-vcs goes by in the interface.
 pub const NAME: &str = "heiko-vcs";
@@ -58,6 +22,7 @@ pub struct VcsUi;
 /// null value clearing it. A log's rows pick their change with it, and
 /// a diff's files open with it.
 const SET: &str = "set";
+
 /// The UI state key holding the change picked in a log card, as its
 /// full change id.
 pub fn pick_key(run: &RunId, call_id: &str) -> String {
@@ -74,178 +39,6 @@ pub fn file_id(run: &RunId, call_id: &str, path: &str) -> String {
 /// or none when it is already the one picked.
 pub fn pick(current: Option<&str>, change_id: &str) -> Option<String> {
     (current != Some(change_id)).then(|| change_id.to_owned())
-}
-
-/// One card as its tree is built: whose it is, and whether it is drawn
-/// on a phone.
-#[derive(Debug, Clone)]
-pub struct Card {
-    pub run: RunId,
-    pub call_id: String,
-    pub compact: bool,
-}
-
-impl Card {
-    pub fn file_id(&self, path: &str) -> String {
-        file_id(&self.run, &self.call_id, path)
-    }
-
-    /// The UI state key holding whether `path`'s hunks show.
-    pub fn file_key(&self, path: &str) -> String {
-        open_key(&self.file_id(path))
-    }
-
-    pub fn pick_key(&self) -> String {
-        pick_key(&self.run, &self.call_id)
-    }
-}
-
-/// What a tool returned, when it returned and did not fail.
-fn details(data: &CallData) -> Option<&Value> {
-    let result = data.result.as_ref().filter(|result| !result.error)?;
-    result.details.as_ref()
-}
-
-/// The working copy a confirming tool's result names.
-fn working_copy(details: &Value) -> Option<Change> {
-    let info: ChangeInfo =
-        serde_json::from_value(details.get("working_copy")?.clone()).ok()?;
-    Some(Change::new(info))
-}
-
-/// A change's first line, or that it has none.
-pub(crate) fn first_line(change: &Change) -> String {
-    match change.info.description.lines().next() {
-        Some(line) if !line.trim().is_empty() => line.trim().to_owned(),
-        _ => "(no description set)".into(),
-    }
-}
-
-/// A change as a row of a list of changes: its short id, its first
-/// line, and at its end `mark` (what the card says of it), its states
-/// and its bookmarks. A click carries out `SET` with `pick`, when
-/// given.
-pub(crate) fn change_row(
-    change: &Change,
-    mark: Option<Node>,
-    pick: Option<Value>,
-) -> Node {
-    let mut trailing: Vec<Node> = mark.into_iter().collect();
-    trailing.extend(flags(change));
-    trailing.extend(bookmarks(change));
-    Node::Change {
-        id: Some(change.short_id().to_owned()),
-        title: first_line(change),
-        mono: false,
-        named: false,
-        trailing,
-        to: None,
-        action: pick.is_some().then(|| SET.to_owned()),
-        args: pick.unwrap_or_default(),
-    }
-}
-
-/// A file that holds conflict markers, as the stopped icon.
-pub(crate) fn conflict() -> Node {
-    Node::status(tree::State::Stopped, "Conflict")
-}
-
-/// Each of the change's bookmarks, such as `main`.
-pub(crate) fn bookmarks(change: &Change) -> impl Iterator<Item = Node> + '_ {
-    change
-        .info
-        .bookmarks
-        .iter()
-        .map(|name| Node::toned_mono(name.clone(), Tone::Good))
-}
-
-/// The files a card lists before it says how many more there are.
-pub(crate) const FILES_PEEK: usize = 12;
-
-/// A file's row: its kind (`jj status`'s letter), `name` (its path),
-/// and at the end that it holds a conflict, when `conflicted`, and the
-/// lines it adds and removes.
-pub(crate) fn file_row(file: &FileDiff, name: Node, conflicted: bool) -> Node {
-    let tone = match file.kind {
-        ChangeKind::Added => Tone::Good,
-        ChangeKind::Modified => Tone::Info,
-        ChangeKind::Removed => Tone::Bad,
-    };
-    let mut row = vec![
-        Node::toned_mono(file.kind.letter().to_string(), tone),
-        name,
-        Node::Spacer,
-    ];
-    if conflicted {
-        row.push(conflict());
-    }
-    if file.binary {
-        row.push(Node::quiet_mono("binary"));
-    } else if file.added == 0
-        && file.removed == 0
-        && let Some(meta) = file.metadata_summary()
-    {
-        row.push(Node::quiet_mono(meta));
-    } else {
-        row.push(Node::toned_mono(format!("+{}", file.added), Tone::Good));
-        row.push(Node::toned_mono(format!("−{}", file.removed), Tone::Bad));
-    }
-    Node::row(row)
-}
-
-/// Each file on a [`file_row`]; then how many files are past the first
-/// [`FILES_PEEK`], and that the diff was cut, when it was.
-pub(crate) fn file_rows(
-    files: &[FileDiff],
-    truncated: bool,
-    conflicted: &dyn Fn(&str) -> bool,
-) -> Vec<Node> {
-    let mut rows: Vec<Node> = files
-        .iter()
-        .take(FILES_PEEK)
-        .map(|file| {
-            file_row(
-                file,
-                Node::mono(file.path.clone()),
-                conflicted(&file.path),
-            )
-        })
-        .collect();
-    let more = files.len().saturating_sub(FILES_PEEK);
-    if more > 0 {
-        rows.push(Node::quiet_mono(format!(
-            "+ {}",
-            heiko_ui_data::format::counted(more, "more file")
-        )));
-    }
-    if truncated {
-        rows.push(Node::quiet_mono(
-            "cut at 50 KB: files past the cut are not listed",
-        ));
-    }
-    rows
-}
-
-/// What of the change wants a look: the stopped icon while it holds a
-/// conflict, and what kind it is, `divergent` or `empty`, in an
-/// outline.
-pub(crate) fn flags(change: &Change) -> Vec<Node> {
-    let info = &change.info;
-    let kind = |text: &str| Node::Pill {
-        text: text.into(),
-        mono: false,
-    };
-    let mut flags = Vec::new();
-    if info.conflict {
-        flags.push(conflict());
-    }
-    if info.divergent {
-        flags.push(kind("divergent"));
-    }
-    if info.empty {
-        flags.push(kind("empty"));
-    }
-    flags
 }
 
 impl UiPlugin for VcsUi {
@@ -275,8 +68,6 @@ impl UiPlugin for VcsUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .contribute(points::CARD, card)
-            .contribute(points::CHANGES, landed::changes)
     }
 
     /// What a card's buttons ask: a log's pick, a diff's file opened.
@@ -294,151 +85,5 @@ impl UiPlugin for VcsUi {
         };
         let value = args.get("value").filter(|value| !value.is_null());
         view.handle.set_ui(key, value.cloned());
-    }
-}
-
-/// A body the person works in: picks, opens and links, drawn here.
-fn tree(node: Node) -> Option<Body> {
-    Some(Body::Tree {
-        node: Box::new(node),
-        folds: false,
-        inset: false,
-    })
-}
-
-/// A call to one of its tools, as a step.
-fn card(at: &AtCard, view: &mut ViewCx<'_, VcsUi>) -> Option<Step> {
-    let card = Card {
-        run: at.run.id.clone(),
-        call_id: at.call_id.clone(),
-        compact: view.compact,
-    };
-    let data = &at.data;
-    let picked = view
-        .ui_value(&card.pick_key())
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let said = |text: String| vec![Receipt::measure(text)];
-    match at.tool.as_str() {
-        // The interface draws the sub-agent it started at the row's
-        // end; the row says its task.
-        details::SPAWN => {
-            spawned(data)?;
-            let task = data.args.get("title").or_else(|| data.args.get("task"));
-            Some(Step {
-                subject: task.and_then(Value::as_str).map(str::to_owned),
-                ..Step::default()
-            })
-        }
-        details::COMMIT => {
-            let commit = details(data).and_then(commit::Commit::parse)?;
-            Some(Step {
-                subject: Some(commit_card::summary(&commit)),
-                receipt: said(commit.label()),
-                body: tree(commit_card::body(&commit)),
-                ..Step::default()
-            })
-        }
-        change_status::TOOL => {
-            let status = details(data).and_then(ChangeStatus::parse)?;
-            // The row is the tool alone, as the board `tool-states`
-            // draws it, unless a file is in conflict or left out; its
-            // files open under it.
-            Some(Step {
-                receipt: status_card::warning(&status).into_iter().collect(),
-                body: status_card::body(&status).map(|node| Body::Tree {
-                    node: Box::new(node),
-                    folds: true,
-                    inset: false,
-                }),
-                ..Step::default()
-            })
-        }
-        change_diff::DIFF_TOOL | change_diff::SHOW_TOOL => {
-            let diff = details(data).and_then(ChangeDiff::parse)?;
-            let (subject, body) = if at.tool == change_diff::SHOW_TOOL {
-                (
-                    diff_card::commit_summary(&diff),
-                    diff_card::commit_body(&diff),
-                )
-            } else {
-                let open = |path: &str| {
-                    view.ui_value(&card.file_key(path))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                };
-                (
-                    diff_card::files_summary(&diff),
-                    diff_card::files_body(&card, &diff, &open),
-                )
-            };
-            Some(Step {
-                subject: Some(subject),
-                receipt: vec![Receipt::Diff {
-                    added: diff.added() as u64,
-                    removed: diff.removed() as u64,
-                    new: false,
-                }],
-                body: tree(body),
-                ..Step::default()
-            })
-        }
-        DESCRIBE | NEW => Some(Step {
-            receipt: said(working_copy(details(data)?)?.short_id().to_owned()),
-            ..Step::default()
-        }),
-        RESTORE => {
-            let restored = details(data)?.get("restored")?.as_array()?.len();
-            Some(Step {
-                receipt: vec![match restored {
-                    0 => Receipt::measure("nothing to restore"),
-                    n => Receipt::measure(format!(
-                        "{} restored",
-                        heiko_ui_plugin::step::counted(n, "file")
-                    )),
-                }],
-                ..Step::default()
-            })
-        }
-        RESOLVE => {
-            let details = details(data)?;
-            let resolved = details.get("resolved")?.as_array()?.len();
-            let left = working_copy(details)?.info.conflict;
-            Some(Step {
-                receipt: said(if left {
-                    format!("{resolved} resolved · conflicts left")
-                } else {
-                    "0 conflicts left".into()
-                }),
-                ..Step::default()
-            })
-        }
-        UNDO => {
-            let tool = details(data)?.get("tool")?.as_str()?;
-            Some(Step {
-                receipt: said(format!("undid: {tool}")),
-                ..Step::default()
-            })
-        }
-        LAND => {
-            details(data)?
-                .get("proposed")
-                .and_then(Value::as_bool)
-                .filter(|proposed| *proposed)?;
-            Some(Step {
-                receipt: vec![Receipt::stamp("proposed", Tone::Warn)],
-                ..Step::default()
-            })
-        }
-        change_log::TOOL => {
-            let log = details(data).and_then(ChangeLog::parse)?;
-            let body = log_card::body(&card, &log, picked.as_deref());
-            Some(Step {
-                receipt: said(log.summary()),
-                body: tree(body),
-                ..Step::default()
-            })
-        }
-        _ => None,
     }
 }

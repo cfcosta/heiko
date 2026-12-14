@@ -13,15 +13,11 @@ use serde_json::{Value, json};
 use super::{
     LuauPluginsUi,
     PAGE,
-    embed::{PAGE_PARAM, PROJECT_PARAM},
-    manager::{overview, plugin_page},
+    embed::{LUAU_APP, PAGE_PARAM, PROJECT_PARAM, embed_as},
 };
 use crate::Act;
 
-/// The page of the person's own plugins (ADR 0036): each plugin of the
-/// plugins repository as a card, with where it stands, and the chats
-/// writing them. Opened for one plugin, the page is that plugin's. A
-/// view tree in the frame the interface gives a page (ADR 0045).
+/// Legacy `PAGE_PARAM` routing adapter and Luau-drawn app/project pages.
 pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     if let (Some(entry), Some(page)) = (
         view.entry().map(str::to_owned),
@@ -32,9 +28,19 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
             None => app_page(&entry, &page, view),
         };
     }
-    match view.entry().map(str::to_owned) {
-        Some(entry) => plugin_page(&entry, view),
-        None => overview(view),
+    if let Some(entry) = view.entry()
+        && let Some(page) = view
+            .data
+            .plugins
+            .iter()
+            .find(|plugin| plugin.name == entry)
+            .and_then(|plugin| plugin.app.as_ref())
+            .and_then(|app| app.page.as_ref())
+    {
+        return embed_as(page, entry, LUAU_APP);
+    }
+    Node::Empty {
+        text: String::new(),
     }
 }
 

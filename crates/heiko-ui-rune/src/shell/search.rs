@@ -337,12 +337,10 @@ fn desktop_phones_route(is_phone: bool) -> Option<Route> {
     if is_phone {
         return None;
     }
-    let erased = heiko_ui_state::plugins::registry().get("heiko-phones")?;
-    let pages = erased.pages();
-    let first_page = pages.first()?;
+    heiko_ui_state::plugins::registry().get("heiko-phones")?;
     Some(Route::Plugin {
         plugin: "heiko-phones".to_owned(),
-        page: first_page.name.to_owned(),
+        page: "phones".to_owned(),
         params: Default::default(),
     })
 }

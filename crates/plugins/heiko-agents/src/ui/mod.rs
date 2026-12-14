@@ -1,16 +1,11 @@
-//! heiko-agents' interface (ADR 0037): the Agents page and the New agent
-//! form, what an agent's conversation shows around it (a banner, a
-//! panel in the inspector, its events as cards), its settings, and its
-//! commands in every composer.
+//! heiko-agents' interface (ADR 0037): the Agents page, its commands
+//! in every composer, and its sidebar/inbox/status contributions.
 //!
 //! What it shows comes from the host as the [`Overview`]; what the
-//! person asks goes back as an [`Act`]. Each drawn one is a view tree
-//! (ADR 0045): the form's fields and choices are the interface's UI
-//! state.
+//! person asks goes back as an [`Act`].
 
 mod notices;
 mod page;
-mod pane;
 mod run;
 
 use std::sync::Arc;
@@ -43,10 +38,6 @@ pub const OVERVIEW: &str = "agents";
 
 /// The New agent form.
 pub const NEW: &str = "new-agent";
-
-/// The plugin whose data lists the person's MCP servers: the form reads
-/// their names from it, as JSON, without depending on its crate.
-const MCP: &str = "heiko-mcp";
 
 /// The person's MCP servers, by name, from heiko-mcp's data: `servers`,
 /// each with its `name`, and `enabled` unless it is off.
@@ -91,8 +82,6 @@ pub(crate) const ACT: &str = "act";
 pub(crate) const GO: &str = "go";
 /// Opens the run its arguments name: `{ "run": id }`.
 pub(crate) const OPEN: &str = "open";
-/// Opens the run's details, where a phone keeps the panel.
-pub(crate) const DETAILS: &str = "details";
 /// Sets a key of the UI state: `{ "key", "value" }`, a null value
 /// forgetting it.
 pub(crate) const SET: &str = "set";
@@ -147,26 +136,6 @@ pub(crate) fn told(state: tree::State, text: &str) -> tree::Node {
         },
         tree::Node::text(text),
     ])
-}
-
-/// A choice among `choices`, each what it says and its value, the one
-/// whose value is `picked` raised: a click carries out `action` with
-/// `args` and the choice's `value`.
-pub(crate) fn segments(
-    choices: impl IntoIterator<Item = (String, Value)>,
-    picked: Value,
-    action: &str,
-    args: Value,
-) -> tree::Node {
-    tree::Node::Segments {
-        choices: choices
-            .into_iter()
-            .map(|(label, value)| tree::Segment { label, value })
-            .collect(),
-        picked,
-        action: action.to_owned(),
-        args,
-    }
 }
 
 /// The New agent form as the UI state holds it.
@@ -369,7 +338,6 @@ pub(crate) fn on_action(
                 handle.open_run(&RunId(Arc::from(run.as_str())));
             }
         }
-        DETAILS => handle.run_details(),
         SET => {
             if let Some(key) = text("key") {
                 let value = args.get("value").filter(|value| !value.is_null());
@@ -575,12 +543,6 @@ impl UiPlugin for AgentsUi {
                     .framed()
                     .title(page::title),
             )
-            .page(
-                Page::new(NEW, page::new_agent)
-                    .framed()
-                    .title(|_| "New agent".into()),
-            )
-            .settings(pane::render)
             .command(
                 SlashCommand::new(
                     COMMAND,
@@ -641,9 +603,6 @@ impl UiPlugin for AgentsUi {
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
             })
-            .contribute(points::RUN_BANNER, run::banner)
-            .contribute_at(points::INSPECTOR, -200, run::panel)
-            .contribute(points::USER_MESSAGE, run::event_card)
     }
 }
 
@@ -977,4 +936,18 @@ pub(crate) fn allowance(agent: &Agent) -> [tree::Node; 2] {
 /// An empty line: the room between two sections of a tree.
 pub(crate) fn gap() -> tree::Node {
     tree::Node::text("\u{a0}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field the settings have not, or a value it cannot hold, saves
+    /// nothing.
+    #[test]
+    fn a_setting_that_does_not_read_saves_nothing() {
+        let settings = Settings::default();
+        assert_eq!(with_setting(&settings, "nope", &json!(1)), None);
+        assert_eq!(with_setting(&settings, "daily_cap", &json!("x")), None);
+    }
 }

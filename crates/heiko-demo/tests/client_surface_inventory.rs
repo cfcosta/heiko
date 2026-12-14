@@ -347,42 +347,10 @@ fn production_policy() -> Policy {
 
     add_page(
         &mut plugin_pages,
-        "heiko-phones",
-        "phones",
-        SurfaceDecision::LuauPackageOwned,
-        computer_only("heiko-phones declares computer_only reach"),
-    );
-    add_page(
-        &mut plugin_pages,
-        "heiko-decide",
-        "key",
-        compat("native plugin page tree"),
-        missing_phone("heiko-decide/key does not yet allow phone read"),
-    );
-    add_page(
-        &mut plugin_pages,
-        "heiko-mcp",
-        "servers",
-        compat("summary in Luau; manage view uses native plugin page tree"),
-        missing_phone("heiko-mcp/servers manage view is not yet phone-enabled"),
-    );
-    add_page(
-        &mut plugin_pages,
         "heiko-agents",
         "agents",
         compat("native plugin page tree"),
         compat("phone_read enabled via remote legacy page cache"),
-    );
-    add_page(
-        &mut plugin_pages,
-        "heiko-agents",
-        "new-agent",
-        compat(
-            "native plugin page tree unless agent_form connection is active",
-        ),
-        missing_phone(
-            "heiko-agents/new-agent legacy page does not allow phone_read",
-        ),
     );
     add_page(
         &mut plugin_pages,

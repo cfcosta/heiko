@@ -225,7 +225,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         plugin_page(ws, heiko_mcp::NAME, "servers", "project");
         ws.synced.ui_state.apply(&UiEvent {
             plugin: heiko_mcp::NAME.to_owned(),
-            key: heiko_mcp::ui::page::editor_key(
+            key: heiko_mcp::ui::model::editor_key(
                 ws.project.as_ref().map(|project| project.0.as_str()),
             ),
             value: Some(json!({ "editing": null, "problem": null })),

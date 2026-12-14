@@ -52,8 +52,7 @@ use heiko_mcp::{
         ServerRow,
         Servers,
         ToolRow,
-        card,
-        page,
+        model,
     },
 };
 use heiko_ui_plugin::{
@@ -71,8 +70,7 @@ use heiko_ui_plugin::{
     Services,
     UiPlugin as _,
     ViewCx,
-    points::{AtCard, AtProject, AtRun},
-    step::{Body, Receipt},
+    points::{AtProject, AtRun},
     tree,
 };
 use serde_json::{Value, json};
@@ -1035,42 +1033,6 @@ fn window_ui() -> (Handle, Asked) {
     (handle_into(&asked), asked)
 }
 
-/// The button or segment labelled `label` in the tree `node`: its action
-/// and arguments.
-fn find(node: &Value, label: &str) -> Option<(String, Value)> {
-    match node {
-        Value::Object(piece) => {
-            if piece.get("label").and_then(Value::as_str) == Some(label)
-                && let Some(action) =
-                    piece.get("action").and_then(Value::as_str)
-            {
-                let args = piece.get("args").cloned().unwrap_or(Value::Null);
-                return Some((action.to_owned(), args));
-            }
-            // A segment sends its piece's action, with the piece's
-            // arguments and its own value, as the interface does.
-            if let (Some(action), Some(choices)) = (
-                piece.get("action").and_then(Value::as_str),
-                piece.get("choices").and_then(Value::as_array),
-            ) && let Some(choice) = choices.iter().find(|choice| {
-                choice.get("label").and_then(Value::as_str) == Some(label)
-            }) {
-                let mut args = match piece.get("args") {
-                    Some(Value::Object(args)) => args.clone(),
-                    _ => serde_json::Map::new(),
-                };
-                args.insert("value".to_owned(), choice["value"].clone());
-                return Some((action.to_owned(), Value::Object(args)));
-            }
-            piece.values().find_map(|child| find(child, label))
-        }
-        Value::Array(children) => {
-            children.iter().find_map(|child| find(child, label))
-        }
-        _ => None,
-    }
-}
-
 /// The page in one window: its UI state as the interface keeps it, and
 /// what it asked the host half to do, in order.
 #[derive(Default)]
@@ -1084,11 +1046,11 @@ struct Window_ {
 }
 
 impl Window_ {
-    /// What the page holds, as its tree is drawn.
-    fn held(&self) -> page::Held {
+    /// What the page holds, as its UI state is kept.
+    fn held(&self) -> model::Held {
         let draft = |input: &str| {
             self.ui
-                .get(&tree::draft_key(&page::editor_input(
+                .get(&tree::draft_key(&model::editor_input(
                     input,
                     self.project.as_deref(),
                 )))
@@ -1096,10 +1058,10 @@ impl Window_ {
                 .unwrap_or_default()
                 .to_owned()
         };
-        page::Held {
+        model::Held {
             editor: self
                 .ui
-                .get(&page::editor_key(self.project.as_deref()))
+                .get(&model::editor_key(self.project.as_deref()))
                 .map(|value| serde_json::from_value(value.clone()).unwrap()),
             removing: self
                 .transient
@@ -1108,11 +1070,11 @@ impl Window_ {
                 .map(|value| serde_json::from_value(value.clone()).unwrap()),
             open: self
                 .ui
-                .get(page::OPEN)
+                .get(model::OPEN)
                 .map(|value| serde_json::from_value(value.clone()).unwrap())
                 .unwrap_or_default(),
-            name: draft(page::NAME_INPUT),
-            entry: draft(page::ENTRY_INPUT),
+            name: draft(model::NAME_INPUT),
+            entry: draft(model::ENTRY_INPUT),
             saving: self.saving.is_some(),
             save_error: None,
             editor_project: None,
@@ -1121,7 +1083,7 @@ impl Window_ {
 
     /// Types `text` in the input `id`, as its editor keeps it.
     fn type_in(&mut self, id: &str, text: &str) {
-        let id = page::editor_input(id, self.project.as_deref());
+        let id = model::editor_input(id, self.project.as_deref());
         self.ui.insert(tree::draft_key(&id), json!(text));
     }
 
@@ -1178,11 +1140,15 @@ impl Window_ {
         }
     }
 
-    /// Clicks what is labelled `label` on the page of `servers` of the
-    /// project `project`, or the user's page of them without one: finds
-    /// it in the page's tree, and carries out its action as the
-    /// interface would.
-    fn click(&mut self, project: Option<&str>, servers: &Servers, label: &str) {
+    /// Runs `action` with `args` against the servers of `project`, or the
+    /// user's servers without one, as the interface would.
+    fn act(
+        &mut self,
+        project: Option<&str>,
+        servers: &Servers,
+        action: &str,
+        args: Value,
+    ) {
         self.project = project.map(str::to_owned);
         let (repos, params, data) = match project {
             Some(project) => (
@@ -1202,10 +1168,7 @@ impl Window_ {
             compact: false,
         };
         at.view(handle_into(&self.asked), |view| {
-            let tree = page::render(view);
-            let (action, args) =
-                find(&tree.value(), label).unwrap_or_else(|| panic!("{label}"));
-            McpUi.on_action(&action, &args, view);
+            McpUi.on_action(action, &args, view);
         });
         self.take();
     }
@@ -1216,11 +1179,11 @@ impl Window_ {
 }
 
 /// The editor sends only a server it may add, and says why otherwise;
-/// removing asks twice; the rest is sent as clicked.
+/// removing asks twice; the rest is sent as invoked.
 #[test]
 fn the_editor_sends_what_it_may() {
     let user = BTreeSet::from(["linear".to_owned()]);
-    let checked = page::checked;
+    let checked = model::checked;
     // What may be saved.
     let taken = checked(None, "linear", "{ \"command\": \"x\" }", &user);
     assert!(taken.unwrap_err().contains("mcp.json"));
@@ -1236,50 +1199,67 @@ fn the_editor_sends_what_it_may() {
         })
     );
 
-    // The same on the page, as clicked.
+    // The same through `McpUi::on_action`.
     let servers = servers();
     let repo = Some("r");
+    let git_entry = servers.servers[0].entry.clone().unwrap();
+    let git_hash = heiko_mcp::config::entry_hash(&git_entry);
     let mut window = Window_::default();
-    window.click(repo, &servers, "Add a server");
-    assert_eq!(window.held().editor, Some(page::Editor::default()));
-    window.type_in(page::NAME_INPUT, "linear");
-    window.type_in(page::ENTRY_INPUT, "{ \"command\": \"x\" }");
-    window.click(repo, &servers, "Save");
+    window.act(repo, &servers, model::ADD, Value::Null);
+    assert_eq!(window.held().editor, Some(model::Editor::default()));
+    window.type_in(model::NAME_INPUT, "linear");
+    window.type_in(model::ENTRY_INPUT, "{ \"command\": \"x\" }");
+    window.act(repo, &servers, model::SAVE, Value::Null);
     assert!(window.problem().contains("mcp.json"));
-    window.type_in(page::NAME_INPUT, "git");
-    window.type_in(page::ENTRY_INPUT, "{ \"command\": ");
-    window.click(repo, &servers, "Save");
+    window.type_in(model::NAME_INPUT, "git");
+    window.type_in(model::ENTRY_INPUT, "{ \"command\": ");
+    window.act(repo, &servers, model::SAVE, Value::Null);
     assert!(window.problem().starts_with("The entry is not JSON"));
     assert!(window.acts.is_empty());
     window.type_in(
-        page::ENTRY_INPUT,
+        model::ENTRY_INPUT,
         "{ \"command\": \"uvx\", \"args\": [\"mcp-server-git\"] }",
     );
-    window.click(repo, &servers, "Save");
+    window.act(repo, &servers, model::SAVE, Value::Null);
     assert!(window.held().editor.is_some());
     assert!(window.held().saving);
     window.finish_save();
     assert_eq!(window.held().editor, None);
     // Edit opens on the server's entry as it is.
-    window.click(repo, &servers, "Edit");
+    window.act(
+        repo,
+        &servers,
+        model::EDIT,
+        json!({ "name": "git", "entry": git_entry }),
+    );
     let held = window.held();
     assert_eq!(held.editor.unwrap().editing.as_deref(), Some("git"));
     assert_eq!(
         serde_json::from_str::<Value>(&held.entry).unwrap(),
         json!({ "command": "uvx", "args": ["mcp-server-git"] })
     );
-    window.type_in(page::ENTRY_INPUT, "{ \"command\": \"git-mcp\" }");
-    window.click(repo, &servers, "Save");
+    window.type_in(model::ENTRY_INPUT, "{ \"command\": \"git-mcp\" }");
+    window.act(repo, &servers, model::SAVE, Value::Null);
     window.finish_save();
     // Cancel closes the editor, and forgets a removal asked.
-    window.click(repo, &servers, "Remove");
-    window.click(repo, &servers, "Add a server");
+    window.act(
+        repo,
+        &servers,
+        model::REMOVE,
+        json!({ "name": "git", "expected": git_hash }),
+    );
+    window.act(repo, &servers, model::ADD, Value::Null);
     assert_eq!(window.held().removing, None);
-    window.click(repo, &servers, "Cancel");
-    assert_eq!(window.held(), page::Held::default());
+    window.act(repo, &servers, model::CANCEL, Value::Null);
+    assert_eq!(window.held(), model::Held::default());
     // A previous release or another window may still publish this key.
-    window.ui.insert(page::REMOVING.to_owned(), json!("git"));
-    window.click(repo, &servers, "Remove");
+    window.ui.insert(model::REMOVING.to_owned(), json!("git"));
+    window.act(
+        repo,
+        &servers,
+        model::REMOVE,
+        json!({ "name": "git", "expected": git_hash }),
+    );
     assert_eq!(
         window
             .held()
@@ -1288,16 +1268,53 @@ fn the_editor_sends_what_it_may() {
             .map(|target| target.name.as_str()),
         Some("git")
     );
-    window.click(repo, &servers, "Remove it");
+    window.act(
+        repo,
+        &servers,
+        model::REMOVE,
+        json!({ "name": "git", "expected": git_hash, "confirmed": true }),
+    );
     assert_eq!(window.held().removing, None);
-    // The rest asks the host half as clicked.
-    // The first server is on: its "off" segment is the one to click.
-    window.click(None, &servers, "Off");
-    window.click(repo, &servers, "Approve");
-    window.click(repo, &servers, "Reconnect");
+    // The rest asks the host half as invoked.
+    window.act(
+        None,
+        &servers,
+        model::ENABLE,
+        json!({ "project": Value::Null, "name": "git", "value": false }),
+    );
+    window.act(
+        repo,
+        &servers,
+        model::ACT,
+        serde_json::to_value(Act::Approve {
+            project: "r".into(),
+            server: "db".into(),
+            hash: "abc".into(),
+        })
+        .unwrap(),
+    );
+    window.act(
+        repo,
+        &servers,
+        model::ACT,
+        serde_json::to_value(Act::Reconnect {
+            project: Some("r".into()),
+            server: Some("git".into()),
+        })
+        .unwrap(),
+    );
     let mut unstarted = servers.clone();
     unstarted.started = false;
-    window.click(repo, &unstarted, "Connect now");
+    window.act(
+        repo,
+        &unstarted,
+        model::ACT,
+        serde_json::to_value(Act::Reconnect {
+            project: Some("r".into()),
+            server: None,
+        })
+        .unwrap(),
+    );
     assert_eq!(
         window.acts,
         [
@@ -1415,10 +1432,20 @@ fn removal_confirmation_tracks_window_and_definition(tc: TestCase) {
                     ..Servers::default()
                 };
                 let confirmed = armed[window] == Some((server, version));
-                windows[window].click(
+                let expected = heiko_mcp::config::entry_hash(&entry(version));
+                windows[window].act(
                     None,
                     &visible,
-                    if confirmed { "Remove it" } else { "Remove" },
+                    model::REMOVE,
+                    if confirmed {
+                        json!({
+                            "name": name,
+                            "expected": expected,
+                            "confirmed": true,
+                        })
+                    } else {
+                        json!({ "name": name, "expected": expected })
+                    },
                 );
                 let actions = std::mem::take(&mut windows[window].acts);
                 if confirmed {
@@ -1442,7 +1469,7 @@ fn removal_confirmation_tracks_window_and_definition(tc: TestCase) {
             3 => {
                 windows[window]
                     .ui
-                    .insert(page::REMOVING.to_owned(), json!(name));
+                    .insert(model::REMOVING.to_owned(), json!(name));
             }
             4 if versions[server].is_some() => {
                 let version = versions[server].unwrap() + 1;
@@ -1692,76 +1719,17 @@ fn with_view_handle<R>(
     at.view(handle, f)
 }
 
-/// Every text in the tree `node`, one after another.
-fn texts(node: &Value) -> String {
-    match node {
-        Value::String(text) => format!("{text}\n"),
-        Value::Object(piece) => piece.values().map(texts).collect(),
-        Value::Array(children) => children.iter().map(texts).collect(),
-        _ => String::new(),
-    }
-}
-
-/// The page at `params`, on a computer or a phone, with the UI state
-/// `ui_state`, as heiko-ui is handed it: a tree that reads back as
-/// itself, with nothing in it that did not read, and the page's settings
-/// pane the same tree. The tree's texts, for what it shows.
-fn draw_page_in(
-    repos: &BTreeMap<String, Servers>,
-    params: BTreeMap<String, String>,
-    compact: bool,
-    ui_state: BTreeMap<String, Value>,
-) -> String {
-    let at = At {
-        repos,
-        params: &params,
-        data: &Servers::default(),
-        ui_state: &ui_state,
-        transient: &BTreeMap::new(),
-        run: None,
-        compact,
-    };
-    let (drawn, pane) = at.view(quiet(), |view| {
-        (page::render(view), page::settings_pane(view))
-    });
-    assert_eq!(drawn, pane);
-    let value = drawn.value();
-    assert_eq!(tree::Node::read(&value), drawn, "the tree reads back");
-    assert!(
-        !value.to_string().contains("\"piece\":\"invalid\""),
-        "{value}"
-    );
-    texts(&value)
-}
-
-/// [`draw_page_in`] without UI state.
-fn draw_page(
-    repos: &BTreeMap<String, Servers>,
-    params: BTreeMap<String, String>,
-    compact: bool,
-) -> String {
-    draw_page_in(repos, params, compact, BTreeMap::new())
-}
-
-/// The page draws a project's servers on a computer and a phone, the
-/// user's alone without one; the sidebar leads to the page; the run's
-/// line sums them up.
+/// The model resolves a project's servers or the user's alone without one;
+/// the sidebar leads to the page; the run's line sums them up.
 #[test]
 fn the_page_and_the_sidebar_draw_the_servers() {
     let repos = BTreeMap::from([("r".to_owned(), servers())]);
     let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
     with_view(&repos, &at_project, None, false, |view| {
-        let (repo, shown) = page::servers_of(view);
+        let (repo, shown) = model::servers_of(view);
         assert_eq!(repo.as_deref(), Some("r"));
         assert_eq!(shown.servers.len(), 2);
     });
-    for compact in [false, true] {
-        let shown = draw_page(&repos, at_project.clone(), compact);
-        for name in ["git", "linear", "db", "status", "push"] {
-            assert!(shown.contains(name), "{name} in {shown}");
-        }
-        assert!(shown.contains("Approve"), "{shown}");
-    }
     // Servers turned off, by their entry and for every repository: the
     // repository's page cannot turn them on, the user's can turn on the
     // second.
@@ -1772,29 +1740,22 @@ fn the_page_and_the_sidebar_draw_the_servers() {
         server.enabled = false;
     }
     assert_eq!(
-        page::locked(&off.servers[0], false),
+        model::locked(&off.servers[0], false),
         Some("off in its entry")
     );
-    assert!(page::locked(&off.servers[1], true).is_some());
-    assert_eq!(page::locked(&off.servers[1], false), None);
-    assert_eq!(page::locked(&servers().servers[0], true), None);
-    let off_repos = BTreeMap::from([("r".to_owned(), off)]);
-    for compact in [false, true] {
-        let shown = draw_page(&off_repos, at_project.clone(), compact);
-        assert!(shown.contains("off in its entry"), "{shown}");
-    }
-    // Without a project, the user's servers alone; the editor, open,
-    // draws over the page.
+    assert!(model::locked(&off.servers[1], true).is_some());
+    assert_eq!(model::locked(&off.servers[1], false), None);
+    assert_eq!(model::locked(&servers().servers[0], true), None);
+    // Without a project, the user's servers alone; saving an empty editor
+    // reports a problem.
     with_view(&repos, &BTreeMap::new(), None, false, |view| {
-        let (repo, shown) = page::servers_of(view);
+        let (repo, shown) = model::servers_of(view);
         assert_eq!((repo, shown.servers.len()), (None, 0));
     });
     let mut window = Window_::default();
-    window.click(None, &repos["r"], "Add a server");
-    window.click(None, &repos["r"], "Save");
+    window.act(None, &repos["r"], model::ADD, Value::Null);
+    window.act(None, &repos["r"], model::SAVE, Value::Null);
     assert!(window.held().editor.unwrap().problem.is_some());
-    let shown = draw_page_in(&repos, BTreeMap::new(), false, window.ui);
-    assert!(shown.contains("Add server"), "the editor: {shown}");
     let entry = with_view(&repos, &BTreeMap::new(), None, false, |view| {
         ui::sidebar(&AtProject::new("r"), view)
     })
@@ -1822,10 +1783,10 @@ fn the_page_and_the_sidebar_draw_the_servers() {
     );
 }
 
-/// A server waiting for a sign-in shows Sign in, and a signed-in one
-/// who and what; both draw, the buttons ask the host, the host's answer
-/// opens the browser, and the run's line and the summary count the
-/// server that waits.
+/// A server waiting for a sign-in reports what it wants, and a signed-in
+/// one who and what; the actions ask the host, the host's answer opens
+/// the browser, and the run's line and the summary count the server that
+/// waits.
 #[test]
 fn the_page_signs_in_and_out() {
     let (ui, asked) = window_ui();
@@ -1846,28 +1807,21 @@ fn the_page_signs_in_and_out() {
         ..AuthRow::default()
     });
     assert_eq!(
-        page::sign_in_line(&servers.servers[0]).as_deref(),
+        model::sign_in_line(&servers.servers[0]).as_deref(),
         Some(
             "Signed in as ada@example.com at https://auth.dev · scopes read · refreshes"
         )
     );
     assert_eq!(
-        page::sign_in_line(&servers.servers[1]).as_deref(),
+        model::sign_in_line(&servers.servers[1]).as_deref(),
         Some("Asks for write")
     );
-    assert_eq!(page::state_label(ui::NEEDS_AUTH), "needs sign-in");
+    assert_eq!(model::state_label(ui::NEEDS_AUTH), "needs sign-in");
     assert_eq!(
         servers.summary(),
         "2 servers · 1 connected · 1 needs sign-in"
     );
     let repos = BTreeMap::from([("r".to_owned(), servers)]);
-    let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
-    for compact in [false, true] {
-        let shown = draw_page(&repos, at_project.clone(), compact);
-        for label in ["Sign in", "Sign out", "ada@example.com"] {
-            assert!(shown.contains(label), "{label} in {shown}");
-        }
-    }
     let run = info("r");
     let status =
         with_view(&repos, &BTreeMap::new(), Some(&run), false, |view| {
@@ -1878,8 +1832,26 @@ fn the_page_signs_in_and_out() {
     assert_eq!(status.tone, heiko_ui_data::theme::Tone::Warn);
 
     let mut window = Window_::default();
-    window.click(Some("r"), &repos["r"], "Sign in");
-    window.click(None, &repos["r"], "Sign out");
+    window.act(
+        Some("r"),
+        &repos["r"],
+        model::ACT,
+        serde_json::to_value(Act::SignIn {
+            project: Some("r".into()),
+            server: "linear".into(),
+        })
+        .unwrap(),
+    );
+    window.act(
+        None,
+        &repos["r"],
+        model::ACT,
+        serde_json::to_value(Act::SignOut {
+            project: None,
+            server: "git".into(),
+        })
+        .unwrap(),
+    );
     McpUi.reply(
         serde_json::to_value(Reply::SignIn {
             server: "db".into(),
@@ -1910,56 +1882,17 @@ fn the_page_signs_in_and_out() {
     );
 }
 
-fn at_card(tool: &str, data: CallData) -> AtCard {
-    AtCard {
-        run: info("r"),
-        call_id: "call_1".into(),
-        tool: tool.into(),
-        keys: Vec::new(),
-        data: Arc::new(data),
-        summary: String::new(),
-        cut: None,
-    }
-}
-
-/// A call's step names its server and tool and their hints while it
+/// A call's model names its server and tool and their hints while it
 /// runs, from the repository's servers, and once it ended, from its
-/// details; its body is what it sent until it returns, then the
-/// structured result when there is one, else the text; it goes red when
-/// the call failed.
+/// details; its structured result takes precedence over text; it records
+/// the first line when the call failed.
 #[test]
 fn the_card_shows_the_server_and_the_result() {
-    let repos = BTreeMap::from([("r".to_owned(), servers())]);
-    let draw = |at: AtCard| {
-        with_view(&repos, &BTreeMap::new(), None, false, |view| {
-            card::card(&at, view).map(|card| {
-                let form = match card.body {
-                    Some(Body::Record { .. }) => "record",
-                    Some(Body::Code { .. }) => "code",
-                    Some(_) => "other",
-                    None => "none",
-                };
-                let stamps: Vec<String> =
-                    card.receipt.iter().map(Receipt::text).collect();
-                (card.failed, card.subject, form, stamps)
-            })
-        })
-    };
-    assert!(draw(at_card("bash", CallData::default())).is_none());
     let running = CallData {
         args: json!({ "path": "." }),
         ..CallData::default()
     };
-    assert_eq!(
-        draw(at_card("mcp__git__push", running.clone())),
-        Some((
-            None,
-            Some("git · push".into()),
-            "record",
-            vec!["destructive".into(), "open world".into()]
-        ))
-    );
-    let listed = card::shown(
+    let listed = model::shown(
         &running,
         Some((
             "git".into(),
@@ -1968,7 +1901,11 @@ fn the_card_shows_the_server_and_the_result() {
         )),
     );
     assert_eq!(
-        page::hints(&listed.annotations),
+        (listed.server.as_deref(), listed.tool.as_deref()),
+        (Some("git"), Some("push"))
+    );
+    assert_eq!(
+        model::hints(&listed.annotations),
         ["destructive", "open world"]
     );
 
@@ -1982,23 +1919,15 @@ fn the_card_shows_the_server_and_the_result() {
         })),
         error: false,
     });
-    let shown = card::shown(&done, None);
+    let shown = model::shown(&done, None);
     assert_eq!(
         (shown.server.as_deref(), shown.tool.as_deref()),
         (Some("git"), Some("status"))
     );
-    assert_eq!(page::hints(&shown.annotations), ["read-only"]);
+    assert_eq!(model::hints(&shown.annotations), ["read-only"]);
     assert_eq!(shown.structured.as_deref(), Some("{\n  \"clean\": true\n}"));
     assert_eq!(shown.text, None);
-    assert_eq!(
-        draw(at_card("mcp__git__status", done)),
-        Some((
-            None,
-            Some("git · status".into()),
-            "code",
-            vec!["read-only".into()]
-        ))
-    );
+    assert_eq!(shown.failed, None);
 
     let mut failed = running;
     failed.result = Some(CallResult {
@@ -2008,19 +1937,14 @@ fn the_card_shows_the_server_and_the_result() {
         ),
         error: true,
     });
-    let shown = card::shown(&failed, None);
+    let shown = model::shown(&failed, None);
     assert_eq!(
         shown.text.as_deref(),
         Some("MCP tool git/push returned an error\nmore")
     );
     assert_eq!(
-        draw(at_card("mcp__git__push", failed)),
-        Some((
-            Some("MCP tool git/push returned an error".into()),
-            Some("git · push".into()),
-            "code",
-            Vec::new()
-        ))
+        shown.failed.as_deref(),
+        Some("MCP tool git/push returned an error")
     );
 }
 
@@ -2432,7 +2356,7 @@ fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
                     continue;
                 };
                 let answer = &item.actions[usize::from(!approve)];
-                assert_eq!(answer.action, page::ACT);
+                assert_eq!(answer.action, model::ACT);
                 assert_eq!(answer.primary, approve);
                 let act: Act = serde_json::from_value(answer.args.clone())
                     .expect("an answer is one of the page's acts");
@@ -2616,7 +2540,7 @@ fn a_server_that_asks_is_the_boards_item() {
         });
         assert!(items.is_empty(), "{items:?}");
     }
-    // Left for later: no item, and the page still has it beside Approve.
+    // Left for later: no item in the inbox.
     let later = Servers {
         pending: vec![heiko_mcp::ui::PendingRow {
             later: true,
@@ -2625,14 +2549,6 @@ fn a_server_that_asks_is_the_boards_item() {
         ..Servers::default()
     };
     assert!(ui::inbox_items("p", &later).is_empty());
-    let repos = BTreeMap::from([("p".to_owned(), later)]);
-    let at_project = BTreeMap::from([("project".to_owned(), "p".to_owned())]);
-    for compact in [false, true] {
-        let shown = draw_page(&repos, at_project.clone(), compact);
-        // It still asks on the page, as the board draws it.
-        assert!(shown.lines().any(|line| line == "ask"), "{shown}");
-        assert!(shown.contains("Approve"), "{shown}");
-    }
 }
 
 /// Through the host: "Not now" saves the entry's hash as left for

@@ -1,16 +1,7 @@
 //! heiko-decide's UI half (ADR 0045): whether a TypeSafe key is saved, what
-//! The decider did this session, and where the key goes: a section of the
-//! Models screen and a page of its own, which other plugins link to.
+//! the decider did this session, and the actions that save or forget the key.
 
-use heiko_ui_plugin::{
-    Declaration,
-    Manifest,
-    Page,
-    UiPlugin,
-    ViewCx,
-    points::{self, AtApp},
-    tree::{ButtonSize, Node, State},
-};
+use heiko_ui_plugin::{Declaration, Manifest, UiPlugin, ViewCx};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -54,8 +45,6 @@ pub fn keyed<P: UiPlugin>(view: &ViewCx<'_, P>) -> bool {
         .unwrap_or(false)
 }
 
-const KEY_PAGE: &str = "key";
-
 /// The key input's Enter, and the Remove button.
 const KEY: &str = "key";
 const FORGET: &str = "forget";
@@ -87,11 +76,7 @@ impl UiPlugin for DecideUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::MODELS, section).page(
-            Page::new(KEY_PAGE, page)
-                .title(|_| "TypeSafe key".to_owned())
-                .framed(),
-        )
+        Manifest::new()
     }
 
     fn on_action(
@@ -114,84 +99,4 @@ impl UiPlugin for DecideUi {
             _ => {}
         }
     }
-}
-
-/// The Models screen's section: whether a key is saved, with Remove, or
-/// the field to save one.
-fn section(_: &AtApp, view: &mut ViewCx<'_, DecideUi>) -> Option<Node> {
-    Some(Node::Card {
-        children: key_card(view.data),
-    })
-}
-
-/// The key's own page, which plugins that ask the decider link to: its
-/// head for the top bar, then the key's card.
-fn page(view: &mut ViewCx<'_, DecideUi>) -> Node {
-    Node::stack([
-        Node::Header {
-            title: "TypeSafe key".into(),
-            meta: vec![],
-            actions: vec![],
-        },
-        Node::Card {
-            children: key_card(view.data),
-        },
-    ])
-}
-
-/// Whether a key is saved and what the decider does with it, the way to remove
-/// it, and what the decider did this session or the field that saves a key.
-fn key_card(data: &Data) -> Vec<Node> {
-    let line = if data.keyed {
-        "Picks efforts on auto, prunes the context, checks each \
-         repository's rules and /goal"
-    } else {
-        "Without it, efforts on auto are the model's, and rules and goals \
-         are not checked"
-    };
-    let mut head = vec![
-        Node::status(
-            if data.keyed { State::Met } else { State::Idle },
-            if data.keyed { "Key saved" } else { "No key" },
-        ),
-        Node::rich("**TypeSafe**"),
-        Node::Spacer,
-    ];
-    if data.keyed {
-        head.push(Node::ghost_button(
-            "Remove",
-            ButtonSize::Small,
-            FORGET,
-            Value::Null,
-        ));
-    }
-    let mut children = vec![Node::row(head), Node::quiet(line)];
-    match (&data.stats, data.keyed) {
-        (Some(stats), true) => children.push(Node::num(stats_line(stats))),
-        (_, false) => children.push(Node::Input {
-            id: "typesafe-key".into(),
-            placeholder: Some("TypeSafe key, then Enter".into()),
-            multiline: false,
-            submit: Some(KEY.into()),
-            keep: false,
-            secret: true,
-            local: false,
-            focus: None,
-        }),
-        _ => {}
-    }
-    children
-}
-
-/// What the decider did this session, in a line: `jev-1.13 · 3 requests · 1.2k
-/// input tokens · p50 210 ms`.
-pub fn stats_line(stats: &Stats) -> String {
-    let mut line = format!(
-        "{} · {} requests · {} input tokens · p50 {} ms",
-        stats.model, stats.requests, stats.input_tokens, stats.latency_p50_ms,
-    );
-    if stats.failed > 0 {
-        line.push_str(&format!(" · {} failed", stats.failed));
-    }
-    line
 }

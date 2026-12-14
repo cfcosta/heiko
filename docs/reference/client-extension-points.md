@@ -8,7 +8,7 @@ Legacy contributions retain their registered provider as action owner. Rune orde
 | --- | --- | --- | --- | --- | --- |
 | `heiko.run.card` | `AtCard` | `Step` | first available | Tool card body selected by the run renderer | compatibility adapter |
 | `heiko.run.card.stat` | `AtCard` | `PluginStatus` | first available | Comparison statistic selected from the newest matching card | host or catalog input |
-| `heiko.run.changes` | `AtChanges` | `Node` | first available | Landing preview and transcript card for the active VCS | native contribution only |
+| `heiko.run.changes` | `AtChanges` | `Node` | first available | Landing preview and transcript card for the active VCS | declared with no mounted reader |
 | `heiko.sidebar.kind` | `AtApp` | `RepoKind` | catalog inputs | Repository kinds indexed for navigation and host jobs | host or catalog input |
 | `heiko.sidebar.kind.end` | `AtProject` | `Node` | ordered contributions | End of a repository kind row | compatibility adapter |
 | `heiko.sidebar.kind.line` | `AtProject` | `Node` | ordered contributions | Detail of a repository kind row | compatibility adapter |
@@ -56,65 +56,6 @@ Client actions retain the package and contribution ID of the mounted owner. Addi
 | `project_page` | `Project` | `Page` | additive | Navigate | Client-only |
 | `composer` | `Composer` | `PlanWithBaseMount` | single |  | heiko.run.composer |
 | `root` | `Window` | `WindowPlan` | single | Navigate, Back, SelectProject | Client-only |
-
-### Native plugin children in a Luau root
-
-The fourth argument to a root's `render` callback contains optional placement
-slots published by the native window. For example, a window that publishes
-`details` lets the root return
-`ui.stack({body, children.details or ui.text("Details unavailable")})`.
-A placement can appear once per frame. The provider retains its action
-handlers, request arguments, draft and fetch state. If the provider fails, its
-slot displays a local error and the rest of the root stays interactive.
-
-Use `window.slots` to enumerate public contributions in their native order.
-Each entry exposes its name, point and owner. `children[slot.name]` is the
-placement token. Run status entries use `status/<package>/<contribution>`.
-Routes with a composer expose `children.composer`. An active public project
-page exposes `children.page`. Keep the legacy body as the route fallback when
-placing the route's dedicated composer or page separately.
-
-If an active Luau root fails, the native window retires its input handles and
-offers **Retry layout** and **Use native interface**. A rejected replacement
-leaves the current layout active. Runtime diagnostics identify the package,
-source and evaluation phase while keeping exception text and live inputs private.
-
-### Desktop layout choices
-
-**Desktop layouts** becomes available when this computer has cached client
-archives. Choose an approved archive for the window root or composer. Root and
-composer choices are saved for new windows. Windows that are already open retain
-their own choices. **Use default composer** removes the override and selects the
-chosen root package's composer if it provides one.
-
-Use `heiko-plugin install <folder>` to install a tested layout package. A
-package that declares only `[client]` has no host actor. Approve new service
-operations on the Plugins page. The desktop then lists its project pages and
-offers the package in **Desktop layouts**. An update with new service operations
-leaves the last approved version available while the update awaits approval.
-
-### Workspace diff in a window root
-
-When `window.native_diff` is present, place
-`slots[window.native_diff.slot]` once in your root's layout. The slot uses
-the file already selected in Workspace. Rune draws the diff and handles
-scrolling, keyboard focus, text selection and copying. The layout receives
-the placement handle. Compose the surrounding workspace layout with public
-controls. The legacy workspace body already includes the diff.
-
-### Issue editor in a window root
-
-When a window opens the edit form, `window.issue_form` describes the active
-issue, draft choices, save availability and any conflict. Use the field names
-`title` and `description` with `ui.input`. The two inputs are shared within
-the selected draft. `navigation.issue_form` binds the available draft choice,
-cancel and save actions for the displayed form. A save targets the original
-issue and project, and later typing stays in the draft when the save finishes.
-
-A locally approved root can import `heiko-issues.issue_edit` version 1 with
-query `read` and command `edit`. The window binds that root to the same
-editor when the user opens the issue. A compatible root change keeps the
-shared draft and restores focus to the same field when it becomes visible.
 
 ## Registration paths outside the legacy point list
 

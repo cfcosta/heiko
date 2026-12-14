@@ -26,7 +26,6 @@ use serde_json::json;
 use super::{
     actions::{FORK_BUILT_IN, REVERT_BUILT_IN, SET_ENABLED, reveal_path},
     commands::{command_of, input_ids},
-    manager::{counts, plugin_row, reaches, standing_label},
     state::MAX_LOGS,
     *,
 };
@@ -1622,7 +1621,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
         asked.borrow()
     );
 
-    // `reaches()` must disclose network, secrets, chats, store, files,
+    // `Uses::grown_from()` must disclose network, secrets, chats, store, files,
     // writes, transcript, archive, decide, infer, tools.
     let mut decl = Declaration {
         name: "p".into(),
@@ -1636,7 +1635,10 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     decl.uses.writes = vec!["workspace".into()];
     decl.uses.transcript = true;
     decl.uses.archive = true;
-    let listed = reaches(&decl).join(" | ");
+    let listed = decl
+        .uses
+        .grown_from(&crate::Uses::default(), &decl.name)
+        .join(" | ");
     for expected in [
         "api.example.com",
         "token",
@@ -1648,7 +1650,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     ] {
         assert!(
             listed.contains(expected),
-            "reaches() omitted `{expected}`: {listed}"
+            "grown_from() omitted `{expected}`: {listed}"
         );
     }
 }
@@ -1701,35 +1703,6 @@ fn built_in_override_and_disable_ui_actions() {
             },
         ]
     );
-
-    let shipped = Entry {
-        name: "heiko-titles".into(),
-        description: "Names chats.".into(),
-        version: "0.1.0".into(),
-        approval_digest: None,
-        standing: Standing::Active,
-        declaration: Some(Declaration::named("heiko-titles")),
-        tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: true,
-        overrides_built_in: false,
-        app: None,
-    };
-    let forked = Entry {
-        overrides_built_in: true,
-        standing: Standing::Disabled,
-        ..shipped.clone()
-    };
-    assert_eq!(standing_label(&Standing::Disabled).1, "disabled");
-    let row_json = serde_json::to_value(plugin_row(&forked)).unwrap();
-    assert!(row_json.to_string().contains("forked built-in"));
-    let overview = Overview {
-        plugins: vec![shipped, forked],
-        ..Overview::default()
-    };
-    let counts_json =
-        serde_json::to_value(counts(&overview)).unwrap().to_string();
-    assert!(counts_json.contains("disabled"));
 }
 
 /// Pin (ADR 0071): `ui.ago`, `app.repo_kind`, `app.kind_rows`, `app.waiting`,
@@ -2258,23 +2231,7 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
         )
     };
     let mut view = view_of(&data);
-    let row = serde_json::to_value(manager::scopes("todo", &view)).unwrap();
-    let text = row.to_string();
-    assert!(text.contains(r#""label":"Acme""#), "{text}");
-    // A segment each, which shows that scope's settings when clicked.
-    assert!(text.contains(r#""value":"p-1""#), "{text}");
-    assert!(text.contains(r#""action":"scope-to""#), "{text}");
-    assert!(
-        !text.contains("p-own"),
-        "its own project is no scope: {text}"
-    );
-    assert!(!text.contains(crate::REPO), "{text}");
-    let listed = serde_json::to_value(manager::chats(&view))
-        .unwrap()
-        .to_string();
-    assert!(listed.contains("chat r2"), "{listed}");
-    assert!(!listed.contains("chat r1"), "{listed}");
-    manager::start_plugin_chat("a todo list", &mut view);
+    commands::start_plugin_chat("a todo list", &mut view);
     assert_eq!(
         asked.borrow().as_slice(),
         [Request::Start {
@@ -2288,18 +2245,11 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     asked.borrow_mut().clear();
     let unlisted = overview(None);
     let mut view = view_of(&unlisted);
-    manager::start_plugin_chat("a todo list", &mut view);
+    commands::start_plugin_chat("a todo list", &mut view);
     assert!(
         matches!(asked.borrow().as_slice(), [Request::Note(_)]),
         "{:?}",
         asked.borrow()
-    );
-    assert!(
-        !serde_json::to_value(manager::chats(&view))
-            .unwrap()
-            .to_string()
-            .contains("chat r"),
-        "no run is the plugins repository's by name"
     );
 }
 

@@ -20,6 +20,7 @@ use heiko_codemode::{
         Item,
         MAX_OUTPUT_DETAIL_BYTES,
         budget,
+        digest,
         output_details,
         preview,
     },
@@ -221,4 +222,15 @@ fn a_call_status_reads_back_from_its_word(tc: TestCase) {
         .find(|(_, known)| *known == word)
         .map(|(status, _)| *status);
     assert_eq!(CallStatus::parse(&word), expected, "{word:?}");
+}
+
+/// A whole number that went through Luau as a float, and keys in
+/// another order, are the same value.
+#[test]
+fn a_value_back_from_luau_has_the_same_digest() {
+    assert_eq!(
+        digest(&json!({ "a": 1, "b": [2, { "c": 3 }] })),
+        digest(&json!({ "b": [2.0, { "c": 3.0 }], "a": 1.0 }))
+    );
+    assert_ne!(digest(&json!({ "a": 1 })), digest(&json!({ "a": 1.5 })));
 }

@@ -20,19 +20,11 @@ use std::{
     time::Duration,
 };
 
-use heiko_agents::{
-    Agents,
-    Settings,
-    Trigger,
-    clock::FakeClock,
-    env::Env,
-    event::Message,
-};
+use heiko_agents::{Agents, Settings, Trigger, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{
     Conversations,
     ResourceWatch,
-    Turn,
     WatchError,
     registry::HostFuture,
 };
@@ -40,40 +32,9 @@ use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::common::{self, Conversation, MONDAY_EIGHT};
+
 const URI: &str = "ci://heiko-agent/main";
-
-#[derive(Default)]
-struct Conversation {
-    turns: Mutex<Vec<Turn>>,
-}
-
-impl Conversations for Conversation {
-    fn make_repo(
-        &self,
-        _kind: &str,
-        _name: &str,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn chat(
-        &self,
-        repo: &str,
-        _run: Option<&str>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let chat = format!("chat-of-{repo}");
-        Box::pin(async move { Ok(chat) })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        false
-    }
-
-    fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {
-        self.turns.lock().unwrap().push(turn);
-        Box::pin(async { Ok(()) })
-    }
-}
 
 /// The server `ci`: what its resource holds, and its watches.
 struct Server {
@@ -164,15 +125,13 @@ impl Env for Host {
     }
 
     fn vcs(&self) -> Option<Arc<dyn heiko_ui_plugin::vcs::Vcs>> {
-        Some(Arc::new(heiko_vcs::JjVcs {
-            identity: Identity::default(),
-        }))
+        common::default_vcs()
     }
 
     fn luau_packages(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+        common::default_luau_packages()
     }
 
     fn agent_policy(
@@ -182,11 +141,7 @@ impl Env for Host {
     }
 
     fn secrets(&self, agent: &str) -> SecretStore {
-        let store = self.secrets.clone();
-        SecretStore::of_agent(
-            store.path().parent().expect("a directory"),
-            agent,
-        )
+        common::agent_secrets(&self.secrets, agent)
     }
 
     fn call_tool<'a>(
@@ -278,12 +233,7 @@ struct Fixture {
 impl Fixture {
     async fn new(server: Arc<Server>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        CheckoutRepo::init(
-            home.path().join("agents").join("watch"),
-            Identity::default(),
-            &heiko_agents::package("watch", AGENT),
-        )
-        .unwrap();
+        common::init_agent_repo(home.path(), "watch", AGENT);
         let host = Arc::new(Host {
             conversation: Arc::default(),
             secrets: SecretStore::in_dir(&home.path().join("config")),
@@ -299,7 +249,7 @@ impl Fixture {
             home.join("agents"),
             home.join("state"),
             host.clone(),
-            Arc::new(FakeClock::new(1_791_792_000, 0)),
+            Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
         )
         .with_watch_waits(
             Duration::from_millis(20),
@@ -317,39 +267,21 @@ impl Fixture {
 
     /// The events every turn heard so far, by id, and their data.
     fn heard(&self) -> Vec<(String, String)> {
-        self.host
-            .conversation
-            .turns
-            .lock()
-            .unwrap()
-            .iter()
-            .flat_map(|turn| Message::parse(&turn.text).unwrap().events)
-            .map(|event| (event.id, event.data))
-            .collect()
+        self.host.conversation.heard_ids()
     }
 
     async fn trigger(&self) -> Option<Trigger> {
-        self.agents.overview().await.agents[0]
-            .triggers
-            .iter()
-            .find(|trigger| trigger.name == "status")
-            .cloned()
+        common::find_trigger(&self.agents, "status").await
     }
 
     /// Ticks until `done` holds, for at most ten seconds.
     async fn until<F: Future<Output = bool>>(
         &self,
         what: &str,
-        mut done: impl FnMut() -> F,
+        done: impl FnMut() -> F,
     ) {
-        for _ in 0..500 {
-            self.agents.tick().await;
-            if done().await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("never: {what}; heard {:?}", self.heard());
+        common::tick_until(&self.agents, &self.host.conversation, what, done)
+            .await;
     }
 
     /// Ticks a few times more: what would fire has.
