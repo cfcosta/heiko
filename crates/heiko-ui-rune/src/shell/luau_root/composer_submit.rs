@@ -122,7 +122,7 @@ impl ComposerSubmit {
         })?;
 
         let text = state.composer.text.clone();
-        let images = state.composer_images.clone();
+        let images = state.active_composer_images();
         let model_choice = state.active_model_choice();
         let draft_version = compute_draft_version(
             &draft_key,

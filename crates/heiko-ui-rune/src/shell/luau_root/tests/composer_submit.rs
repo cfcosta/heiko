@@ -376,3 +376,95 @@ fn composer_submit_interleaved_projects_and_stale_ack_never_clear_newer_draft()
     runner.state_mut().navigate_workspace(Route::NewRun);
     assert_eq!(runner.state().composer_text(), "Alpha v2");
 }
+
+#[test]
+fn composer_submit_counts_freezes_and_isolates_draft_media_attachments() {
+    let mut state = workspace(1440.0);
+    install_composer_root(&mut state);
+    state.navigate_workspace(Route::NewRun);
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+
+    let empty = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(empty.view.attachment_count, 0);
+    assert!(!empty.view.can_send);
+
+    let png = rune::clipboard::ClipboardImage::from_rgba(
+        2,
+        2,
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ],
+    )
+    .expect("valid 2x2 PNG");
+    let content = rune::ClipboardContent::new("").with_image(png);
+
+    // Pasting an image with empty text enables Send and updates attachment_count
+    // and draft_version via draft_media.
+    assert!(runner.state_mut().attach_clipboard_content(&content));
+    assert!(runner.state().composer_images.is_empty());
+
+    let with_image = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(with_image.view.attachment_count, 1);
+    assert!(with_image.view.can_send);
+    assert_ne!(with_image.view.draft_version, empty.view.draft_version);
+
+    // Switching to another draft isolates attachment_count.
+    runner
+        .state_mut()
+        .navigate_workspace(Route::Run(RunId("run-a".into())));
+    let run_a_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(run_a_cap.view.attachment_count, 0);
+    assert!(!run_a_cap.view.can_send);
+
+    // Switch back to NewRun and submit image-only draft via ComposerSubmit.
+    runner.state_mut().navigate_workspace(Route::NewRun);
+    let ready = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(ready.view.attachment_count, 1);
+    let send_binding = ready
+        .view
+        .bind(Action::Send {
+            draft_key: ready.view.draft_key.clone(),
+            draft_version: ready.view.draft_version.clone(),
+            revision: ready.view.revision.clone(),
+        })
+        .expect("image-only draft binds Send");
+    let frozen = ready
+        .apply(runner.state_mut(), &send_binding)
+        .expect("image-only submit admitted");
+    assert_eq!(frozen.images.len(), 1);
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::NewRun { prompt, images, .. }
+                if prompt.is_empty() && images.len() == 1
+        )),
+        "expected NewRun with 1 image, got {events:?}"
+    );
+    let after_submit = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(after_submit.view.attachment_count, 0);
+    assert!(!after_submit.view.can_send);
+
+    // Removing a draft_media attachment invalidates a previously bound Send.
+    assert!(runner.state_mut().attach_clipboard_content(&content));
+    let before_remove = ComposerSubmit::capture(runner.state(), false).unwrap();
+    let stale_send = before_remove
+        .view
+        .bind(Action::Send {
+            draft_key: before_remove.view.draft_key.clone(),
+            draft_version: before_remove.view.draft_version.clone(),
+            revision: before_remove.view.revision.clone(),
+        })
+        .unwrap();
+    runner
+        .state_mut()
+        .apply(ShellAction::RemoveComposerImage(0));
+    assert!(
+        before_remove
+            .apply(runner.state_mut(), &stale_send)
+            .is_none(),
+        "stale Send binding after attachment removal must be rejected"
+    );
+    let after_remove = ComposerSubmit::capture(runner.state(), false).unwrap();
+    assert_eq!(after_remove.view.attachment_count, 0);
+}

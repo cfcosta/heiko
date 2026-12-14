@@ -215,23 +215,50 @@ impl RuneShellState {
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
     ) -> Result<StagedRelease, String> {
+        use heiko_ui_client::release::Release;
+        let Release::Published {
+            digest, services, ..
+        } = &notice.release
+        else {
+            return Err("the client release was withdrawn".into());
+        };
+        let approval = heiko_ui_client_luau::bundle::Approval {
+            package: &notice.package,
+            digest,
+            pins: services,
+        };
+        let collection = heiko_ui_client_luau::bundle::load_contributions(
+            verified,
+            &approval,
+            &Cancellation::default(),
+        )
+        .map_err(|error| error.safe_summary())?;
         let mut children = self.public_children.clone();
         if let Some(previous) = self.release_children_owner() {
             children.unmount_release(&previous);
         }
-        children.mount_release(verified, notice, self.client_scope.as_ref())?;
+        children.mount_release_collection(
+            verified,
+            notice,
+            self.client_scope.as_ref(),
+            collection.clone(),
+        )?;
         let pages = self
             .client_scope
             .as_ref()
             .map(|peer| {
-                let sources =
-                    children.release_pages(verified, notice, Some(peer))?;
+                let sources = children.release_pages_from_collection(
+                    notice,
+                    Some(peer),
+                    &collection,
+                )?;
                 ReleasePages::stage(self, peer.clone(), sources)
             })
             .transpose()?;
-        let mut staged = self.stage_release_root_with_children(
+        let mut staged = self.stage_release_root_from_collection(
             verified,
             notice,
+            collection,
             &children,
             pages.as_ref(),
             true,
@@ -261,12 +288,37 @@ impl RuneShellState {
             digest,
             pins: services,
         };
+        let collection = heiko_ui_client_luau::bundle::load_contributions(
+            verified,
+            &approval,
+            &Cancellation::default(),
+        )
+        .map_err(|error| error.safe_summary())?;
+        self.stage_release_root_from_collection(
+            verified,
+            notice,
+            collection,
+            children,
+            pages,
+            manages_children,
+        )
+    }
+
+    fn stage_release_root_from_collection(
+        &self,
+        verified: &heiko_ui_client::bundle::Verified,
+        notice: &Notice,
+        collection: Collection,
+        children: &Children,
+        pages: Option<&ReleasePages>,
+        manages_children: bool,
+    ) -> Result<StagedRelease, String> {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let (id, Prepared { render, client }) =
-            super::luau_root::prepare_release(
+            super::luau_root::prepare_release_from_collection(
                 self,
-                verified,
-                &approval,
+                collection,
+                &verified.metadata().package,
                 installation,
                 children,
                 pages,
@@ -291,7 +343,6 @@ impl RuneShellState {
 
     pub fn publish_staged_release(&mut self, root: StagedRelease) {
         self.publish_staged_root(root);
-        self.phone_client_opt_in = true;
     }
 
     pub fn publish_staged_root(&mut self, root: StagedRelease) {
@@ -360,19 +411,28 @@ impl RuneShellState {
             digest: verified.digest(),
             pins: &std::collections::BTreeMap::new(),
         };
+        let collection =
+            heiko_ui_client_luau::bundle::load_contributions_trusted(
+                verified,
+                &approval,
+                &Cancellation::default(),
+            )
+            .map_err(|error| error.safe_summary())?;
         let mut staged_children = self.public_children.clone();
-        staged_children.mount_bundled_package(
+        staged_children.mount_bundled_collection(
             verified,
             &approval,
             self.client_scope.as_ref(),
+            collection.clone(),
         )?;
-        let Prepared { render, client } = super::luau_root::prepare_verified(
-            self,
-            verified,
-            &id,
-            installation,
-            &staged_children,
-        )?;
+        let Prepared { render, client } =
+            super::luau_root::prepare_verified_from_collection(
+                self,
+                collection,
+                &id,
+                installation,
+                &staged_children,
+            )?;
         self.public_children = staged_children;
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {

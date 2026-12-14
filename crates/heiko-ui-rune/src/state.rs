@@ -705,8 +705,6 @@ pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) client_editors: crate::shell::client_fields::LocalEditors,
     pub(crate) packaged_root_recovery: bool,
-    pub(crate) phone_native_requested: bool,
-    pub(crate) phone_client_opt_in: bool,
     pub(crate) phone_client_recovery_reason: Option<String>,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
@@ -900,8 +898,6 @@ impl RuneShellState {
             window_root: crate::shell::root::ActiveRoot::Bundled,
             client_editors: Default::default(),
             packaged_root_recovery: false,
-            phone_native_requested: false,
-            phone_client_opt_in: false,
             phone_client_recovery_reason: None,
             workspace: Arc::new(Mutex::new(workspace)),
             pending_workspace_events: Vec::new(),
@@ -1098,6 +1094,77 @@ impl RuneShellState {
         self.draft_media.supported = supported;
     }
 
+    pub(crate) fn active_draft_key(&self) -> Option<String> {
+        self.with_workspace(|ws| ws.composer_draft_key())
+    }
+
+    /// Returns all image attachments for the active composer draft (combining
+    /// the draft-scoped `draft_media` store with any legacy `composer_images`).
+    pub(crate) fn active_composer_images(&self) -> Vec<ComposerImage> {
+        let mut images = self
+            .active_draft_key()
+            .as_deref()
+            .map(|key| {
+                self.draft_media
+                    .attachments_for(key)
+                    .iter()
+                    .map(|item| item.image.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        images.extend(self.composer_images.iter().cloned());
+        images
+    }
+
+    /// Number of image attachments on the active composer draft.
+    pub fn active_composer_image_count(&self) -> usize {
+        let draft_count = self
+            .active_draft_key()
+            .as_deref()
+            .map(|key| self.draft_media.attachments_for(key).len())
+            .unwrap_or(0);
+        draft_count + self.composer_images.len()
+    }
+
+    pub(crate) fn has_active_composer_images(&self) -> bool {
+        self.active_composer_image_count() > 0
+    }
+
+    fn push_composer_image_to_active_draft(&mut self, image: ComposerImage) {
+        if let Some(key) = self.active_draft_key() {
+            self.draft_media.push_attachment(key, image);
+        } else {
+            self.composer_images.push(image);
+        }
+    }
+
+    fn take_active_composer_images(
+        &mut self,
+        draft_key: Option<&str>,
+    ) -> Vec<ComposerImage> {
+        let mut images = draft_key
+            .map(|key| {
+                self.draft_media.freeze_submission(
+                    format!("submit-{key}"),
+                    key,
+                    "",
+                )
+            })
+            .unwrap_or_default();
+        images.extend(std::mem::take(&mut self.composer_images));
+        images
+    }
+
+    fn clear_active_composer_images(&mut self) -> bool {
+        let cleared_draft = self
+            .active_draft_key()
+            .as_deref()
+            .is_some_and(|key| self.draft_media.clear(key));
+        let cleared_legacy = !self.composer_images.is_empty();
+        self.composer_images.clear();
+        cleared_draft || cleared_legacy
+    }
+
     /// Runs `f` with a read lock on the underlying [`HeadlessWorkspace`].
     pub fn with_workspace<R>(
         &self,
@@ -1199,7 +1266,11 @@ impl RuneShellState {
                 .workspace
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !self.composer_images.is_empty() {
+            let has_draft_media =
+                ws.composer_draft_key().as_deref().is_some_and(|key| {
+                    !self.draft_media.attachments_for(key).is_empty()
+                });
+            if !self.composer_images.is_empty() || has_draft_media {
                 ws.keep_composing();
             }
             self.setup_first_task
@@ -1900,7 +1971,9 @@ impl RuneShellState {
                 };
                 self.set_composer_text(merged);
             }
-            self.composer_images.extend(entry.images);
+            for image in entry.images {
+                self.push_composer_image_to_active_draft(image);
+            }
         }
     }
 
@@ -1927,7 +2000,7 @@ impl RuneShellState {
         self.run_alert = None;
     }
 
-    fn keep_composing_on_fork_source(&mut self) {
+    pub(crate) fn keep_composing_on_fork_source(&mut self) {
         if self
             .pending_open_fork
             .as_ref()
@@ -1965,12 +2038,14 @@ impl RuneShellState {
         if !prompt.is_empty() {
             self.clear_composer_draft_in_workspace();
         }
+        let draft_key = self.active_draft_key();
+        let images = self.take_active_composer_images(draft_key.as_deref());
         let intent = ForkIntent {
             request: uuid::Uuid::new_v4().to_string(),
             turn,
             prompt,
             model: self.active_model_choice(),
-            images: std::mem::take(&mut self.composer_images),
+            images,
             error: None,
         };
         self.run_alert = None;
@@ -2015,7 +2090,7 @@ impl RuneShellState {
             intent.error = None;
             self.send_fork(heiko_agent::tool::RunId(source.into()), intent);
             if !self.composer.text.is_empty()
-                || !self.composer_images.is_empty()
+                || self.has_active_composer_images()
             {
                 self.keep_composing_on_fork_source();
             }
@@ -2037,7 +2112,9 @@ impl RuneShellState {
                 text.push_str(&intent.prompt);
                 self.set_composer_text(text);
             }
-            self.composer_images.extend(intent.images);
+            for image in intent.images {
+                self.push_composer_image_to_active_draft(image);
+            }
         }
     }
 
@@ -2378,15 +2455,8 @@ impl RuneShellState {
             }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
-                let draft_key =
-                    self.with_workspace(|ws| ws.composer_draft_key());
-                let has_draft_media = draft_key.as_deref().is_some_and(|key| {
-                    !self.draft_media.attachments_for(key).is_empty()
-                });
-                if prompt.is_empty()
-                    && self.composer_images.is_empty()
-                    && !has_draft_media
-                {
+                let draft_key = self.active_draft_key();
+                if prompt.is_empty() && !self.has_active_composer_images() {
                     return;
                 }
                 self.keep_composing_on_fork_source();
@@ -2418,15 +2488,8 @@ impl RuneShellState {
                     return;
                 }
                 self.clear_composer_draft_in_workspace();
-                let mut attached_images =
-                    std::mem::take(&mut self.composer_images);
-                if let Some(key) = draft_key.as_deref() {
-                    attached_images.extend(self.draft_media.freeze_submission(
-                        format!("submit-{key}"),
-                        key,
-                        "",
-                    ));
-                }
+                let attached_images =
+                    self.take_active_composer_images(draft_key.as_deref());
                 let model_choice = self.active_model_choice();
                 let wire_images = attached_images
                     .iter()
@@ -2513,19 +2576,35 @@ impl RuneShellState {
             ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
                 self.keep_composing_on_fork_source();
-                self.composer_images.push(image);
+                self.push_composer_image_to_active_draft(image);
             }
             ShellAction::RemoveComposerImage(idx) => {
-                if idx < self.composer_images.len() {
+                let draft_key = self.active_draft_key();
+                let draft_len = draft_key
+                    .as_deref()
+                    .map(|key| self.draft_media.attachments_for(key).len())
+                    .unwrap_or(0);
+                let removed = if idx < draft_len {
+                    draft_key
+                        .as_deref()
+                        .is_some_and(|key| self.draft_media.remove_at(key, idx))
+                } else {
+                    let legacy_idx = idx - draft_len;
+                    if legacy_idx < self.composer_images.len() {
+                        self.composer_images.remove(legacy_idx);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if removed {
                     self.keep_composing_on_fork_source();
-                    self.composer_images.remove(idx);
                 }
             }
             ShellAction::ClearComposerImages => {
-                if !self.composer_images.is_empty() {
+                if self.clear_active_composer_images() {
                     self.keep_composing_on_fork_source();
                 }
-                self.composer_images.clear();
             }
             ShellAction::ApplySlashCommand(cmd) => {
                 self.dismiss_slash_suggestions();
@@ -2971,7 +3050,7 @@ impl RuneShellState {
         match command {
             "/clear" => {
                 self.clear_composer_draft_in_workspace();
-                self.composer_images.clear();
+                self.clear_active_composer_images();
             }
             "/models" => {
                 self.clear_composer_draft_in_workspace();
@@ -3304,23 +3383,23 @@ impl RuneShellState {
     }
 
     /// Attaches any image(s) carried by `content` (image files or raw PNG
-    /// bitmap) to the composer draft. Returns `true` when at least one image
-    /// was attached so a text-input paste hook can consume the paste.
+    /// bitmap) to the active composer draft via `DraftMediaStore`. Returns
+    /// `true` when at least one image was attached so a text-input paste hook
+    /// can consume the paste.
     pub fn attach_clipboard_content(
         &mut self,
         content: &rune::ClipboardContent,
     ) -> bool {
-        let Ok(images) =
-            crate::shell::luau_root::composer_media::extract_clipboard_images(
-                content,
-                self.composer_images.len(),
-            )
-        else {
+        let Some(target) = self.draft_media.capture_paste_target(self) else {
             return false;
         };
-        self.composer_images.extend(images);
-        self.keep_composing_on_fork_source();
-        true
+        let mut store = std::mem::take(&mut self.draft_media);
+        let pasted = store.complete_paste(self, &target, content).is_ok();
+        self.draft_media = store;
+        if pasted {
+            self.keep_composing_on_fork_source();
+        }
+        pasted
     }
 
     /// Matches typed command prefixes and lets the toolbar browse all commands.

@@ -471,3 +471,49 @@ fn client_composer_media_rejects_stale_project_editor_oversized_and_unsupported(
             .admits(&state, &stale_preview)
     );
 }
+
+#[test]
+fn clipboard_paste_routes_through_draft_media_with_draft_isolation_and_submit()
+{
+    let mut state = seeded_state();
+    let content = ClipboardContent::new("").with_image(sample_png());
+
+    // Pasting on run-a stores in state.draft_media, not global composer_images.
+    assert!(state.attach_clipboard_content(&content));
+    assert!(state.composer_images.is_empty());
+    assert_eq!(state.active_composer_image_count(), 1);
+    let media_a = ComposerMedia::capture(&state, &state.draft_media).unwrap();
+    assert_eq!(media_a.view.attachments.len(), 1);
+
+    // Switching to run-b isolates attachments per draft.
+    state.navigate_workspace(Route::Run(RunId("run-b".into())));
+    assert_eq!(state.active_composer_image_count(), 0);
+    let media_b = ComposerMedia::capture(&state, &state.draft_media).unwrap();
+    assert!(media_b.view.attachments.is_empty());
+
+    // Switching back to run-a restores the attachment; image-only submit sends
+    // Say with the attachment and clears the draft's media store.
+    state.navigate_workspace(Route::Run(RunId("run-a".into())));
+    assert_eq!(state.active_composer_image_count(), 1);
+    state.apply(ShellAction::SubmitPrompt);
+    let say_events = state.take_workspace_events();
+    assert!(
+        say_events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Say { run, text, images, .. }
+                if run.0.as_ref() == "run-a"
+                    && text.is_empty()
+                    && images.len() == 1
+                    && images[0].mime_type == "image/png"
+        )),
+        "expected image-only Say event, got {say_events:?}"
+    );
+    assert_eq!(state.active_composer_image_count(), 0);
+
+    // `/clear` also clears draft_media attachments on the active draft.
+    assert!(state.attach_clipboard_content(&content));
+    assert_eq!(state.active_composer_image_count(), 1);
+    state.set_composer_text("/clear");
+    state.apply(ShellAction::SubmitPrompt);
+    assert_eq!(state.active_composer_image_count(), 0);
+}

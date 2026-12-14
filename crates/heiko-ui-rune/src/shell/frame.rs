@@ -445,10 +445,12 @@ mod tests {
             runner.state_mut().apply(ShellAction::DismissTopOverlay);
             runner.open(ShellRoute::History);
             runner.paste_content(content());
+            assert_eq!(runner.state().active_composer_image_count(), 0);
             assert!(runner.state().composer_images.is_empty());
             runner.open(ShellRoute::NewRun);
             runner.paste_content(content());
-            assert_eq!(runner.state().composer_images.len(), 1);
+            assert_eq!(runner.state().active_composer_image_count(), 1);
+            assert!(runner.state().composer_images.is_empty());
         }
     }
 }

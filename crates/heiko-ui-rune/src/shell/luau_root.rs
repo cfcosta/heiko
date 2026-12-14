@@ -420,22 +420,17 @@ pub(super) fn prepare(
     Ok(live.into_prepared())
 }
 
-pub(super) fn prepare_verified(
+pub(super) fn prepare_verified_from_collection(
     state: &RuneShellState,
-    verified: &heiko_ui_client::bundle::Verified,
+    collection: heiko_ui_client_luau::contributions::Collection,
     identity: &heiko_ui_client::ClientContribution,
     installation: u64,
     children: &Children,
 ) -> Result<Prepared, String> {
-    let approval = heiko_ui_client_luau::bundle::Approval {
-        package: &identity.package,
-        digest: verified.digest(),
-        pins: &std::collections::BTreeMap::new(),
-    };
-    let (declared, renderer) = prepare_release(
+    let (declared, renderer) = prepare_release_from_collection(
         state,
-        verified,
-        &approval,
+        collection,
+        &identity.package,
         installation,
         children,
         None,
@@ -448,10 +443,10 @@ pub(super) fn prepare_verified(
     Ok(renderer)
 }
 
-pub(super) fn prepare_release(
+pub(super) fn prepare_release_from_collection(
     state: &RuneShellState,
-    verified: &heiko_ui_client::bundle::Verified,
-    approval: &heiko_ui_client_luau::bundle::Approval<'_>,
+    collection: heiko_ui_client_luau::contributions::Collection,
+    package: &PackageId,
     installation: u64,
     children: &Children,
     pages: Option<&ReleasePages>,
@@ -460,7 +455,7 @@ pub(super) fn prepare_release(
         state,
         state.window_size,
         None,
-        &verified.metadata().package,
+        package,
         children,
         pages,
         None,
@@ -470,13 +465,13 @@ pub(super) fn prepare_release(
         .as_ref()
         .and_then(|view| native_diff::Mounted::select(view, None));
     let mut mounts = SliceMounts::default();
-    let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
-        verified,
-        approval,
-        &input.props(),
-        &input.mounts(native.as_ref(), &mut mounts),
-    )
-    .map_err(|error| error.safe_summary())?;
+    let (root, frame) =
+        heiko_ui_client_luau::bundle::stage_root_from_collection(
+            collection,
+            &input.props(),
+            &input.mounts(native.as_ref(), &mut mounts),
+        )
+        .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.native_diff = native;
@@ -2304,7 +2299,7 @@ impl Live {
         status_input: Option<&StatusInput>,
     ) -> El {
         let Some(current) = &self.rendered else {
-            return self.draw_recovery(state, frame.theme, live);
+            return self.draw_recovery(frame.theme, live);
         };
         let controller = Arc::clone(live);
         let viewport_owner = Arc::downgrade(live);
@@ -3042,14 +3037,13 @@ impl Live {
                 self.overlays.clear();
                 self.expire_frame();
                 self.failure = Some(self.root.validation_summary());
-                self.draw_recovery(state, frame.theme, &controller)
+                self.draw_recovery(frame.theme, &controller)
             }
         }
     }
 
     fn draw_recovery(
         &self,
-        state: &RuneShellState,
         theme: &heiko_ui_kit_rune::theme::Theme,
         live: &Arc<Mutex<Self>>,
     ) -> El {
@@ -3079,29 +3073,24 @@ impl Live {
                 }
             }),
         );
-        // The opt-in phone chrome already exposes the persistent revert action.
-        let controls = if state.phone_client_opt_in {
-            controls
-        } else {
-            controls.child(
-                pieces::btn(
-                    "Use native interface",
-                    BtnKind::Secondary,
-                    BtnSize::Medium,
-                    theme,
-                )
-                .key("client-root-recover")
-                .on_press(move |state: &mut RuneShellState| {
-                    if is_selected(state)
-                        && revert.upgrade().is_some_and(|live| {
-                            live.lock().expect("client root").failure.is_some()
-                        })
-                    {
-                        state.recover_client_release(false);
-                    }
-                }),
+        let controls = controls.child(
+            pieces::btn(
+                "Use native interface",
+                BtnKind::Secondary,
+                BtnSize::Medium,
+                theme,
             )
-        };
+            .key("client-root-recover")
+            .on_press(move |state: &mut RuneShellState| {
+                if is_selected(state)
+                    && revert.upgrade().is_some_and(|live| {
+                        live.lock().expect("client root").failure.is_some()
+                    })
+                {
+                    state.recover_client_release(false);
+                }
+            }),
+        );
         col()
             .key("client-root-failure")
             .w_full()

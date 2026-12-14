@@ -232,6 +232,35 @@ impl DraftMediaStore {
         true
     }
 
+    /// Removes one attachment by index from `draft_key`.
+    pub(crate) fn remove_at(&mut self, draft_key: &str, idx: usize) -> bool {
+        let Some(id) = self
+            .attachments_for(draft_key)
+            .get(idx)
+            .map(|item| item.id.clone())
+        else {
+            return false;
+        };
+        self.remove(draft_key, &id)
+    }
+
+    /// Clears all attachments for `draft_key`, returning `true` if any were
+    /// removed.
+    pub(crate) fn clear(&mut self, draft_key: &str) -> bool {
+        let removed = self
+            .by_draft
+            .remove(draft_key)
+            .is_some_and(|v| !v.is_empty());
+        if self
+            .previewing
+            .as_ref()
+            .is_some_and(|(key, _)| key == draft_key)
+        {
+            self.previewing = None;
+        }
+        removed
+    }
+
     /// Toggles the native preview state for one attachment on `draft_key`.
     pub(crate) fn toggle_preview(&mut self, draft_key: &str, id: &str) -> bool {
         if !self.supported

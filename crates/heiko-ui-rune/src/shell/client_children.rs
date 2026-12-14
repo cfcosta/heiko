@@ -231,15 +231,13 @@ pub(crate) fn composer_mode(
 }
 
 impl Package {
-    fn load(
+    fn from_collection(
         verified: &Verified,
         approval: &Approval<'_>,
         peer: Option<ClientScope>,
         notice: Option<Arc<Notice>>,
+        collection: Collection,
     ) -> Result<Self, String> {
-        let collection =
-            load_contributions(verified, approval, &Cancellation::default())
-                .map_err(|error| error.safe_summary())?;
         let pages = if notice.as_deref().is_some_and(|notice| {
             peer.is_some()
                 || notice.publisher != super::desktop_layout::LOCAL_PUBLISHER
@@ -343,11 +341,28 @@ impl Children {
         )
     }
 
-    pub(super) fn mount_bundled_package(
+    pub(super) fn mount_release_collection(
+        &mut self,
+        verified: &Verified,
+        notice: &Notice,
+        peer: Option<&ClientScope>,
+        collection: Collection,
+    ) -> Result<(), String> {
+        self.mount_child_collection(
+            verified,
+            &release_approval(notice)?,
+            Some(notice),
+            peer,
+            collection,
+        )
+    }
+
+    pub(super) fn mount_bundled_collection(
         &mut self,
         verified: &Verified,
         approval: &Approval<'_>,
         peer: Option<&ClientScope>,
+        collection: Collection,
     ) -> Result<(), String> {
         if self.packages.iter().any(|installed| {
             &installed.id == approval.package
@@ -357,7 +372,7 @@ impl Children {
         }) {
             return Ok(());
         }
-        self.mount_child_package(verified, approval, None, peer)
+        self.mount_child_collection(verified, approval, None, peer, collection)
     }
 
     fn mount_child_package(
@@ -366,6 +381,33 @@ impl Children {
         approval: &Approval<'_>,
         notice: Option<&Notice>,
         peer: Option<&ClientScope>,
+    ) -> Result<(), String> {
+        self.mount_child_with(verified, approval, notice, peer, || {
+            load_contributions(verified, approval, &Cancellation::default())
+                .map_err(|error| error.safe_summary())
+        })
+    }
+
+    fn mount_child_collection(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+        notice: Option<&Notice>,
+        peer: Option<&ClientScope>,
+        collection: Collection,
+    ) -> Result<(), String> {
+        self.mount_child_with(verified, approval, notice, peer, || {
+            Ok(collection)
+        })
+    }
+
+    fn mount_child_with(
+        &mut self,
+        verified: &Verified,
+        approval: &Approval<'_>,
+        notice: Option<&Notice>,
+        peer: Option<&ClientScope>,
+        load: impl FnOnce() -> Result<Collection, String>,
     ) -> Result<(), String> {
         if approval.package == &native_composer().package {
             return Err("the native package owns the base composer".to_owned());
@@ -386,11 +428,12 @@ impl Children {
         #[cfg(test)]
         self.preparations
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let package = Package::load(
+        let package = Package::from_collection(
             verified,
             approval,
             peer.cloned(),
             notice.cloned().map(Arc::new),
+            load()?,
         )?;
         if let Some(current) = current {
             if current.digest != package.digest
@@ -426,6 +469,21 @@ impl Children {
         )
         .map_err(|error| error.safe_summary())?;
         project_pages(&collection)
+    }
+
+    pub(super) fn release_pages_from_collection(
+        &self,
+        notice: &Notice,
+        peer: Option<&ClientScope>,
+        collection: &Collection,
+    ) -> Result<Vec<ListPage>, String> {
+        if let Some(package) = self.packages.iter().find(|package| {
+            package.notice.as_deref() == Some(notice)
+                && package.peer.as_ref() == peer
+        }) {
+            return Ok(package.pages.clone());
+        }
+        project_pages(collection)
     }
 
     pub(super) fn unmount_release(&mut self, identity: &Identity) {
