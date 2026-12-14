@@ -2,7 +2,12 @@
 //! K): the commands it lists, the page `nav` opens, and the folders
 //! `reveal` may show.
 
-use heiko_luau_plugins_host::{agent::Active, files::Files, runtime::Context};
+use heiko_luau_plugins_host::{
+    agent::Active,
+    files::Files,
+    runtime::{Context, SearchRef},
+    search::SearchIndex,
+};
 use heiko_testing::block_on_io;
 use serde_json::json;
 
@@ -35,7 +40,9 @@ fn the_host_draws_its_commands_page_and_folders() {
         store: None,
         app_store: None,
         search: None,
-        app_search: None,
+        app_search: Some(SearchRef(std::sync::Arc::new(
+            SearchIndex::in_memory().unwrap(),
+        ))),
         job: None,
     };
     let view = block_on_io(heiko_luau_plugins_host::registry::app_view(

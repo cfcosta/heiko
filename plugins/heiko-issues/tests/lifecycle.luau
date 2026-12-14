@@ -456,7 +456,7 @@ rules.research = {
 			elseif look == "list" then
 				r:tool("issue_list", {})
 			elseif look == "search" then
-				r:tool("issue_search", { text = "the" })
+				r:tool("issue_search", { query = "the" })
 			else
 				r:tool("issue_ready", {})
 			end

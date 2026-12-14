@@ -214,7 +214,10 @@ impl Plugin {
         hook: heiko_luau_plugins_host::runtime::Hook,
         input: Value,
     ) -> Result<Value, String> {
-        use heiko_luau_plugins_host::runtime::{Context, NoReach, StoreRef};
+        use heiko_luau_plugins_host::{
+            runtime::{Context, NoReach, SearchRef, StoreRef},
+            search::SearchIndex,
+        };
         let context = Context {
             run: json!({ "id": run, "kind": "chat", "project": "home", "repos": [{ "id": "home", "name": "home", "path": "/home" }], "model": "m", "turn": 1 }),
             project: json!({ "id": "home", "name": "Home", "repos": [{ "id": "home", "name": "home", "path": "/home" }] }),
@@ -224,7 +227,9 @@ impl Plugin {
             secrets: None,
             store: Some(StoreRef(store.clone())),
             app_store: None,
-            search: None,
+            search: Some(SearchRef(Arc::new(
+                SearchIndex::in_memory().unwrap(),
+            ))),
             app_search: None,
             job: None,
         };

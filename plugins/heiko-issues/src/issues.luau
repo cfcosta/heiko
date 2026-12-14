@@ -961,22 +961,6 @@ function issues.import(store, now, imported)
 	return #ids
 end
 
--- The issues whose title, description or comments hold `text`, any case.
-function issues.search(all, text)
-	local needle = string.lower(tostring(text or ""))
-	local out = {}
-	for id, issue in pairs(all) do
-		local hay = { issue.title, issue.description or "" }
-		for _, comment in ipairs(issue.comments or {}) do
-			table.insert(hay, comment.text)
-		end
-		if string.find(string.lower(table.concat(hay, "\n")), needle, 1, true) then
-			table.insert(out, id)
-		end
-	end
-	return graph.by_priority(all, out)
-end
-
 -- The filters the board offers, and what each keeps.
 issues.FILTERS = {
 	{ id = "p0", label = "P0" },

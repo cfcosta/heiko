@@ -9,6 +9,7 @@
     "secrets": [],
     "model": null,
     "store": false,
+    "search": true,
     "transcript": false,
     "archive": false,
     "chats": false,
@@ -20,6 +21,30 @@
   },
   "settings": null,
   "tools": [
+    {
+      "name": "search_skills",
+      "description": "Searches available skills by keyword or phrase using BM25 full-text search across skill names, descriptions, and instructions.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum number of matching skills to return (default 5).",
+            "type": "integer"
+          },
+          "query": {
+            "description": "Keywords or phrase to search for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "query",
+      "kind": "search"
+    },
     {
       "name": "skill",
       "description": "Loads a skill: its instructions, from its SKILL.md, and the folder its other files are in. Load one when a task fits its description in the instructions' list, before starting.",
@@ -66,7 +91,6 @@
   "actions": [],
   "events": [],
   "fills": [],
-  "compaction": null,
   "forge": null,
   "nav": {
     "label": "Skills",

@@ -199,7 +199,7 @@ t.case("a run that only reads makes no issue, then opens one as it turns to edit
 	-- It investigates: reads, searches, lists.
 	t.equal(r1:tool("issue_show", {}).issue, nil)
 	t.contains(r1:tool("issue_show", {}).none, "no issue yet")
-	r1:tool("issue_search", { text = "retry" })
+	r1:tool("issue_search", { query = "retry" })
 	r1:tool("issue_list", {})
 	r1:tool("issue_ready", {})
 	t.equal(#book(person).issues, 1, "reading makes no issue")

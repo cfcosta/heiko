@@ -79,7 +79,10 @@ pub fn app_view(
         store: None,
         app_store: None,
         search: None,
-        app_search: None,
+        app_search: Some(runtime::SearchRef(std::sync::Arc::new(
+            heiko_luau_plugins_host::search::SearchIndex::in_memory()
+                .map_err(anyhow::Error::msg)?,
+        ))),
         job: None,
     };
     let view = runtime.block_on(heiko_luau_plugins_host::registry::app_view(

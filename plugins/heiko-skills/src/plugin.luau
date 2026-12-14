@@ -19,6 +19,7 @@ local DESCRIPTION = "Loads a skill: its instructions, from its SKILL.md, and the
 -- has them.
 local PERSONS = "skills"
 local SHIPPED = { "package/skills", "data/skills" }
+local SKILLS_SEARCH = heiko.search.app.namespace("skills")
 
 local function skills_of()
 	local roots = heiko.await(cmd.files.roots())
@@ -29,6 +30,37 @@ local function skills_of()
 		end
 	end
 	return scan.all(roots[PERSONS], shipped)
+end
+
+-- Indexes every scanned skill into the app-level Tantivy `skills` namespace.
+local function index_skills(skills, bodies)
+	local docs = {}
+	for _, skill in ipairs(skills.found) do
+		table.insert(docs, {
+			id = skill.name,
+			fields = {
+				name = skill.name,
+				description = skill.description,
+				path = skill.dir .. "/" .. scan.SKILL_FILE,
+				body = (bodies and bodies[skill.name]) or "",
+			},
+		})
+	end
+	SKILLS_SEARCH.reindex(docs)
+end
+
+local function load_into_model(model)
+	local skills, bodies = skills_of()
+	local listed = {}
+	local order = {}
+	for _, skill in ipairs(skills.found) do
+		listed[skill.name] = { dir = skill.dir, description = skill.description }
+		table.insert(order, skill.name)
+	end
+	model.skills = listed
+	model.order = array(order)
+	index_skills(skills, bodies)
+	return skills
 end
 
 -- The page's head: its title, how many skills there are, and the way
@@ -107,21 +139,13 @@ local function inbox(problems)
 end
 
 return heiko.plugin({
-	uses = { files = { PERSONS, "package/skills", "data/skills" } },
+	uses = { files = { PERSONS, "package/skills", "data/skills" }, search = true },
 	nav = { label = "Skills", icon = "skill" },
 
 	-- Lists the skills in the run's instructions, as the folders hold them
 	-- as it starts: a skill added meanwhile is listed the next time.
 	start = function(_, model)
-		local skills = skills_of()
-		local listed = {}
-		local order = {}
-		for _, skill in ipairs(skills.found) do
-			listed[skill.name] = { dir = skill.dir, description = skill.description }
-			table.insert(order, skill.name)
-		end
-		model.skills = listed
-		model.order = array(order)
+		local skills = load_into_model(model)
 		local section = scan.section(skills)
 		if section == nil then
 			return nil
@@ -180,13 +204,68 @@ return heiko.plugin({
 				}
 			end,
 		},
+		search_skills = {
+			kind = "search",
+			description = "Searches available skills by keyword or phrase using BM25 full-text search across skill names, descriptions, and instructions.",
+			parameters = {
+				type = "object",
+				properties = {
+					query = { type = "string", description = "Keywords or phrase to search for." },
+					limit = { type = "integer", description = "Maximum number of matching skills to return (default 5)." },
+				},
+				required = { "query" },
+				additionalProperties = false,
+			},
+			subject = "query",
+			call = function(args, model)
+				if model.skills == nil then
+					load_into_model(model)
+				end
+				local query = tostring(args.query or "")
+				local limit = heiko.values.opt(args.limit)
+				limit = (type(limit) == "number" and limit > 0) and math.min(math.floor(limit), 50) or 5
+				local hits = SKILLS_SEARCH.query(query, { limit = limit })
+				local results = array({})
+				for _, hit in ipairs(hits) do
+					local skill = (model.skills or {})[hit.id]
+					if skill ~= nil then
+						local item = {
+							name = hit.id,
+							description = skill.description,
+							path = skill.dir .. "/" .. scan.SKILL_FILE,
+							score = hit.score,
+						}
+						if hit.snippet ~= nil and hit.snippet ~= "" then
+							item.snippet = hit.snippet
+						end
+						table.insert(results, item)
+					end
+				end
+				return { skills = results }
+			end,
+			step = function(input)
+				local found = (input.result and input.result.skills) or {}
+				if #found == 0 then
+					return { receipt = { ui.receipt.measure("no skills") } }
+				end
+				local rows = {}
+				for _, item in ipairs(found) do
+					table.insert(rows, { item.name, item.description or "" })
+				end
+				return {
+					receipt = { ui.receipt.count(#found, "skill") },
+					body = ui.form.tree(ui.table({ "Skill", "What it is for" }, rows), { folds = true }),
+				}
+			end,
+		},
 	},
 
 	-- What the folders hold, for the sidebar, the page and the commands:
 	-- how many skills, and the folders that are not one as an item in
 	-- the inbox.
 	app = function()
-		local skills = skills_of()
+		local skills, bodies = skills_of()
+		index_skills(skills, bodies)
 		return {
 			skills = skills,
 			nav = { detail = heiko.count.plural(#skills.found, "skill") },

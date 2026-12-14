@@ -134,11 +134,13 @@ fn every_tool_is_named_for_the_plugin_and_has_a_strict_schema() {
     }
 
     let todo = Plugin::named(heiko_luau_plugins::names::TODO).tools();
-    assert_eq!(todo.len(), 1, "1 chat-local todo_write tool");
-    assert_eq!(todo[0].name, "todo_write");
-    let strict = to_strict(&todo[0].parameters)
-        .unwrap_or_else(|why| panic!("{}: {why:?}", todo[0].name));
-    closed_and_required(&strict);
+    assert_eq!(todo.len(), 2, "2 todo_* tools");
+    for tool in &todo {
+        assert!(tool.name.starts_with("todo_"), "{}", tool.name);
+        let strict = to_strict(&tool.parameters)
+            .unwrap_or_else(|why| panic!("{}: {why:?}", tool.name));
+        closed_and_required(&strict);
+    }
 }
 
 #[hegel::test(test_cases = 300)]

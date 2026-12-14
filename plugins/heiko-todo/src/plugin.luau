@@ -4,6 +4,25 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local steps = require("steps")
 
+local TODOS_SEARCH = heiko.search.namespace("todos")
+
+-- Indexes this run's checklist items into the project-level Tantivy `todos`
+-- namespace and removes any trailing slots if the list shrank.
+local function sync_search(run_id, list, prev_count)
+	local scope = (type(run_id) == "string" and run_id ~= "") and run_id or "default"
+	for i, step in ipairs(list) do
+		TODOS_SEARCH.upsert(scope .. ":" .. tostring(i), {
+			title = step.text,
+			notes = step.notes or "",
+			status = step.status,
+			run_id = scope,
+		})
+	end
+	for j = #list + 1, prev_count do
+		TODOS_SEARCH.delete(scope .. ":" .. tostring(j))
+	end
+end
+
 -- What a run is told of its ephemeral checklist, as it starts.
 local PROMPT = [[For your own ephemeral multi-step checklist in this chat only, use todo_write to track progress above the composer (each step has text and status: pending, in_progress, or done; at most one is in_progress).]]
 
@@ -129,10 +148,12 @@ local tools = {
 			if list == nil then
 				error(why, 0)
 			end
+			local prev_count = #(model.steps or {})
 			model.steps = list
 			model.ended = nil
 			model.step_calls = model.step_calls or array({})
 			table.insert(model.step_calls, env.run.call)
+			sync_search(env.run and env.run.id, list, prev_count)
 			return { steps = #list, done = steps.done(list) }
 		end,
 		-- How far the list is; its line shows only where a view leaves it
@@ -142,9 +163,73 @@ local tools = {
 			return { receipt = { ui.receipt.measure(counted.done .. " of " .. counted.steps .. " done") } }
 		end,
 	},
+	todo_search = {
+		kind = "search",
+		description = "Searches todo items across runs in this project using BM25 full-text search, optionally filtered by status.",
+		parameters = object({
+			query = { type = "string", description = "Keywords or phrase to search for." },
+			status = {
+				type = "string",
+				enum = { "pending", "in_progress", "done" },
+				description = "Optional status to filter results by.",
+			},
+			limit = { type = "integer", description = "Maximum number of matching todos to return (default 10)." },
+		}, { "query" }),
+		subject = "query",
+		call = function(args, model, env)
+			local query = tostring(args.query or "")
+			local limit = heiko.values.opt(args.limit)
+			limit = (type(limit) == "number" and limit > 0) and math.min(math.floor(limit), 50) or 10
+			local opts = { limit = limit }
+			local status = heiko.values.opt(args.status)
+			if type(status) == "string" and status ~= "" then
+				opts.filter = { status = status }
+			end
+			local hits = TODOS_SEARCH.query(query, opts)
+			local current_run = (env.run and env.run.id and env.run.id ~= "") and env.run.id or "default"
+			local out = array({})
+			for _, hit in ipairs(hits) do
+				local run_id, idx = string.match(hit.id, "^(.*):(%d+)$")
+				local item = {
+					id = hit.id,
+					run_id = run_id,
+					score = hit.score,
+				}
+				if hit.snippet ~= nil and hit.snippet ~= "" then
+					item.snippet = hit.snippet
+				end
+				if run_id == current_run and idx ~= nil then
+					local step = (model.steps or {})[tonumber(idx)]
+					if step ~= nil then
+						item.title = step.text
+						item.status = step.status
+					end
+				elseif type(status) == "string" and status ~= "" then
+					item.status = status
+				end
+				table.insert(out, item)
+			end
+			return { todos = out }
+		end,
+		step = function(input)
+			local found = (input.result and input.result.todos) or {}
+			if #found == 0 then
+				return { receipt = { ui.receipt.measure("no todos") } }
+			end
+			local rows = {}
+			for _, item in ipairs(found) do
+				table.insert(rows, { item.id or "", item.status or "", item.title or item.snippet or "" })
+			end
+			return {
+				receipt = { ui.receipt.count(#found, "todo") },
+				body = ui.form.tree(ui.table({ "Id", "Status", "Todo" }, rows), { folds = true }),
+			}
+		end,
+	},
 }
 
 return heiko.plugin({
+	uses = { search = true },
 	tools = tools,
 	start = function(plan, model, env)
 		-- A list all done stays over the composer until the next message.

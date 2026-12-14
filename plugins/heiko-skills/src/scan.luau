@@ -143,6 +143,7 @@ local function parse_skill(dir, name, ok, front)
 			scan.SKILL_FILE
 				.. " has no description in its frontmatter; the model picks skills by their description"
 	end
+	local body = heiko.text.trim(heiko.values.opt(front.body) or "")
 	return {
 		name = skill_name,
 		description = description,
@@ -150,7 +151,7 @@ local function parse_skill(dir, name, ok, front)
 		files = count_files(folder),
 		ignored = array(ignored),
 		builtin = false,
-	}
+	}, nil, body
 end
 
 local function duplicate_problem(dir, name)
@@ -163,12 +164,14 @@ end
 
 -- `dir`'s skills: every folder in it, by name, with a `SKILL.md` that has
 -- a description. A folder without one, or with a name another skill
--- has, is a problem. A missing folder holds nothing.
+-- has, is a problem. A missing folder holds nothing. Also returns a map of
+-- `name -> body` for full-text search indexing without bloating app state.
 function scan.scan(dir)
 	local skills = { dir = dir, found = array({}), problems = array({}) }
+	local bodies = {}
 	local ok, entries = pcall(heiko.await, cmd.files.list(dir))
 	if not ok then
-		return skills
+		return skills, bodies
 	end
 	local folders = {}
 	for _, entry in ipairs(entries) do
@@ -179,7 +182,7 @@ function scan.scan(dir)
 	end
 	table.sort(folders)
 	if #folders == 0 then
-		return skills
+		return skills, bodies
 	end
 	local commands = {}
 	for _, name in ipairs(folders) do
@@ -189,9 +192,10 @@ function scan.scan(dir)
 	local names = {}
 	for i, name in ipairs(folders) do
 		local ans = answers[i]
-		local skill, why = parse_skill(dir, name, ans.ok, ans.ok and ans.values[1] or ans.error)
+		local skill, why, body = parse_skill(dir, name, ans.ok, ans.ok and ans.values[1] or ans.error)
 		if skill and not names[skill.name] then
 			names[skill.name] = true
+			bodies[skill.name] = body or ""
 			table.insert(skills.found, skill)
 		elseif skill then
 			table.insert(skills.problems, duplicate_problem(dir .. "/" .. name, skill.name))
@@ -200,20 +204,25 @@ function scan.scan(dir)
 		end
 	end
 	table.sort(skills.found, by_name)
-	return skills
+	return skills, bodies
 end
 
 -- The person's skills in `dir`, and those heiko ships in `builtins`, each
 -- folder in turn, that the person has none of the same name of.
 function scan.all(dir, builtins)
-	local skills = dir and scan.scan(dir) or { dir = nil, found = array({}), problems = array({}) }
+	local skills, bodies
+	if dir then
+		skills, bodies = scan.scan(dir)
+	else
+		skills, bodies = { dir = nil, found = array({}), problems = array({}) }, {}
+	end
 	local mine = {}
 	for _, skill in ipairs(skills.found) do
 		mine[skill.name] = true
 	end
 	local shipped = {}
 	for _, folder in ipairs(builtins) do
-		local found = scan.scan(folder)
+		local found, found_bodies = scan.scan(folder)
 		for _, skill in ipairs(found.found) do
 			if shipped[skill.name] then
 				-- Two folders heiko ships with one name: as a folder holding
@@ -222,6 +231,7 @@ function scan.all(dir, builtins)
 			elseif not mine[skill.name] then
 				shipped[skill.name] = true
 				skill.builtin = true
+				bodies[skill.name] = found_bodies[skill.name] or ""
 				table.insert(skills.found, skill)
 			else
 				shipped[skill.name] = true
@@ -232,7 +242,7 @@ function scan.all(dir, builtins)
 		end
 	end
 	table.sort(skills.found, by_name)
-	return skills
+	return skills, bodies
 end
 
 -- What a run's instructions say of `skills`: a flat, one-line-per-skill

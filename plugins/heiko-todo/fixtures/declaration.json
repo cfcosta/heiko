@@ -9,6 +9,7 @@
     "secrets": [],
     "model": null,
     "store": false,
+    "search": true,
     "transcript": false,
     "archive": false,
     "chats": false,
@@ -16,6 +17,39 @@
   },
   "settings": null,
   "tools": [
+    {
+      "name": "todo_search",
+      "description": "Searches todo items across runs in this project using BM25 full-text search, optionally filtered by status.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum number of matching todos to return (default 10).",
+            "type": "integer"
+          },
+          "query": {
+            "description": "Keywords or phrase to search for.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Optional status to filter results by.",
+            "enum": [
+              "pending",
+              "in_progress",
+              "done"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "query",
+      "kind": "search"
+    },
     {
       "name": "todo_write",
       "description": "Replace this chat's ephemeral todo checklist (current chat only). Each step has its text (do not prefix with numbers) and a status, pending, in_progress or done; at most one is in progress. Send the whole list each time.",
@@ -27,20 +61,29 @@
               "additionalProperties": false,
               "properties": {
                 "status": {
-                  "enum": ["pending", "in_progress", "done"],
+                  "enum": [
+                    "pending",
+                    "in_progress",
+                    "done"
+                  ],
                   "type": "string"
                 },
                 "text": {
                   "type": "string"
                 }
               },
-              "required": ["text", "status"],
+              "required": [
+                "text",
+                "status"
+              ],
               "type": "object"
             },
             "type": "array"
           }
         },
-        "required": ["steps"],
+        "required": [
+          "steps"
+        ],
         "type": "object"
       },
       "step": true,
@@ -72,7 +115,6 @@
   "actions": [],
   "events": [],
   "fills": [],
-  "compaction": null,
   "forge": null,
   "nav": null,
   "commands": [],

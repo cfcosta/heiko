@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use heiko_luau_plugins_host::{
     files::Files,
-    runtime::{Context, Hook, Loaded, NoReach, WithFiles, load},
+    runtime::{Context, Hook, Loaded, NoReach, SearchRef, WithFiles, load},
+    search::SearchIndex,
 };
 use heiko_testing::block_on_io;
 use serde::Deserialize;
@@ -76,7 +77,9 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         store: None,
         app_store: None,
         search: None,
-        app_search: None,
+        app_search: Some(SearchRef(std::sync::Arc::new(
+            SearchIndex::in_memory().unwrap(),
+        ))),
         job: None,
     };
     let call = |hook: Hook| {
