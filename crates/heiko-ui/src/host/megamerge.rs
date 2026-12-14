@@ -52,6 +52,7 @@ use heiko_ui_plugin::{
         MegamergeStatus,
         MoveToRunOutcome,
         MoveToRunPreflight,
+        OmittedLargeFile,
         PinnedPatch,
         Repository,
         RunWorkspace,
@@ -460,6 +461,29 @@ fn convert_vcs_diff(
     ui.hunks = capped;
     ui.truncated = truncated;
     (ui, used_bytes)
+}
+
+fn qualify_repo_path(multi_repo: bool, repo: &str, path: String) -> String {
+    if multi_repo {
+        format!("{repo}/{path}")
+    } else {
+        path
+    }
+}
+
+fn push_omitted_large(
+    out: &mut Vec<ProjectWorkspaceOmittedFile>,
+    repo: &str,
+    too_large: &[OmittedLargeFile],
+) {
+    for file in too_large {
+        out.push(ProjectWorkspaceOmittedFile {
+            repo: repo.to_owned(),
+            path: file.path.clone(),
+            size: file.size,
+            max_size: file.max_size,
+        });
+    }
 }
 
 fn fallback_commit_title(raw_title: &str, paths: &[String]) -> String {
@@ -1269,6 +1293,50 @@ impl Host {
         Ok((metas, included))
     }
 
+    async fn lock_listed_repos(
+        &self,
+        repos: &[ListedProjectRepo],
+    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        let repo_ids: Vec<RepoId> =
+            repos.iter().map(|r| r.id.clone()).collect();
+        self.lock_repos_sorted(&repo_ids).await
+    }
+
+    async fn append_workspace_link(
+        &self,
+        run: &RunId,
+        link: &Link,
+    ) -> anyhow::Result<()> {
+        let link_entry = Entry::Plugin {
+            plugin: WORKSPACE_PLUGIN.to_owned(),
+            body: serde_json::to_string(link)?,
+        };
+        self.store
+            .append_turn(&run.0, &[link_entry], TurnUsage::default())
+            .await?;
+        Ok(())
+    }
+
+    async fn refresh_or_snapshot(
+        &self,
+        project: &ProjectId,
+        snapshot_only: bool,
+    ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
+        let state = self.project_state(project);
+        let _op = state.op_lock.lock().await;
+        let target_seq = state.wanted_seq.load(Ordering::SeqCst);
+        let repos = self.listed_project_repos(project);
+        let _permits = self.lock_listed_repos(&repos).await;
+        let snap = self
+            .refresh_or_snapshot_locked(project, &state, &repos, snapshot_only)
+            .await?;
+        if snap.repo_errors.is_empty() {
+            state.done_seq.fetch_max(target_seq, Ordering::SeqCst);
+            state.reset_backoff();
+        }
+        Ok(snap)
+    }
+
     /// Provisions or incrementally refreshes `project`'s megamerge workspace
     /// across all of its listed repositories and publishes a new
     /// [`ProjectWorkspaceSnapshot`].
@@ -1276,21 +1344,7 @@ impl Host {
         &self,
         project: &ProjectId,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let target_seq = state.wanted_seq.load(Ordering::SeqCst);
-        let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
-        let snap = self
-            .refresh_or_snapshot_locked(project, &state, &repos, false)
-            .await?;
-        if snap.repo_errors.is_empty() {
-            state.done_seq.fetch_max(target_seq, Ordering::SeqCst);
-            state.reset_backoff();
-        }
-        Ok(snap)
+        self.refresh_or_snapshot(project, false).await
     }
 
     /// Snapshots external disk edits in `project`'s megamerge workspace without
@@ -1300,21 +1354,7 @@ impl Host {
         &self,
         project: &ProjectId,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let target_seq = state.wanted_seq.load(Ordering::SeqCst);
-        let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
-        let snap = self
-            .refresh_or_snapshot_locked(project, &state, &repos, true)
-            .await?;
-        if snap.repo_errors.is_empty() {
-            state.done_seq.fetch_max(target_seq, Ordering::SeqCst);
-            state.reset_backoff();
-        }
-        Ok(snap)
+        self.refresh_or_snapshot(project, true).await
     }
 
     async fn refresh_or_snapshot_locked(
@@ -1453,14 +1493,11 @@ impl Host {
                     status.tracked_ignored_paths.clone(),
                 );
             }
-            for omitted in &status.too_large {
-                omitted_large_files.push(ProjectWorkspaceOmittedFile {
-                    repo: entry.name.clone(),
-                    path: omitted.path.clone(),
-                    size: omitted.size,
-                    max_size: omitted.max_size,
-                });
-            }
+            push_omitted_large(
+                &mut omitted_large_files,
+                &entry.name,
+                &status.too_large,
+            );
 
             let combined_diffs: HashMap<String, VcsFileDiff> = if status
                 .combined_changes
@@ -1942,9 +1979,7 @@ impl Host {
             }
         }
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
         self.refresh_or_snapshot_locked(project, &state, &repos, false)
             .await
     }
@@ -1963,9 +1998,7 @@ impl Host {
         let state = self.project_state(project);
         let _op = state.op_lock.lock().await;
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -2331,25 +2364,16 @@ impl Host {
                             snapshot: false,
                             repo: (!is_home).then(|| entry.id.0.clone()),
                         };
-                        let link_entry = Entry::Plugin {
-                            plugin: WORKSPACE_PLUGIN.to_owned(),
-                            body: serde_json::to_string(&link)?,
-                        };
-                        self.store
-                            .append_turn(
-                                &op.target_run.0,
-                                &[link_entry],
-                                TurnUsage::default(),
-                            )
+                        self.append_workspace_link(&op.target_run, &link)
                             .await?;
                         op.repos[idx].link_written = true;
                     }
                     for p in &paths {
-                        routed_files.push(if multi_repo {
-                            format!("{}/{p}", entry.name)
-                        } else {
-                            p.clone()
-                        });
+                        routed_files.push(qualify_repo_path(
+                            multi_repo,
+                            &entry.name,
+                            p.clone(),
+                        ));
                     }
                     op.repos[idx].commit_id = Some(commit_id);
                     op.repos[idx].change_id = Some(change_id);
@@ -2389,16 +2413,7 @@ impl Host {
                                 snapshot: false,
                                 repo: (idx > 0).then(|| entry.id.0.clone()),
                             };
-                            let link_entry = Entry::Plugin {
-                                plugin: WORKSPACE_PLUGIN.to_owned(),
-                                body: serde_json::to_string(&link)?,
-                            };
-                            self.store
-                                .append_turn(
-                                    &op.target_run.0,
-                                    &[link_entry],
-                                    TurnUsage::default(),
-                                )
+                            self.append_workspace_link(&op.target_run, &link)
                                 .await?;
                             op.repos[idx].link_written = true;
                         }
@@ -2455,17 +2470,11 @@ impl Host {
                                     snapshot: false,
                                     repo: (idx > 0).then(|| entry.id.0.clone()),
                                 };
-                                let link_entry = Entry::Plugin {
-                                    plugin: WORKSPACE_PLUGIN.to_owned(),
-                                    body: serde_json::to_string(&link)?,
-                                };
-                                self.store
-                                    .append_turn(
-                                        &op.target_run.0,
-                                        &[link_entry],
-                                        TurnUsage::default(),
-                                    )
-                                    .await?;
+                                self.append_workspace_link(
+                                    &op.target_run,
+                                    &link,
+                                )
+                                .await?;
                                 op.repos[idx].link_written = true;
                             }
                             op.repos[idx].commit_id = Some(commit_id);
@@ -2564,16 +2573,7 @@ impl Host {
                                 snapshot: false,
                                 repo: (idx > 0).then(|| entry.id.0.clone()),
                             };
-                            let link_entry = Entry::Plugin {
-                                plugin: WORKSPACE_PLUGIN.to_owned(),
-                                body: serde_json::to_string(&link)?,
-                            };
-                            self.store
-                                .append_turn(
-                                    &op.target_run.0,
-                                    &[link_entry],
-                                    TurnUsage::default(),
-                                )
+                            self.append_workspace_link(&op.target_run, &link)
                                 .await?;
                             op.repos[idx].link_written = true;
                         }
@@ -2704,9 +2704,7 @@ impl Host {
         if repos.is_empty() {
             anyhow::bail!("This project has no repositories");
         }
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -2737,20 +2735,17 @@ impl Host {
                 .await?
             {
                 MoveToRunPreflight::Clean { paths, status } => {
-                    for f in &status.too_large {
-                        omitted_large.push(ProjectWorkspaceOmittedFile {
-                            repo: entry.name.clone(),
-                            path: f.path.clone(),
-                            size: f.size,
-                            max_size: f.max_size,
-                        });
-                    }
+                    push_omitted_large(
+                        &mut omitted_large,
+                        &entry.name,
+                        &status.too_large,
+                    );
                     for p in &paths {
-                        touched_paths.push(if repos.len() > 1 {
-                            format!("{}/{p}", entry.name)
-                        } else {
-                            p.clone()
-                        });
+                        touched_paths.push(qualify_repo_path(
+                            repos.len() > 1,
+                            &entry.name,
+                            p.clone(),
+                        ));
                     }
                     pinned_by_repo.insert(
                         entry.id.clone(),
@@ -2761,14 +2756,11 @@ impl Host {
                     );
                 }
                 MoveToRunPreflight::Empty { status } => {
-                    for f in &status.too_large {
-                        omitted_large.push(ProjectWorkspaceOmittedFile {
-                            repo: entry.name.clone(),
-                            path: f.path.clone(),
-                            size: f.size,
-                            max_size: f.max_size,
-                        });
-                    }
+                    push_omitted_large(
+                        &mut omitted_large,
+                        &entry.name,
+                        &status.too_large,
+                    );
                 }
                 MoveToRunPreflight::Conflicted {
                     paths,
@@ -3027,9 +3019,7 @@ impl Host {
             let state = self.project_state(&project);
             let _op = state.op_lock.lock().await;
             let repos = self.listed_project_repos(&project);
-            let repo_ids: Vec<RepoId> =
-                repos.iter().map(|r| r.id.clone()).collect();
-            let _permits = self.lock_repos_sorted(&repo_ids).await;
+            let _permits = self.lock_listed_repos(&repos).await;
 
             let (queued_opt, pinned_patches) = {
                 let qr = state.queued_route.lock().expect("not poisoned");
@@ -3212,9 +3202,7 @@ impl Host {
         if repos.is_empty() {
             anyhow::bail!("This project has no repositories");
         }
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -3242,14 +3230,11 @@ impl Host {
                 .await?
             {
                 MoveToRunPreflight::Clean { paths, status } => {
-                    for f in &status.too_large {
-                        omitted_large.push(ProjectWorkspaceOmittedFile {
-                            repo: entry.name.clone(),
-                            path: f.path.clone(),
-                            size: f.size,
-                            max_size: f.max_size,
-                        });
-                    }
+                    push_omitted_large(
+                        &mut omitted_large,
+                        &entry.name,
+                        &status.too_large,
+                    );
                     pinned_by_repo.insert(
                         entry.id.clone(),
                         PinnedPatch {
@@ -3258,33 +3243,30 @@ impl Host {
                         },
                     );
                     for p in paths {
-                        touched_paths.push(if repos.len() > 1 {
-                            format!("{}/{p}", entry.name)
-                        } else {
-                            p
-                        });
+                        touched_paths.push(qualify_repo_path(
+                            repos.len() > 1,
+                            &entry.name,
+                            p,
+                        ));
                     }
                 }
                 MoveToRunPreflight::Empty { status } => {
-                    for f in &status.too_large {
-                        omitted_large.push(ProjectWorkspaceOmittedFile {
-                            repo: entry.name.clone(),
-                            path: f.path.clone(),
-                            size: f.size,
-                            max_size: f.max_size,
-                        });
-                    }
+                    push_omitted_large(
+                        &mut omitted_large,
+                        &entry.name,
+                        &status.too_large,
+                    );
                 }
                 MoveToRunPreflight::Conflicted {
                     paths,
                     blocking_runs,
                 } => {
                     for p in paths {
-                        blocking_paths.push(if repos.len() > 1 {
-                            format!("{}/{p}", entry.name)
-                        } else {
-                            p
-                        });
+                        blocking_paths.push(qualify_repo_path(
+                            repos.len() > 1,
+                            &entry.name,
+                            p,
+                        ));
                     }
                     for r in blocking_runs {
                         blocking_runs_all.insert(r);
@@ -3352,7 +3334,7 @@ impl Host {
 
         let host_record = HostRecord {
             project: project.clone(),
-            repos: repo_ids.clone(),
+            repos: repos.iter().map(|r| r.id.clone()).collect(),
             effort: Some(choice.effort.label().to_owned()),
             access: Some(
                 self.models().provider_label_for(&choice.model).to_owned(),
@@ -3460,9 +3442,7 @@ impl Host {
         if repos.is_empty() {
             anyhow::bail!("This project has no repositories");
         }
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -3493,11 +3473,11 @@ impl Host {
                         },
                     );
                     for p in paths {
-                        touched_paths.push(if repos.len() > 1 {
-                            format!("{}/{p}", entry.name)
-                        } else {
-                            p
-                        });
+                        touched_paths.push(qualify_repo_path(
+                            repos.len() > 1,
+                            &entry.name,
+                            p,
+                        ));
                     }
                 }
                 MoveToRunPreflight::Empty { .. } => {}
@@ -3565,7 +3545,7 @@ impl Host {
 
         let host_record = HostRecord {
             project: project.clone(),
-            repos: repo_ids.clone(),
+            repos: repos.iter().map(|r| r.id.clone()).collect(),
             effort: Some(choice.effort.label().to_owned()),
             access: Some(
                 self.models().provider_label_for(&choice.model).to_owned(),
@@ -3679,9 +3659,7 @@ impl Host {
         let state = self.project_state(project);
         let _op = state.op_lock.lock().await;
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -3718,11 +3696,11 @@ impl Host {
             for (run_id, paths) in outcome.conflicted_runs {
                 let set = conflicted_map.entry(run_id).or_default();
                 for p in paths {
-                    set.insert(if repos.len() > 1 {
-                        format!("{}/{p}", entry.name)
-                    } else {
-                        p
-                    });
+                    set.insert(qualify_repo_path(
+                        repos.len() > 1,
+                        &entry.name,
+                        p,
+                    ));
                 }
             }
             per_repo.push((entry.clone(), repository, outcome.status));
@@ -3779,9 +3757,7 @@ impl Host {
         let state = self.project_state(project);
         let _op = state.op_lock.lock().await;
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
 
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
@@ -3799,11 +3775,11 @@ impl Host {
                 )
                 .await?;
             for p in conflicts {
-                all_conflicts.push(if repos.len() > 1 {
-                    format!("{}/{p}", entry.name)
-                } else {
-                    p
-                });
+                all_conflicts.push(qualify_repo_path(
+                    repos.len() > 1,
+                    &entry.name,
+                    p,
+                ));
             }
             per_repo.push((entry.clone(), repository, status));
         }
@@ -3840,9 +3816,7 @@ impl Host {
         let state = self.project_state(project);
         let _op = state.op_lock.lock().await;
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
 
@@ -4061,9 +4035,7 @@ impl Host {
         // preserving unrelated dirty edits and intermediate user commits.
         let _op = state.op_lock.lock().await;
         let repos = self.listed_project_repos(project);
-        let repo_ids: Vec<RepoId> =
-            repos.iter().map(|r| r.id.clone()).collect();
-        let _permits = self.lock_repos_sorted(&repo_ids).await;
+        let _permits = self.lock_listed_repos(&repos).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
 

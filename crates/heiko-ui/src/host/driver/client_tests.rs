@@ -13,7 +13,6 @@ use heiko_ui_client::{
     activation::Proposal,
     binding::{Owner, Registry},
     contract::ServiceContract,
-    imports::ServiceImport,
     operation::{
         Frozen,
         OperationId,
@@ -31,7 +30,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     client_operations::{Observation, Operations, State},
-    client_reads::{Request as ReadRequest, Subscriptions, Ticket},
+    client_reads::Subscriptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -41,6 +40,9 @@ use super::{Admission, Host, HostEventsTx, LocalClient, tests::test_host};
 
 mod client_agent_adapter;
 mod create_confirmation;
+mod helpers;
+
+use helpers::*;
 
 fn fixture() -> (Origin, PublicPin) {
     read_pin("tracker", 1)
@@ -49,42 +51,25 @@ fn fixture() -> (Origin, PublicPin) {
 fn read_pin(provider_name: &str, version: u32) -> (Origin, PublicPin) {
     let contract = ServiceContract::parse_json(
         r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
-    ).unwrap();
+    )
+    .unwrap();
     let mut schema = contract.0["tasks"].clone();
     schema.version = version.try_into().unwrap();
-    let provider = PackageId::new(provider_name);
-    let name = format!("{provider_name}.tasks");
     let origin = Origin {
         host: "desk".to_owned(),
         principal: "owner".to_owned(),
         package: PackageId::new("layout"),
     };
-    let resolutions = resolve(
-        &origin.package,
-        &[],
-        &[PublishedService {
-            provider,
-            name: name.clone(),
-            schema: schema.clone(),
-        }],
-        &BTreeMap::new(),
-        [(
-            "tasks".to_owned(),
-            ServiceImport {
-                service: name,
-                version: schema.version,
-                queries: ["list".to_owned()].into(),
-                commands: ["finish".to_owned()].into(),
-                optional: false,
-            },
-        )],
-        &BTreeMap::new(),
-    )
-    .unwrap();
-    let Resolution::Available(service) = &resolutions["tasks"] else {
-        panic!("resolved fixture")
-    };
-    (origin, service.public.clone())
+    let pin = resolve_single_pin(
+        "layout",
+        provider_name,
+        &format!("{provider_name}.tasks"),
+        "tasks",
+        schema,
+        &["list"],
+        &["finish"],
+    );
+    (origin, pin)
 }
 
 fn key(origin: &Origin, pin: &PublicPin) -> QueryKey {
@@ -137,23 +122,6 @@ fn applied(frozen: &Frozen) -> Outcome {
             },
         },
     }
-}
-
-fn client(host: &Arc<Host>, origin: &Origin) -> LocalClient {
-    let (tx, _) = mpsc::unbounded_channel();
-    HostEventsTx {
-        tx,
-        host: Arc::downgrade(host),
-    }
-    .client(origin.clone())
-}
-
-fn with_port(service: Port) -> (tempfile::TempDir, Arc<Host>) {
-    let (directory, host) = test_host();
-    let host = Arc::into_inner(host)
-        .expect("unique test host")
-        .with_service(service);
-    (directory, Arc::new(host))
 }
 
 fn page(origin: &Origin, read: Read, row: RawRecord) -> Page {
@@ -251,13 +219,6 @@ impl ClientServices for Controlled {
     }
 }
 
-fn ticket(requests: &[ReadRequest]) -> Ticket {
-    let [ReadRequest::Fetch(ticket)] = requests else {
-        panic!("one coalesced read: {requests:?}")
-    };
-    ticket.clone()
-}
-
 #[test]
 fn client_release_descriptor_host_producer_uses_its_replica_identity() {
     use heiko_ui_client::{
@@ -320,12 +281,15 @@ fn client_local_driver_correlates_reverse_answers_and_refreshes_the_window() {
     let (_dir, host) = with_port(port.clone());
     let port_client = client(&host, &origin);
     host.runtime.block_on(async {
-        let mount = Registry::<()>::default().mount(Owner {
-            window: 1, surface: "page".to_owned(),
-            package: origin.package.clone(),
-            contribution: ContributionId::new("checklist"),
-            project: Some(key.scope.project.clone()),
-        }).unwrap();
+        let mount = Registry::<()>::default()
+            .mount(Owner {
+                window: 1,
+                surface: "page".to_owned(),
+                package: origin.package.clone(),
+                contribution: ContributionId::new("checklist"),
+                project: Some(key.scope.project.clone()),
+            })
+            .unwrap();
         let mut reads = Subscriptions::default();
         let watch = reads.select(mount, [key.clone()]);
         let ready = port_client.read(ticket(&watch.requests), pin.clone()).await.deliver(&mut reads);
@@ -423,7 +387,7 @@ impl ClientServices for DiskPort {
         _: Origin,
         _: Read,
     ) -> HostFuture<'a, Result<Page, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 
     fn submit<'a>(
@@ -694,7 +658,7 @@ impl ClientServices for AdmissionPort {
         _: Origin,
         _: Read,
     ) -> HostFuture<'a, Result<Page, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 
     fn submit<'a>(
@@ -721,7 +685,7 @@ impl ClientServices for AdmissionPort {
         _: String,
         _: OperationId,
     ) -> HostFuture<'a, Result<Status, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 }
 
@@ -738,11 +702,7 @@ fn client_remote_acceptance_waits_for_persistence_and_rejects_failed_admission()
     let frozen = operation(&key(&origin, &pin), &pin, "mail");
     let (wants, mut held) = mpsc::unbounded_channel();
     let (_root, host) = with_port(Arc::new(AdmissionPort(wants)));
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let driver = HostEventsTx {
-        tx,
-        host: Arc::downgrade(&host),
-    };
+    let driver = host_events(&host);
     let submit = |number, operation| {
         let (saved, observed) = oneshot::channel();
         driver.client_request(RemoteClientRequest {
@@ -875,6 +835,7 @@ mod remote_lookup {
         ClientUp,
         Commit,
     };
+    use serde::de::DeserializeOwned;
 
     use super::*;
     use crate::{
@@ -1176,6 +1137,58 @@ mod remote_lookup {
                 .unwrap()
                 .unwrap()
         }
+
+        async fn round_trip<R: DeserializeOwned>(
+            &mut self,
+            driver: &HostEventsTx,
+            phone: &mut sockets::Connection,
+            request: ClientRequest,
+            correlation: u64,
+        ) -> R {
+            let captured = self.capture_request(phone, request).await;
+            self.dispatch(driver, captured).await.unwrap();
+            recv_reply(phone, correlation).await
+        }
+
+        async fn lookup(
+            &mut self,
+            driver: &HostEventsTx,
+            phone: &mut sockets::Connection,
+            operation: OperationId,
+            correlation: u64,
+        ) -> ClientStatusReply {
+            let captured = self.capture(phone, operation, correlation).await;
+            self.dispatch(driver, captured).await.unwrap();
+            recv_reply(phone, correlation).await
+        }
+
+        async fn read_status(
+            &mut self,
+            driver: &HostEventsTx,
+            phone: &mut sockets::Connection,
+            package: &PackageId,
+            correlation: u64,
+            query: &heiko_ui_client::remote::ClientQuery,
+        ) -> heiko_ui_client::remote::ClientReadStatus {
+            self.round_trip::<heiko_ui_client::remote::ClientReadReply>(
+                driver,
+                phone,
+                ClientRequest::Read {
+                    correlation,
+                    package: package.clone(),
+                    query: query.clone(),
+                },
+                correlation,
+            )
+            .await
+            .answer
+        }
+
+        fn broadcast_marker(&self, seq: u64, marker: &[u8]) -> Down {
+            let body = Payload::new(marker.to_vec());
+            self.server.broadcast(body.clone());
+            Down::Message { seq: seq + 1, body }
+        }
     }
 
     async fn recv(phone: &mut sockets::Connection) -> Down {
@@ -1186,23 +1199,35 @@ mod remote_lookup {
             .unwrap()
     }
 
-    fn driver(host: &Arc<Host>) -> HostEventsTx {
-        let (tx, _) = mpsc::unbounded_channel();
-        HostEventsTx {
-            tx,
-            host: Arc::downgrade(host),
-        }
+    async fn recv_reply<R: DeserializeOwned>(
+        phone: &mut sockets::Connection,
+        expected: u64,
+    ) -> R {
+        let Down::ClientReply { correlation, body } = recv(phone).await else {
+            panic!("expected a private client reply");
+        };
+        assert_eq!(correlation, expected);
+        body.decode().unwrap()
     }
 
-    fn socket_host(service: Port) -> (tempfile::TempDir, Arc<Host>) {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let (directory, host) = super::super::tests::test_host_on(runtime);
-        let host = Arc::into_inner(host).unwrap().with_service(service);
-        (directory, Arc::new(host))
+    fn write_durable(
+        path: &Path,
+        host: String,
+        owner: String,
+        operation: OperationId,
+        outcome: Outcome,
+    ) -> Vec<u8> {
+        let bytes = serde_json::to_vec(&Durable {
+            host,
+            owner,
+            operation,
+            outcome,
+            domain_writes: 1,
+            receipts: 1,
+        })
+        .unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        bytes
     }
 
     struct ReleaseReader(PluginRegistry);
@@ -1221,7 +1246,7 @@ mod remote_lookup {
             _: Origin,
             _: Read,
         ) -> HostFuture<'_, Result<Page, Error>> {
-            Box::pin(async { Err(Error::Unavailable) })
+            unavailable()
         }
 
         fn submit(
@@ -1229,7 +1254,7 @@ mod remote_lookup {
             _: Origin,
             _: Frozen,
         ) -> HostFuture<'_, Result<Submission, Error>> {
-            Box::pin(async { Err(Error::Unavailable) })
+            unavailable()
         }
 
         fn status(
@@ -1238,8 +1263,27 @@ mod remote_lookup {
             _: String,
             _: OperationId,
         ) -> HostFuture<'_, Result<Status, Error>> {
-            Box::pin(async { Err(Error::Unavailable) })
+            unavailable()
         }
+    }
+
+    fn setup_release_host(
+        root: &Path,
+        specs: &[(&str, &str, usize)],
+    ) -> (PluginRegistry, tempfile::TempDir, Arc<Host>, HostEventsTx) {
+        let built_in = heiko_testing::block_on_io(async {
+            let mut loaded = Vec::with_capacity(specs.len());
+            for &(package, marker, repetitions) in specs {
+                loaded
+                    .push(release_fixture(package, marker, repetitions).await);
+            }
+            loaded
+        });
+        let registry = plugin_registry(root).with_built_in(built_in);
+        let (host_dir, host) =
+            socket_host(Arc::new(ReleaseReader(registry.clone())));
+        let worker = host_events(&host);
+        (registry, host_dir, host, worker)
     }
 
     async fn release_fixture(
@@ -1295,18 +1339,8 @@ mod remote_lookup {
 
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let built_in = heiko_testing::block_on_io(async {
-            vec![release_fixture("layout", "range fixture\n", 256).await]
-        });
-        let registry = PluginRegistry::at(
-            root.join("plugins"),
-            root.join("allowed.json"),
-            || {},
-        )
-        .with_built_in(built_in);
-        let (_host_dir, host) =
-            socket_host(Arc::new(ReleaseReader(registry.clone())));
-        let worker = driver(&host);
+        let (registry, _host_dir, _host, worker) =
+            setup_release_host(root, &[("layout", "range fixture\n", 256)]);
 
         heiko_testing::block_on_io(async {
             registry.load_built_in().await;
@@ -1475,26 +1509,13 @@ mod remote_lookup {
     fn client_release_chunks_follow_the_authenticated_socket_and_immutable_archive()
      {
         let root = tempfile::tempdir().unwrap();
-        let built_in = heiko_testing::block_on_io(async {
-            vec![
-                release_fixture(
-                    "layout",
-                    "present in the published bytes\n",
-                    5000,
-                )
-                .await,
-                release_fixture("private", UNRELATED_CANARY, 5).await,
-            ]
-        });
-        let registry = PluginRegistry::at(
-            root.path().join("plugins"),
-            root.path().join("allowed.json"),
-            || {},
-        )
-        .with_built_in(built_in);
-        let (_host_dir, host) =
-            socket_host(Arc::new(ReleaseReader(registry.clone())));
-        let worker = driver(&host);
+        let (registry, _host_dir, _host, worker) = setup_release_host(
+            root.path(),
+            &[
+                ("layout", "present in the published bytes\n", 5000),
+                ("private", UNRELATED_CANARY, 5),
+            ],
+        );
 
         heiko_testing::block_on_io(async {
             registry.load_built_in().await;
@@ -1646,12 +1667,7 @@ mod remote_lookup {
             let (mut replacement, _, _, _) = wire.pair().await;
             assert!(wire.dispatch(&worker, late).await.is_err());
 
-            let marker = Payload::from(b"public feed marker".to_vec());
-            wire.server.broadcast(marker.clone());
-            let public = Down::Message {
-                seq: cursor + 1,
-                body: marker,
-            };
+            let public = wire.broadcast_marker(cursor, b"public feed marker");
             assert_eq!(recv(&mut a).await, public);
             assert_eq!(recv(&mut replacement).await, public);
             for body in wire.reactor.snapshot(&wire.target.0) {
@@ -1666,17 +1682,6 @@ mod remote_lookup {
                 .unwrap();
             assert!(matches!(closed, Ok(None) | Err(_)));
         });
-    }
-
-    async fn answer(
-        phone: &mut sockets::Connection,
-        expected: u64,
-    ) -> ClientStatusReply {
-        let Down::ClientReply { correlation, body } = recv(phone).await else {
-            panic!("expected private status reply");
-        };
-        assert_eq!(correlation, expected);
-        body.decode().unwrap()
     }
 
     #[test]
@@ -1700,31 +1705,24 @@ mod remote_lookup {
         };
         let (_host_dir, host) =
             socket_host(Arc::new(LookupStore(private.clone())));
-        let first = driver(&host);
+        let first = host_events(&host);
         let (_new_dir, new_host) =
             socket_host(Arc::new(LookupStore(private.clone())));
-        let reopened = driver(&new_host);
+        let reopened = host_events(&new_host);
         heiko_testing::block_on_io(async {
             let mut wire = Loopback::start(root.path()).await;
             let (mut a, mut a_creds, a_replica, cursor) = wire.pair().await;
             let (mut b, _, _, _) = wire.pair().await;
-            let stored = Durable {
-                host: wire.server.host_id().to_string(),
-                owner: a_creds.device.clone(),
-                operation: id,
-                outcome: result,
-                domain_writes: 1,
-                receipts: 1,
-            };
-            let bytes = serde_json::to_vec(&stored).unwrap();
-            std::fs::write(&private, &bytes).unwrap();
+            let bytes = write_durable(
+                &private,
+                wire.server.host_id().to_string(),
+                a_creds.device.clone(),
+                id,
+                result,
+            );
 
-            let request = wire.capture(&a, id, 1).await;
-            wire.dispatch(&first, request).await.unwrap();
-            assert_eq!(answer(&mut a, 1).await, expected);
-            let unauthorized = wire.capture(&b, id, 1).await;
-            wire.dispatch(&first, unauthorized).await.unwrap();
-            let other = answer(&mut b, 1).await;
+            assert_eq!(wire.lookup(&first, &mut a, id, 1).await, expected);
+            let other = wire.lookup(&first, &mut b, id, 1).await;
             assert_eq!(
                 other.answer,
                 ClientStatus::Report {
@@ -1737,12 +1735,7 @@ mod remote_lookup {
                     .contains("private-resource-canary")
             );
 
-            let marker = Payload::from(b"public feed marker".to_vec());
-            wire.server.broadcast(marker.clone());
-            let shared = Down::Message {
-                seq: cursor + 1,
-                body: marker.clone(),
-            };
+            let shared = wire.broadcast_marker(cursor, b"public feed marker");
             assert_eq!(recv(&mut a).await, shared);
             assert_eq!(recv(&mut b).await, shared);
             let delayed = wire.capture(&a, id, 2).await;
@@ -1772,9 +1765,7 @@ mod remote_lookup {
                 wire.dispatch(&first, delayed).await,
                 Err(heiko_remote::ClientReplyError::Unavailable)
             );
-            let request = wire.capture(&a, id, 3).await;
-            wire.dispatch(&first, request).await.unwrap();
-            assert_eq!(answer(&mut a, 3).await, expected);
+            assert_eq!(wire.lookup(&first, &mut a, id, 3).await, expected);
 
             let lost = FeedCursor {
                 feed: ReplicaId::random(),
@@ -1786,9 +1777,7 @@ mod remote_lookup {
                 .unwrap();
             assert!(!a.resumed());
             wire.snapshot(&mut a).await;
-            let request = wire.capture(&a, id, 4).await;
-            wire.dispatch(&first, request).await.unwrap();
-            assert_eq!(answer(&mut a, 4).await, expected);
+            assert_eq!(wire.lookup(&first, &mut a, id, 4).await, expected);
 
             wire.server.stop();
             drop(a);
@@ -1802,9 +1791,10 @@ mod remote_lookup {
                 .unwrap();
             assert!(!connected.resumed());
             restarted.snapshot(&mut connected).await;
-            let request = restarted.capture(&connected, id, 5).await;
-            restarted.dispatch(&reopened, request).await.unwrap();
-            assert_eq!(answer(&mut connected, 5).await, expected);
+            assert_eq!(
+                restarted.lookup(&reopened, &mut connected, id, 5).await,
+                expected
+            );
             let revoked = restarted.capture(&connected, id, 6).await;
             assert!(restarted.server.revoke(&a_creds.device).await.unwrap());
             assert_eq!(
@@ -1831,21 +1821,18 @@ mod remote_lookup {
         let result = applied(&frozen);
         let (_host_dir, host) =
             socket_host(Arc::new(LookupStore(private.clone())));
-        let driver = driver(&host);
+        let driver = host_events(&host);
         heiko_testing::block_on_io(async {
             let mut wire = Loopback::start(root.path()).await;
             let (mut owner, creds, _, _) = wire.pair().await;
             let (mut stranger, _, _, _) = wire.pair().await;
-            let persisted = Durable {
-                host: wire.server.host_id().to_string(),
-                owner: creds.device,
-                operation: id,
-                outcome: result.clone(),
-                domain_writes: 1,
-                receipts: 1,
-            };
-            std::fs::write(&private, serde_json::to_vec(&persisted).unwrap())
-                .unwrap();
+            write_durable(
+                &private,
+                wire.server.host_id().to_string(),
+                creds.device,
+                id,
+                result.clone(),
+            );
             for expected in [false, true, true] {
                 let phone = if expected { &mut owner } else { &mut stranger };
                 let consume = ClientRequest::Consume {
@@ -1858,14 +1845,8 @@ mod remote_lookup {
                         outcome: result.clone(),
                     },
                 };
-                let request = wire.capture_request(phone, consume).await;
-                wire.dispatch(&driver, request).await.unwrap();
-                let Down::ClientReply { correlation, body } = recv(phone).await
-                else {
-                    panic!("expected a private confirmation");
-                };
-                assert_eq!(correlation, 8);
-                let reply: ClientConsumedReply = body.decode().unwrap();
+                let reply: ClientConsumedReply =
+                    wire.round_trip(&driver, phone, consume, 8).await;
                 assert_eq!(
                     reply,
                     ClientConsumedReply {
@@ -1979,7 +1960,6 @@ mod remote_lookup {
         use heiko_ui_client::remote::{
             ClientCursor,
             ClientQuery,
-            ClientReadReply,
             ClientReadStatus,
         };
 
@@ -1991,7 +1971,7 @@ mod remote_lookup {
             calls: Mutex::new(Vec::new()),
         });
         let (_host_directory, host) = socket_host(service.clone());
-        let driver = driver(&host);
+        let driver = host_events(&host);
         heiko_testing::block_on_io(async {
             let mut wire = Loopback::start(root.path()).await;
             let (mut owner, creds, replica, seq) = wire.pair().await;
@@ -2002,6 +1982,7 @@ mod remote_lookup {
                 ..origin
             };
             *service.allowed.lock().unwrap() = Some(origin.clone());
+            let pkg = &origin.package;
             let query = ClientQuery {
                 project: "garden".into(),
                 method: "list".into(),
@@ -2013,26 +1994,12 @@ mod remote_lookup {
             let request =
                 |correlation, query: &ClientQuery| ClientRequest::Read {
                     correlation,
-                    package: origin.package.clone(),
+                    package: pkg.clone(),
                     query: query.clone(),
                 };
-            async fn read_answer(
-                phone: &mut sockets::Connection,
-                expected: u64,
-            ) -> ClientReadStatus {
-                let Down::ClientReply { correlation, body } = recv(phone).await
-                else {
-                    panic!("expected a private read")
-                };
-                assert_eq!(correlation, expected);
-                body.decode::<ClientReadReply>().unwrap().answer
-            }
 
-            let authorized =
-                wire.capture_request(&owner, request(1, &query)).await;
-            wire.dispatch(&driver, authorized).await.unwrap();
             let ClientReadStatus::Ready { page } =
-                read_answer(&mut owner, 1).await
+                wire.read_status(&driver, &mut owner, pkg, 1, &query).await
             else {
                 panic!("missing authorized page")
             };
@@ -2042,11 +2009,9 @@ mod remote_lookup {
                 schema: pin.fingerprint.clone(),
                 cursor: page.next.unwrap(),
             };
-            let denied =
-                wire.capture_request(&stranger, request(1, &query)).await;
-            wire.dispatch(&driver, denied).await.unwrap();
             assert_eq!(
-                read_answer(&mut stranger, 1).await,
+                wire.read_status(&driver, &mut stranger, pkg, 1, &query)
+                    .await,
                 ClientReadStatus::Denied
             );
             assert_eq!(service.calls.lock().unwrap().len(), 2);
@@ -2073,20 +2038,18 @@ mod remote_lookup {
                     project: project.into(),
                     ..query.clone()
                 };
-                let captured =
-                    wire.capture_request(&owner, request(2, &read)).await;
-                wire.dispatch(&driver, captured).await.unwrap();
-                assert_eq!(read_answer(&mut owner, 2).await, expected);
+                assert_eq!(
+                    wire.read_status(&driver, &mut owner, pkg, 2, &read).await,
+                    expected
+                );
             }
             let continued = ClientQuery {
                 cursor: Some(continuation),
                 ..query.clone()
             };
-            let captured =
-                wire.capture_request(&owner, request(3, &continued)).await;
-            wire.dispatch(&driver, captured).await.unwrap();
-            let ClientReadStatus::Ready { page } =
-                read_answer(&mut owner, 3).await
+            let ClientReadStatus::Ready { page } = wire
+                .read_status(&driver, &mut owner, pkg, 3, &continued)
+                .await
             else {
                 panic!("missing second page");
             };
@@ -2094,11 +2057,9 @@ mod remote_lookup {
             assert!(page.next.is_none());
             let mut expired = continued.clone();
             expired.cursor.as_mut().unwrap().cursor.token = "expired".into();
-            let captured =
-                wire.capture_request(&owner, request(8, &expired)).await;
-            wire.dispatch(&driver, captured).await.unwrap();
             assert_eq!(
-                read_answer(&mut owner, 8).await,
+                wire.read_status(&driver, &mut owner, pkg, 8, &expired)
+                    .await,
                 ClientReadStatus::RefreshRequired
             );
             let calls = service.calls.lock().unwrap().len();
@@ -2125,20 +2086,15 @@ mod remote_lookup {
                     ..query.clone()
                 },
             ] {
-                let captured =
-                    wire.capture_request(&owner, request(4, &invalid)).await;
-                wire.dispatch(&driver, captured).await.unwrap();
                 assert_eq!(
-                    read_answer(&mut owner, 4).await,
+                    wire.read_status(&driver, &mut owner, pkg, 4, &invalid)
+                        .await,
                     ClientReadStatus::Invalid
                 );
             }
-            let captured = wire
-                .capture_request(&stranger, request(5, &continued))
-                .await;
-            wire.dispatch(&driver, captured).await.unwrap();
             assert_eq!(
-                read_answer(&mut stranger, 5).await,
+                wire.read_status(&driver, &mut stranger, pkg, 5, &continued)
+                    .await,
                 ClientReadStatus::Invalid
             );
 
@@ -2168,12 +2124,7 @@ mod remote_lookup {
             wire.dispatch(&driver, lost).await.unwrap();
             let resume = owner.cursor(seq);
             drop(owner);
-            let marker = Payload::new(b"after-private-read".to_vec());
-            wire.server.broadcast(marker.clone());
-            let public = Down::Message {
-                seq: seq + 1,
-                body: marker,
-            };
+            let public = wire.broadcast_marker(seq, b"after-private-read");
             assert_eq!(recv(&mut stranger).await, public);
             owner = sockets::resume(&creds, replica, Some(resume))
                 .await

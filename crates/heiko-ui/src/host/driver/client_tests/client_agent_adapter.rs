@@ -28,7 +28,7 @@ use heiko_ui_plugin::{
 };
 use tokio::sync::Notify;
 
-use super::*;
+use super::{helpers::*, *};
 use crate::host::driver::LocalEffectSession;
 
 #[derive(Default)]
@@ -103,9 +103,8 @@ impl Fixture {
     fn new() -> Self {
         let (_directory, host) = test_host();
         let root = _directory.path();
-        let plugins =
-            Plugins::at(root.join("plugins"), root.join("allowed.json"), || {})
-                .with_stores(Arc::new(Stores::at(root.join("stores"))));
+        let plugins = plugin_registry(root)
+            .with_stores(Arc::new(Stores::at(root.join("stores"))));
         let conversation = Arc::new(Conversation::default());
         let settings = SavedSettings::in_memory();
         let store =
@@ -127,11 +126,7 @@ impl Fixture {
             Arc::new(SystemClock),
         );
         plugins.bind_agents(Arc::new(agents.downgrade()));
-        let host = Arc::new(
-            Arc::into_inner(host)
-                .expect("unique test host")
-                .with_service(plugins.client_service_port()),
-        );
+        let host = attach_port(host, plugins.client_service_port());
         let origin = Origin {
             host: host.replica_id().to_string(),
             principal: "owner".into(),
@@ -174,12 +169,7 @@ impl Fixture {
     }
 
     fn form(&self, window: u64) -> LocalEffectSession {
-        let (tx, _) = mpsc::unbounded_channel();
-        HostEventsTx {
-            tx,
-            host: Arc::downgrade(&self.host),
-        }
-        .effect_session(
+        host_events(&self.host).effect_session(
             self.origin.clone(),
             Owner {
                 window,
@@ -388,12 +378,13 @@ fn client_agent_adapter_rejects_revoked_and_offline_requests_and_quarantines_lat
         .expect("only the admitted creations reach the backend");
 
         let reopened = fixture.form(4);
+        let needs_review = Receipt {
+            id: first.request().id,
+            outcome: Outcome::NeedsReview,
+        };
         assert_eq!(
             reopened.status(first.clone()).await,
-            Ok(Status::Finished(Receipt {
-                id: first.request().id,
-                outcome: Outcome::NeedsReview
-            }))
+            Ok(Status::Finished(needs_review.clone()))
         );
         assert_eq!(
             reopened.status(retry.clone()).await,
@@ -402,10 +393,7 @@ fn client_agent_adapter_rejects_revoked_and_offline_requests_and_quarantines_lat
         let ticket = reopened.review(first.clone()).unwrap().decision();
         assert_eq!(
             reopened.confirm_correlated(ticket, first.clone()).await,
-            Ok(Receipt {
-                id: first.request().id,
-                outcome: Outcome::NeedsReview
-            })
+            Ok(needs_review)
         );
     });
     assert_eq!(fixture.conversation.repos.lock().unwrap().len(), 2);

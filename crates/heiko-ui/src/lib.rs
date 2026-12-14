@@ -20,6 +20,8 @@ mod legacy_page_actions;
 pub mod mirror;
 pub mod notify;
 pub mod serve;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 // The interface's modules, by the paths the host has always used.
 use heiko_ui_state::{

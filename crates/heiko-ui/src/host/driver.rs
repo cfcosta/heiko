@@ -174,6 +174,18 @@ fn spawn_host_job<T, F>(
     });
 }
 
+fn spawn_host_alert_job<T, F>(
+    host: &Arc<Host>,
+    out: &OutTx,
+    alert_title: &'static str,
+    job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = anyhow::Result<T>> + Send + 'static,
+{
+    spawn_host_job(host, out, job, |_, _| {}, alert_handler(alert_title));
+}
+
 /// What a launch that could not start tells interfaces (issue #101):
 /// the alert, and the launch's own failure, which frees its request to
 /// be sent again.
@@ -1409,15 +1421,14 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::SetupFinished { repos } => {
             let repos = repos.clone();
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not finish setting up",
                 async move |host| {
                     host.setup_finished(&repos).await;
                     anyhow::Ok(())
                 },
-                |(), _| {},
-                alert_handler("Could not finish setting up"),
             );
         }
         // The run is of the project its repository is in now: `project`
@@ -2377,16 +2388,13 @@ fn handle_workspace_event(
         } => {
             handler.want_run_workspace_excluded(project, run, *excluded);
             let (project, run) = (project.clone(), run.clone());
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not update Workspace run membership",
                 async move |host| {
-                    host.apply_run_workspace_exclusion(&project, &run)
-                        .await
-                        .map(drop)
+                    host.apply_run_workspace_exclusion(&project, &run).await
                 },
-                |(), _| {},
-                alert_handler("Could not update Workspace run membership"),
             );
         }
         WorkspaceEvent::RefreshProjectWorkspace { project } => {
@@ -2436,14 +2444,13 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::CancelQueuedWorkspaceRoute { project } => {
             let project = project.clone();
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not cancel queued route",
                 async move |host| {
-                    host.cancel_queued_workspace_route(&project).await.map(drop)
+                    host.cancel_queued_workspace_route(&project).await
                 },
-                |(), _| {},
-                alert_handler("Could not cancel queued route"),
             );
         }
         WorkspaceEvent::StartRunFromWorkspace {
@@ -2528,31 +2535,26 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::DiscardWorkspaceEdits { project, expected } => {
             let (project, expected) = (project.clone(), expected.clone());
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not discard Workspace changes",
                 async move |host| {
                     host.discard_project_workspace_edits(
                         &project,
                         expected.as_ref(),
                     )
                     .await
-                    .map(drop)
                 },
-                |(), _| {},
-                alert_handler("Could not discard Workspace changes"),
             );
         }
         WorkspaceEvent::UpdateProjectFromMain { project } => {
             let project = project.clone();
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
-                async move |host| {
-                    host.update_project_from_main(&project).await.map(drop)
-                },
-                |(), _| {},
-                alert_handler("Could not update Workspace from main"),
+                "Could not update Workspace from main",
+                async move |host| host.update_project_from_main(&project).await,
             );
         }
         WorkspaceEvent::RebaseConflictedWorkspaceRun { project, run } => {
@@ -2583,16 +2585,14 @@ fn handle_workspace_event(
             model,
         } => {
             let (project, model) = (project.clone(), model.clone());
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not resolve Workspace conflicts",
                 async move |host| {
                     host.resolve_project_workspace_with_agent(&project, &model)
                         .await
-                        .map(drop)
                 },
-                |(), _| {},
-                alert_handler("Could not resolve Workspace conflicts"),
             );
         }
         WorkspaceEvent::ApplyManualWorkspaceResolution {
@@ -2603,18 +2603,16 @@ fn handle_workspace_event(
         } => {
             let (project, repo, path, choice) =
                 (project.clone(), repo.clone(), path.clone(), *choice);
-            spawn_host_job(
+            spawn_host_alert_job(
                 handler,
                 out,
+                "Could not apply manual Workspace resolution",
                 async move |host| {
                     host.apply_manual_workspace_resolution(
                         &project, &repo, &path, choice,
                     )
                     .await
-                    .map(drop)
                 },
-                |(), _| {},
-                alert_handler("Could not apply manual Workspace resolution"),
             );
         }
         WorkspaceEvent::LoadProjectWorkspaceFileDiff {
@@ -3257,45 +3255,97 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use heiko_agent::agent::Agent;
-    use heiko_testing::scripted::ScriptedModel;
+    use std::path::Path;
+
     use heiko_ui_plugin::Push;
     use serde_json::json;
 
     use super::*;
-    use crate::accounts::Credentials;
+    use crate::test_support::{
+        multi_thread_runtime,
+        test_host_config,
+        test_host_multi_thread,
+        test_host_with_config,
+    };
+    pub(super) use crate::test_support::{test_host, test_host_on};
 
-    #[allow(clippy::disallowed_methods, reason = "in-memory host for tests")]
-    pub(super) fn test_host() -> (tempfile::TempDir, Arc<Host>) {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        test_host_on(runtime)
+    type OutRx = mpsc::UnboundedReceiver<(HostOut, Option<Job>)>;
+
+    fn out_channel(host: &Arc<Host>) -> (OutTx, OutRx) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (
+            OutTx {
+                tx,
+                host: Arc::downgrade(host),
+            },
+            rx,
+        )
     }
 
-    pub(super) fn test_host_on(
-        runtime: tokio::runtime::Runtime,
-    ) -> (tempfile::TempDir, Arc<Host>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let config = HostConfig {
-            credentials: Credentials::new(dir.path().join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: dir.path().join("runs.db"),
-            repos: dir.path().join("repos"),
-            settings: dir.path().join("models.json"),
-            project_list: dir.path().join("projects.json"),
-            home: Some(dir.path().join("home")),
-            services: Default::default(),
-        };
-        let (host, _events) = Host::with_agent(
-            runtime,
-            Agent::new(ScriptedModel::new()).name("coder"),
-            store,
-            config,
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test helper driving an in-memory host"
+    )]
+    fn recv_out(host: &Host, rx: &mut OutRx) -> HostOut {
+        host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("host update timed out")
+                .expect("host output channel closed")
+                .0
+        })
+    }
+
+    fn commit_oneshot() -> (Commit, tokio::sync::oneshot::Receiver<bool>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let commit = Commit::new(move |ok| {
+            let _ = tx.send(ok);
+        });
+        (commit, rx)
+    }
+
+    fn commit_sync() -> (Commit, std::sync::mpsc::Receiver<bool>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let commit = Commit::new(move |ok| {
+            let _ = tx.send(ok);
+        });
+        (commit, rx)
+    }
+
+    fn phone_ui_edit(ts: u64, value: &str) -> WorkspaceEvent {
+        let phone_replica = heiko_crdt::dot::ReplicaId::random();
+        let stamp = heiko_crdt::dot::Hlc::new(ts, 0, phone_replica);
+        let mut delta = heiko_ui_state::class_a::ClassAState::new();
+        delta.set_ui(
+            "todo",
+            "filter",
+            Some(json!(value)),
+            phone_replica,
+            stamp,
         );
-        (dir, Arc::new(host))
+        WorkspaceEvent::Ui {
+            event: heiko_ui_plugin::UiEvent {
+                plugin: "todo".into(),
+                key: "filter".into(),
+                value: Some(json!(value)),
+            },
+            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
+                stamp,
+                Some(delta),
+            )),
+        }
+    }
+
+    fn read_persisted_ui(path: &Path) -> Option<serde_json::Value> {
+        let bytes = std::fs::read(path).ok()?;
+        let persisted: heiko_ui_state::class_a::PersistedClassA =
+            heiko_crdt::canonical::decode(&bytes).ok()?;
+        persisted
+            .state
+            .ui
+            .get(&("todo".to_owned(), "filter".to_owned()))
+            .cloned()
+            .flatten()
     }
 
     #[test]
@@ -3316,20 +3366,9 @@ mod tests {
             into: AddTo::Project(project.clone()),
             request: Some(request),
         };
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
-        let (ack, delivered) = tokio::sync::oneshot::channel();
-        handle_workspace_event(
-            &host,
-            event.clone(),
-            &out,
-            Some(Commit::new(move |settled| {
-                let _ = ack.send(settled);
-            })),
-        );
+        let (out, mut rx) = out_channel(&host);
+        let (commit, delivered) = commit_oneshot();
+        handle_workspace_event(&host, event.clone(), &out, Some(commit));
         handle_workspace_event(&host, event, &out, None);
         let (started, finished, delivered) = host.runtime.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -3418,11 +3457,7 @@ mod tests {
             owner,
             request: uuid::Uuid::new_v4(),
         };
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out, mut rx) = out_channel(&host);
         handle_workspace_event(
             &host,
             WorkspaceEvent::MoveRepo {
@@ -3433,13 +3468,7 @@ mod tests {
             &out,
             None,
         );
-        let result = host.runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-                .await
-                .unwrap()
-                .unwrap()
-                .0
-        });
+        let result = recv_out(&host, &mut rx);
         assert!(
             matches!(result, HostOut::Update(HostUpdate::RepositoryFinished {
             scope: finished, error: Some(_),
@@ -3484,12 +3513,8 @@ mod tests {
     fn client_models_page_host_rejects_missing_catalog_identity() {
         let (_dir, host) = test_host();
         let prior = host.models().settings;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
-        let (resolved, resolution) = tokio::sync::oneshot::channel();
+        let (out, mut rx) = out_channel(&host);
+        let (commit, resolution) = commit_oneshot();
         handle_workspace_event(
             &host,
             WorkspaceEvent::SetDefaultModel {
@@ -3502,9 +3527,7 @@ mod tests {
                 class_a: None,
             },
             &out,
-            Some(Commit::new(move |ack| {
-                let _ = resolved.send(ack);
-            })),
+            Some(commit),
         );
         assert!(host.runtime.block_on(resolution).unwrap());
         assert!(matches!(
@@ -3560,12 +3583,8 @@ mod tests {
     fn client_project_picker_rejected_phone_delivery_is_terminal() {
         let (dir, host) = test_host();
         std::fs::create_dir(dir.path().join("projects.json")).unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
-        let (record, recorded) = tokio::sync::oneshot::channel();
+        let (out, mut rx) = out_channel(&host);
+        let (commit, recorded) = commit_oneshot();
         let request = uuid::Uuid::new_v4().to_string();
         let original = host.catalog_state().list.clone();
 
@@ -3576,9 +3595,7 @@ mod tests {
                 request: Some(request.clone()),
             },
             &out,
-            Some(Commit::new(move |durable| {
-                let _ = record.send(durable);
-            })),
+            Some(commit),
         );
         let (durable, result) = host.runtime.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -3602,11 +3619,7 @@ mod tests {
     #[test]
     fn steering_rejection_carries_only_the_failed_run_and_request() {
         let (_dir, host) = test_host();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out, mut rx) = out_channel(&host);
         let run = RunId("missing-run".into());
         let event = WorkspaceEvent::Say {
             run: run.clone(),
@@ -3652,11 +3665,7 @@ mod tests {
     #[test]
     fn issue_edit_plugin_rejection_echoes_the_request() {
         let (_dir, host) = test_host();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out, mut rx) = out_channel(&host);
         handle_workspace_event(
             &host,
             WorkspaceEvent::PluginAct {
@@ -3669,16 +3678,11 @@ mod tests {
             &out,
             None,
         );
-        let received = host.runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-                .await
-                .expect("plugin rejection")
-        });
         assert!(matches!(
-            received,
-            Some((HostOut::Update(HostUpdate::PluginActionFinished {
+            recv_out(&host, &mut rx),
+            HostOut::Update(HostUpdate::PluginActionFinished {
                 plugin, request, error: Some(error),
-            }), _)) if plugin == "missing-issues-plugin" && request == "edit-request" && error.contains("No plugin")
+            }) if plugin == "missing-issues-plugin" && request == "edit-request" && error.contains("No plugin")
         ));
         let luau_reply = json!({"error": ["actions.edit", "cannot save"]});
         assert_eq!(
@@ -3691,11 +3695,7 @@ mod tests {
     #[test]
     fn fork_failure_echoes_its_request_without_alerting_other_runs() {
         let (_dir, host) = test_host();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out, mut rx) = out_channel(&host);
         let request = "fork-from-missing-run";
         let event = WorkspaceEvent::Fork {
             run: RunId("missing".into()),
@@ -3710,14 +3710,9 @@ mod tests {
         handle_workspace_event(&host, event.clone(), &out, None);
         handle_workspace_event(&host, event.clone(), &out, None);
         assert_eq!(jobs(), before + 1, "one host job for the request");
-        let received = host.runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-                .await
-                .expect("fork failure update")
-        });
         assert!(matches!(
-            received,
-            Some((HostOut::Update(HostUpdate::LaunchFailed { request: id, error }), _))
+            recv_out(&host, &mut rx),
+            HostOut::Update(HostUpdate::LaunchFailed { request: id, error })
                 if id == request && !error.is_empty()
         ));
         let before = jobs();
@@ -3731,11 +3726,7 @@ mod tests {
         use heiko_ui_state::project_workspace::WorkspaceOperation;
 
         let (_dir, host) = test_host();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let out = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out, mut rx) = out_channel(&host);
         let project = heiko_ui_plugin::ProjectId("missing-project".into());
         for (operation, event, expected_request) in [
             (
@@ -3760,22 +3751,14 @@ mod tests {
             ),
         ] {
             handle_workspace_event(&host, event, &out, None);
-            let received = host.runtime.block_on(async {
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    rx.recv(),
-                )
-                .await
-                .expect("workspace rejection")
-            });
+            let HostOut::Update(update) = recv_out(&host, &mut rx) else {
+                panic!("missing host update");
+            };
             let expected = HostUpdate::ProjectWorkspaceRejected {
                 project: project.clone(),
                 operation,
                 request: expected_request.into(),
                 error: "This project has no repositories".into(),
-            };
-            let Some((HostOut::Update(update), _)) = received else {
-                panic!("missing host update");
             };
             assert_eq!(update, expected);
             let wire = crate::mirror::to_phones(&update).expect("phone feed");
@@ -3788,10 +3771,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "test entry point driving an in-memory host"
-    )]
     fn push_record_while_unshown_is_buffered_until_run_view_arrives() {
         let (_dir, host) = test_host();
 
@@ -3803,11 +3782,7 @@ mod tests {
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
 
-        let (tx, mut out_rx) = mpsc::unbounded_channel();
-        let out_tx = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
+        let (out_tx, mut out_rx) = out_channel(&host);
 
         // Both a TurnStart event and a Push::Record (such as heiko-direnv's
         // Asked record) arrive while the run's RunView is still being built.
@@ -3898,106 +3873,34 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "test entry point driving an in-memory host"
-    )]
     fn phone_ui_edit_commit_fires_only_after_crdt_cbor_is_durable() {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let config = HostConfig {
-            credentials: Credentials::new(dir.path().join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: dir.path().join("runs.db"),
-            repos: dir.path().join("repos"),
-            settings: dir.path().join("models.json"),
-            project_list: dir.path().join("projects.json"),
-            home: Some(dir.path().join("home")),
-            services: Default::default(),
-        };
-        let (host, _events) = Host::with_agent(
-            runtime,
-            Agent::new(ScriptedModel::new()).name("coder"),
-            store,
-            config,
-        );
-        let host = Arc::new(host);
-        let (tx, _out_rx) = mpsc::unbounded_channel();
-        let out_tx = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
-
-        let phone_replica = heiko_crdt::dot::ReplicaId::random();
-        let stamp = heiko_crdt::dot::Hlc::new(1_000, 0, phone_replica);
-        let mut delta = heiko_ui_state::class_a::ClassAState::new();
-        delta.set_ui(
-            "todo",
-            "filter",
-            Some(json!("open")),
-            phone_replica,
-            stamp,
-        );
-        let event = WorkspaceEvent::Ui {
-            event: heiko_ui_plugin::UiEvent {
-                plugin: "todo".into(),
-                key: "filter".into(),
-                value: Some(json!("open")),
-            },
-            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
-                stamp,
-                Some(delta),
-            )),
-        };
+        let (dir, host) = test_host_multi_thread();
+        let (out_tx, _out_rx) = out_channel(&host);
 
         let crdt_path = dir.path().join("crdt.cbor");
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let commit = Commit::new(move |ok| {
             // At the exact instant Commit::confirm fires, `crdt.cbor` MUST
             // already be durably written on disk with the phone's edit.
-            let persisted = if ok {
-                let bytes = std::fs::read(&crdt_path).ok();
-                bytes.and_then(|b| {
-                    heiko_crdt::canonical::decode::<
-                        heiko_ui_state::class_a::PersistedClassA,
-                    >(&b)
-                    .ok()
-                })
-            } else {
-                None
-            };
+            let persisted = ok.then(|| read_persisted_ui(&crdt_path)).flatten();
             let _ = done_tx.send((ok, persisted));
         });
 
-        handle_workspace_event(&host, event, &out_tx, Some(commit));
+        handle_workspace_event(
+            &host,
+            phone_ui_edit(1_000, "open"),
+            &out_tx,
+            Some(commit),
+        );
 
         let (ok, persisted) = done_rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("commit callback fired");
         assert!(ok, "shared UI edit commit must confirm once persisted");
-        let persisted =
-            persisted.expect("crdt.cbor must already be readable on disk");
-        assert_eq!(
-            persisted
-                .state
-                .ui
-                .get(&("todo".to_owned(), "filter".to_owned()))
-                .cloned()
-                .flatten(),
-            Some(json!("open"))
-        );
+        assert_eq!(persisted, Some(json!("open")));
     }
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "test entry point driving an in-memory host"
-    )]
     fn phone_ui_edit_commit_rejects_when_crdt_save_fails_and_recovers_on_replay()
      {
         use std::os::unix::fs::PermissionsExt as _;
@@ -4005,56 +3908,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("data");
         std::fs::create_dir_all(&data_dir).unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let config = HostConfig {
-            credentials: Credentials::new(dir.path().join("config")),
-            model: Some("gpt-6-luna".into()),
-            store: dir.path().join("runs.db"),
-            repos: dir.path().join("repos"),
-            settings: dir.path().join("models.json"),
             project_list: data_dir.join("projects.json"),
-            home: Some(dir.path().join("home")),
-            services: Default::default(),
+            ..test_host_config(dir.path())
         };
-        let (host, _events) = Host::with_agent(
-            runtime,
-            Agent::new(ScriptedModel::new()).name("coder"),
-            store,
-            config,
-        );
-        let host = Arc::new(host);
-        let (tx, _out_rx) = mpsc::unbounded_channel();
-        let out_tx = OutTx {
-            tx,
-            host: Arc::downgrade(&host),
-        };
-
-        let phone_replica = heiko_crdt::dot::ReplicaId::random();
-        let stamp = heiko_crdt::dot::Hlc::new(2_000, 0, phone_replica);
-        let mut delta = heiko_ui_state::class_a::ClassAState::new();
-        delta.set_ui(
-            "todo",
-            "filter",
-            Some(json!("done")),
-            phone_replica,
-            stamp,
-        );
-        let event = WorkspaceEvent::Ui {
-            event: heiko_ui_plugin::UiEvent {
-                plugin: "todo".into(),
-                key: "filter".into(),
-                value: Some(json!("done")),
-            },
-            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
-                stamp,
-                Some(delta),
-            )),
-        };
+        let host = test_host_with_config(multi_thread_runtime(), config);
+        let (out_tx, _out_rx) = out_channel(&host);
+        let event = phone_ui_edit(2_000, "done");
 
         // Make the CRDT directory read-only so `save_crdt` fails.
         std::fs::set_permissions(
@@ -4063,10 +3923,7 @@ mod tests {
         )
         .unwrap();
 
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let commit = Commit::new(move |ok| {
-            let _ = done_tx.send(ok);
-        });
+        let (commit, done_rx) = commit_sync();
         handle_workspace_event(&host, event.clone(), &out_tx, Some(commit));
 
         let ok = done_rx
@@ -4085,26 +3942,15 @@ mod tests {
         )
         .unwrap();
 
-        let (done_tx2, done_rx2) = std::sync::mpsc::channel();
-        let commit2 = Commit::new(move |ok| {
-            let _ = done_tx2.send(ok);
-        });
+        let (commit2, done_rx2) = commit_sync();
         handle_workspace_event(&host, event, &out_tx, Some(commit2));
 
         let ok2 = done_rx2
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("replayed commit callback fired");
         assert!(ok2, "replayed edit must confirm once disk is writable");
-        let bytes = std::fs::read(data_dir.join("crdt.cbor")).unwrap();
-        let persisted: heiko_ui_state::class_a::PersistedClassA =
-            heiko_crdt::canonical::decode(&bytes).unwrap();
         assert_eq!(
-            persisted
-                .state
-                .ui
-                .get(&("todo".to_owned(), "filter".to_owned()))
-                .cloned()
-                .flatten(),
+            read_persisted_ui(&data_dir.join("crdt.cbor")),
             Some(json!("done"))
         );
     }

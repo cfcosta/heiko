@@ -920,14 +920,9 @@ mod tests {
     fn host_config_resolves_run_and_project_workspace_directories() {
         let data = Path::new("/tmp/heiko-data");
         let config = HostConfig {
-            credentials: Credentials::new(data.join("config")),
             model: None,
-            store: data.join("runs.db"),
-            repos: data.join("repos"),
-            settings: data.join("models.json"),
-            project_list: data.join("projects.json"),
             home: None,
-            services: Services::default(),
+            ..crate::test_support::test_host_config(data)
         };
         let project = ProjectId("proj-01".into());
 

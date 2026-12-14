@@ -52,13 +52,14 @@ fn policy() -> Policy {
     }
 }
 
+fn load_issue_plugin(runtime: &tokio::runtime::Runtime) -> Loaded {
+    runtime
+        .block_on(runtime::load(PROVIDER, built_in::files(PROVIDER).unwrap()))
+        .unwrap()
+}
+
 fn load_registry(path: &std::path::Path, plugin: Loaded) -> PluginRegistry {
-    let registry = PluginRegistry::at(
-        path.join("plugins"),
-        path.join("allowed.json"),
-        || {},
-    )
-    .with_built_in(vec![plugin]);
+    let registry = plugin_registry(path).with_built_in(vec![plugin]);
     registry.lists_projects(&["work", "home"].map(|id| {
         heiko_ui_plugin::ProjectCtx {
             id: id.into(),
@@ -195,11 +196,8 @@ async fn read_record(
     let key = record_key(origin, pin, "work", "A");
     let mut reads = Subscriptions::default();
     let changes = reads.select(mount, [key.clone()]);
-    let [ReadRequest::Fetch(ticket)] = changes.requests.as_slice() else {
-        panic!("one read must be dispatched");
-    };
     local
-        .read(ticket.clone(), pin.clone())
+        .read(ticket(&changes.requests), pin.clone())
         .await
         .deliver(&mut reads);
     let snapshot = reads.snapshot(mount);
@@ -304,9 +302,7 @@ fn client_issue_service_edits_real_record_and_refreshes_book_detail_and_graph_on
  {
     let root = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let plugin = runtime
-        .block_on(runtime::load(PROVIDER, built_in::files(PROVIDER).unwrap()))
-        .unwrap();
+    let plugin = load_issue_plugin(&runtime);
     let (pin, graph_pin) = pins(&plugin);
     let registry = load_registry(root.path(), plugin);
     let port = registry.client_service_port();
@@ -404,13 +400,10 @@ fn client_issue_service_refuses_disabled_revoked_and_replaced_before_delivery()
 {
     let root = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let plugin = runtime
-        .block_on(runtime::load(PROVIDER, built_in::files(PROVIDER).unwrap()))
-        .unwrap();
+    let plugin = load_issue_plugin(&runtime);
     let (pin, _) = pins(&plugin);
     let registry = load_registry(root.path(), plugin.clone());
-    let stores = Arc::new(Stores::at(root.path().join("stores")));
-    let registry = registry.with_stores(stores.clone());
+    let stores = registry.stores();
     let (_host_root, host) = with_port(registry.client_service_port());
     let origin = origin();
     let local = client(&host, &origin);
@@ -427,11 +420,7 @@ fn client_issue_service_refuses_disabled_revoked_and_replaced_before_delivery()
     let (_new_host_root, new_host) = super::super::tests::test_host_on(
         tokio::runtime::Runtime::new().unwrap(),
     );
-    let new_host = Arc::new(
-        Arc::into_inner(new_host)
-            .expect("unique test host")
-            .with_service(replacement.client_service_port()),
-    );
+    let new_host = attach_port(new_host, replacement.client_service_port());
     let new = client(&new_host, &origin);
     host.runtime.block_on(async {
         registry.load_built_in().await;
@@ -469,17 +458,10 @@ fn client_issue_service_refuses_disabled_revoked_and_replaced_before_delivery()
 fn client_issue_service_installed_editor_uses_the_native_host_and_store() {
     let root = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let plugin = runtime
-        .block_on(runtime::load(PROVIDER, built_in::files(PROVIDER).unwrap()))
-        .unwrap();
-    let registry = load_registry(root.path(), plugin)
-        .with_stores(Arc::new(Stores::at(root.path().join("stores"))));
+    let plugin = load_issue_plugin(&runtime);
+    let registry = load_registry(root.path(), plugin);
     let (_host_root, host) = with_port(registry.client_service_port());
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let events = HostEventsTx {
-        tx,
-        host: Arc::downgrade(&host),
-    };
+    let events = host_events(&host);
     host.runtime.block_on(async {
         registry.load_built_in().await;
         let original = seed(&registry).await;

@@ -9,7 +9,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_plugin::client_services::EffectAuthority;
 
-use super::*;
+use super::{helpers::*, *};
 
 fn pin() -> PublicPin {
     let contract = ServiceContract::parse_json(r#"{
@@ -18,33 +18,15 @@ fn pin() -> PublicPin {
                 "arguments":{"name":"nonempty_string","purpose":"nonempty_string","servers":"server_names"}}
         }}
     }"#).unwrap();
-    let schema = &contract.0["manage"];
-    let consents = resolve(
-        &PackageId::new("layout"),
+    resolve_single_pin(
+        "layout",
+        "agents",
+        "agents.manage",
+        "agents",
+        contract.0["manage"].clone(),
         &[],
-        &[PublishedService {
-            provider: PackageId::new("agents"),
-            name: "agents.manage".into(),
-            schema: schema.clone(),
-        }],
-        &BTreeMap::new(),
-        [(
-            "agents".to_owned(),
-            ServiceImport {
-                service: "agents.manage".into(),
-                version: schema.version,
-                queries: Default::default(),
-                commands: ["create".into()].into(),
-                optional: false,
-            },
-        )],
-        &BTreeMap::new(),
+        &["create"],
     )
-    .unwrap();
-    let Resolution::Available(result) = &consents["agents"] else {
-        panic!("expected a completed resolution");
-    };
-    result.public.clone()
 }
 
 fn create(
@@ -76,7 +58,7 @@ struct Sink {
 
 impl ClientServices for Sink {
     fn read(&self, _: Origin, _: Read) -> HostFuture<'_, Result<Page, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 
     fn submit(
@@ -84,7 +66,7 @@ impl ClientServices for Sink {
         _: Origin,
         _: Frozen,
     ) -> HostFuture<'_, Result<Submission, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 
     fn status(
@@ -93,7 +75,7 @@ impl ClientServices for Sink {
         _: String,
         _: OperationId,
     ) -> HostFuture<'_, Result<Status, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+        unavailable()
     }
 
     fn effect_authority(
@@ -156,48 +138,37 @@ fn client_effect_confirmation_checks_the_live_authority_at_the_host_boundary() {
         applied: Mutex::new(Vec::new()),
     });
     let (_dir, host) = with_port(sink.clone());
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let events = HostEventsTx {
-        host: Arc::downgrade(&host),
-        tx,
-    };
+    let events = host_events(&host);
     let origin = Origin {
         host: host.replica_id().to_string(),
         package: PackageId::new("layout"),
         principal: "owner".into(),
     };
-    let owner = |window| Owner {
-        window,
-        package: origin.package.clone(),
-        contribution: ContributionId::new("form"),
-        surface: "new-agent".into(),
-        project: None,
+    let open = |origin, window| {
+        let owner = Owner {
+            window,
+            package: PackageId::new("layout"),
+            contribution: ContributionId::new("form"),
+            surface: "new-agent".into(),
+            project: None,
+        };
+        events.effect_session(origin, owner, MountId::allocate().unwrap())
     };
-    let session = events.effect_session(
-        origin.clone(),
-        owner(1),
-        MountId::allocate().unwrap(),
-    );
-    let other_window = events.effect_session(
-        origin.clone(),
-        owner(2),
-        MountId::allocate().unwrap(),
-    );
-    let other_host = events.effect_session(
+    let session = open(origin.clone(), 1);
+    let other_window = open(origin.clone(), 2);
+    let other_host = open(
         Origin {
             host: "different-host".into(),
             ..origin.clone()
         },
-        owner(1),
-        MountId::allocate().unwrap(),
+        1,
     );
-    let other_principal = events.effect_session(
+    let other_principal = open(
         Origin {
             principal: "guest".into(),
             ..origin.clone()
         },
-        owner(1),
-        MountId::allocate().unwrap(),
+        1,
     );
     let first = create(OperationId::new(), &pin, "first-agent", CANARY);
     let second = create(OperationId::new(), &pin, "second-agent", CANARY);

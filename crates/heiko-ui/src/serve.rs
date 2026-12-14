@@ -1293,6 +1293,42 @@ mod tests {
                 "{label}: 5-domain Merkle RootDigests diverged"
             );
         }
+
+        fn add_run(&mut self, label: &str, view: RunView) {
+            self.apply_update(label, HostUpdate::Run(Box::new(view)));
+        }
+
+        fn end_run(
+            &mut self,
+            label: &str,
+            run: &RunId,
+            parent: Option<RunId>,
+            stop: heiko_agent::event::StopReason,
+            cost: f64,
+        ) {
+            self.apply_streamed(
+                label,
+                RunEvent::RunEnd {
+                    run: run.clone(),
+                    parent,
+                    stop,
+                    cost,
+                },
+            );
+        }
+
+        fn run(&self, id: &RunId) -> &RunView {
+            self.headless
+                .synced()
+                .runs
+                .iter()
+                .find(|r| &r.id == id)
+                .unwrap_or_else(|| panic!("missing run {}", id.0))
+        }
+
+        fn is_closed(&self, id: &RunId) -> bool {
+            self.headless.synced().closed.contains(id)
+        }
     }
 
     fn sample_change(id: &str) -> heiko_ui_plugin::vcs::ChangeInfo {
@@ -1353,7 +1389,7 @@ mod tests {
                 .in_repo("api");
         main_view.repos = vec![r0.id.clone(), r1.id.clone()];
         main_view.update(RunUpdate::User("build it".into()));
-        h.apply_update("seed main", HostUpdate::Run(Box::new(main_view)));
+        h.add_run("seed main", main_view);
 
         let mut main_turn = 1u32;
         for ev in [
@@ -1417,15 +1453,13 @@ mod tests {
                     });
                     fork.repos = vec![r0.id.clone(), r1.id.clone()];
                     fork.update(RunUpdate::User(format!("try {step}")));
-                    h.apply_update("fork run", HostUpdate::Run(Box::new(fork)));
-                    h.apply_streamed(
+                    h.add_run("fork run", fork);
+                    h.end_run(
                         "fork end",
-                        RunEvent::RunEnd {
-                            run: fork_id.clone(),
-                            parent: None,
-                            stop: StopReason::Stop,
-                            cost: 0.02,
-                        },
+                        &fork_id,
+                        None,
+                        StopReason::Stop,
+                        0.02,
                     );
                     forks.push(fork_id);
                 }
@@ -1559,14 +1593,12 @@ mod tests {
                                 usage: Usage::default(),
                             },
                         );
-                        h.apply_streamed(
+                        h.end_run(
                             "resumed end",
-                            RunEvent::RunEnd {
-                                run: main_id.clone(),
-                                parent: None,
-                                stop: StopReason::Stop,
-                                cost: 0.01,
-                            },
+                            &main_id,
+                            None,
+                            StopReason::Stop,
+                            0.01,
                         );
                     }
                 }
@@ -1585,14 +1617,12 @@ mod tests {
                             HostUpdate::ResumeFailed(main_id.clone()),
                         );
                     } else {
-                        h.apply_streamed(
+                        h.end_run(
                             "heiko turn end",
-                            RunEvent::RunEnd {
-                                run: main_id.clone(),
-                                parent: None,
-                                stop: StopReason::Stop,
-                                cost: 0.0,
-                            },
+                            &main_id,
+                            None,
+                            StopReason::Stop,
+                            0.0,
                         );
                     }
                 }
@@ -1842,14 +1872,12 @@ mod tests {
                         1 => StopReason::Cancelled,
                         _ => StopReason::Error("boom".into()),
                     };
-                    h.apply_streamed(
+                    h.end_run(
                         "sub end",
-                        RunEvent::RunEnd {
-                            run: sub_id,
-                            parent: Some(main_id.clone()),
-                            stop,
-                            cost: 0.005,
-                        },
+                        &sub_id,
+                        Some(main_id.clone()),
+                        stop,
+                        0.005,
                     );
                 }
                 // 14: Streamed PluginReport (both HOST_RECORD issue & Luau UI view).
@@ -1971,14 +1999,9 @@ mod tests {
         let fork_a = RunId("fork-a".into());
         let fork_b = RunId("fork-b".into());
 
-        h.apply_update(
+        h.add_run(
             "main",
-            HostUpdate::Run(Box::new(RunView::new(
-                main.clone(),
-                "main",
-                "coder",
-                "gpt-5.5",
-            ))),
+            RunView::new(main.clone(), "main", "coder", "gpt-5.5"),
         );
         for ev in [
             RunEvent::TurnStart {
@@ -2015,25 +2038,15 @@ mod tests {
         );
 
         for id in [&fork_a, &fork_b] {
-            h.apply_update(
+            h.add_run(
                 "fork",
-                HostUpdate::Run(Box::new(
-                    RunView::new(id.clone(), id.0.as_ref(), "coder", "gpt-5.5")
-                        .with_origin(Origin::Fork {
-                            from: main.clone(),
-                            turn: 1,
-                        }),
-                )),
+                RunView::new(id.clone(), id.0.as_ref(), "coder", "gpt-5.5")
+                    .with_origin(Origin::Fork {
+                        from: main.clone(),
+                        turn: 1,
+                    }),
             );
-            h.apply_streamed(
-                "fork end",
-                RunEvent::RunEnd {
-                    run: id.clone(),
-                    parent: None,
-                    stop: StopReason::Stop,
-                    cost: 0.0,
-                },
-            );
+            h.end_run("fork end", id, None, StopReason::Stop, 0.0);
         }
 
         h.apply_update(
@@ -2078,13 +2091,7 @@ mod tests {
             },
         );
 
-        let main_view = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == main)
-            .unwrap();
+        let main_view = h.run(&main);
         assert_eq!(main_view.landing_queue.len(), 1);
         assert!(main_view.main_conflicts.is_some());
         assert!(main_view.items.contains(&Item::Pictures(vec![pic])));
@@ -2104,15 +2111,9 @@ mod tests {
                 repo: None,
             }),
         );
-        assert!(h.headless.synced().closed.contains(&fork_a));
+        assert!(h.is_closed(&fork_a));
         assert_eq!(
-            h.headless
-                .synced()
-                .runs
-                .iter()
-                .find(|r| r.id == fork_a)
-                .unwrap()
-                .ending,
+            h.run(&fork_a).ending,
             Some(Ending::Landed {
                 on: main.clone(),
                 changes: 1,
@@ -2134,14 +2135,9 @@ mod tests {
                 repo: None,
             }),
         );
-        assert!(!h.headless.synced().closed.contains(&fork_b));
+        assert!(!h.is_closed(&fork_b));
         assert!(
-            h.headless
-                .synced()
-                .runs
-                .iter()
-                .find(|r| r.id == fork_b)
-                .unwrap()
+            h.run(&fork_b)
                 .items
                 .iter()
                 .any(|item| matches!(item, Item::Landed(_)))
@@ -2163,7 +2159,7 @@ mod tests {
         let mut main_view =
             RunView::new(main.clone(), "Live main", "coder", "gpt-5.5");
         main_view.update(RunUpdate::User("turn 1 prompt".into()));
-        h.apply_update("main", HostUpdate::Run(Box::new(main_view)));
+        h.add_run("main", main_view);
 
         for ev in [
             RunEvent::TurnStart {
@@ -2206,15 +2202,9 @@ mod tests {
                     turn: 1,
                 });
         fork_view.update(RunUpdate::User("fork prompt".into()));
-        h.apply_update("fork run", HostUpdate::Run(Box::new(fork_view)));
+        h.add_run("fork run", fork_view);
 
-        let stored_fork = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == fork)
-            .unwrap();
+        let stored_fork = h.run(&fork);
         assert_eq!(stored_fork.turn, 1);
         assert_eq!(
             stored_fork.items,
@@ -2226,24 +2216,9 @@ mod tests {
             ]
         );
 
-        h.apply_streamed(
-            "fork end",
-            RunEvent::RunEnd {
-                run: fork.clone(),
-                parent: None,
-                stop: StopReason::Stop,
-                cost: 0.0,
-            },
-        );
-        let parent_view = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == main)
-            .unwrap();
+        h.end_run("fork end", &fork, None, StopReason::Stop, 0.0);
         assert!(
-            parent_view
+            h.run(&main)
                 .items
                 .contains(&Item::ForkReady { fork: fork.clone() })
         );
@@ -2257,14 +2232,7 @@ mod tests {
             HostUpdate::History(vec![stale_main, archived]),
         );
 
-        let after_main = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == main)
-            .unwrap();
-        assert_eq!(after_main.title, "Live main");
+        assert_eq!(h.run(&main).title, "Live main");
         assert!(
             h.headless
                 .synced()
@@ -2297,35 +2265,11 @@ mod tests {
 
         let mut cat = Catalog::default();
         cat.closed_runs.push(r1.clone());
-        h.apply_update(
-            "r1",
-            HostUpdate::Run(Box::new(RunView::new(
-                r1.clone(),
-                "first",
-                "coder",
-                "gpt-5",
-            ))),
-        );
-        h.apply_streamed(
-            "r1 end",
-            RunEvent::RunEnd {
-                run: r1.clone(),
-                parent: None,
-                stop: StopReason::Stop,
-                cost: 0.0,
-            },
-        );
-        h.apply_update(
-            "r2",
-            HostUpdate::Run(Box::new(RunView::new(
-                r2.clone(),
-                "second",
-                "coder",
-                "gpt-5",
-            ))),
-        );
+        h.add_run("r1", RunView::new(r1.clone(), "first", "coder", "gpt-5"));
+        h.end_run("r1 end", &r1, None, StopReason::Stop, 0.0);
+        h.add_run("r2", RunView::new(r2.clone(), "second", "coder", "gpt-5"));
         h.apply_update("catalog closes r1", HostUpdate::catalog(cat));
-        assert!(h.headless.synced().closed.contains(&r1));
+        assert!(h.is_closed(&r1));
         assert_eq!(h.headless.synced().runs[0].id, r2);
 
         // Steered reopens a non-CRDT-closed run.
@@ -2337,7 +2281,7 @@ mod tests {
                 request: None,
             },
         );
-        assert!(!h.headless.synced().closed.contains(&r1));
+        assert!(!h.is_closed(&r1));
         assert_eq!(h.headless.synced().queued[&r1], ["queued steer"]);
 
         // Resumed moves r1 to index 0, sets Planning, and clears prior queued steers.
@@ -2370,7 +2314,7 @@ mod tests {
             "crdt close r1",
             HostUpdate::ClassADelta(Box::new(delta)),
         );
-        assert!(h.headless.synced().closed.contains(&r1));
+        assert!(h.is_closed(&r1));
 
         h.apply_update(
             "steer crdt-closed r1",
@@ -2380,7 +2324,7 @@ mod tests {
                 request: None,
             },
         );
-        assert!(h.headless.synced().closed.contains(&r1));
+        assert!(h.is_closed(&r1));
 
         // PullRequestMerged marks Ending::Merged without adding r2 to `closed`.
         h.apply_update(
@@ -2411,17 +2355,8 @@ mod tests {
                 prs: 1,
             },
         );
-        assert!(!h.headless.synced().closed.contains(&r2));
-        assert_eq!(
-            h.headless
-                .synced()
-                .runs
-                .iter()
-                .find(|r| r.id == r2)
-                .unwrap()
-                .ending,
-            Some(Ending::Merged { prs: 1 })
-        );
+        assert!(!h.is_closed(&r2));
+        assert_eq!(h.run(&r2).ending, Some(Ending::Merged { prs: 1 }));
     }
 
     /// Pins Bug #7: `apply_streamed` creates `Origin::SubAgent` runs on
@@ -2441,7 +2376,7 @@ mod tests {
             RunView::new(main.clone(), "Main", "coder", "gpt-5.5")
                 .in_repo("api");
         main_view.issue = Some("ISS-9".into());
-        h.apply_update("main", HostUpdate::Run(Box::new(main_view)));
+        h.add_run("main", main_view);
 
         // Sub-agent 1: proposes landing via `vcs_land` and stops cleanly.
         let sub_ok = RunId("sub-ok".into());
@@ -2467,13 +2402,7 @@ mod tests {
                 call: Some("c-spawn-1".into()),
             },
         );
-        let created = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == sub_ok)
-            .expect("sub-agent RunView created");
+        let created = h.run(&sub_ok);
         assert_eq!(created.title, "Boundary audit");
         assert_eq!(created.issue.as_deref(), Some("ISS-9"));
         assert_eq!(
@@ -2482,17 +2411,7 @@ mod tests {
                 parent: main.clone()
             }
         );
-        assert!(
-            h.headless
-                .synced()
-                .runs
-                .iter()
-                .find(|r| r.id == main)
-                .unwrap()
-                .children
-                .iter()
-                .any(|c| c.id == sub_ok)
-        );
+        assert!(h.run(&main).children.iter().any(|c| c.id == sub_ok));
 
         h.apply_streamed(
             "vcs_land start",
@@ -2516,17 +2435,15 @@ mod tests {
         );
         assert!(h.headless.synced().proposed.contains(&sub_ok));
 
-        h.apply_streamed(
+        h.end_run(
             "sub_ok end",
-            RunEvent::RunEnd {
-                run: sub_ok.clone(),
-                parent: Some(main.clone()),
-                stop: StopReason::Stop,
-                cost: 0.01,
-            },
+            &sub_ok,
+            Some(main.clone()),
+            StopReason::Stop,
+            0.01,
         );
         assert!(!h.headless.synced().proposed.contains(&sub_ok));
-        assert!(!h.headless.synced().closed.contains(&sub_ok));
+        assert!(!h.is_closed(&sub_ok));
 
         // Sub-agent 2: fails and auto-closes with Ending::Dropped + CloseRun.
         let sub_err = RunId("sub-err".into());
@@ -2549,26 +2466,15 @@ mod tests {
                 call: Some("c-spawn-2".into()),
             },
         );
-        h.apply_streamed(
+        h.end_run(
             "sub_err end",
-            RunEvent::RunEnd {
-                run: sub_err.clone(),
-                parent: Some(main.clone()),
-                stop: StopReason::Error("failed".into()),
-                cost: 0.0,
-            },
+            &sub_err,
+            Some(main.clone()),
+            StopReason::Error("failed".into()),
+            0.0,
         );
-        assert!(h.headless.synced().closed.contains(&sub_err));
-        assert_eq!(
-            h.headless
-                .synced()
-                .runs
-                .iter()
-                .find(|r| r.id == sub_err)
-                .unwrap()
-                .ending,
-            Some(Ending::Dropped)
-        );
+        assert!(h.is_closed(&sub_err));
+        assert_eq!(h.run(&sub_err).ending, Some(Ending::Dropped));
 
         // Streamed PluginReport folds plugin state and emits PluginFolded.
         h.apply_streamed(
@@ -2585,14 +2491,11 @@ mod tests {
                 }),
             },
         );
-        let main_after = h
-            .headless
-            .synced()
-            .runs
-            .iter()
-            .find(|r| r.id == main)
-            .unwrap();
-        assert!(main_after.plugin_states.contains_key("heiko-luau-plugins"));
+        assert!(
+            h.run(&main)
+                .plugin_states
+                .contains_key("heiko-luau-plugins")
+        );
         let decoded_feeds: Vec<HostUpdate> = h
             .headless_feeds
             .lock()
