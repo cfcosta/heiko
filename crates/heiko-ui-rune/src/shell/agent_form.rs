@@ -465,6 +465,12 @@ impl crate::RuneShellState {
         } if id.package.as_str() == heiko_ui_client::agent_form::BUNDLED_PACKAGE)
     }
 
+    fn can_mount_agent_form(&self) -> bool {
+        matches!(&self.window_root, crate::shell::root::ActiveRoot::Installed {
+            id, client: Some(_), ..
+        } if id.package.as_str() == heiko_ui_client::agent_form::BUNDLED_PACKAGE)
+    }
+
     pub fn connect_agent_form(&mut self, connection: Option<Connection>) {
         if self
             .agent_form
@@ -525,7 +531,7 @@ impl crate::RuneShellState {
             matches!(workspace.route(), Route::Plugin { plugin, page, .. }
                 if plugin == "heiko-agents" && page == "new-agent")
         });
-        let owner = (on_form && self.uses_bundled_agent_form())
+        let owner = (on_form && self.can_mount_agent_form())
             .then(|| self.client_text_field_owner())
             .flatten();
         if self

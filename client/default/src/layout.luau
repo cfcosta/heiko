@@ -64,6 +64,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	end
 	local mcp = window.mcp_summary
 	if mcp then
+		if window.mcp_editor and window.mcp_editor.mode ~= nil then
+			return mcp_editor.render(window.mcp_editor, navigation, children)
+		end
 		local route = window.navigation.route
 		local management: heiko.Piece? = nil
 		if mcp.can_manage and route.route == "plugin" then
@@ -213,6 +216,15 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	return { piece = "stack", key = "heiko-window", children = { body } }
 end
 
+local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boolean
+	for _, entry in sidebar_view.rows do
+		if entry.kind.kind == "link" and entry.label == label then
+			return true
+		end
+	end
+	return false
+end
+
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	if window.pair_flow then
 		return pair_flow.render(window.pair_flow, navigation, children)
@@ -243,9 +255,12 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 		end
 	end
 	if window.sidebar then
-		local mcp_entry = if window.mcp_contributions ~= nil
-			then mcp_contributions.render_sidebar(window.mcp_contributions, navigation)
-			else nil
+		local mcp_entry: heiko.Piece? = nil
+		if window.mcp_contributions ~= nil and window.mcp_contributions.sidebar ~= nil then
+			if not sidebar_has_link(window.sidebar, window.mcp_contributions.sidebar.label) then
+				mcp_entry = mcp_contributions.render_sidebar(window.mcp_contributions, navigation)
+			end
+		end
 		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker, mcp_entry), content)
 	elseif window.phone_navigation and window.phone_drawer then
 		local drawer: heiko.Overlay

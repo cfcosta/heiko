@@ -219,6 +219,8 @@ local function render(
 		table.insert(body_items, ui.style(ui.stack(repo_items), { spacing = "small" }))
 	end
 
+	local footer_items: { heiko.Piece } = {}
+
 	-- Pull request write & per-repository draft editors (#357).
 	if window.review_draft then
 		table.insert(body_items, review_draft.render(window.review_draft, nav, children))
@@ -228,7 +230,7 @@ local function render(
 	if window.review_open then
 		local open = review_open.render(window.review_open, window, nav)
 		if open then
-			table.insert(body_items, open)
+			table.insert(footer_items, open)
 		end
 	end
 
@@ -236,7 +238,7 @@ local function render(
 	if window.review_merge then
 		local merge = review_merge.render(window.review_merge, window, nav)
 		if merge then
-			table.insert(body_items, merge)
+			table.insert(footer_items, merge)
 		end
 	end
 
@@ -244,7 +246,7 @@ local function render(
 	if view.has_native_controls then
 		local controls = children["native/review-ship-controls"]
 		if controls then
-			table.insert(body_items, controls)
+			table.insert(footer_items, controls)
 		end
 	end
 
@@ -306,7 +308,14 @@ local function render(
 		table.insert(body_items, vcs_landed.render(window.vcs_landed, window, nav, children))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	local body: heiko.Piece = ui.style(ui.stack(body_items), { spacing = "normal" })
+	if #footer_items > 0 then
+		local footer = if #footer_items == 1
+			then footer_items[1]
+			else ui.style(ui.stack(footer_items), { spacing = "small" })
+		body = ui.with_footer(body, footer)
+	end
+	return ui.with_header(header, body)
 end
 
 return table.freeze({ render = render })

@@ -83,12 +83,60 @@ pub(super) struct PluginDetails {
     settings: Option<SettingsChild>,
 }
 
+struct WorkspaceCapture {
+    details: PluginDetails,
+    pending_settings: Option<BTreeMap<String, String>>,
+    requested_entry: Option<String>,
+    requested_id: Option<String>,
+}
+
 impl PluginDetails {
+    pub(super) fn capture_from_state(
+        state: &RuneShellState,
+        expanded_tests: &BTreeSet<String>,
+    ) -> Option<Self> {
+        let mut captured = state.with_workspace(|workspace| {
+            Self::capture_workspace(state, workspace, expanded_tests)
+        })?;
+        if let Some(settings_params) = captured.pending_settings
+            && let Some((provider, _, Some((tree, _)))) =
+                local_plugin_page(state, MANAGER, "settings", &settings_params)
+        {
+            captured.details.settings = Some(SettingsChild {
+                provider,
+                tree,
+                params: settings_params,
+            });
+            if let Some(detail) = captured.details.view.detail.as_mut() {
+                detail.has_settings_slot = true;
+            }
+            captured.details.view.revision = digest((
+                REPO_LABEL,
+                &captured.details.view.overview_error,
+                &captured.details.view.packages,
+                &captured.details.view.detail,
+                captured.requested_entry.as_deref(),
+                captured.requested_id.as_deref(),
+            ));
+        }
+        Some(captured.details)
+    }
+
+    #[cfg(test)]
     pub(super) fn capture(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
         expanded_tests: &BTreeSet<String>,
     ) -> Option<Self> {
+        Self::capture_workspace(state, workspace, expanded_tests)
+            .map(|captured| captured.details)
+    }
+
+    fn capture_workspace(
+        state: &RuneShellState,
+        workspace: &HeadlessWorkspace,
+        expanded_tests: &BTreeSet<String>,
+    ) -> Option<WorkspaceCapture> {
         let Route::Plugin {
             plugin,
             page,
@@ -184,7 +232,7 @@ impl PluginDetails {
         }
 
         let mut approval = None;
-        let mut settings = None;
+        let mut pending_settings = None;
         let detail = if let Some(entry_name) = requested_entry {
             if let Some((raw, summary)) = matched_raw {
                 let broken_error = raw
@@ -267,20 +315,7 @@ impl PluginDetails {
                     let mut settings_params = params.clone();
                     settings_params
                         .insert(ENTRY.to_owned(), summary.name.clone());
-                    if let Some((provider, _, Some((tree, _)))) =
-                        local_plugin_page(
-                            state,
-                            MANAGER,
-                            "settings",
-                            &settings_params,
-                        )
-                    {
-                        settings = Some(SettingsChild {
-                            provider,
-                            tree,
-                            params: settings_params,
-                        });
-                    }
+                    pending_settings = Some(settings_params);
                 }
 
                 Some(DetailView {
@@ -289,7 +324,7 @@ impl PluginDetails {
                     steps_in,
                     reaches,
                     tests,
-                    has_settings_slot: settings.is_some(),
+                    has_settings_slot: false,
                     has_approval_slot: approval.is_some(),
                     missing_entry: None,
                 })
@@ -325,23 +360,28 @@ impl PluginDetails {
         let scope =
             Scope::new(state, workspace.route().clone(), project.as_deref());
 
-        Some(Self {
-            view: View {
-                revision,
-                repo_label: REPO_LABEL.to_owned(),
-                overview_error,
-                total,
-                active_count,
-                waiting_count,
-                failing_count,
-                disabled_count,
-                packages,
-                detail,
+        Some(WorkspaceCapture {
+            details: Self {
+                view: View {
+                    revision,
+                    repo_label: REPO_LABEL.to_owned(),
+                    overview_error,
+                    total,
+                    active_count,
+                    waiting_count,
+                    failing_count,
+                    disabled_count,
+                    packages,
+                    detail,
+                },
+                scope,
+                packages: targets,
+                approval,
+                settings: None,
             },
-            scope,
-            packages: targets,
-            approval,
-            settings,
+            pending_settings,
+            requested_entry: requested_entry.map(str::to_owned),
+            requested_id: requested_id.map(str::to_owned),
         })
     }
 

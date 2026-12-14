@@ -53,9 +53,9 @@ impl Scenario {
         if phone || offline || matches!(self, Self::Reconnected | Self::Denied)
         {
             state.use_remote_legacy_pages();
+            state.client_scope = Some(scope.clone());
         }
         state.set_legacy_page_connection(!offline);
-        state.client_scope = Some(scope.clone());
         let active = if matches!(
             self,
             Self::Other | Self::Offline | Self::LateGlobal | Self::Reconnected

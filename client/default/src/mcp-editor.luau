@@ -165,8 +165,10 @@ local function render(
 		)
 	)
 
-	table.insert(items, ui.row(actions))
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return ui.with_footer(
+		ui.style(ui.stack(items), { spacing = "small" }),
+		ui.style(ui.row(actions), { spacing = "small" })
+	)
 end
 
 return table.freeze({

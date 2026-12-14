@@ -46,7 +46,7 @@ const PLAN_COMMAND: &str = "/plan";
 
 #[derive(PartialEq)]
 pub(super) struct NewRun {
-    pub(super) project: ProjectId,
+    pub(super) project: Option<ProjectId>,
     pub(super) view: View,
 }
 
@@ -113,48 +113,59 @@ impl NewRun {
                 if !matches!(workspace.route(), Route::NewRun) {
                     return None;
                 }
-                let project = workspace
-                    .active_project_id()
-                    .unwrap_or_else(|| ProjectId(String::new()));
-                let offered = plan_first_offered(workspace);
-                let launches: Vec<LaunchRow> = workspace
-                    .launches
-                    .of_project(&project)
-                    .take(MAX_LAUNCHES)
-                    .map(|launch| LaunchRow {
-                        request: launch.request.clone(),
-                        project: launch.project.0.clone(),
-                        headline: display(&launch.headline(), 200),
-                        model: display(&launch.model.model, 120),
-                        status: match &launch.state {
-                            LaunchState::Pending => LaunchStatus::Pending,
-                            LaunchState::Failed(reason) => {
-                                LaunchStatus::Failed {
-                                    reason: display(reason, 320),
-                                }
-                            }
-                        },
+                let project = workspace.active_project_id();
+                let offered =
+                    project.is_some() && plan_first_offered(workspace);
+                let launches: Vec<LaunchRow> = project
+                    .as_ref()
+                    .map(|project| {
+                        workspace
+                            .launches
+                            .of_project(project)
+                            .take(MAX_LAUNCHES)
+                            .map(|launch| LaunchRow {
+                                request: launch.request.clone(),
+                                project: launch.project.0.clone(),
+                                headline: display(&launch.headline(), 200),
+                                model: display(&launch.model.model, 120),
+                                status: match &launch.state {
+                                    LaunchState::Pending => {
+                                        LaunchStatus::Pending
+                                    }
+                                    LaunchState::Failed(reason) => {
+                                        LaunchStatus::Failed {
+                                            reason: display(reason, 320),
+                                        }
+                                    }
+                                },
+                            })
+                            .collect()
                     })
-                    .collect();
+                    .unwrap_or_default();
                 Some((project, offered, launches))
             })?;
 
-        let recent_runs: Vec<RecentRunRow> = state
-            .runs
-            .iter()
-            .take(MAX_RECENT_RUNS)
-            .map(|run| RecentRunRow {
-                run: run.id.clone(),
-                title: display(&run.title, 200),
-                status_label: run.status.label().to_owned(),
-            })
-            .collect();
+        let recent_runs: Vec<RecentRunRow> = if project.is_some() {
+            state
+                .runs
+                .iter()
+                .take(MAX_RECENT_RUNS)
+                .map(|run| RecentRunRow {
+                    run: run.id.clone(),
+                    title: display(&run.title, 200),
+                    status_label: run.status.label().to_owned(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let plan_first_enabled =
             offered && has_plan_prefix(state.composer_text());
         let has_composer_slot = true;
+        let project_id = project.as_ref().map_or("", |id| id.0.as_str());
         let revision = digest((
-            project.0.as_str(),
+            project_id,
             offered,
             plan_first_enabled,
             &launches,
@@ -162,7 +173,7 @@ impl NewRun {
         ));
 
         let view = View {
-            project: project.0.clone(),
+            project: project_id.to_owned(),
             revision,
             headline: HEADLINE.to_owned(),
             has_composer_slot,
@@ -192,7 +203,7 @@ impl NewRun {
                 } if *active == installation
             ) && state.with_workspace(|workspace| {
                 matches!(workspace.route(), Route::NewRun)
-                    && workspace.active_project_id().as_ref() == Some(&project)
+                    && workspace.active_project_id() == project
             })
         }))
     }
@@ -218,7 +229,9 @@ impl NewRun {
         }
         match &binding.action {
             Action::RetryLaunch { request, .. } => {
-                let expected_project = self.project.clone();
+                let Some(expected_project) = self.project.clone() else {
+                    return;
+                };
                 let req = request.clone();
                 state.update_workspace(|ws| {
                     if !is_current_project_launch(ws, &expected_project, &req) {
@@ -228,7 +241,9 @@ impl NewRun {
                 });
             }
             Action::EditLaunch { request, .. } => {
-                let expected_project = self.project.clone();
+                let Some(expected_project) = self.project.clone() else {
+                    return;
+                };
                 let eligible = state.with_workspace(|ws| {
                     is_current_project_launch(ws, &expected_project, request)
                         && ws.launches.get(request).is_some_and(|launch| {
@@ -240,7 +255,9 @@ impl NewRun {
                 }
             }
             Action::DismissLaunch { request, .. } => {
-                let expected_project = self.project.clone();
+                let Some(expected_project) = self.project.clone() else {
+                    return;
+                };
                 let req = request.clone();
                 state.update_workspace(|ws| {
                     if is_current_project_launch(ws, &expected_project, &req) {
@@ -259,8 +276,8 @@ impl NewRun {
             Action::TogglePlanFirst { enabled, .. } => {
                 let offered = state.with_workspace(|ws| {
                     matches!(ws.route(), Route::NewRun)
-                        && ws.active_project_id().as_ref()
-                            == Some(&self.project)
+                        && self.project.is_some()
+                        && ws.active_project_id() == self.project
                         && plan_first_offered(ws)
                 });
                 if !offered {

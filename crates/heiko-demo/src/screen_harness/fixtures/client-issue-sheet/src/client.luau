@@ -32,9 +32,21 @@ end
 
 return ui.root({
 	id = "window",
-	render = function(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece)
+	render = function(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece)
 		local form = window.issue_form
-		if not form then return body end
+		if not form then
+			local detail = window.issue_detail
+			if detail and detail.can_edit then
+				return ui.stack({
+					ui.button(
+						"Edit",
+						navigation.issue_detail({ kind = "open_edit", project = detail.project, issue = detail.issue }),
+						"issue-edit"
+					),
+				})
+			end
+			return ui.stack({})
+		end
 		return ui.window(ui.button("Open issue sheet", navigation.open_overlay("issue-sheet"), "sheet-trigger"), {
 			ui.overlay({
 				id = "issue-sheet",

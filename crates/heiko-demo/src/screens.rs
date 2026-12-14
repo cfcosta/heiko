@@ -718,12 +718,15 @@ fn chatgpt_at(
     host: &DemoHost,
     sign_in: heiko_chatgpt::ui::SignIn,
 ) {
-    pin_plugin_data(
-        ws,
-        host,
-        heiko_chatgpt::NAME,
-        PluginValue::typed(chatgpt(sign_in)),
-    );
+    let data = if matches!(sign_in, heiko_chatgpt::ui::SignIn::None) {
+        heiko_chatgpt::ui::Data {
+            sign_in,
+            accounts: Vec::new(),
+        }
+    } else {
+        chatgpt(sign_in)
+    };
+    pin_plugin_data(ws, host, heiko_chatgpt::NAME, PluginValue::typed(data));
     setup_at(ws, CHATGPT_STEP);
 }
 
@@ -1018,6 +1021,9 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             timestamp: 0,
         }),
     ];
+    let project = ws
+        .active_project_id()
+        .map_or_else(|| "heiko-agent".to_owned(), |id| id.as_str().to_owned());
     let mut conversation = heiko_ui_state::view::RunView::from_messages(
         main("pr-triage"),
         "pr-triage",
@@ -1025,7 +1031,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         heiko_agents::default_model(),
         &messages,
     )
-    .in_repo("pr-triage");
+    .in_repo(project);
     conversation.status = heiko_ui_state::view::RunStatus::Running;
     let _ = ws.apply(&HostUpdate::Run(Box::new(conversation)), 0);
 

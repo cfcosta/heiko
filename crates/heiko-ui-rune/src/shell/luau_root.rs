@@ -232,6 +232,54 @@ pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
     true
 }
 
+fn handle_slash_key_preview(
+    live: &Arc<Mutex<Live>>,
+    state: &mut RuneShellState,
+    event: &rune::KeyEvent,
+) -> bool {
+    if !matches!(event.key, Key::Escape | Key::Down | Key::Up | Key::Enter)
+        || state.composer.is_composing()
+        || state.overlay != crate::ShellOverlay::None
+        || state.secret_entry_active()
+        || state.client_consent.offer.is_some()
+        || state.effect_confirmations.is_active()
+    {
+        return false;
+    }
+    // Avoid triggering `resolve_provider_popover` inside `with_workspace`
+    // (which calls `plugins::with_plugin` and would re-lock `workspace`).
+    if state.composer_popover != crate::machines::ComposerPopover::Slash
+        && state
+            .composer
+            .text
+            .trim_start()
+            .contains(char::is_whitespace)
+    {
+        return false;
+    }
+    let Some(mut cursor) = ({
+        let guard = live.lock().expect("client root");
+        let has_composer = guard.failure.is_none()
+            && guard.overlays.top().is_none()
+            && (guard.has_native_slot(new_run::COMPOSER_SLOT)
+                || guard.has_native_slot(transcript_page::FOOTER)
+                || guard
+                    .rendered
+                    .as_ref()
+                    .is_some_and(|r| r.frame.body.is_some()));
+        has_composer.then(|| guard.slash_cursor.clone())
+    }) else {
+        return false;
+    };
+    let compact = phone_layout(state);
+    let slash = state.with_workspace(|ws| {
+        composer_slash::ComposerSlash::capture(state, ws, compact, &cursor)
+    });
+    let handled = slash.handle_key_preview(state, event, &mut cursor, compact);
+    live.lock().expect("client root").slash_cursor = cursor;
+    handled
+}
+
 pub(crate) fn accepts_scoped_plugin_fetch(
     state: &RuneShellState,
     plugin: &str,
@@ -1010,13 +1058,10 @@ impl Input {
             agent_keys::Index::capture(state, ws, ctx.agent_keys_entry)
                 .map(|index| index.view())
         });
-        let plugin_details = state.with_workspace(|ws| {
-            plugin_details::PluginDetails::capture(
-                state,
-                ws,
-                ctx.expanded_plugin_tests,
-            )
-        });
+        let plugin_details = plugin_details::PluginDetails::capture_from_state(
+            state,
+            ctx.expanded_plugin_tests,
+        );
         let plugin_chats =
             state.with_workspace(plugin_chats::PluginChats::capture);
         let selected_inspector_section = ctx
@@ -1468,6 +1513,7 @@ pub(crate) struct Live {
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
     search_selected: Option<String>,
+    slash_cursor: composer_slash::SlashCursor,
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
     inbox_preview_plugin: Option<scoped_plugin::Mounted>,
@@ -1544,6 +1590,7 @@ impl Live {
             viewports: BTreeMap::new(),
             viewport_changed: false,
             search_selected: None,
+            slash_cursor: composer_slash::SlashCursor::default(),
             settings: None,
             setup_provider: None,
             inbox_preview_plugin: None,
@@ -1692,6 +1739,7 @@ impl Live {
             }
             if changed_project {
                 self.history_selected = None;
+                self.slash_cursor = composer_slash::SlashCursor::default();
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
@@ -1992,10 +2040,14 @@ impl Live {
                 if matches!(
                     (address.package.as_str(), address.page.as_str()),
                     ("heiko-agents", "agents" | "new-agent")
-                        | ("heiko-mcp", "servers")
-                        | ("heiko-luau-plugins", "luau-plugins")
                         | ("heiko-decide", "key")
-                ) =>
+                ) || (address.package.as_str() == "heiko-mcp"
+                    && address.page.as_str() == "servers"
+                    && address.params.get("manage").map(String::as_str)
+                        != Some("true"))
+                    || (address.package.as_str() == "heiko-luau-plugins"
+                        && address.page.as_str() == "luau-plugins"
+                        && !address.params.contains_key("page")) =>
             {
                 Some("management routes cannot fall back to the legacy body")
             }
@@ -2443,17 +2495,20 @@ impl Live {
             }),
             on_press: Rc::new(move |state: &mut RuneShellState, handle, tx| {
                 if let Some(live) = live.upgrade() {
-                    let mut live = live.lock().expect("client root");
-                    if state.overlay.is_search() {
-                        live.activate_search(
-                            state,
-                            handle,
-                            Source::Pointer,
-                            tx,
-                        );
-                    } else {
-                        live.press_with_tx(state, handle, tx);
+                    {
+                        let mut live = live.lock().expect("client root");
+                        if state.overlay.is_search() {
+                            live.activate_search(
+                                state,
+                                handle,
+                                Source::Pointer,
+                                tx,
+                            );
+                        } else {
+                            live.press_with_tx(state, handle, tx);
+                        }
                     }
+                    state.sync_agent_form();
                 }
             }),
             child: &|token| {
@@ -2897,7 +2952,21 @@ impl Live {
                 );
                 rendered_overlays.push(panel);
             }
-            let mut view = base.view.key("luau-window-root").w_full().h_full();
+            let slash_live = Arc::downgrade(&controller);
+            let mut view = base
+                .view
+                .key("luau-window-root")
+                .w_full()
+                .h_full()
+                .on_key_preview(
+                    move |state: &mut RuneShellState,
+                          event: &rune::KeyEvent,
+                          _tx: &mut Tx| {
+                        slash_live.upgrade().is_some_and(|live| {
+                            handle_slash_key_preview(&live, state, event)
+                        })
+                    },
+                );
             if self.input.as_ref().is_some_and(|input| {
                 input.setup.is_some() || input.pair_flow.is_some()
             }) && current.frame.body.is_none()
@@ -3694,13 +3763,10 @@ impl Live {
                 return;
             }
             Effect::PluginDetails(binding) => {
-                let details = state.with_workspace(|workspace| {
-                    plugin_details::PluginDetails::capture(
-                        state,
-                        workspace,
-                        &self.expanded_plugin_tests,
-                    )
-                });
+                let details = plugin_details::PluginDetails::capture_from_state(
+                    state,
+                    &self.expanded_plugin_tests,
+                );
                 self.activate_slice(
                     &owner,
                     &event,
