@@ -205,3 +205,59 @@ fn client_phone_vm_boots_and_recovers_offline_in_a_registry_free_process() {
     }
     assert_eq!(scans.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn client_phone_vm_boots_packaged_default_bundle() {
+    let src_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../client/default/src");
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&src_dir)
+        .expect("read client/default/src")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("luau") {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_owned();
+            let bytes = std::fs::read(&path).ok()?;
+            Some((format!("src/{name}"), bytes))
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    fn field(output: &mut Vec<u8>, value: &[u8]) {
+        output.extend_from_slice(&(value.len() as u64).to_be_bytes());
+        output.extend_from_slice(value);
+    }
+    let mut output = HEADER.to_vec();
+    let metadata = serde_json::to_vec(&Metadata {
+        package: PackageId::new("heiko-default-root"),
+        version: "0.1.0".into(),
+        api: ApiVersion::V1,
+        entry: "src/client.luau".into(),
+        imports: BTreeMap::new(),
+    })
+    .unwrap();
+    field(&mut output, &metadata);
+    field(&mut output, b"{}");
+    field(&mut output, &(files.len() as u64).to_be_bytes());
+    for (path, source) in &files {
+        let hash = bundle_digest(source);
+        let hash: Vec<_> = (0..hash.len())
+            .step_by(2)
+            .map(|offset| {
+                u8::from_str_radix(&hash[offset..offset + 2], 16).unwrap()
+            })
+            .collect();
+        field(&mut output, path.as_bytes());
+        field(&mut output, &hash);
+        field(&mut output, source);
+    }
+    let digest = bundle_digest(&output);
+    let verified = heiko_ui_client::bundle::Verified::verify(&output, &digest)
+        .expect("packed default bundle verifies");
+    let mut phone = PhoneRuneState::new("phone");
+    phone
+        .shell
+        .install_default_luau_root(&verified)
+        .expect("packaged default bundle installs on phone shell");
+}

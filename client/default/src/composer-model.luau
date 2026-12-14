@@ -3,44 +3,44 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 export type ModelOption = {
-	read id: string,
-	read provider: string,
-	read active: boolean,
+	id: string,
+	provider: string,
+	active: boolean,
 }
 
 export type EffortOption = {
-	read id: string,
-	read label: string,
-	read active: boolean,
+	id: string,
+	label: string,
+	active: boolean,
 }
 
 export type SpeedOption = {
-	read id: string,
-	read label: string,
-	read detail: string,
-	read active: boolean,
+	id: string,
+	label: string,
+	detail: string,
+	active: boolean,
 }
 
 export type OpenMenu = "none" | "model" | "effort" | "speed"
 export type Menu = "model" | "effort" | "speed"
 
 export type Action =
-	| { read kind: "toggle", read menu: Menu }
-	| { read kind: "select_model", read id: string, read provider: string }
-	| { read kind: "select_effort", read effort: string }
-	| { read kind: "select_speed", read speed: string }
-	| { read kind: "close" }
+	{ kind: "toggle", menu: Menu }
+	| { kind: "select_model", id: string, provider: string }
+	| { kind: "select_effort", effort: string }
+	| { kind: "select_speed", speed: string }
+	| { kind: "close" }
 
 export type View = {
-	read revision: string,
-	read model_label: string,
-	read effort_label: string,
-	read speed_label: string?,
-	read show_speed: boolean,
-	read open: OpenMenu,
-	read models: { read [number]: ModelOption },
-	read efforts: { read [number]: EffortOption },
-	read speeds: { read [number]: SpeedOption },
+	revision: string,
+	model_label: string,
+	effort_label: string,
+	speed_label: string?,
+	show_speed: boolean,
+	open: OpenMenu,
+	models: { [number]: ModelOption },
+	efforts: { [number]: EffortOption },
+	speeds: { [number]: SpeedOption },
 }
 
 type BindAction = (action: Action) -> heiko.Action

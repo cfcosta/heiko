@@ -6,30 +6,30 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 export type SlashOwner = {
-	read package: string,
-	read plugin: string?,
+	package: string,
+	plugin: string?,
 }
 
 export type SlashItem = {
-	read name: string,
-	read hint: string,
-	read summary: string,
-	read owner: SlashOwner,
-	read popover_mount: string?,
+	name: string,
+	hint: string,
+	summary: string,
+	owner: SlashOwner,
+	popover_mount: string?,
 }
 
 export type SlashView = {
-	read revision: string,
-	read open: boolean,
-	read active_index: number?,
-	read items: { read [number]: SlashItem },
-	read provider_popover_mount: string?,
+	revision: string,
+	open: boolean,
+	active_index: number?,
+	items: { [number]: SlashItem },
+	provider_popover_mount: string?,
 }
 
 export type SlashAction =
-	| { read kind: "toggle" }
-	| { read kind: "dismiss" }
-	| { read kind: "select", read name: string }
+	{ kind: "toggle" }
+	| { kind: "dismiss" }
+	| { kind: "select", name: string }
 
 export type Rendered = {
 	trigger: heiko.Piece,

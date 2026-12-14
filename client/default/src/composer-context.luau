@@ -4,57 +4,57 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 export type IssueOption = {
-	read id: string,
-	read title: string,
-	read active: boolean,
+	id: string,
+	title: string,
+	active: boolean,
 }
 
 export type MountSlot = {
-	read mount: string,
-	read owner: string,
+	mount: string,
+	owner: string,
 }
 
 export type Hint = {
-	read placeholder: string,
-	read has_prompt: boolean,
+	placeholder: string,
+	has_prompt: boolean,
 }
 
 export type Answer = {
-	read placeholder: string,
-	read owner: string,
-	read action: string,
+	placeholder: string,
+	owner: string,
+	action: string,
 }
 
 export type ContextView = {
-	read revision: string,
-	read project: string?,
-	read show_issue_picker: boolean,
-	read issue_picker_open: boolean,
-	read selected_issue_label: string,
-	read issues: { read [number]: IssueOption },
-	read bands: { read [number]: MountSlot },
-	read replacement: MountSlot?,
-	read hint: Hint?,
-	read answer: Answer?,
+	revision: string,
+	project: string?,
+	show_issue_picker: boolean,
+	issue_picker_open: boolean,
+	selected_issue_label: string,
+	issues: { [number]: IssueOption },
+	bands: { [number]: MountSlot },
+	replacement: MountSlot?,
+	hint: Hint?,
+	answer: Answer?,
 }
 
 export type ContextAction =
-	| { read kind: "toggle_issue_picker" }
-	| { read kind: "select_issue", read id: string? }
-	| { read kind: "apply_hint" }
+	{ kind: "toggle_issue_picker" }
+	| { kind: "select_issue", id: string? }
+	| { kind: "apply_hint" }
 
 export type ContextActions = {
-	read composer_context: (ContextAction) -> heiko.Action,
+	composer_context: (ContextAction) -> heiko.Action,
 }
 
 export type ContextChildren = {
-	read [string]: heiko.Piece?,
+	[string]: heiko.Piece?,
 }
 
 export type Props = {
-	read compact: boolean,
-	read mode: heiko.ComposerMode,
-	read context: ContextView?,
+	compact: boolean,
+	mode: heiko.ComposerMode,
+	context: ContextView?,
 }
 
 local function render_bands(context: ContextView, children: ContextChildren?): { heiko.Piece }

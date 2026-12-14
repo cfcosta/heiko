@@ -4,24 +4,24 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 export type AttachmentSummary = {
-	read id: string,
-	read label: string,
-	read size_label: string,
-	read mime_type: string,
-	read dimensions: { read [number]: number }?,
-	read preview_mount: string?,
+	id: string,
+	label: string,
+	size_label: string,
+	mime_type: string,
+	dimensions: { [number]: number }?,
+	preview_mount: string?,
 }
 
 export type MediaView = {
-	read revision: string,
-	read draft_key: string,
-	read supported: boolean,
-	read attachments: { read [number]: AttachmentSummary },
+	revision: string,
+	draft_key: string,
+	supported: boolean,
+	attachments: { [number]: AttachmentSummary },
 }
 
 export type MediaAction =
-	| { read kind: "remove", read id: string }
-	| { read kind: "preview", read id: string }
+	{ kind: "remove", id: string }
+	| { kind: "preview", id: string }
 
 export type BindMedia = (action: MediaAction) -> heiko.Action
 
