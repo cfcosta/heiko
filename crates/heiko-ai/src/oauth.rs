@@ -560,9 +560,7 @@ impl<S, H> SignInMachine<S, H> {
 
     /// Cancels any in-flight attempt and transitions to `idle`.
     pub fn cancel(&mut self, idle: S) {
-        self.step(SignInEvent::Clear);
-        self.handle = None;
-        self.state = idle;
+        self.reset(idle);
     }
 
     /// Drops any in-flight attempt and replaces the state (e.g. sign-out,
@@ -595,6 +593,17 @@ mod tests {
         );
     }
 
+    async fn http_get(port: u16, target: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let req = format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).await.unwrap();
+        resp
+    }
+
     #[tokio::test]
     async fn loopback_ignores_other_paths_and_returns_callback() {
         let loopback = LoopbackListener::bind_port(0).await.unwrap();
@@ -606,29 +615,11 @@ mod tests {
 
         let client = tokio::spawn(async move {
             // Unrelated path gets 404 and listener stays alive.
-            let mut s1 = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            s1.write_all(
-                b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-            )
-            .await
-            .unwrap();
-            let mut resp1 = String::new();
-            s1.read_to_string(&mut resp1).await.unwrap();
+            let resp1 = http_get(port, "/favicon.ico").await;
             assert!(resp1.starts_with("HTTP/1.1 404 Not Found"));
 
             // Real callback gets 200 OK.
-            let mut s2 = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            s2.write_all(
-                b"GET /oauth/cb?code=abc HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-            )
-            .await
-            .unwrap();
-            let mut resp2 = String::new();
-            s2.read_to_string(&mut resp2).await.unwrap();
+            let resp2 = http_get(port, "/oauth/cb?code=abc").await;
             assert!(resp2.starts_with("HTTP/1.1 200 OK"));
             assert!(resp2.contains("Signed in."));
         });
@@ -672,29 +663,12 @@ mod tests {
         let client = tokio::spawn(async move {
             // Stray stale-tab callback with mismatched state gets 400 and does
             // not abort the active listener.
-            let mut s1 = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            s1.write_all(
-                b"GET /oauth/cb?code=stale&state=old HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-            )
-            .await
-            .unwrap();
-            let mut resp1 = String::new();
-            s1.read_to_string(&mut resp1).await.unwrap();
+            let resp1 = http_get(port, "/oauth/cb?code=stale&state=old").await;
             assert!(resp1.starts_with("HTTP/1.1 400 Bad Request"), "{resp1}");
 
             // Subsequent valid callback for this attempt succeeds with 200 OK.
-            let mut s2 = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            s2.write_all(
-                b"GET /oauth/cb?code=fresh&state=expected HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-            )
-            .await
-            .unwrap();
-            let mut resp2 = String::new();
-            s2.read_to_string(&mut resp2).await.unwrap();
+            let resp2 =
+                http_get(port, "/oauth/cb?code=fresh&state=expected").await;
             assert!(resp2.starts_with("HTTP/1.1 200 OK"), "{resp2}");
         });
 

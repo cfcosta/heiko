@@ -163,98 +163,94 @@ pub struct VerifiedProof {
     pub nonce: Option<String>,
 }
 
+fn dpop_err(msg: impl Into<String>) -> GoogleError {
+    GoogleError::Dpop(msg.into())
+}
+
+fn decode_b64(input: &str, label: &str) -> Result<Vec<u8>, GoogleError> {
+    URL_SAFE_NO_PAD
+        .decode(input)
+        .map_err(|e| dpop_err(format!("bad {label}: {e}")))
+}
+
+fn decode_json_segment(
+    b64: &str,
+    label: &str,
+) -> Result<serde_json::Value, GoogleError> {
+    let bytes = decode_b64(b64, &format!("{label} base64"))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| dpop_err(format!("bad {label} JSON: {e}")))
+}
+
+fn require_str(
+    obj: &serde_json::Value,
+    key: &str,
+) -> Result<String, GoogleError> {
+    obj.get(key)
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| dpop_err(format!("missing {key}")))
+}
+
 /// Parses and verifies an ES256 `dpop+jwt` against its embedded public JWK.
 pub fn verify_proof(jwt: &str) -> Result<VerifiedProof, GoogleError> {
     let mut parts = jwt.split('.');
-    let header_b64 = parts
-        .next()
-        .ok_or_else(|| GoogleError::Dpop("missing JWT header".into()))?;
+    let header_b64 =
+        parts.next().ok_or_else(|| dpop_err("missing JWT header"))?;
     let payload_b64 = parts
         .next()
-        .ok_or_else(|| GoogleError::Dpop("missing JWT payload".into()))?;
+        .ok_or_else(|| dpop_err("missing JWT payload"))?;
     let sig_b64 = parts
         .next()
-        .ok_or_else(|| GoogleError::Dpop("missing JWT signature".into()))?;
+        .ok_or_else(|| dpop_err("missing JWT signature"))?;
     if parts.next().is_some() {
-        return Err(GoogleError::Dpop("unexpected extra JWT segment".into()));
+        return Err(dpop_err("unexpected extra JWT segment"));
     }
 
-    let header_bytes = URL_SAFE_NO_PAD
-        .decode(header_b64)
-        .map_err(|e| GoogleError::Dpop(format!("bad header base64: {e}")))?;
-    let header: serde_json::Value = serde_json::from_slice(&header_bytes)
-        .map_err(|e| GoogleError::Dpop(format!("bad header JSON: {e}")))?;
+    let header = decode_json_segment(header_b64, "header")?;
     if header.get("typ").and_then(|v| v.as_str()) != Some("dpop+jwt") {
-        return Err(GoogleError::Dpop("typ must be dpop+jwt".into()));
+        return Err(dpop_err("typ must be dpop+jwt"));
     }
     if header.get("alg").and_then(|v| v.as_str()) != Some("ES256") {
-        return Err(GoogleError::Dpop("alg must be ES256".into()));
+        return Err(dpop_err("alg must be ES256"));
     }
-    let jwk_val = header
-        .get("jwk")
-        .ok_or_else(|| GoogleError::Dpop("missing jwk".into()))?;
+    let jwk_val = header.get("jwk").ok_or_else(|| dpop_err("missing jwk"))?;
     let jwk_obj = jwk_val
         .as_object()
-        .ok_or_else(|| GoogleError::Dpop("jwk must be an object".into()))?;
+        .ok_or_else(|| dpop_err("jwk must be an object"))?;
     if jwk_obj.len() != 4 {
-        return Err(GoogleError::Dpop(
-            "jwk must contain only kty, crv, x, y".into(),
-        ));
+        return Err(dpop_err("jwk must contain only kty, crv, x, y"));
     }
     let jwk: PublicJwk = serde_json::from_value(jwk_val.clone())
-        .map_err(|e| GoogleError::Dpop(format!("invalid jwk: {e}")))?;
+        .map_err(|e| dpop_err(format!("invalid jwk: {e}")))?;
     if jwk.kty != "EC" || jwk.crv != "P-256" {
-        return Err(GoogleError::Dpop("jwk must be EC P-256".into()));
+        return Err(dpop_err("jwk must be EC P-256"));
     }
 
-    let x = URL_SAFE_NO_PAD
-        .decode(&jwk.x)
-        .map_err(|e| GoogleError::Dpop(format!("bad jwk.x: {e}")))?;
-    let y = URL_SAFE_NO_PAD
-        .decode(&jwk.y)
-        .map_err(|e| GoogleError::Dpop(format!("bad jwk.y: {e}")))?;
+    let x = decode_b64(&jwk.x, "jwk.x")?;
+    let y = decode_b64(&jwk.y, "jwk.y")?;
     if x.len() != 32 || y.len() != 32 {
-        return Err(GoogleError::Dpop(
-            "P-256 coordinates must be 32 bytes".into(),
-        ));
+        return Err(dpop_err("P-256 coordinates must be 32 bytes"));
     }
     let mut sec1 = Vec::with_capacity(65);
     sec1.push(0x04);
     sec1.extend_from_slice(&x);
     sec1.extend_from_slice(&y);
 
-    let sig = URL_SAFE_NO_PAD
-        .decode(sig_b64)
-        .map_err(|e| GoogleError::Dpop(format!("bad signature base64: {e}")))?;
+    let sig = decode_b64(sig_b64, "signature base64")?;
     let signing_input = format!("{header_b64}.{payload_b64}");
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &sec1)
         .verify(signing_input.as_bytes(), &sig)
-        .map_err(|_| GoogleError::Dpop("invalid ES256 signature".into()))?;
+        .map_err(|_| dpop_err("invalid ES256 signature"))?;
 
-    let payload_bytes = URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .map_err(|e| GoogleError::Dpop(format!("bad payload base64: {e}")))?;
-    let payload: serde_json::Value = serde_json::from_slice(&payload_bytes)
-        .map_err(|e| GoogleError::Dpop(format!("bad payload JSON: {e}")))?;
-    let jti = payload
-        .get("jti")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| GoogleError::Dpop("missing jti".into()))?
-        .to_owned();
-    let htm = payload
-        .get("htm")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| GoogleError::Dpop("missing htm".into()))?
-        .to_owned();
-    let htu = payload
-        .get("htu")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| GoogleError::Dpop("missing htu".into()))?
-        .to_owned();
+    let payload = decode_json_segment(payload_b64, "payload")?;
+    let jti = require_str(&payload, "jti")?;
+    let htm = require_str(&payload, "htm")?;
+    let htu = require_str(&payload, "htu")?;
     let iat = payload
         .get("iat")
         .and_then(|v| v.as_i64())
-        .ok_or_else(|| GoogleError::Dpop("missing iat".into()))?;
+        .ok_or_else(|| dpop_err("missing iat"))?;
     let nonce = payload
         .get("nonce")
         .and_then(|v| v.as_str())

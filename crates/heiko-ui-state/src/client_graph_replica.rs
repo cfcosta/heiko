@@ -262,7 +262,6 @@ impl Replica {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use heiko_crdt::dot::{DotContext, ReplicaId};
     use heiko_ui_client::{
         PackageId,
         Revision,
@@ -277,14 +276,14 @@ mod tests {
     use crate::{
         catalog::{Catalog, Project},
         class_b::{ClassBMerkleIndex, PersistedReplica, REPLICA_FILE},
-        phones::PhoneUp,
+        test_support::{drain_phone_reconcile, phone_digest, replica},
         update::HostUpdate,
         workspace::{Synced, headless::HeadlessWorkspace},
     };
 
     fn peer(byte: u8) -> ClientScope {
         ClientScope {
-            host: ReplicaId::from_bytes([byte; 16]),
+            host: replica(byte),
             pairing: "local-pairing".into(),
         }
     }
@@ -398,86 +397,18 @@ mod tests {
 
     fn repair(phone: &mut HeadlessWorkspace, snapshot: Synced) {
         let mut index = ClassBMerkleIndex::new();
-        let targets = index.root_digests_for_devices(
-            &snapshot,
-            &snapshot.crdt,
-            vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-        );
-        let (_, generation, root) = targets[0];
-        let mut pending = phone.reconcile_heartbeat(generation, &root);
+        let (generation, root) = phone_digest(&mut index, &snapshot);
+        let pending = phone.reconcile_heartbeat(generation, &root);
         assert!(!pending.is_empty());
-        for _ in 0..24 {
-            if pending.is_empty() {
-                break;
-            }
-            let mut next = Vec::new();
-            for ask in pending {
-                match ask {
-                    PhoneUp::MerkleProbe {
-                        generation,
-                        domain,
-                        target_root,
-                        prefixes,
-                    } => {
-                        let answers = index
-                            .answer_probe_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &prefixes,
-                            )
-                            .unwrap();
-                        next.extend(
-                            phone
-                                .apply_merkle_reply(
-                                    generation,
-                                    domain,
-                                    target_root,
-                                    &answers,
-                                    2,
-                                )
-                                .ups,
-                        );
-                    }
-                    PhoneUp::MerkleFetch {
-                        generation,
-                        domain,
-                        target_root,
-                        keys,
-                    } => {
-                        let (batches, removed) = index
-                            .answer_fetch_pinned(
-                                "phone",
-                                generation,
-                                domain,
-                                target_root,
-                                &keys,
-                                heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
-                            )
-                            .unwrap();
-                        for batch in batches {
-                            next.extend(
-                                phone
-                                    .apply_merkle_put(
-                                        generation,
-                                        domain,
-                                        target_root,
-                                        batch.entries,
-                                        &batch.chunks,
-                                        &removed,
-                                        2,
-                                    )
-                                    .ups,
-                            );
-                        }
-                    }
-                    other => panic!("unexpected repair request: {other:?}"),
-                }
-            }
-            pending = next;
-        }
-        assert!(pending.is_empty());
+        drain_phone_reconcile(
+            &index,
+            phone,
+            pending,
+            heiko_crdt::DEFAULT_MERKLE_PUT_BUDGET,
+            2,
+            Some(24),
+            |_| {},
+        );
         assert_eq!(phone.root_digest().catalog, root.catalog);
     }
 
@@ -485,7 +416,7 @@ mod tests {
     fn client_graph_replica_repairs_a_dropped_graph_and_recovers_offline() {
         let peer = peer(8);
         let scope = access(&peer, "work", "provider", 1);
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(1));
         phone.bind_client_graph_peer(Some(peer.clone()));
         phone.bind_client_graph_access(Some(scope.clone()));
         let first = graph(&scope, 1, "11", "E");
@@ -526,8 +457,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         phone.persisted_replica().store(dir.path()).unwrap();
         let persisted = PersistedReplica::load(dir.path()).unwrap();
-        let mut restored =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        let mut restored = HeadlessWorkspace::new(replica(2));
         restored.bind_client_graph_peer(Some(peer));
         restored.restore_replica(persisted, 3);
         assert_eq!(
@@ -550,7 +480,7 @@ mod tests {
      {
         let host = peer(8);
         let scope = access(&host, "work", "provider", 1);
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(1));
         let e = RecordId::new("E");
         let z = RecordId::new("Z");
         let original = graph(&scope, 1, "11", "E");
@@ -629,8 +559,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         phone.persisted_replica().store(dir.path()).unwrap();
         let reloaded = PersistedReplica::load(dir.path()).unwrap();
-        let mut restarted =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
+        let mut restarted = HeadlessWorkspace::new(replica(5));
         restarted.bind_client_graph_peer(Some(other_host));
         restarted.restore_replica(reloaded, 5);
         assert_eq!(restarted.client_graph_view(Some(&z), true), View::Waiting);
@@ -660,7 +589,7 @@ mod tests {
 
         catalog.set_shared_client_graphs(&scope.host, [shared.clone()]);
         assert!(!serde_json::to_string(&catalog).unwrap().contains(marker));
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(1));
         phone.bind_client_graph_peer(Some(peer));
         phone.bind_client_graph_access(Some(scope));
         let mut updated = phone.synced.clone();

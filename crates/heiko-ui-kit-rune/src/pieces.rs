@@ -153,16 +153,18 @@ fn button(
         .radius(radius::CONTROL)
         .disabled(disabled);
 
+    let height = match sz {
+        BtnSize::Small => size::BUTTON_SMALL,
+        BtnSize::Base if !primary => size::BUTTON,
+        BtnSize::Base | BtnSize::Medium => size::BUTTON_MEDIUM,
+        BtnSize::Touch => size::BUTTON_TOUCH,
+    };
     button = match sz {
-        BtnSize::Small => button.h(size::BUTTON_SMALL).px(sp(2.0)),
-        BtnSize::Base if primary => {
-            button.h(size::BUTTON_MEDIUM).pl(sp(3.0)).pr(sp(2.5))
-        }
-        BtnSize::Base => button.h(size::BUTTON).px(sp(2.5)),
-        BtnSize::Medium => button.h(size::BUTTON_MEDIUM).px(sp(3.0)),
-        BtnSize::Touch => {
-            button.h(size::BUTTON_TOUCH).px(sp(3.0)).justify_center()
-        }
+        BtnSize::Small => button.h(height).px(sp(2.0)),
+        BtnSize::Base if primary => button.h(height).pl(sp(3.0)).pr(sp(2.5)),
+        BtnSize::Base => button.h(height).px(sp(2.5)),
+        BtnSize::Medium => button.h(height).px(sp(3.0)),
+        BtnSize::Touch => button.h(height).px(sp(3.0)).justify_center(),
     };
 
     button = match kind {
@@ -204,20 +206,12 @@ fn button(
     let label = text(label).font(style).color(ink);
     button = match caption {
         Caption::Single { .. } => button.child(label),
-        Caption::Wrapping => {
-            let height = match sz {
-                BtnSize::Small => size::BUTTON_SMALL,
-                BtnSize::Base if !primary => size::BUTTON,
-                BtnSize::Base | BtnSize::Medium => size::BUTTON_MEDIUM,
-                BtnSize::Touch => size::BUTTON_TOUCH,
-            };
-            button
-                .h_fit()
-                .min_h(height)
-                .min_w(0.)
-                .py(sp(1.0))
-                .child(label.wrap_anywhere().shrink())
-        }
+        Caption::Wrapping => button
+            .h_fit()
+            .min_h(height)
+            .min_w(0.)
+            .py(sp(1.0))
+            .child(label.wrap_anywhere().shrink()),
     };
     if let Some(trail) = trailing {
         button = button.child(trail);
@@ -257,37 +251,31 @@ fn pill_frame(t: &Theme) -> El {
         .hover_fill(t.card)
 }
 
+fn pill_label(label: impl Into<String>, ty: Type, t: &Theme) -> El {
+    text(label)
+        .font(text_style(ty))
+        .color(t.text_soft)
+        .truncate()
+        .shrink()
+}
+
 /// A word in a crisp outline: a column, kind of note, or filter.
 pub fn pill(label: impl Into<String>, t: &Theme) -> El {
-    pill_frame(t).child(
-        text(label)
-            .font(text_style(Type::LABEL))
-            .color(t.text_soft)
-            .truncate()
-            .shrink(),
-    )
+    pill_frame(t).child(pill_label(label, Type::LABEL, t))
 }
 
 /// A [`pill`] with a status icon before its label.
 pub fn state_pill(state: El, label: impl Into<String>, t: &Theme) -> El {
-    pill_frame(t).gap(sp(1.0)).child(state).child(
-        text(label)
-            .font(text_style(Type::LABEL))
-            .color(t.text_soft)
-            .truncate()
-            .shrink(),
-    )
+    pill_frame(t).gap(sp(1.0)).child(state).child(pill_label(
+        label,
+        Type::LABEL,
+        t,
+    ))
 }
 
 /// A [`pill`] set in monospace: a priority or code token.
 pub fn mono_pill(label: impl Into<String>, t: &Theme) -> El {
-    pill_frame(t).child(
-        text(label)
-            .font(text_style(Type::LABEL.mono()))
-            .color(t.text_soft)
-            .truncate()
-            .shrink(),
-    )
+    pill_frame(t).child(pill_label(label, Type::LABEL.mono(), t))
 }
 
 /// An ID in its tag (`is-3f2a`, `R2`).
@@ -301,30 +289,24 @@ pub fn name_tag(label: impl Into<String>, t: &Theme) -> El {
         .child(text(label).font(text_style(Type::NAME)).color(t.text_soft))
 }
 
-/// A keyboard shortcut cap (`ctrl n`, `↵`).
-pub fn kbd(label: impl Into<String>, t: &Theme) -> El {
+fn kbd_styled(label: impl Into<String>, border: Color, ink: Color) -> El {
     row()
         .center()
         .px(sp(1.25))
         .py(sp(0.5))
-        .border(1.0, t.border_strong)
+        .border(1.0, border)
         .radius(radius::KEY)
-        .child(text(label).font(text_style(Type::COUNT)).color(t.dim))
+        .child(text(label).font(text_style(Type::COUNT)).color(ink))
+}
+
+/// A keyboard shortcut cap (`ctrl n`, `↵`).
+pub fn kbd(label: impl Into<String>, t: &Theme) -> El {
+    kbd_styled(label, t.border_strong, t.dim)
 }
 
 /// A [`kbd`] sitting on a primary button.
 pub fn kbd_on(label: impl Into<String>, t: &Theme) -> El {
-    row()
-        .center()
-        .px(sp(1.25))
-        .py(sp(0.5))
-        .border(1.0, t.key_on_primary)
-        .radius(radius::KEY)
-        .child(
-            text(label)
-                .font(text_style(Type::COUNT))
-                .color(t.roles.on_primary),
-        )
+    kbd_styled(label, t.key_on_primary, t.roles.on_primary)
 }
 
 /// The person's avatar: a letter in a violet rounded square.
@@ -841,31 +823,31 @@ pub fn card_foot(
         .child(row().flex_wrap().gap(sp(2.0)).children(actions))
 }
 
-/// An underlined rule name cited by a refusal.
-pub fn rule_link(label: impl Into<String>, t: &Theme) -> El {
+fn underlined_link(
+    label: impl Into<String>,
+    style: rune::TextStyle,
+    ink: Color,
+    t: &Theme,
+) -> El {
     row()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_strong)
         .cursor(Cursor::Pointer)
-        .child(
-            text(label)
-                .font(text_style_weighted(
-                    Type::BASE.leading(1.3),
-                    Weight::MEDIUM,
-                ))
-                .color(t.text),
-        )
+        .child(text(label).font(style).color(ink))
+}
+
+/// An underlined rule name cited by a refusal.
+pub fn rule_link(label: impl Into<String>, t: &Theme) -> El {
+    underlined_link(
+        label,
+        text_style_weighted(Type::BASE.leading(1.3), Weight::MEDIUM),
+        t.text,
+        t,
+    )
 }
 
 /// A quiet underlined disclosure link (e.g. `Earlier steps`).
 pub fn more_link(label: impl Into<String>, t: &Theme) -> El {
-    row()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.border_strong)
-        .cursor(Cursor::Pointer)
-        .child(
-            text(label)
-                .font(text_style(Type::BASE.leading(1.3)))
-                .color(t.dim),
-        )
+    underlined_link(label, text_style(Type::BASE.leading(1.3)), t.dim, t)
 }
 
 /// A refused tool call card: attempted command in a dark well, rule + reason, optional meter.

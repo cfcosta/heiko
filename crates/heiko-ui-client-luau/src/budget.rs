@@ -99,6 +99,21 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub(crate) fn runtime(
+        package: PackageId,
+        source: impl Into<String>,
+        phase: Phase,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            package,
+            source: source.into(),
+            phase,
+            kind: FailureKind::Runtime,
+            message: message.into(),
+        }
+    }
+
     /// Describes the failure without exposing exception messages or live inputs.
     pub fn safe_summary(&self) -> String {
         let reason = match self.kind {

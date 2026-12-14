@@ -31,12 +31,15 @@ thread_local! {
         RefCell::new(lru::LruCache::new(REGEX_CACHE_CAP));
 }
 
-fn compile_regex(pattern: &str) -> Result<Arc<Regex>, String> {
-    if pattern.len() > MAX_PATTERN_BYTES {
-        return Err(format!(
-            "regex pattern exceeds the {MAX_PATTERN_BYTES}-byte limit"
-        ));
+fn check_len(len: usize, max: usize, label: &str) -> Result<(), String> {
+    if len > max {
+        return Err(format!("{label} exceeds the {max}-byte limit"));
     }
+    Ok(())
+}
+
+fn compile_regex(pattern: &str) -> Result<Arc<Regex>, String> {
+    check_len(pattern.len(), MAX_PATTERN_BYTES, "regex pattern")?;
     if let Some(cached) =
         REGEX_CACHE.with_borrow_mut(|cache| cache.get(pattern).cloned())
     {
@@ -57,11 +60,7 @@ fn compile_regex(pattern: &str) -> Result<Arc<Regex>, String> {
 
 /// Whether `pattern` matches anywhere in `text`.
 pub fn regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "regex input exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "regex input")?;
     Ok(compile_regex(pattern)?.is_match(text))
 }
 
@@ -72,11 +71,7 @@ pub fn regex_find(
     text: &str,
     start_byte: Option<usize>,
 ) -> Result<Option<(String, usize, usize)>, String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "regex input exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "regex input")?;
     let re = compile_regex(pattern)?;
     let start = start_byte.unwrap_or(1).saturating_sub(1);
     if start > text.len() {
@@ -99,11 +94,7 @@ pub fn regex_replace_all(
     text: &str,
     replacement: &str,
 ) -> Result<(String, usize), String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!(
-            "regex input exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "regex input")?;
     let re = compile_regex(pattern)?;
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
@@ -111,11 +102,11 @@ pub fn regex_replace_all(
     for m in re.find_iter(text) {
         let piece = &text[last..m.start()];
         let added = piece.len().saturating_add(replacement.len());
-        if out.len().saturating_add(added) > MAX_TEXT_BYTES {
-            return Err(format!(
-                "regex output exceeds the {MAX_TEXT_BYTES}-byte limit"
-            ));
-        }
+        check_len(
+            out.len().saturating_add(added),
+            MAX_TEXT_BYTES,
+            "regex output",
+        )?;
         out.push_str(piece);
         out.push_str(replacement);
         last = m.end();
@@ -125,11 +116,11 @@ pub fn regex_replace_all(
         return Ok((text.to_owned(), 0));
     }
     let tail = &text[last..];
-    if out.len().saturating_add(tail.len()) > MAX_TEXT_BYTES {
-        return Err(format!(
-            "regex output exceeds the {MAX_TEXT_BYTES}-byte limit"
-        ));
-    }
+    check_len(
+        out.len().saturating_add(tail.len()),
+        MAX_TEXT_BYTES,
+        "regex output",
+    )?;
     out.push_str(tail);
     Ok((out, count))
 }
@@ -141,10 +132,8 @@ pub fn yaml_decode(
     text: &[u8],
 ) -> mlua::Result<Result<LuaValue, String>> {
     use saphyr::{LoadableYamlNode as _, Yaml};
-    if text.len() > MAX_TEXT_BYTES {
-        return Ok(Err(format!(
-            "YAML text exceeds the {MAX_TEXT_BYTES}-byte limit"
-        )));
+    if let Err(err) = check_len(text.len(), MAX_TEXT_BYTES, "YAML text") {
+        return Ok(Err(err));
     }
     let text = match std::str::from_utf8(text) {
         Ok(text) => text,
@@ -243,22 +232,14 @@ fn yaml_to_lua(
 
 /// Standard Base64 encode within [`MAX_BASE64_BYTES`].
 pub fn base64_encode(bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() > MAX_BASE64_BYTES {
-        return Err(format!(
-            "base64 input exceeds the {MAX_BASE64_BYTES}-byte limit"
-        ));
-    }
+    check_len(bytes.len(), MAX_BASE64_BYTES, "base64 input")?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 /// Standard Base64 decode (ignoring ASCII whitespace) within
 /// [`MAX_BASE64_BYTES`].
 pub fn base64_decode(text: &[u8]) -> Result<Vec<u8>, String> {
-    if text.len() > MAX_BASE64_BYTES {
-        return Err(format!(
-            "base64 input exceeds the {MAX_BASE64_BYTES}-byte limit"
-        ));
-    }
+    check_len(text.len(), MAX_BASE64_BYTES, "base64 input")?;
     let clean: Vec<u8> = text
         .iter()
         .copied()
@@ -271,18 +252,14 @@ pub fn base64_decode(text: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Lowercases `text` with Rust's full Unicode `str::to_lowercase`.
 pub fn unicode_lowercase(text: &str) -> Result<String, String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "text")?;
     Ok(text.to_lowercase())
 }
 
 /// Extracts runs of `char::is_alphanumeric() || '_'`, lowercased with Rust's
 /// full Unicode `str::to_lowercase` (including Greek final sigma).
 pub fn unicode_words(text: &str) -> Result<Vec<String>, String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "text")?;
     let mut found = Vec::new();
     let mut start: Option<usize> = None;
     for (idx, ch) in text.char_indices() {
@@ -304,9 +281,7 @@ pub fn unicode_words(text: &str) -> Result<Vec<String>, String> {
 
 /// Quotes `text` identically to Rust's `format!("{text:?}")`.
 pub fn unicode_debug_quote(text: &str) -> Result<String, String> {
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(format!("text exceeds the {MAX_TEXT_BYTES}-byte limit"));
-    }
+    check_len(text.len(), MAX_TEXT_BYTES, "text")?;
     Ok(format!("{text:?}"))
 }
 

@@ -8,11 +8,9 @@
 //! request that later takes that number stays pending.
 
 use hegel::{Generator, TestCase, generators as gs};
-use heiko_remote::{Payload, Up, outbox::Outbox};
+use heiko_remote::{Up, outbox::Outbox};
 
-fn p(v: u64) -> Payload {
-    Payload::encode_wire(&v).unwrap()
-}
+use crate::support::p;
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -55,13 +53,13 @@ fn pending_is_what_came_after_the_largest_ack(tc: TestCase) {
     for step in &steps {
         match *step {
             Step::Push => {
-                let up = outbox.push(p(last));
+                let up = outbox.push(p(&last));
                 last += 1;
                 assert_eq!(
                     up,
                     Up::Up {
                         id: last,
-                        body: p(last - 1),
+                        body: p(&(last - 1)),
                     }
                 );
             }
@@ -81,7 +79,7 @@ fn pending_is_what_came_after_the_largest_ack(tc: TestCase) {
             let Up::Up { id, body } = up else {
                 unreachable!("outbox only emits Up::Up");
             };
-            assert_eq!(body, p(id - 1));
+            assert_eq!(body, p(&(id - 1)));
         }
     }
 }
@@ -101,7 +99,7 @@ fn acknowledging_requests_is_a_max(tc: TestCase) {
     let b = tc.draw(ack());
     let mut outbox = Outbox::new(after);
     for n in 0..pushed {
-        outbox.push(p(n));
+        outbox.push(p(&n));
     }
 
     let mut both = outbox.clone();

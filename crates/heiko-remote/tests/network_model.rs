@@ -59,8 +59,6 @@ use heiko_remote::{
     Refusal,
     ReplicaId,
     Sender,
-    Server,
-    ServerConfig,
     ServerEvent,
     ServerHandle,
     SystemClock,
@@ -101,6 +99,8 @@ use tokio_rustls::{
     },
 };
 use tokio_tungstenite::{client_async, tungstenite::Message};
+
+use crate::support::{loopback, p, start_server_with_clock};
 
 /// How long anything may take to arrive before the test fails.
 const WAIT: Duration = Duration::from_secs(2);
@@ -215,10 +215,7 @@ struct Proxy {
 
 async fn proxy(target: SocketAddr) -> Proxy {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = Address {
-        host: "127.0.0.1".into(),
-        port: listener.local_addr().unwrap().port(),
-    };
+    let address = loopback(listener.local_addr().unwrap().port());
     let target = Arc::new(Mutex::new(target));
     let (found, links) = mpsc::unbounded_channel();
     let to = target.clone();
@@ -388,14 +385,7 @@ struct Computer {
 }
 
 async fn computer(dir: &Path, clock: Arc<dyn Clock>) -> Computer {
-    let (handle, events) = Server::start(ServerConfig {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        dir: dir.to_owned(),
-        host: "desk".into(),
-        clock,
-    })
-    .await
-    .unwrap();
+    let (handle, events, _) = start_server_with_clock(dir, clock).await;
     Computer { handle, events }
 }
 
@@ -574,10 +564,7 @@ impl Machine {
     fn on_event(&mut self, event: ServerEvent) {
         match event {
             ServerEvent::NeedSnapshot { conn, .. } => {
-                self.computer.handle.snapshot(
-                    conn,
-                    vec![Payload::encode_wire(&self.log).unwrap()],
-                );
+                self.computer.handle.snapshot(conn, vec![p(&self.log)]);
             }
             ServerEvent::Up {
                 dot, device, body, ..
@@ -842,56 +829,85 @@ impl Machine {
         });
     }
 
+    fn drive_until(
+        &mut self,
+        i: usize,
+        done: impl Fn(&Phone) -> bool,
+        context: &str,
+    ) {
+        while open(&self.phones[i]) && !done(&self.phones[i]) {
+            match self.arrival(Some(i)) {
+                Arrival::Event(event) => self.on_event(event),
+                Arrival::Down(down) => self.on_down(i, down),
+                Arrival::Closed => {
+                    panic!("phone {i}'s connection closed by itself")
+                }
+                Arrival::Nothing => panic!(
+                    "phone {i} never settled ({context}): snapshot owed {}, {} unsent",
+                    self.phones[i].waiting,
+                    self.phones[i].outbox.len()
+                ),
+            }
+        }
+    }
+
     /// Lets everything that can arrive arrive.
     fn settle(&mut self) {
         self.drain();
-        let open =
-            |phone: &Phone| phone.live.as_ref().is_some_and(|live| !live.held);
         for i in 0..self.phones.len() {
-            while open(&self.phones[i])
-                && (self.phones[i].waiting || !self.phones[i].outbox.is_empty())
-            {
-                match self.arrival(Some(i)) {
-                    Arrival::Event(event) => self.on_event(event),
-                    Arrival::Down(down) => self.on_down(i, down),
-                    Arrival::Closed => {
-                        panic!("phone {i}'s connection closed by itself")
-                    }
-                    Arrival::Nothing => panic!(
-                        "phone {i} never settled: snapshot owed {}, {} unsent",
-                        self.phones[i].waiting,
-                        self.phones[i].outbox.len()
-                    ),
-                }
-            }
+            self.drive_until(
+                i,
+                |phone| !phone.waiting && phone.outbox.is_empty(),
+                "snapshot/outbox",
+            );
         }
         // A transient message after everything: once it arrives, all
         // before it has.
         let marker = self.next_marker;
         self.next_marker += 1;
-        self.computer
-            .handle
-            .broadcast_transient(Payload::encode_wire(&marker).unwrap());
+        self.computer.handle.broadcast_transient(p(&marker));
         for i in 0..self.phones.len() {
-            while open(&self.phones[i])
-                && self.phones[i].last_marker.is_none_or(|last| last < marker)
-            {
-                match self.arrival(Some(i)) {
-                    Arrival::Event(event) => self.on_event(event),
-                    Arrival::Down(down) => self.on_down(i, down),
-                    Arrival::Closed => {
-                        panic!("phone {i}'s connection closed by itself")
-                    }
-                    Arrival::Nothing => {
-                        panic!("phone {i} never got the marker")
-                    }
-                }
-            }
+            self.drive_until(
+                i,
+                |phone| phone.last_marker.is_some_and(|last| last >= marker),
+                "marker",
+            );
         }
         self.drain();
     }
 
     // What happens, each settled at the end.
+
+    fn replace_open_secrets(&mut self) {
+        for opened in &mut self.secrets {
+            if opened.state == Secret::Open {
+                opened.state = Secret::Replaced;
+            }
+        }
+    }
+
+    fn disconnect_on_computer(&mut self, device: Option<&str>) {
+        let matches = |id: &str| device.is_none_or(|d| d == id);
+        for away in &mut self.away {
+            if matches(&away.device) {
+                away.on_computer = false;
+            }
+        }
+        let mut cut = Vec::new();
+        for (i, phone) in self.phones.iter_mut().enumerate() {
+            if let Some(live) = &mut phone.live
+                && matches(&live.device)
+            {
+                live.on_computer = false;
+                if !live.held {
+                    cut.push(i);
+                }
+            }
+        }
+        for i in cut {
+            self.until_closed(i);
+        }
+    }
 
     fn open_code(&mut self) {
         let code = self
@@ -899,11 +915,7 @@ impl Machine {
             .handle
             .pairing_code(self.proxy.address.clone());
         assert_eq!(code.fingerprint, self.fingerprint);
-        for opened in &mut self.secrets {
-            if opened.state == Secret::Open {
-                opened.state = Secret::Replaced;
-            }
-        }
+        self.replace_open_secrets();
         self.secrets.push(Opened {
             secret: code.secret,
             at: self.clock.instant(),
@@ -913,11 +925,7 @@ impl Machine {
 
     fn close_code(&mut self) {
         self.computer.handle.close_pairing();
-        for opened in &mut self.secrets {
-            if opened.state == Secret::Open {
-                opened.state = Secret::Replaced;
-            }
-        }
+        self.replace_open_secrets();
     }
 
     /// Phone `i` pairs with secret `pick`, or one never shown if none.
@@ -1022,7 +1030,7 @@ impl Machine {
         let request = self.next_request;
         self.next_request += 1;
         let phone = &mut self.phones[i];
-        let up = phone.outbox.push(Payload::encode_wire(&request).unwrap());
+        let up = phone.outbox.push(p(&request));
         phone.outbox.store(phone.dir.path()).unwrap();
         let id = up.id().expect("outbox emits numbered Up");
         self.made.insert(request, (i, id));
@@ -1063,9 +1071,7 @@ impl Machine {
         }
         let message = self.log.len() as u64;
         self.log.push(message);
-        self.computer
-            .handle
-            .broadcast(Payload::encode_wire(&message).unwrap());
+        self.computer.handle.broadcast(p(&message));
         if let Some(i) = half {
             self.closed(i);
         }
@@ -1144,26 +1150,8 @@ impl Machine {
             return;
         }
         self.paired.remove(&device);
-        for away in &mut self.away {
-            if away.device == device {
-                away.on_computer = false;
-            }
-        }
-        let mut cut = Vec::new();
-        for (i, phone) in self.phones.iter_mut().enumerate() {
-            if let Some(live) = &mut phone.live
-                && live.device == device
-            {
-                live.on_computer = false;
-                if !live.held {
-                    cut.push(i);
-                }
-            }
-        }
         // A revoked phone's connections close.
-        for i in cut {
-            self.until_closed(i);
-        }
+        self.disconnect_on_computer(Some(&device));
         self.expect_left(&device);
     }
 
@@ -1194,26 +1182,8 @@ impl Machine {
         *self.proxy.target.lock().unwrap() = self.computer.handle.local_addr();
         self.run += 1;
         self.present.clear();
-        for opened in &mut self.secrets {
-            if opened.state == Secret::Open {
-                opened.state = Secret::Replaced;
-            }
-        }
-        for away in &mut self.away {
-            away.on_computer = false;
-        }
-        let mut cut = Vec::new();
-        for (i, phone) in self.phones.iter_mut().enumerate() {
-            if let Some(live) = &mut phone.live {
-                live.on_computer = false;
-                if !live.held {
-                    cut.push(i);
-                }
-            }
-        }
-        for i in cut {
-            self.until_closed(i);
-        }
+        self.replace_open_secrets();
+        self.disconnect_on_computer(None);
     }
 
     /// The phone app quits and starts again: it keeps its credentials,
@@ -1711,9 +1681,5 @@ fn a_request_after_its_phone_is_revoked_is_kept_untaken() {
         .pending()
         .map(heiko_remote::Up::into_body)
         .collect();
-    assert_eq!(
-        kept,
-        [Payload::encode_wire(&request).unwrap()],
-        "the phone keeps the request"
-    );
+    assert_eq!(kept, [p(&request)], "the phone keeps the request");
 }

@@ -11,25 +11,21 @@ use std::time::Duration;
 use heiko_remote::{
     Address,
     ClientError,
+    ConnId,
     Down,
     Fingerprint,
     Payload,
     Refusal,
     ReplicaId,
-    Server,
-    ServerConfig,
     ServerEvent,
     ServerHandle,
-    SystemClock,
     client,
     outbox::Outbox,
     server::REPLAY,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
-fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
-    Payload::encode_wire(v).unwrap()
-}
+use crate::support::{loopback, p, pair_with_snapshot, start_server};
 
 struct Host {
     handle: ServerHandle,
@@ -40,18 +36,7 @@ struct Host {
 
 async fn host() -> Host {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, events) = Server::start(ServerConfig {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        dir: dir.path().to_owned(),
-        host: "desk".into(),
-        clock: std::sync::Arc::new(SystemClock),
-    })
-    .await
-    .unwrap();
-    let address = Address {
-        host: "127.0.0.1".into(),
-        port: handle.local_addr().port(),
-    };
+    let (handle, events, address) = start_server(dir.path()).await;
     Host {
         handle,
         events,
@@ -91,34 +76,44 @@ impl Host {
         }
     }
 
+    async fn need_snapshot(&mut self) -> ConnId {
+        let ServerEvent::NeedSnapshot { conn, .. } = self.event().await else {
+            panic!("no snapshot asked for");
+        };
+        conn
+    }
+
     async fn pair(
         &mut self,
     ) -> (client::Connection, client::Credentials, ReplicaId) {
         let replica = ReplicaId::random();
-        let code = self.handle.pairing_code(self.address.clone());
-        let (conn, creds) = client::pair(
+        let (conn, creds) = pair_with_snapshot(
+            &self.handle,
+            &mut self.events,
             &self.address,
-            code.fingerprint,
-            &code.secret,
             "Pixel",
             replica,
+            vec![p("everything")],
+            Duration::from_secs(5),
         )
-        .await
-        .unwrap();
-        // A new phone needs everything.
-        let ServerEvent::NeedSnapshot { conn: cid, device } =
-            self.event().await
-        else {
-            panic!("no snapshot asked for");
-        };
-        assert_eq!(device.name, "Pixel");
-        self.handle.snapshot(cid, vec![p("everything")]);
+        .await;
         (conn, creds, replica)
     }
 }
 
 async fn recv(connection: &mut client::Connection) -> Down {
     connection.recv().await.unwrap().expect("a message")
+}
+
+async fn recv_within(
+    connection: &mut client::Connection,
+    wait: Duration,
+) -> Down {
+    tokio::time::timeout(wait, connection.recv())
+        .await
+        .expect("timed out receiving frame")
+        .unwrap()
+        .expect("a message")
 }
 
 fn body(down: Down) -> Payload {
@@ -308,9 +303,7 @@ async fn a_phone_away_too_long_gets_a_snapshot() {
         .await
         .unwrap();
     assert!(!phone.resumed());
-    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
-        panic!("no snapshot asked for");
-    };
+    let conn = host.need_snapshot().await;
     host.handle.snapshot(conn, vec![p("again")]);
     let Down::Snapshot { seq, bodies } = recv(&mut phone).await else {
         panic!("no snapshot");
@@ -329,9 +322,7 @@ async fn a_phone_that_goes_has_left() {
     drop(phone);
     assert_eq!(host.left().await, credentials.device);
     let mut phone = client::resume(&credentials, replica, None).await.unwrap();
-    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
-        panic!("no snapshot asked for");
-    };
+    let conn = host.need_snapshot().await;
     host.handle.snapshot(conn, vec![p("again")]);
     recv(&mut phone).await;
     assert!(host.handle.revoke(&credentials.device).await.unwrap());
@@ -380,10 +371,7 @@ async fn nothing_listening_is_unreachable() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let address = Address {
-        host: "127.0.0.1".into(),
-        port,
-    };
+    let address = loopback(port);
     let error = client::probe(&address).await.unwrap_err();
     assert!(error.is_unreachable(), "{error}");
 }
@@ -416,9 +404,7 @@ async fn oversized_snapshot_exceeding_16_mib_transfers_with_live_updates_and_ret
     )
     .await
     .unwrap();
-    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
-        panic!("expected NeedSnapshot");
-    };
+    let conn = host.need_snapshot().await;
 
     // Start the >18 MiB snapshot transfer and immediately interrupt it by
     // dropping `phone`, verifying reconnect retries cleanly.
@@ -429,9 +415,7 @@ async fn oversized_snapshot_exceeding_16_mib_transfers_with_live_updates_and_ret
     // Reconnect with `last: None` (cursor was never set by interrupted transfer).
     let mut phone = client::resume(&creds, replica, None).await.unwrap();
     assert!(!phone.resumed());
-    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
-        panic!("expected NeedSnapshot after interrupted transfer");
-    };
+    let conn = host.need_snapshot().await;
 
     // Send the >18 MiB snapshot AND queue 5 live updates while it is in flight.
     host.handle.snapshot(conn, vec![giant.clone()]);
@@ -440,11 +424,7 @@ async fn oversized_snapshot_exceeding_16_mib_transfers_with_live_updates_and_ret
     }
 
     let Down::Snapshot { seq, bodies } =
-        tokio::time::timeout(Duration::from_secs(15), phone.recv())
-            .await
-            .expect("timed out receiving chunked snapshot")
-            .unwrap()
-            .unwrap()
+        recv_within(&mut phone, Duration::from_secs(15)).await
     else {
         panic!("expected reassembled Down::Snapshot");
     };
@@ -491,11 +471,7 @@ async fn oversized_individual_update_exceeding_16_mib_does_not_poison_replay() {
     assert!(phone.resumed());
 
     let Down::Message { seq, body } =
-        tokio::time::timeout(Duration::from_secs(15), phone.recv())
-            .await
-            .expect("timed out receiving oversized replayed update")
-            .unwrap()
-            .unwrap()
+        recv_within(&mut phone, Duration::from_secs(15)).await
     else {
         panic!("expected oversized Down::Message");
     };
@@ -518,53 +494,33 @@ async fn oversized_individual_update_exceeding_16_mib_does_not_poison_replay() {
 async fn two_paired_phones_have_distinct_durable_executed_frontiers_across_restart()
  {
     let dir = tempfile::tempdir().unwrap();
-    let start_server = |dir_path: std::path::PathBuf| async move {
-        Server::start(ServerConfig {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            dir: dir_path,
-            host: "desk".into(),
-            clock: std::sync::Arc::new(SystemClock),
-        })
-        .await
-        .unwrap()
-    };
+    let (server, mut events, addr) = start_server(dir.path()).await;
 
-    let (server, mut events) = start_server(dir.path().to_path_buf()).await;
-    let addr = Address {
-        host: "127.0.0.1".into(),
-        port: server.local_addr().port(),
-    };
+    let replica_a = ReplicaId::random();
+    let (mut phone_a, creds_a) = pair_with_snapshot(
+        &server,
+        &mut events,
+        &addr,
+        "Phone A",
+        replica_a,
+        vec![p("snap")],
+        Duration::from_secs(5),
+    )
+    .await;
+    let _ = recv(&mut phone_a).await;
 
-    async fn pair_phone(
-        server: &ServerHandle,
-        events: &mut tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
-        addr: &Address,
-        name: &str,
-    ) -> (client::Connection, client::Credentials, ReplicaId) {
-        let code = server.pairing_code(addr.clone());
-        let replica = ReplicaId::random();
-        let (mut conn, creds) =
-            client::pair(addr, code.fingerprint, &code.secret, name, replica)
-                .await
-                .unwrap();
-        loop {
-            match events.recv().await.unwrap() {
-                ServerEvent::NeedSnapshot { conn: cid, .. } => {
-                    server.snapshot(cid, vec![p("snap")]);
-                    break;
-                }
-                ServerEvent::DevicesChanged(_) => {}
-                other => panic!("unexpected event: {other:?}"),
-            }
-        }
-        let _ = recv(&mut conn).await;
-        (conn, creds, replica)
-    }
-
-    let (mut phone_a, creds_a, replica_a) =
-        pair_phone(&server, &mut events, &addr, "Phone A").await;
-    let (mut phone_b, creds_b, replica_b) =
-        pair_phone(&server, &mut events, &addr, "Phone B").await;
+    let replica_b = ReplicaId::random();
+    let (mut phone_b, creds_b) = pair_with_snapshot(
+        &server,
+        &mut events,
+        &addr,
+        "Phone B",
+        replica_b,
+        vec![p("snap")],
+        Duration::from_secs(5),
+    )
+    .await;
+    let _ = recv(&mut phone_b).await;
 
     // Phone A submits 2 numbered intents; Phone B submits 1 numbered intent.
     let mut outbox_a = Outbox::with_replica(replica_a);
@@ -608,7 +564,7 @@ async fn two_paired_phones_have_distinct_durable_executed_frontiers_across_resta
     server.stop();
     drop(server);
 
-    let (restarted, _events) = start_server(dir.path().to_path_buf()).await;
+    let (restarted, _, _) = start_server(dir.path()).await;
     assert_eq!(restarted.executed_for_device(&creds_a.device), expected_a);
     assert_eq!(restarted.executed_for_device(&creds_b.device), expected_b);
 }

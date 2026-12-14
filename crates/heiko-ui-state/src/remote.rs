@@ -66,7 +66,6 @@ mod tests {
         Credentials,
         DotContext,
         Fingerprint,
-        ReplicaId,
         outbox::Outbox,
     };
 
@@ -94,12 +93,7 @@ mod tests {
             host: "desk-b".into(),
             ..creds_a.clone()
         };
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(creds_a),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let (mut machine, _) = boot_phone(Some(creds_a), phone_outbox(9));
         let old_session = From::Session(machine.session_gen());
 
         // Start a typed pairing attempt (`probe`), then replace it with a QR
@@ -248,7 +242,7 @@ mod tests {
             report,
         );
 
-        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([11; 16]));
+        let mut outbox = phone_outbox(11);
         outbox.push(heiko_remote::Payload::encode_wire(&"one").unwrap());
         writer.save(SaveId(1), outbox.clone());
         started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -282,18 +276,21 @@ mod tests {
         writer.flush();
     }
 
-    fn paired_credentials() -> Credentials {
-        default_credentials()
+    fn phone_outbox(byte: u8) -> Outbox {
+        Outbox::with_replica(replica(byte))
+    }
+
+    fn boot_phone(
+        creds: Option<Credentials>,
+        outbox: Outbox,
+    ) -> (RemoteMachine, MachineStep) {
+        RemoteMachine::boot("phone".into(), creds, outbox, None)
     }
 
     /// A machine booted with credentials and connected on `conn_id`.
     fn connected_machine(conn_id: u64) -> RemoteMachine {
-        let (mut machine, _) = RemoteMachine::boot(
-            "phone".into(),
-            Some(paired_credentials()),
-            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-            None,
-        );
+        let (mut machine, _) =
+            boot_phone(Some(default_credentials()), phone_outbox(9));
         let from = From::Session(machine.session_gen());
         machine.handle(MachineEvent::SessionConnected {
             from,
@@ -454,6 +451,18 @@ mod tests {
             machine.handle(MachineEvent::SessionRetryReady { from });
         }
 
+        fn ephemeral_client_bodies(
+            step: &MachineStep,
+        ) -> impl Iterator<Item = (u64, &heiko_remote::Payload)> {
+            step.commands.iter().filter_map(|command| match command {
+                DriverCommand::SendEphemeral {
+                    conn_id,
+                    up: Up::Client { id: None, body },
+                } => Some((*conn_id, body)),
+                _ => None,
+            })
+        }
+
         fn wire(step: &MachineStep) -> Vec<&Up> {
             step.commands
                 .iter()
@@ -494,13 +503,9 @@ mod tests {
         #[test]
         fn client_phone_send_waits_for_the_latest_atomic_save_and_fresh_capability()
          {
-            let credentials = paired_credentials();
-            let (mut machine, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(credentials.clone()),
-                Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-                None,
-            );
+            let credentials = default_credentials();
+            let (mut machine, _) =
+                boot_phone(Some(credentials.clone()), phone_outbox(9));
             let first = frozen("first-row", true);
             let second = frozen("selected-later", true);
             let online = frozen("online-only", false);
@@ -571,12 +576,7 @@ mod tests {
             let stored = Outbox::load_existing(root.path()).unwrap();
             let scope = ClientScope::from(&credentials);
             assert_eq!(stored.client_operations(&scope).count(), 2);
-            let (mut restarted, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(credentials),
-                stored,
-                None,
-            );
+            let (mut restarted, _) = boot_phone(Some(credentials), stored);
             assert!(wire(&session(&mut restarted, 9)).is_empty());
             assert!(
                 wire(&capability(&mut restarted, 8, Some(ClientServices::V1)))
@@ -607,14 +607,10 @@ mod tests {
                 release::{FORMAT, Notice, Release, chunks::ChunkRequest},
             };
 
-            let credentials = paired_credentials();
+            let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
-            let (mut machine, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(credentials),
-                Outbox::with_replica(ReplicaId([9; 16])),
-                None,
-            );
+            let (mut machine, _) =
+                boot_phone(Some(credentials), phone_outbox(9));
             let package = PackageId::new("layout");
             let digest = "f".repeat(64);
             let generation = 1.try_into().unwrap();
@@ -781,23 +777,15 @@ mod tests {
             }
 
             fn queries(step: &MachineStep) -> Vec<(u64, u64, ClientQuery)> {
-                step.commands
-                    .iter()
-                    .filter_map(|command| {
-                        let DriverCommand::SendEphemeral {
-                            conn_id,
-                            up: Up::Client { id: None, body },
-                        } = command
-                        else {
-                            return None;
-                        };
+                ephemeral_client_bodies(step)
+                    .filter_map(|(conn_id, body)| {
                         let ClientRequest::Read {
                             correlation, query, ..
                         } = body.decode().unwrap()
                         else {
                             return None;
                         };
-                        Some((*conn_id, correlation, query))
+                        Some((conn_id, correlation, query))
                     })
                     .collect()
             }
@@ -870,15 +858,10 @@ mod tests {
             #[test]
             fn client_phone_subscription_rejects_stale_pages_and_replaced_scopes()
              {
-                let credentials = paired_credentials();
+                let credentials = default_credentials();
                 let scope = ClientScope::from(&credentials);
-                let replica = ReplicaId::from_bytes([9; 16]);
-                let (mut machine, _) = RemoteMachine::boot(
-                    "phone".into(),
-                    Some(credentials.clone()),
-                    Outbox::with_replica(replica),
-                    None,
-                );
+                let (mut machine, _) =
+                    boot_phone(Some(credentials.clone()), phone_outbox(9));
                 let mut registry = Registry::default();
                 let first_mount = mount(&mut registry, 1);
                 let second_mount = mount(&mut registry, 2);
@@ -1104,12 +1087,8 @@ mod tests {
                     ..credentials
                 };
                 let new_scope = ClientScope::from(&replacement);
-                let (mut reopened, _) = RemoteMachine::boot(
-                    "phone".into(),
-                    Some(replacement),
-                    machine.outbox().clone(),
-                    None,
-                );
+                let (mut reopened, _) =
+                    boot_phone(Some(replacement), machine.outbox().clone());
                 session(&mut reopened, 9);
                 capability(&mut reopened, 9, Some(ClientServices::V1));
                 assert!(
@@ -1156,14 +1135,10 @@ mod tests {
              {
                 use crate::client_operations::State;
 
-                let credentials = paired_credentials();
+                let credentials = default_credentials();
                 let scope = ClientScope::from(&credentials);
-                let (mut machine, _) = RemoteMachine::boot(
-                    "phone".into(),
-                    Some(credentials),
-                    Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
-                    None,
-                );
+                let (mut machine, _) =
+                    boot_phone(Some(credentials), phone_outbox(9));
                 let mut registry = Registry::default();
                 let first_mount = mount(&mut registry, 1);
                 session(&mut machine, 7);
@@ -1218,16 +1193,8 @@ mod tests {
         }
 
         fn read_requests(step: &MachineStep) -> Vec<(u64, u64, OperationId)> {
-            step.commands
-                .iter()
-                .filter_map(|command| {
-                    let DriverCommand::SendEphemeral {
-                        conn_id,
-                        up: Up::Client { id: None, body },
-                    } = command
-                    else {
-                        return None;
-                    };
+            ephemeral_client_bodies(step)
+                .map(|(conn_id, body)| {
                     let ClientRequest::Lookup {
                         correlation,
                         operation,
@@ -1236,7 +1203,7 @@ mod tests {
                     else {
                         panic!("only a private status lookup may poll here");
                     };
-                    Some((*conn_id, correlation, operation))
+                    (conn_id, correlation, operation)
                 })
                 .collect()
         }
@@ -1357,14 +1324,14 @@ mod tests {
                 client_saved_frontier::FormVersion,
             };
 
-            let credentials = paired_credentials();
+            let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
             let mut live = connected_machine(7);
             capability(&mut live, 7, Some(ClientServices::V1));
             let template = frozen("issue-A", true);
             let mut command = template.request().clone();
             let mut drafts = ClassAState::new();
-            let mut clock = HlcClock::new(ReplicaId::from_bytes([3; 16]));
+            let mut clock = HlcClock::new(replica(3));
             let stamp = clock.tick(10);
             let Open::Created { session: edit, .. } = drafts
                 .open_shared_edit_session(
@@ -1393,11 +1360,9 @@ mod tests {
                 persisted_accepted(&mut live, std::slice::from_ref(&command));
             let directory = tempfile::tempdir().unwrap();
             accepted.store(directory.path()).unwrap();
-            let (mut reopened, boot) = RemoteMachine::boot(
-                "phone".into(),
+            let (mut reopened, boot) = boot_phone(
                 Some(credentials),
                 Outbox::load_existing(directory.path()).unwrap(),
-                None,
             );
             assert!(
                 boot.outs.iter().all(|out| !matches!(
@@ -1462,7 +1427,7 @@ mod tests {
             let second = frozen("two", true);
             let id_a = first.request().id;
             let id_b = second.request().id;
-            let credentials = paired_credentials();
+            let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
             let mut live = connected_machine(7);
             capability(&mut live, 7, Some(ClientServices::V1));
@@ -1470,11 +1435,9 @@ mod tests {
                 persisted_accepted(&mut live, &[first.clone(), second.clone()]);
             let directory = tempfile::tempdir().unwrap();
             accepted.store(directory.path()).unwrap();
-            let (mut machine, _) = RemoteMachine::boot(
-                "phone".into(),
+            let (mut machine, _) = boot_phone(
                 Some(credentials.clone()),
                 Outbox::load_existing(directory.path()).unwrap(),
-                None,
             );
             assert_eq!(
                 machine.client_operation_state(id_a),
@@ -1557,15 +1520,10 @@ mod tests {
                 2
             );
             let another = Credentials {
-                host_id: ReplicaId::from_bytes([77; 16]),
+                host_id: replica(77),
                 ..credentials
             };
-            let (mut replaced, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(another),
-                terminal,
-                None,
-            );
+            let (mut replaced, _) = boot_phone(Some(another), terminal);
             session(&mut replaced, 9);
             assert!(
                 read_requests(&capability(
@@ -1590,12 +1548,8 @@ mod tests {
             let mut live = connected_machine(7);
             capability(&mut live, 7, Some(ClientServices::V1));
             let accepted = persisted_accepted(&mut live, &[command]);
-            let (mut machine, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(paired_credentials()),
-                accepted,
-                None,
-            );
+            let (mut machine, _) =
+                boot_phone(Some(default_credentials()), accepted);
             session(&mut machine, 8);
             let mut step =
                 capability(&mut machine, 8, Some(ClientServices::V1));
@@ -1650,23 +1604,15 @@ mod tests {
             step: &MachineStep,
         ) -> Vec<(u64, u64, OperationId, heiko_ui_client::operation::Status)>
         {
-            step.commands
-                .iter()
-                .filter_map(|command| {
-                    let DriverCommand::SendEphemeral {
-                        conn_id,
-                        up: Up::Client { id: None, body },
-                    } = command
-                    else {
-                        return None;
-                    };
+            ephemeral_client_bodies(step)
+                .filter_map(|(conn_id, body)| {
                     match body.decode::<ClientRequest>().ok()? {
                         ClientRequest::Consume {
                             correlation,
                             operation,
                             status,
                             ..
-                        } => Some((*conn_id, correlation, operation, status)),
+                        } => Some((conn_id, correlation, operation, status)),
                         _ => None,
                     }
                 })
@@ -1762,7 +1708,7 @@ mod tests {
             use crate::client_operations::State;
 
             let root = tempfile::tempdir().unwrap();
-            let credentials = paired_credentials();
+            let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
             let command = frozen("invoice", true);
             let id = command.request().id;
@@ -1772,11 +1718,9 @@ mod tests {
             let accepted = persisted_accepted(&mut live, &[command]);
             accepted.store(root.path()).unwrap();
             let boot = || {
-                let (machine, step) = RemoteMachine::boot(
-                    "phone".into(),
+                let (machine, step) = boot_phone(
                     Some(credentials.clone()),
                     Outbox::load_existing(root.path()).unwrap(),
-                    None,
                 );
                 assert!(step.outs.iter().all(|out| !matches!(
                     out,
@@ -1971,12 +1915,8 @@ mod tests {
                 device: different_pairing.pairing.clone(),
                 ..credentials
             };
-            let (mut repaired, rebind) = RemoteMachine::boot(
-                "phone".into(),
-                Some(replaced),
-                durable_terminal.clone(),
-                None,
-            );
+            let (mut repaired, rebind) =
+                boot_phone(Some(replaced), durable_terminal.clone());
             let [(save, ref rebound)] = saves(&rebind)[..] else {
                 panic!("the re-pair must retire the stored old scope");
             };
@@ -2038,12 +1978,8 @@ mod tests {
             let mut live = connected_machine(7);
             capability(&mut live, 7, Some(ClientServices::V1));
             let accepted = persisted_accepted(&mut live, &[command]);
-            let (mut machine, _) = RemoteMachine::boot(
-                "phone".into(),
-                Some(paired_credentials()),
-                accepted,
-                None,
-            );
+            let (mut machine, _) =
+                boot_phone(Some(default_credentials()), accepted);
             session(&mut machine, 8);
             let active = capability(&mut machine, 8, Some(ClientServices::V1));
             let [(_, first, _)] = read_requests(&active)[..] else {
@@ -2371,7 +2307,7 @@ mod tests {
             machine: connected_machine(1),
             conn: 1,
             queued: Default::default(),
-            disk: Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            disk: phone_outbox(9),
             stored_high: 0,
             host: Default::default(),
             taken: 0,
@@ -2404,12 +2340,8 @@ mod tests {
                     world.queued.clear();
                     let stored = world.disk.clone();
                     world.pushed.retain(|id| *id <= world.stored_high);
-                    let (machine, step) = RemoteMachine::boot(
-                        "phone".into(),
-                        Some(paired_credentials()),
-                        stored,
-                        None,
-                    );
+                    let (machine, step) =
+                        boot_phone(Some(default_credentials()), stored);
                     world.machine = machine;
                     world.absorb(step);
                     world.conn += 1;
@@ -2720,8 +2652,7 @@ mod tests {
             "model",
         ));
         let mut flows = crate::workspace::RunFlows::default();
-        let mut hlc =
-            heiko_crdt::dot::HlcClock::new(ReplicaId::from_bytes([5; 16]));
+        let mut hlc = heiko_crdt::dot::HlcClock::new(replica(5));
 
         let updates_count =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
@@ -2884,6 +2815,26 @@ mod tests {
         let mut ack_bag: Vec<(usize, DotContext)> = Vec::new();
         let mut crdt_bag: Vec<(Option<usize>, ClassAState)> = Vec::new();
 
+        fn record_host_exec(
+            host_executed: &mut DotContext,
+            execution_counts: &mut BTreeMap<(ReplicaId, u64), usize>,
+            host_class_b: &mut ClassBMerkle,
+            replica: ReplicaId,
+            id: u64,
+            bytes: Vec<u8>,
+        ) {
+            let dot = Dot {
+                replica,
+                counter: id,
+            };
+            if !host_executed.contains(dot) {
+                host_executed.insert(dot);
+                *execution_counts.entry((replica, id)).or_insert(0) += 1;
+                let run_key = format!("{replica:?}-{id}");
+                host_class_b.runs.insert(run_key.into_bytes(), bytes);
+            }
+        }
+
         let steps = tc.draw(gs::integers::<usize>().min_value(5).max_value(25));
         for step in 0..steps {
             match tc.draw(gs::integers::<u8>().max_value(4)) {
@@ -2927,17 +2878,14 @@ mod tests {
                         gs::integers::<usize>().max_value(up_bag.len() - 1),
                     );
                     let (replica, id, bytes) = up_bag.remove(idx);
-                    let dot = Dot {
+                    record_host_exec(
+                        &mut host_executed,
+                        &mut execution_counts,
+                        &mut host_class_b,
                         replica,
-                        counter: id,
-                    };
-                    if !host_executed.contains(dot) {
-                        host_executed.insert(dot);
-                        *execution_counts.entry((replica, id)).or_insert(0) +=
-                            1;
-                        let run_key = format!("{replica:?}-{id}");
-                        host_class_b.runs.insert(run_key.into_bytes(), bytes);
-                    }
+                        id,
+                        bytes,
+                    );
                     if let Some(p_idx) = phones
                         .iter()
                         .position(|ph| ph.outbox.replica() == replica)
@@ -2992,20 +2940,14 @@ mod tests {
             let replica = phone.outbox.replica();
             for frame in phone.outbox.pending() {
                 if let heiko_remote::Up::Up { id, body } = frame {
-                    let dot = Dot {
+                    record_host_exec(
+                        &mut host_executed,
+                        &mut execution_counts,
+                        &mut host_class_b,
                         replica,
-                        counter: id,
-                    };
-                    if !host_executed.contains(dot) {
-                        host_executed.insert(dot);
-                        *execution_counts.entry((replica, id)).or_insert(0) +=
-                            1;
-                        let run_key = format!("{replica:?}-{id}");
-                        host_class_b.runs.insert(
-                            run_key.into_bytes(),
-                            body.as_ref().to_vec(),
-                        );
-                    }
+                        id,
+                        body.as_ref().to_vec(),
+                    );
                 }
             }
             phone.outbox.acknowledge(&host_executed);
@@ -3070,24 +3012,14 @@ mod outbox_view_tests {
     use std::collections::BTreeMap;
 
     use hegel::{TestCase, generators as gs};
-    use heiko_agent::tool::RunId;
-    use heiko_remote::{
-        Credentials,
-        DotContext,
-        Down,
-        ReplicaId,
-        outbox::Outbox,
-    };
+    use heiko_remote::{DotContext, Down, outbox::Outbox};
 
     use super::*;
     use crate::{
         WorkspaceEvent,
         pairing::{PairRequest, PairingUpdate, Waiting},
+        test_support::{default_credentials, replica, run_id},
     };
-
-    fn credentials(host: u8) -> Credentials {
-        crate::test_support::credentials(host, "desk", 2)
-    }
 
     /// Handles `event` as the phone does with a disk that stores every
     /// save: each save the step asks for completes, and what that sends
@@ -3111,14 +3043,17 @@ mod outbox_view_tests {
     }
 
     fn boot(outbox: Outbox) -> RemoteMachine {
-        RemoteMachine::boot("phone".into(), Some(credentials(1)), outbox, None)
-            .0
+        RemoteMachine::boot(
+            "phone".into(),
+            Some(default_credentials()),
+            outbox,
+            None,
+        )
+        .0
     }
 
     fn stop(run: &str) -> MachineEvent {
-        MachineEvent::Workspace(WorkspaceEvent::Cancel {
-            run: RunId(run.into()),
-        })
+        MachineEvent::Workspace(WorkspaceEvent::Cancel { run: run_id(run) })
     }
 
     fn connect(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
@@ -3287,8 +3222,7 @@ mod outbox_view_tests {
     fn the_outbox_view_matches_what_waits_and_how_often_it_was_sent(
         tc: TestCase,
     ) {
-        let machine =
-            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        let machine = boot(Outbox::with_replica(replica(9)));
         hegel::stateful::machine(Model {
             machine,
             waiting: Vec::new(),
@@ -3303,8 +3237,7 @@ mod outbox_view_tests {
     /// discarding it lets the ones behind it through.
     #[test]
     fn a_refused_request_is_counted_and_discarding_it_frees_the_rest() {
-        let mut machine =
-            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        let mut machine = boot(Outbox::with_replica(replica(9)));
         handle(&mut machine, stop("a"));
         handle(&mut machine, stop("b"));
         for conn in 1..=3 {
@@ -3345,13 +3278,13 @@ mod outbox_view_tests {
     /// pairs with a new one, and the person is told how many.
     #[test]
     fn requests_for_another_computer_are_dropped_with_an_alert() {
-        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([9; 16]));
-        outbox.bind_host(ReplicaId::from_bytes([5; 16]));
+        let mut outbox = Outbox::with_replica(replica(9));
+        outbox.bind_host(replica(5));
         outbox.push(heiko_remote::Payload::encode_wire(&"x").unwrap());
         outbox.push(heiko_remote::Payload::encode_wire(&"y").unwrap());
         let (machine, step) = RemoteMachine::boot(
             "phone".into(),
-            Some(credentials(1)),
+            Some(default_credentials()),
             outbox,
             None,
         );
@@ -3365,12 +3298,11 @@ mod outbox_view_tests {
     /// What a request asks, in words.
     #[test]
     fn waiting_requests_say_what_they_ask() {
-        let mut machine =
-            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        let mut machine = boot(Outbox::with_replica(replica(9)));
         handle(
             &mut machine,
             MachineEvent::Workspace(WorkspaceEvent::CloseRun {
-                run: RunId("r".into()),
+                run: run_id("r"),
                 class_a: None,
             }),
         );

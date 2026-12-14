@@ -622,12 +622,8 @@ impl HlcClock {
         let replica = self.last.replica;
         let next = if wall_nanos > self.last.millis {
             Hlc::new(wall_nanos, 0, replica)
-        } else if let Some(logical) = self.last.logical.checked_add(1) {
-            Hlc::new(self.last.millis, logical, replica)
-        } else if let Some(physical) = self.last.millis.checked_add(1) {
-            Hlc::new(physical, 0, replica)
         } else {
-            Hlc::new(u64::MAX, u32::MAX, replica)
+            increment_hlc(self.last.millis, self.last.logical, replica)
         };
         self.last = next;
         next
@@ -661,13 +657,7 @@ impl HlcClock {
                 (false, true) => remote.logical,
                 (false, false) => 0,
             };
-            if let Some(logical) = max_logical.checked_add(1) {
-                Hlc::new(max_physical, logical, replica)
-            } else if let Some(physical) = max_physical.checked_add(1) {
-                Hlc::new(physical, 0, replica)
-            } else {
-                Hlc::new(u64::MAX, u32::MAX, replica)
-            }
+            increment_hlc(max_physical, max_logical, replica)
         };
         self.last = next;
         next
@@ -678,5 +668,15 @@ impl HlcClock {
     /// [`Self::receive_wall`] at typed boundaries).
     pub fn receive(&mut self, remote: Hlc, wall_nanos: u64) -> Hlc {
         self.receive_wall(remote, WallNanos::from_nanos(wall_nanos))
+    }
+}
+
+fn increment_hlc(physical: u64, logical: u32, replica: ReplicaId) -> Hlc {
+    if let Some(next_logical) = logical.checked_add(1) {
+        Hlc::new(physical, next_logical, replica)
+    } else if let Some(next_physical) = physical.checked_add(1) {
+        Hlc::new(next_physical, 0, replica)
+    } else {
+        Hlc::new(u64::MAX, u32::MAX, replica)
     }
 }

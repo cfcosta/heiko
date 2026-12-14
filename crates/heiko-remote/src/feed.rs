@@ -113,12 +113,7 @@ impl<C: Copy + Eq + Hash> Feed<C> {
                 }
             }
         }
-        let to = self
-            .conns
-            .iter()
-            .filter(|(_, taking)| **taking)
-            .map(|(conn, _)| *conn)
-            .collect();
+        let to = self.live_conns();
         (
             Down::Message {
                 seq: self.seq,
@@ -131,13 +126,15 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     /// `body` for the connections taking messages now, unnumbered and
     /// not kept ([`Down::Transient`]).
     pub fn transient(&self, body: Payload) -> (Down, Vec<C>) {
-        let to = self
-            .conns
+        (Down::Transient { body }, self.live_conns())
+    }
+
+    fn live_conns(&self) -> Vec<C> {
+        self.conns
             .iter()
             .filter(|(_, taking)| **taking)
             .map(|(conn, _)| *conn)
-            .collect();
-        (Down::Transient { body }, to)
+            .collect()
     }
 
     /// `conn` joins, having had every message up to `last`, if any.

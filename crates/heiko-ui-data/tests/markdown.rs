@@ -362,34 +362,21 @@ fn ragged_gfm_tables_normalize_every_row_to_header_width(tc: hegel::TestCase) {
     let row_widths: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(8)).max_size(6),
     );
-    let head_line = (0..cols).map(|c| format!(" h{c} |")).fold(
-        String::from("|"),
-        |mut acc, s| {
-            acc.push_str(&s);
-            acc
-        },
+    let pipe_row = |cells: Vec<String>| format!("|{}", cells.concat());
+    let head_line = pipe_row((0..cols).map(|c| format!(" h{c} |")).collect());
+    let delim_line = pipe_row(
+        aligns
+            .iter()
+            .map(|a| match a {
+                Align::Left => " :--- |".to_owned(),
+                Align::Center => " :---: |".to_owned(),
+                Align::Right => " ---: |".to_owned(),
+            })
+            .collect(),
     );
-    let delim_line = aligns
-        .iter()
-        .map(|a| match a {
-            Align::Left => " :--- |",
-            Align::Center => " :---: |",
-            Align::Right => " ---: |",
-        })
-        .fold(String::from("|"), |mut acc, s| {
-            acc.push_str(s);
-            acc
-        });
     let mut lines = vec![head_line, delim_line];
     for (r, &w) in row_widths.iter().enumerate() {
-        let row = (0..w).map(|c| format!(" r{r}c{c} |")).fold(
-            String::from("|"),
-            |mut acc, s| {
-                acc.push_str(&s);
-                acc
-            },
-        );
-        lines.push(row);
+        lines.push(pipe_row((0..w).map(|c| format!(" r{r}c{c} |")).collect()));
     }
     let text = lines.join("\n");
     let parsed = blocks(&text);

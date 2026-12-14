@@ -19,6 +19,7 @@ use super::*;
 use crate::{
     catalog::{CheckoutStatus, PluginInfo, Project, Repo, SlotInfo, StoreInfo},
     phones::PhoneUp,
+    test_support::replica,
     workspace::headless::HeadlessWorkspace,
 };
 
@@ -150,12 +151,12 @@ fn repair(device: &mut HeadlessWorkspace, synced: &Synced, generation: u64) {
 
 #[test]
 fn client_release_descriptor_reaches_live_repaired_and_offline_replicas() {
-    let host = ReplicaId::from_bytes([1; 16]);
+    let host = replica(1);
     let notice = released(host);
     let mut synced = Synced::default();
     synced.catalog.agent = "coder".into();
-    let mut live = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
-    let mut offline = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
+    let mut live = HeadlessWorkspace::new(replica(2));
+    let mut offline = HeadlessWorkspace::new(replica(3));
     live.bind_client_release_host(Some(host));
     offline.bind_client_release_host(Some(host));
     for entry in [None, Some(notice.clone())] {
@@ -204,17 +205,17 @@ fn client_release_descriptor_reaches_live_repaired_and_offline_replicas() {
     repair(&mut offline, &synced, 4);
     let dir = tempfile::tempdir().unwrap();
     offline.persisted_replica().store(dir.path()).unwrap();
-    let replica = PersistedReplica::load(dir.path()).unwrap();
+    let replica_snapshot = PersistedReplica::load(dir.path()).unwrap();
     assert_eq!(
-        replica.root_digest(&DotContext::new()),
+        replica_snapshot.root_digest(&DotContext::new()),
         offline.root_digest()
     );
-    let mut reopened = HeadlessWorkspace::new(ReplicaId::from_bytes([4; 16]));
+    let mut reopened = HeadlessWorkspace::new(replica(4));
     reopened.bind_client_release_host(Some(host));
-    reopened.restore_replica(replica.clone(), 4);
+    reopened.restore_replica(replica_snapshot.clone(), 4);
     assert_eq!(reopened.client_release(), Some(&withdrawn));
-    reopened.bind_client_release_host(Some(ReplicaId::from_bytes([9; 16])));
-    reopened.restore_replica(replica, 4);
+    reopened.bind_client_release_host(Some(replica(9)));
+    reopened.restore_replica(replica_snapshot, 4);
     assert_eq!(reopened.client_release(), None);
 }
 
@@ -224,42 +225,42 @@ fn client_release_descriptor_invalid_catalogs_preserve_withdrawal(
 ) {
     use hegel::generators as gs;
 
-    let host = ReplicaId::from_bytes([5; 16]);
+    let host = replica(5);
     let published = released(host);
     let mut revoked = published.clone();
     revoked.generation = 10.try_into().unwrap();
     revoked.release = Release::Withdrawn;
     let mut catalog = Catalog::default();
-    let mut workspace = HeadlessWorkspace::new(ReplicaId::from_bytes([6; 16]));
+    let mut workspace = HeadlessWorkspace::new(replica(6));
     workspace.bind_client_release_host(Some(host));
     catalog.set_client_release(&host.to_string(), Some(revoked.clone()));
     workspace.apply(&HostUpdate::catalog(catalog.clone()), 1);
     let mut forged = published.clone();
-    forged.host = ReplicaId::from_bytes([7; 16]).to_string();
+    forged.host = replica(7).to_string();
     forged.generation = 20.try_into().unwrap();
     let mut conflicting = published.clone();
     conflicting.generation = revoked.generation;
-    let mut invalid_api = serde_json::to_value(&forged).unwrap();
-    invalid_api["host"] = host.to_string().into();
-    invalid_api["release"]["api"] = 999.into();
-    let mut wrong_digest = serde_json::to_value(&forged).unwrap();
-    wrong_digest["host"] = host.to_string().into();
-    wrong_digest["release"]["digest"] = "/a/private/path".into();
-    let mut wrong_pin = serde_json::to_value(&forged).unwrap();
-    wrong_pin["host"] = host.to_string().into();
-    wrong_pin["release"]["services"]["tasks"]["fingerprint"] = "wrong".into();
-    let mut wrong_grant = serde_json::to_value(&forged).unwrap();
-    wrong_grant["host"] = host.to_string().into();
-    wrong_grant["release"]["grants"] = serde_json::json!([]);
+    let host_forged = |edit: fn(&mut serde_json::Value)| {
+        let mut value = serde_json::to_value(&forged).unwrap();
+        value["host"] = host.to_string().into();
+        edit(&mut value);
+        value.to_string()
+    };
     let mut candidates = [
         None,
         Some(serde_json::to_string(&published).unwrap()),
         Some(serde_json::to_string(&forged).unwrap()),
         Some(serde_json::to_string(&conflicting).unwrap()),
-        Some(invalid_api.to_string()),
-        Some(wrong_digest.to_string()),
-        Some(wrong_pin.to_string()),
-        Some(wrong_grant.to_string()),
+        Some(host_forged(|v| v["release"]["api"] = 999.into())),
+        Some(host_forged(|v| {
+            v["release"]["digest"] = "/a/private/path".into()
+        })),
+        Some(host_forged(|v| {
+            v["release"]["services"]["tasks"]["fingerprint"] = "wrong".into()
+        })),
+        Some(host_forged(|v| {
+            v["release"]["grants"] = serde_json::json!([])
+        })),
         Some("{".into()),
         Some(" ".repeat(MAX_NOTICE_BYTES + 1)),
     ];
@@ -285,7 +286,7 @@ fn client_release_descriptor_reserves_its_catalog_key_and_obeys_phone_filtering(
     use crate::plugins::test_fixtures::{FAKE_COMPUTER_ONLY, install};
 
     install();
-    let host = ReplicaId::from_bytes([1; 16]);
+    let host = replica(1);
     let mut catalog = Catalog::default();
     let mut notice = released(host);
     catalog.plugin_data.insert(

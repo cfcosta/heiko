@@ -266,82 +266,8 @@ impl Root {
             }
             slots.set_readonly(true);
             let frame = Arc::new(());
-            let workspace_repositories = view
-                .get("workspace_repositories")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-
-            let workspace_terminal = view
-                .get("workspace_terminal")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let setup_ready = view.get("setup_ready")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let setup_repos = view.get("setup_repos")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let repository_add = view.get("repository_add")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let repository_rows = view.get("repository_rows")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let inbox = view.get("inbox")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let inbox_preview = view.get("inbox_preview")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let setup = view
-                .get("setup")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let agent_form = view
-                .get("agent_form")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let issue_form = view
-                .get("issue_form")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let sidebar = view
-                .get("sidebar")
-                .or_else(|| view.get("phone_drawer"))
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let project_picker = view
-                .get("project_picker")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose()
-                .map_err(Error::external)?;
-            let phone_navigation = view.get("phone_navigation")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let phone_list = view.get("phone_list")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let search_view: Option<search::View> = view.get("search")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let plugin_directory = view.get("plugin_directory")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let run_chrome = view.get("run_chrome")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let transcript_page = view.get("transcript_page")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
-            let inspector = view.get("inspector")
-                .map(|value| serde_json::from_value(value.clone()))
-                .transpose().map_err(Error::external)?;
+            let search_view: Option<search::View> =
+                parse_view_prop(view, "search")?;
             let mut props = view.clone();
             if let Some(props) = props.as_object_mut() {
                 props.insert(
@@ -363,27 +289,8 @@ impl Root {
                     lua,
                     &frame,
                     view,
-                    workspace_repositories,
-                    workspace_terminal,
-                    inbox,
-                    inbox_preview,
-                    repository_rows,
-                    repository_add,
-                    setup,
-                    setup_repos,
-                    setup_ready,
-                    agent_form,
-                    issue_form,
                     secret.cloned(),
-                    sidebar,
-                    project_picker,
-                    phone_navigation,
-                    phone_list,
                     search_view.clone(),
-                    plugin_directory,
-                    run_chrome,
-                    transcript_page,
-                    inspector,
                 )?,
                 sealed,
                 slots,
@@ -480,26 +387,23 @@ impl Root {
                 let spec = parse_overlay(lua, &definition)?;
                 let content = definition.raw_get("content")?;
                 let (_, mut overlay_lower) = Lower::seal(lua)?;
-                let create =
-                    spec.id.0 == heiko_ui_client::project_picker::OVERLAY;
-                let inspector_drawer =
-                    spec.id.0 == heiko_ui_client::inspector::DRAWER;
-                let inspector_slot = heiko_ui_client::inspector::PANEL_SLOT;
                 // The create dialog can place its sealed name editor, and the
                 // inspector drawer can place its scoped panel slot. The base
                 // body and other named native children remain unavailable.
-                if create {
-                    lower.lend_editor(&mut overlay_lower, editor);
-                }
-                if inspector_drawer {
-                    lower.lend_editor(&mut overlay_lower, inspector_slot);
+                let lent_slot =
+                    if spec.id.0 == heiko_ui_client::project_picker::OVERLAY {
+                        Some(editor)
+                    } else if spec.id.0 == heiko_ui_client::inspector::DRAWER {
+                        Some(heiko_ui_client::inspector::PANEL_SLOT)
+                    } else {
+                        None
+                    };
+                if let Some(slot) = lent_slot {
+                    lower.lend_editor(&mut overlay_lower, slot);
                 }
                 let overlay_plan = decode(&mut overlay_lower, content)?;
-                if create {
-                    lower.record_editor(&overlay_lower, editor);
-                }
-                if inspector_drawer {
-                    lower.record_editor(&overlay_lower, inspector_slot);
+                if let Some(slot) = lent_slot {
+                    lower.record_editor(&overlay_lower, slot);
                 }
                 let lists = overlay_plan.virtual_lists();
                 if !lists.is_empty() && spec.kind != OverlayKind::Drawer {
@@ -796,62 +700,83 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
+fn parse_view_prop<T: serde::de::DeserializeOwned>(
+    view: &Data,
+    key: &str,
+) -> mlua::Result<Option<T>> {
+    view.get(key)
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(Error::external)
+}
+
+fn nav_effect(
+    lua: &Lua,
+    frame: &Arc<()>,
+    key: String,
+    effect: Effect,
+) -> mlua::Result<AnyUserData> {
+    lua.create_userdata(Navigation {
+        frame: frame.clone(),
+        key,
+        effect,
+    })
+}
+
+fn bind_view_action<V, A>(
+    lua: &Lua,
+    nav: &Table,
+    frame: &Arc<()>,
+    parsed: Option<V>,
+    nav_name: &str,
+    unavailable: &'static str,
+    bind: impl Fn(&V, A) -> Option<(String, Effect)> + Send + 'static,
+) -> mlua::Result<()>
+where
+    V: Send + 'static,
+    A: serde::de::DeserializeOwned,
+{
+    let current = frame.clone();
+    nav.raw_set(
+        nav_name,
+        lua.create_function(move |lua, value: Value| {
+            let action: A = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let (key, effect) = parsed
+                .as_ref()
+                .and_then(|view| bind(view, action))
+                .ok_or_else(|| Error::runtime(unavailable))?;
+            nav_effect(lua, &current, key, effect)
+        })?,
+    )
+}
+
 fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
     lua: &Lua,
     nav: &Table,
     frame: &Arc<()>,
     view: &Data,
 ) -> mlua::Result<()> {
-    let parsed: Option<S::View> = view
-        .get(S::PROP)
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(Error::external)?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_view_action::<S::View, S::Action>(
+        lua,
+        nav,
+        frame,
+        parse_view_prop(view, S::PROP)?,
         S::NAV,
-        lua.create_function(move |lua, value: Value| {
-            let action: S::Action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = parsed
-                .as_ref()
-                .and_then(|view| S::bind(view, action))
-                .ok_or_else(|| Error::runtime(S::UNAVAILABLE))?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: S::key(&binding),
-                effect: S::into_effect(binding),
-            })
-        })?,
+        S::UNAVAILABLE,
+        |view, action| {
+            let binding = S::bind(view, action)?;
+            Some((S::key(&binding), S::into_effect(binding)))
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
     view: &Data,
-    workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
-    workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
-    inbox: Option<heiko_ui_client::inbox_list::View>,
-    inbox_preview: Option<heiko_ui_client::inbox_preview::View>,
-    repository_rows: Option<heiko_ui_client::repository_rows::View>,
-    repository_add: Option<heiko_ui_client::repository_add::View>,
-    setup: Option<heiko_ui_client::setup::View>,
-    setup_repos: Option<heiko_ui_client::setup_repos::View>,
-    setup_ready: Option<heiko_ui_client::setup_ready::View>,
-    agent_form: Option<heiko_ui_client::agent_form::View>,
-    issue_form: Option<heiko_ui_client::issue_form::View>,
     secret: Option<secret_entry::Offer>,
-    sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
-    project_picker: Option<heiko_ui_client::project_picker::View>,
-    phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
-    phone_list: Option<heiko_ui_client::phone_navigation::List>,
     search: Option<search::View>,
-    plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
-    run_chrome: Option<heiko_ui_client::run_header::Chrome>,
-    transcript_page: Option<heiko_ui_client::transcript_page::Page>,
-    inspector: Option<heiko_ui_client::inspector::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
     macro_rules! bind_registered_slice {
@@ -860,15 +785,12 @@ fn navigation(
         };
     }
     heiko_ui_client::for_each_client_slice!(bind_registered_slice);
+
     let current = frame.clone();
     nav.raw_set(
         "back",
         lua.create_function(move |lua, ()| {
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: "back".to_owned(),
-                effect: Effect::Back,
-            })
+            nav_effect(lua, &current, "back".to_owned(), Effect::Back)
         })?,
     )?;
     let current = frame.clone();
@@ -876,11 +798,7 @@ fn navigation(
         "run",
         lua.create_function(move |lua, run: String| {
             let key = format!("run:{run}");
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key,
-                effect: Effect::Navigate(Route::Run { run }),
-            })
+            nav_effect(lua, &current, key, Effect::Navigate(Route::Run { run }))
         })?,
     )?;
     let current = frame.clone();
@@ -888,11 +806,7 @@ fn navigation(
         "project",
         lua.create_function(move |lua, project: String| {
             let key = format!("project:{project}");
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key,
-                effect: Effect::SelectProject(project),
-            })
+            nav_effect(lua, &current, key, Effect::SelectProject(project))
         })?,
     )?;
     let current = frame.clone();
@@ -901,11 +815,12 @@ fn navigation(
         lua.create_function(move |lua, raw: Value| {
             let tab: Tab = serde_json::from_value(output(lua, raw)?)
                 .map_err(Error::external)?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("tab:{tab:?}"),
-                effect: Effect::SwitchTab(tab),
-            })
+            nav_effect(
+                lua,
+                &current,
+                format!("tab:{tab:?}"),
+                Effect::SwitchTab(tab),
+            )
         })?,
     )?;
     let current = frame.clone();
@@ -914,11 +829,12 @@ fn navigation(
         lua.create_function(move |lua, value: Value| {
             let route = serde_json::from_value(output(lua, value)?)
                 .map_err(Error::external)?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: "navigate".to_owned(),
-                effect: Effect::Navigate(route),
-            })
+            nav_effect(
+                lua,
+                &current,
+                "navigate".to_owned(),
+                Effect::Navigate(route),
+            )
         })?,
     )?;
     for (name, effect) in [
@@ -933,14 +849,14 @@ fn navigation(
             name,
             lua.create_function(move |lua, id: String| {
                 let key = format!("{name}:{id}");
-                lua.create_userdata(Navigation {
-                    frame: current.clone(),
-                    key,
-                    effect: effect(NodeKey(id)),
-                })
+                nav_effect(lua, &current, key, effect(NodeKey(id)))
             })?,
         )?;
     }
+
+    let workspace_repositories: Option<
+        heiko_ui_client::workspace_filter::View,
+    > = parse_view_prop(view, "workspace_repositories")?;
     let current = frame.clone();
     nav.raw_set(
         "workspace_repository",
@@ -959,29 +875,20 @@ fn navigation(
                 }
                 None => "workspace-repositories:all".to_owned(),
             };
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key,
-                effect: Effect::LocalWorkspace(binding),
-            })
+            nav_effect(lua, &current, key, Effect::LocalWorkspace(binding))
         })?,
     )?;
-    let current = frame.clone();
-    nav.raw_set(
-        "workspace_terminal",
-        lua.create_function(move |lua, action: Value| {
-            use heiko_ui_client::workspace_terminal::Action;
 
-            let action: Action = serde_json::from_value(output(lua, action)?)
-                .map_err(Error::external)?;
-            let binding = workspace_terminal
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime(
-                        "this workspace terminal action is unavailable",
-                    )
-                })?;
+    bind_view_action::<heiko_ui_client::workspace_terminal::View, _>(
+        lua,
+        &nav,
+        frame,
+        parse_view_prop(view, "workspace_terminal")?,
+        "workspace_terminal",
+        "this workspace terminal action is unavailable",
+        |view, action| {
+            use heiko_ui_client::workspace_terminal::Action;
+            let binding = view.bind(action)?;
             let key = match &binding.action {
                 Action::Open {} => "workspace-terminal:open".to_owned(),
                 Action::Cancel {} => "workspace-terminal:cancel".to_owned(),
@@ -992,243 +899,127 @@ fn navigation(
                     "workspace-terminal:root".to_owned()
                 }
             };
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key,
-                effect: Effect::DesktopWorkspaceTerminal(binding),
-            })
-        })?,
+            Some((key, Effect::DesktopWorkspaceTerminal(binding)))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+
+    macro_rules! bind_prop_action {
+        ($prop:expr, $nav:expr, $prefix:expr, $err:expr, $view_ty:ty, $effect:path) => {
+            bind_view_action::<$view_ty, _>(
+                lua,
+                &nav,
+                frame,
+                parse_view_prop(view, $prop)?,
+                $nav,
+                $err,
+                |view, action| {
+                    let binding = view.bind(action)?;
+                    Some((
+                        format!("{}:{:?}", $prefix, binding.action),
+                        $effect(binding),
+                    ))
+                },
+            )?;
+        };
+    }
+
+    bind_prop_action!(
         "repository_add",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = repository_add
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this repository add action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("repository-add:{:?}", binding.action),
-                effect: Effect::RepositoryAdd(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "repository_add",
+        "repository-add",
+        "this repository add action is unavailable",
+        heiko_ui_client::repository_add::View,
+        Effect::RepositoryAdd
+    );
+    bind_prop_action!(
         "repository_rows",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = repository_rows
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this repository action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("repository-rows:{:?}", binding.action),
-                effect: Effect::RepositoryRows(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "repository_rows",
+        "repository-rows",
+        "this repository action is unavailable",
+        heiko_ui_client::repository_rows::View,
+        Effect::RepositoryRows
+    );
+    bind_prop_action!(
         "inbox",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = inbox
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Inbox action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("inbox:{:?}", binding.action),
-                effect: Effect::InboxList(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "inbox",
+        "inbox",
+        "this Inbox action is unavailable",
+        heiko_ui_client::inbox_list::View,
+        Effect::InboxList
+    );
+    bind_prop_action!(
         "inbox_preview",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = inbox_preview
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Inbox preview action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("inbox-preview:{:?}", binding.action),
-                effect: Effect::InboxPreview(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "inbox_preview",
+        "inbox-preview",
+        "this Inbox preview action is unavailable",
+        heiko_ui_client::inbox_preview::View,
+        Effect::InboxPreview
+    );
+    bind_prop_action!(
+        "run_chrome",
         "run_header",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = run_chrome
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this run header action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("run-header:{:?}", binding.action),
-                effect: Effect::RunHeader(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "run-header",
+        "this run header action is unavailable",
+        heiko_ui_client::run_header::Chrome,
+        Effect::RunHeader
+    );
+    bind_prop_action!(
         "transcript_page",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = transcript_page
-                .as_ref()
-                .and_then(|page| page.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this transcript page action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("transcript-page:{:?}", binding.action),
-                effect: Effect::TranscriptPage(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "transcript_page",
+        "transcript-page",
+        "this transcript page action is unavailable",
+        heiko_ui_client::transcript_page::Page,
+        Effect::TranscriptPage
+    );
+    bind_prop_action!(
         "inspector",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = inspector
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this inspector action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("inspector:{:?}", binding.action),
-                effect: Effect::Inspector(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "inspector",
+        "inspector",
+        "this inspector action is unavailable",
+        heiko_ui_client::inspector::View,
+        Effect::Inspector
+    );
+    bind_prop_action!(
         "setup",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = setup
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this setup action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("setup:{:?}", binding.action),
-                effect: Effect::Setup(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "setup",
+        "setup",
+        "this setup action is unavailable",
+        heiko_ui_client::setup::View,
+        Effect::Setup
+    );
+    bind_prop_action!(
         "setup_repos",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = setup_repos
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime(
-                        "this repository picker action is unavailable",
-                    )
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("setup-repos:{:?}", binding.action),
-                effect: Effect::SetupRepos(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "setup_repos",
+        "setup-repos",
+        "this repository picker action is unavailable",
+        heiko_ui_client::setup_repos::View,
+        Effect::SetupRepos
+    );
+    bind_prop_action!(
         "setup_ready",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = setup_ready
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this first task action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("setup-ready:{:?}", binding.action),
-                effect: Effect::SetupReady(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "setup_ready",
+        "setup-ready",
+        "this first task action is unavailable",
+        heiko_ui_client::setup_ready::View,
+        Effect::SetupReady
+    );
+    bind_prop_action!(
         "agent_form",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = agent_form
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this Agent form action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("agent-form:{:?}", binding.action),
-                effect: Effect::AgentForm(binding),
-            })
-        })?,
-    )?;
-    let current = frame.clone();
-    nav.raw_set(
+        "agent_form",
+        "agent-form",
+        "this Agent form action is unavailable",
+        heiko_ui_client::agent_form::View,
+        Effect::AgentForm
+    );
+    bind_prop_action!(
         "issue_form",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = issue_form
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this issue editor action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("issue-form:{:?}", binding.action),
-                effect: Effect::IssueForm(binding),
-            })
-        })?,
-    )?;
+        "issue_form",
+        "issue-form",
+        "this issue editor action is unavailable",
+        heiko_ui_client::issue_form::View,
+        Effect::IssueForm
+    );
+
     let current = frame.clone();
     nav.raw_set(
         "secret_entry",
@@ -1250,131 +1041,98 @@ fn navigation(
                         "this credential prompt action is unavailable",
                     )
                 })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("secret-entry:{action:?}"),
-                effect: Effect::SecretEntry(binding),
-            })
+            nav_effect(
+                lua,
+                &current,
+                format!("secret-entry:{action:?}"),
+                Effect::SecretEntry(binding),
+            )
         })?,
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+
+    let sidebar: Option<heiko_ui_client::sidebar::Sidebar> = view
+        .get("sidebar")
+        .or_else(|| view.get("phone_drawer"))
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(Error::external)?;
+    bind_view_action(
+        lua,
+        &nav,
+        frame,
+        sidebar,
         "sidebar",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = sidebar
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                Error::runtime("this sidebar action is unavailable")
-            })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("sidebar:{:?}", binding.action),
-                effect: Effect::Sidebar(binding),
-            })
-        })?,
+        "this sidebar action is unavailable",
+        |view, action| {
+            let binding = view.bind(action)?;
+            Some((
+                format!("sidebar:{:?}", binding.action),
+                Effect::Sidebar(binding),
+            ))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_view_action::<heiko_ui_client::project_picker::View, _>(
+        lua,
+        &nav,
+        frame,
+        parse_view_prop(view, "project_picker")?,
         "project_picker",
-        lua.create_function(move |lua, action: Value| {
-            let action = serde_json::from_value(output(lua, action)?)
-                .map_err(Error::external)?;
-            let binding = project_picker
-                .as_ref()
-                .map(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("project creation is not available")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("project-picker:{action:?}"),
-                effect: Effect::ProjectPicker(binding),
-            })
-        })?,
+        "project creation is not available",
+        |view, action| {
+            let key = format!("project-picker:{action:?}");
+            Some((key, Effect::ProjectPicker(view.bind(action))))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_view_action::<heiko_ui_client::phone_navigation::View, _>(
+        lua,
+        &nav,
+        frame,
+        parse_view_prop(view, "phone_navigation")?,
         "phone",
-        lua.create_function(move |lua, action: Value| {
-            let action = serde_json::from_value(output(lua, action)?)
-                .map_err(Error::external)?;
-            let binding = phone_navigation
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime(
-                        "this phone navigation action is unavailable",
-                    )
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("phone:{action:?}"),
-                effect: Effect::PhoneNavigation(binding),
-            })
-        })?,
+        "this phone navigation action is unavailable",
+        |view, action| {
+            let key = format!("phone:{action:?}");
+            Some((key, Effect::PhoneNavigation(view.bind(action)?)))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_view_action::<heiko_ui_client::phone_navigation::List, _>(
+        lua,
+        &nav,
+        frame,
+        parse_view_prop(view, "phone_list")?,
         "phone_list",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = phone_list
-                .as_ref()
-                .and_then(|list| list.page.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this phone list row is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("phone-list:{:?}", binding.action),
-                effect: Effect::PhoneList(binding),
-            })
-        })?,
+        "this phone list row is unavailable",
+        |list, action| {
+            let binding = list.page.bind(action)?;
+            Some((
+                format!("phone-list:{:?}", binding.action),
+                Effect::PhoneList(binding),
+            ))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_view_action(
+        lua,
+        &nav,
+        frame,
+        search,
         "search",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = search
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime("this search action is unavailable")
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("search:{:?}", binding.action),
-                effect: Effect::Search(binding),
-            })
-        })?,
+        "this search action is unavailable",
+        |view, action| {
+            let binding = view.bind(action)?;
+            Some((
+                format!("search:{:?}", binding.action),
+                Effect::Search(binding),
+            ))
+        },
     )?;
-    let current = frame.clone();
-    nav.raw_set(
+    bind_prop_action!(
         "plugin_directory",
-        lua.create_function(move |lua, value: Value| {
-            let action = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
-            let binding = plugin_directory
-                .as_ref()
-                .and_then(|view| view.bind(action))
-                .ok_or_else(|| {
-                    Error::runtime(
-                        "this plugin directory action is unavailable",
-                    )
-                })?;
-            lua.create_userdata(Navigation {
-                frame: current.clone(),
-                key: format!("plugin-directory:{:?}", binding.action),
-                effect: Effect::PluginDirectory(binding),
-            })
-        })?,
-    )?;
+        "plugin_directory",
+        "plugin-directory",
+        "this plugin directory action is unavailable",
+        heiko_ui_client::plugin_directory::View,
+        Effect::PluginDirectory
+    );
     nav.set_readonly(true);
     Ok(nav)
 }

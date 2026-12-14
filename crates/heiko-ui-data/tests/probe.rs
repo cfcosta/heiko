@@ -15,20 +15,33 @@ use heiko_ui_data::probe::{
 const KINDS: [&str; 5] = [SCROLLER, "button", "label", "cell", "card"];
 const NON_SCROLLER_KINDS: [&str; 4] = ["button", "label", "cell", "card"];
 
-fn coord() -> impl hegel::PrintableGenerator<f32> {
+fn finite_float(min: f32, max: f32) -> impl hegel::PrintableGenerator<f32> {
     gs::floats::<f32>()
-        .min_value(-2_000.)
-        .max_value(2_000.)
+        .min_value(min)
+        .max_value(max)
         .allow_nan(false)
         .allow_infinity(false)
 }
 
+fn coord() -> impl hegel::PrintableGenerator<f32> {
+    finite_float(-2_000., 2_000.)
+}
+
 fn span() -> impl hegel::PrintableGenerator<f32> {
-    gs::floats::<f32>()
-        .min_value(0.)
-        .max_value(2_000.)
-        .allow_nan(false)
-        .allow_infinity(false)
+    finite_float(0., 2_000.)
+}
+
+fn boxed(
+    id: impl Into<String>,
+    kind: &'static str,
+    rect: ProbeRect,
+) -> ProbedBox {
+    ProbedBox {
+        id: id.into(),
+        kind,
+        text: String::new(),
+        rect,
+    }
 }
 
 type RawRect = (f32, f32, f32, f32);
@@ -68,12 +81,7 @@ fn to_probed(items: &[RawBox]) -> Vec<ProbedBox> {
     items
         .iter()
         .enumerate()
-        .map(|(i, &(kind, r))| ProbedBox {
-            id: format!("box-{i}"),
-            kind,
-            text: String::new(),
-            rect: to_rect(r),
-        })
+        .map(|(i, &(kind, r))| boxed(format!("box-{i}"), kind, to_rect(r)))
         .collect()
 }
 
@@ -91,12 +99,7 @@ fn scroller_containment_is_vertical_and_exempts_any_horizontal_scroll(
     let width = tc.draw(span());
     let boxes = to_probed(&tc.draw(scene_tuples()));
 
-    let el = ProbedBox {
-        id: "target".to_owned(),
-        kind,
-        text: String::new(),
-        rect: base,
-    };
+    let el = boxed("target", kind, base);
     let shifted = ProbedBox {
         rect: ProbeRect {
             x: shifted_x,
@@ -136,18 +139,8 @@ fn scrollers_are_never_exempted_even_when_nested_inside_scrollers(
         height: rect.height + 100.,
     };
     let mut boxes = to_probed(&tc.draw(scene_tuples()));
-    boxes.push(ProbedBox {
-        id: "self".to_owned(),
-        kind: SCROLLER,
-        text: String::new(),
-        rect,
-    });
-    boxes.push(ProbedBox {
-        id: "outer".to_owned(),
-        kind: SCROLLER,
-        text: String::new(),
-        rect: outer,
-    });
+    boxes.push(boxed("self", SCROLLER, rect));
+    boxes.push(boxed("outer", SCROLLER, outer));
 
     assert!(!in_scroller_rect(
         SCROLLER,
@@ -172,12 +165,7 @@ fn scrollers_are_never_exempted_even_when_nested_inside_scrollers(
 #[hegel::test(test_cases = 400)]
 fn widening_viewport_and_adding_boxes_obey_monotonicity_laws(tc: TestCase) {
     let kind = tc.draw(gs::sampled_from(KINDS.to_vec()));
-    let target = ProbedBox {
-        id: "target".to_owned(),
-        kind,
-        text: String::new(),
-        rect: to_rect(tc.draw(rect_tuple())),
-    };
+    let target = boxed("target", kind, to_rect(tc.draw(rect_tuple())));
     let w1 = tc.draw(span());
     let w2 = w1 + tc.draw(span());
     let boxes = to_probed(&tc.draw(scene_tuples()));
@@ -186,12 +174,11 @@ fn widening_viewport_and_adding_boxes_obey_monotonicity_laws(tc: TestCase) {
         assert!(!target.runs_out(&boxes, w2));
     }
 
-    let extra_non_scroller = ProbedBox {
-        id: "extra-control".to_owned(),
-        kind: tc.draw(gs::sampled_from(NON_SCROLLER_KINDS.to_vec())),
-        text: String::new(),
-        rect: to_rect(tc.draw(rect_tuple())),
-    };
+    let extra_non_scroller = boxed(
+        "extra-control",
+        tc.draw(gs::sampled_from(NON_SCROLLER_KINDS.to_vec())),
+        to_rect(tc.draw(rect_tuple())),
+    );
     let mut with_control = boxes.clone();
     with_control.push(extra_non_scroller);
     assert_eq!(
@@ -203,12 +190,8 @@ fn widening_viewport_and_adding_boxes_obey_monotonicity_laws(tc: TestCase) {
         target.runs_out(&boxes, w1)
     );
 
-    let extra_scroller = ProbedBox {
-        id: "extra-scroller".to_owned(),
-        kind: SCROLLER,
-        text: String::new(),
-        rect: to_rect(tc.draw(rect_tuple())),
-    };
+    let extra_scroller =
+        boxed("extra-scroller", SCROLLER, to_rect(tc.draw(rect_tuple())));
     let mut with_scroller = boxes.clone();
     with_scroller.push(extra_scroller);
     if target.in_scroller(&boxes) {
@@ -233,21 +216,10 @@ fn vertical_band_around_a_scroller_partitions_inside_from_outside(
     let w = tc.draw(span());
     let viewport = tc.draw(span());
 
-    let y_in = tc.draw(
-        gs::floats::<f32>()
-            .min_value(scroller.top() - 0.5)
-            .max_value(scroller.bottom() + 0.5)
-            .allow_nan(false)
-            .allow_infinity(false),
-    );
+    let y_in =
+        tc.draw(finite_float(scroller.top() - 0.5, scroller.bottom() + 0.5));
     let max_h = (scroller.bottom() + 0.5 - y_in).max(0.);
-    let h_in = tc.draw(
-        gs::floats::<f32>()
-            .min_value(0.)
-            .max_value(max_h)
-            .allow_nan(false)
-            .allow_infinity(false),
-    );
+    let h_in = tc.draw(finite_float(0., max_h));
     let inside = ProbeRect {
         x,
         y: y_in,
@@ -262,13 +234,7 @@ fn vertical_band_around_a_scroller_partitions_inside_from_outside(
         viewport
     ));
 
-    let gap = tc.draw(
-        gs::floats::<f32>()
-            .min_value(1.25)
-            .max_value(200.)
-            .allow_nan(false)
-            .allow_infinity(false),
-    );
+    let gap = tc.draw(finite_float(1.25, 200.));
     let below = ProbeRect {
         x,
         y: scroller.bottom() + gap,

@@ -17,7 +17,6 @@ use crate::{
     Cancellation,
     ClientVm,
     Failure,
-    FailureKind,
     Phase,
     Program,
     list_page,
@@ -122,16 +121,27 @@ impl Collection {
 
     /// Selectable composer descriptors without their private inner wrappers.
     pub fn composer_heads(&self) -> Vec<ClientContribution> {
-        self.runtime.ordered.iter()
-            .filter(|entry| entry.point == Point::Composer)
+        self.runtime
+            .ordered
+            .iter()
             .filter(|entry| {
-                !self.runtime.index.values().any(|candidate| {
-                    matches!(candidate, Declaration::Composer { wraps: Some(wraps), .. }
-                        if wraps == entry.id.contribution.as_str())
-                })
+                entry.point == Point::Composer
+                    && !self.is_wrapped_composer(entry.id.contribution.as_str())
             })
             .map(|entry| entry.id.clone())
             .collect()
+    }
+
+    fn is_wrapped_composer(&self, id: &str) -> bool {
+        self.runtime.index.values().any(|declaration| {
+            matches!(
+                declaration,
+                Declaration::Composer {
+                    wraps: Some(wraps),
+                    ..
+                } if wraps == id
+            )
+        })
     }
 
     pub(crate) fn module(&self) -> &str {
@@ -153,28 +163,23 @@ impl Collection {
     ) -> Result<ClientContribution, Failure> {
         let mut found = self.contributions().iter().filter(|entry| {
             let candidate = entry.id.contribution.as_str();
-            entry.point == point && match id {
-                Some(id) => candidate == id,
-                None if point == Point::Composer => {
-                    !self.runtime.index.values().any(|declaration| {
-                        matches!(declaration, Declaration::Composer { wraps: Some(wraps), .. }
-                            if wraps == candidate)
-                    })
+            entry.point == point
+                && match id {
+                    Some(id) => candidate == id,
+                    None if point == Point::Composer => {
+                        !self.is_wrapped_composer(candidate)
+                    }
+                    None => true,
                 }
-                None => true,
-            }
         });
         match (found.next(), found.next()) {
             (Some(entry), None) => Ok(entry.id.clone()),
-            _ => Err(Failure {
-                package: self.program().package.clone(),
-                source: format!("src/{}.luau", self.module()),
-                phase: Phase::Load,
-                kind: FailureKind::Runtime,
-                message: format!(
-                    "expected one {point:?} contribution for ID {id:?}"
-                ),
-            }),
+            _ => Err(Failure::runtime(
+                self.program().package.clone(),
+                format!("src/{}.luau", self.module()),
+                Phase::Load,
+                format!("expected one {point:?} contribution for ID {id:?}"),
+            )),
         }
     }
 

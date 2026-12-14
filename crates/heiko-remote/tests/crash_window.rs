@@ -16,8 +16,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::Path,
     time::Duration,
 };
 
@@ -28,25 +27,19 @@ use heiko_remote::{
     Dot,
     Down,
     FeedCursor,
-    Payload,
-    Server,
-    ServerConfig,
     ServerEvent,
     ServerHandle,
-    SystemClock,
     client,
     outbox::Outbox,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
+use crate::support::{p, pair_with_snapshot, start_server};
+
 const WAIT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(30);
 const STATE_FILE: &str = "host_state.cbor";
-
-fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
-    Payload::encode_wire(v).unwrap()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Edit {
@@ -120,29 +113,18 @@ struct Harness {
 impl Harness {
     async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (handle, mut events) = start_server(dir.path()).await;
-        let address = Address {
-            host: "127.0.0.1".into(),
-            port: handle.local_addr().port(),
-        };
+        let (handle, mut events, address) = start_server(dir.path()).await;
         let outbox = Outbox::new(0);
-        let code = handle.pairing_code(address.clone());
-        let (mut phone, credentials) = client::pair(
+        let (mut phone, credentials) = pair_with_snapshot(
+            &handle,
+            &mut events,
             &address,
-            code.fingerprint,
-            &code.secret,
             "Pixel",
             outbox.replica(),
+            vec![p("snapshot")],
+            WAIT,
         )
-        .await
-        .unwrap();
-        loop {
-            let event = timeout(WAIT, events.recv()).await.unwrap().unwrap();
-            if let ServerEvent::NeedSnapshot { conn, .. } = event {
-                handle.snapshot(conn, vec![p("snapshot")]);
-                break;
-            }
-        }
+        .await;
         let Down::Snapshot { seq, .. } =
             timeout(WAIT, phone.recv()).await.unwrap().unwrap().unwrap()
         else {
@@ -165,8 +147,14 @@ impl Harness {
         }
     }
 
-    fn dir_path(&self) -> PathBuf {
-        self.dir.path().to_path_buf()
+    fn persist(&mut self, up: &PendingUp) {
+        self.host_state
+            .apply_and_persist(self.dir.path(), up.dot, &up.edit);
+    }
+
+    fn persist_and_ack(&mut self, up: &PendingUp) {
+        self.persist(up);
+        self.handle.ack_up(up.dot);
     }
 
     /// Phone enqueues a new edit in its durable outbox and sends it if connected.
@@ -228,31 +216,44 @@ impl Harness {
         !self.pending_ups.is_empty()
     }
 
-    /// Reads any `Down` frames available on the phone connection within `wait`.
-    async fn drain_phone_downs(&mut self, wait: Duration) {
-        while let Some(phone) = self.phone.as_mut() {
-            match timeout(wait, phone.recv()).await {
-                Err(_) => break,
-                Ok(Ok(Some(Down::Ack { up }))) => {
-                    for item in self.outbox.pending() {
-                        if let Some(id) = item.id()
-                            && id <= up
-                        {
-                            self.acked_by_phone.insert(id);
-                        }
-                    }
-                    self.outbox.taken(up);
-                }
-                Ok(Ok(Some(down))) => {
-                    if let Some(seq) = down.seq() {
-                        self.last_cursor = Some(phone.cursor(seq));
+    fn on_down(&mut self, down: Down) {
+        match down {
+            Down::Ack { up } => {
+                for item in self.outbox.pending() {
+                    if let Some(id) = item.id()
+                        && id <= up
+                    {
+                        self.acked_by_phone.insert(id);
                     }
                 }
-                Ok(Ok(None) | Err(_)) => {
-                    self.phone = None;
-                    break;
+                self.outbox.taken(up);
+            }
+            down => {
+                if let (Some(seq), Some(phone)) = (down.seq(), &self.phone) {
+                    self.last_cursor = Some(phone.cursor(seq));
                 }
             }
+        }
+    }
+
+    async fn recv_phone(&mut self, wait: Duration) -> Result<Option<Down>, ()> {
+        let Some(phone) = self.phone.as_mut() else {
+            return Ok(None);
+        };
+        match timeout(wait, phone.recv()).await {
+            Err(_) => Err(()),
+            Ok(Ok(Some(down))) => Ok(Some(down)),
+            Ok(Ok(None) | Err(_)) => {
+                self.phone = None;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Reads any `Down` frames available on the phone connection within `wait`.
+    async fn drain_phone_downs(&mut self, wait: Duration) {
+        while let Ok(Some(down)) = self.recv_phone(wait).await {
+            self.on_down(down);
         }
     }
 
@@ -260,31 +261,17 @@ impl Harness {
     async fn wait_for_phone_ack(&mut self, target_up: u64) -> bool {
         let deadline = tokio::time::Instant::now() + WAIT;
         while !self.acked_by_phone.contains(&target_up) {
-            let Some(phone) = self.phone.as_mut() else {
+            if self.phone.is_none() {
                 return false;
-            };
+            }
             let rem =
                 deadline.saturating_duration_since(tokio::time::Instant::now());
             if rem.is_zero() {
                 return false;
             }
-            match timeout(rem, phone.recv()).await {
-                Ok(Ok(Some(Down::Ack { up }))) => {
-                    for item in self.outbox.pending() {
-                        if let Some(id) = item.id()
-                            && id <= up
-                        {
-                            self.acked_by_phone.insert(id);
-                        }
-                    }
-                    self.outbox.taken(up);
-                }
-                Ok(Ok(Some(down))) => {
-                    if let Some(seq) = down.seq() {
-                        self.last_cursor = Some(phone.cursor(seq));
-                    }
-                }
-                Ok(Ok(None) | Err(_)) | Err(_) => {
+            match self.recv_phone(rem).await {
+                Ok(Some(down)) => self.on_down(down),
+                Ok(None) | Err(()) => {
                     self.phone = None;
                     return false;
                 }
@@ -306,8 +293,8 @@ impl Harness {
             .flatten()
             .is_some()
         {}
-        let (handle, events) = start_server(self.dir.path()).await;
-        self.address.port = handle.local_addr().port();
+        let (handle, events, address) = start_server(self.dir.path()).await;
+        self.address = address;
         self.credentials.address = self.address.clone();
         self.handle = handle;
         self.events = events;
@@ -340,32 +327,17 @@ impl Harness {
         self.phone = Some(phone);
         // Handle `NeedSnapshot` on the restarted server so the connection is ready.
         let deadline = tokio::time::Instant::now() + WAIT;
-        while tokio::time::Instant::now() < deadline {
+        while tokio::time::Instant::now() < deadline && self.phone.is_some() {
             self.drain_server_events();
-            let Some(phone) = self.phone.as_mut() else {
-                break;
-            };
-            match timeout(Duration::from_millis(40), phone.recv()).await {
-                Ok(Ok(Some(Down::Snapshot { seq, .. }))) => {
-                    self.last_cursor = Some(phone.cursor(seq));
-                    break;
-                }
-                Ok(Ok(Some(Down::Ack { up }))) => {
-                    for item in self.outbox.pending() {
-                        if let Some(id) = item.id()
-                            && id <= up
-                        {
-                            self.acked_by_phone.insert(id);
-                        }
-                    }
-                    self.outbox.taken(up);
-                }
-                Ok(Ok(Some(down))) => {
-                    if let Some(seq) = down.seq() {
-                        self.last_cursor = Some(phone.cursor(seq));
+            match self.recv_phone(Duration::from_millis(40)).await {
+                Ok(Some(down)) => {
+                    let is_snapshot = matches!(down, Down::Snapshot { .. });
+                    self.on_down(down);
+                    if is_snapshot {
+                        break;
                     }
                 }
-                _ => break,
+                Ok(None) | Err(()) => break,
             }
         }
     }
@@ -402,19 +374,6 @@ impl Harness {
     }
 }
 
-async fn start_server(
-    dir: &Path,
-) -> (ServerHandle, UnboundedReceiver<ServerEvent>) {
-    Server::start(ServerConfig {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        dir: dir.to_owned(),
-        host: "desk".into(),
-        clock: Arc::new(SystemClock),
-    })
-    .await
-    .unwrap()
-}
-
 /// Fault injection 1: crash after `ServerEvent::Up` dispatch, BEFORE durable
 /// host state persistence and BEFORE `ack_up`.
 #[tokio::test(flavor = "multi_thread")]
@@ -440,9 +399,7 @@ async fn crash_before_persist_leaves_edit_unacked_and_replayable() {
         "replayed Up dispatched after restart"
     );
     let up = h.pending_ups.pop_front().unwrap();
-    let dir = h.dir_path();
-    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
-    h.handle.ack_up(up.dot);
+    h.persist_and_ack(&up);
     assert!(h.wait_for_phone_ack(id).await);
     assert!(h.outbox.is_empty());
 
@@ -466,8 +423,7 @@ async fn crash_after_persist_before_executed_recovers_without_duplicate() {
 
     // Host persists durable state, then crashes BEFORE calling `ack_up`.
     let up = h.pending_ups.pop_front().unwrap();
-    let dir = h.dir_path();
-    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
+    h.persist(&up);
 
     h.drain_phone_downs(QUIET).await;
     assert!(!h.acked_by_phone.contains(&id));
@@ -485,10 +441,7 @@ async fn crash_after_persist_before_executed_recovers_without_duplicate() {
     h.reconnect_phone().await;
     assert!(h.wait_for_up().await);
     let replayed = h.pending_ups.pop_front().unwrap();
-    let dir = h.dir_path();
-    h.host_state
-        .apply_and_persist(&dir, replayed.dot, &replayed.edit);
-    h.handle.ack_up(replayed.dot);
+    h.persist_and_ack(&replayed);
     assert!(h.wait_for_phone_ack(id).await);
     assert!(h.outbox.is_empty());
     h.assert_invariants();
@@ -504,8 +457,7 @@ async fn crash_after_executed_before_ack_deduplicates_replay_and_recovers() {
     assert!(h.wait_for_up().await);
 
     let up = h.pending_ups.pop_front().unwrap();
-    let dir = h.dir_path();
-    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
+    h.persist(&up);
 
     // Drop the phone's socket BEFORE `ack_up` so the phone never reads `Down::Ack`,
     // then confirm `ack_up` so `phones.cbor` commits `executed` before crash.
@@ -560,9 +512,7 @@ async fn crash_after_ack_is_recoverable_from_durable_state() {
     assert!(h.wait_for_up().await);
 
     let up = h.pending_ups.pop_front().unwrap();
-    let dir = h.dir_path();
-    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
-    h.handle.ack_up(up.dot);
+    h.persist_and_ack(&up);
     assert!(h.wait_for_phone_ack(id).await);
     assert!(
         h.outbox.is_empty(),
@@ -599,9 +549,7 @@ async fn out_of_order_commit_never_cumulatively_acks_uncommitted_earlier_edit()
     assert_eq!(up2.edit.id, id2);
 
     // Commit edit 2 FIRST while edit 1 is still uncommitted.
-    let dir = h.dir_path();
-    h.host_state.apply_and_persist(&dir, up2.dot, &up2.edit);
-    h.handle.ack_up(up2.dot);
+    h.persist_and_ack(&up2);
 
     // Phone MUST NOT receive `Down::Ack { up: 2 }` while edit 1 is pending!
     h.drain_phone_downs(QUIET).await;
@@ -624,10 +572,7 @@ async fn out_of_order_commit_never_cumulatively_acks_uncommitted_earlier_edit()
     assert!(h.wait_for_up().await);
     let replayed = h.pending_ups.pop_front().unwrap();
     assert_eq!(replayed.edit.id, id1);
-    let dir = h.dir_path();
-    h.host_state
-        .apply_and_persist(&dir, replayed.dot, &replayed.edit);
-    h.handle.ack_up(replayed.dot);
+    h.persist_and_ack(&replayed);
     assert!(h.wait_for_phone_ack(id1).await);
     assert!(h.outbox.is_empty());
     h.assert_invariants();
@@ -664,9 +609,7 @@ async fn run_crash_model(steps: Vec<CrashStep>) {
             CrashStep::PersistAndAck => {
                 h.drain_server_events();
                 if let Some(up) = h.pending_ups.pop_front() {
-                    let dir = h.dir_path();
-                    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
-                    h.handle.ack_up(up.dot);
+                    h.persist_and_ack(&up);
                     h.drain_phone_downs(QUIET).await;
                 }
             }
@@ -684,16 +627,14 @@ async fn run_crash_model(steps: Vec<CrashStep>) {
             CrashStep::CrashAfterPersistBeforeExecuted => {
                 h.drain_server_events();
                 if let Some(up) = h.pending_ups.pop_front() {
-                    let dir = h.dir_path();
-                    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
+                    h.persist(&up);
                 }
                 h.force_restart().await;
             }
             CrashStep::CrashAfterExecutedBeforeAck => {
                 h.drain_server_events();
                 if let Some(up) = h.pending_ups.pop_front() {
-                    let dir = h.dir_path();
-                    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
+                    h.persist(&up);
                     h.phone = None;
                     h.handle.ack_up(up.dot);
                 }
@@ -702,9 +643,7 @@ async fn run_crash_model(steps: Vec<CrashStep>) {
             CrashStep::CrashAfterAck => {
                 h.drain_server_events();
                 if let Some(up) = h.pending_ups.pop_front() {
-                    let dir = h.dir_path();
-                    h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
-                    h.handle.ack_up(up.dot);
+                    h.persist_and_ack(&up);
                     h.drain_phone_downs(QUIET).await;
                 }
                 h.force_restart().await;
@@ -732,9 +671,7 @@ async fn run_crash_model(steps: Vec<CrashStep>) {
             h.drain_server_events();
         }
         while let Some(up) = h.pending_ups.pop_front() {
-            let dir = h.dir_path();
-            h.host_state.apply_and_persist(&dir, up.dot, &up.edit);
-            h.handle.ack_up(up.dot);
+            h.persist_and_ack(&up);
         }
         h.drain_phone_downs(QUIET).await;
     }

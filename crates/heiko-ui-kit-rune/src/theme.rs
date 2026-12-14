@@ -246,12 +246,6 @@ pub fn heiko_kit() -> rune_kit::Kit {
 /// Builds a [`rune_kit::Kit`] from a [`Theme`].
 pub fn kit_from_theme(t: &Theme) -> rune_kit::Kit {
     let mut kit = rune_kit::Kit::neutral(true);
-    let ring = |c: Color| Shadow {
-        spread: 1.0,
-        color: c,
-        inset: true,
-        ..Shadow::default()
-    };
 
     kit.dark = true;
     kit.c = rune_kit::Palette {
@@ -353,13 +347,13 @@ pub fn kit_from_theme(t: &Theme) -> rune_kit::Kit {
     };
 
     let mut elev = rune_kit::Elevation::default();
-    elev.raised = vec![ring(t.border_strong)];
-    elev.floating = vec![shadow_menu(t), ring(t.border_strong)];
-    elev.overlay = vec![shadow_menu(t), ring(t.border_strong)];
-    elev.button_neutral = vec![ring(t.border_strong)];
-    elev.elements = vec![ring(t.border)];
+    elev.raised = vec![shadow_ring(t.border_strong)];
+    elev.floating = vec![shadow_menu(t), shadow_ring(t.border_strong)];
+    elev.overlay = vec![shadow_menu(t), shadow_ring(t.border_strong)];
+    elev.button_neutral = vec![shadow_ring(t.border_strong)];
+    elev.elements = vec![shadow_ring(t.border)];
     elev.md = vec![shadow_menu(t)];
-    kit.elevation = elev.with_input(vec![ring(t.border_strong)]);
+    kit.elevation = elev.with_input(vec![shadow_ring(t.border_strong)]);
 
     kit.ty = rune_kit::Type {
         ui: text_style(Type::BASE),

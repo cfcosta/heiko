@@ -4,10 +4,18 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use common::assert_grammar;
+use common::{
+    RunPlugin,
+    assert_grammar,
+    drain_run,
+    echo_text_tool,
+    memory_store,
+    tool_result_text,
+    user_texts,
+};
 use heiko_agent::{
     agent::{Agent, AgentError},
-    error::{PluginError, ToolError},
+    error::PluginError,
     event::{LimitKind, RunEvent, StopReason},
     limits::Limits,
     plugin::{
@@ -21,7 +29,7 @@ use heiko_agent::{
         ToolCall,
         ToolResultView,
     },
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::{AgentTool, ToolOutput},
 };
 use heiko_ai::{
     message::{
@@ -201,69 +209,6 @@ impl PluginRun for ProbeRun {
     }
 }
 
-/// Echoes its `text` argument.
-struct Echo {
-    schema: Value,
-}
-
-impl Echo {
-    fn new() -> Self {
-        Self {
-            schema: json!({
-                "type": "object",
-                "properties": {"text": {"type": "string"}},
-                "required": ["text"],
-            }),
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for Echo {
-    fn name(&self) -> &str {
-        "echo"
-    }
-    fn description(&self) -> &str {
-        "Echoes its text."
-    }
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-    async fn call(
-        &self,
-        args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Ok(ToolOutput::text(args["text"].as_str().unwrap_or_default()))
-    }
-}
-
-fn user_texts(message: &Message) -> Vec<String> {
-    match message {
-        Message::User(user) => match &user.content {
-            UserContent::Text(text) => vec![text.clone()],
-            UserContent::Blocks(blocks) => blocks
-                .iter()
-                .map(|block| match block {
-                    InputBlock::Text(text) => text.text.clone(),
-                    InputBlock::Image(_) => "<image>".into(),
-                })
-                .collect(),
-        },
-        other => panic!("expected a user message, got {other:?}"),
-    }
-}
-
-fn tool_result_text(message: &Message) -> String {
-    match message {
-        Message::ToolResult(result) => match &result.content[0] {
-            InputBlock::Text(text) => text.text.clone(),
-            InputBlock::Image(_) => "<image>".into(),
-        },
-        other => panic!("expected a tool result, got {other:?}"),
-    }
-}
-
 /// `start` shapes the run's settings and first message before the session
 /// opens. Plugins start in registration order, and each sees what the
 /// ones before it set.
@@ -292,7 +237,7 @@ fn start_shapes_the_run() {
             .instructions("Be thorough.")
             .plugin(first.clone())
             .plugin(second.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let outcome = agent
             .run(
                 heiko_agent::agent::Input::new("what color?").workflow("w1"),
@@ -347,7 +292,7 @@ fn a_failed_start_fails_the_run() {
         let agent = Agent::new(model.clone())
             .plugin(broken)
             .plugin(later.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let run = agent.start("hi", &store);
         let id = run.id();
         let error = run.outcome().await.unwrap_err();
@@ -377,7 +322,7 @@ fn a_failed_start_finishes_the_plugins_started_before() {
         let agent = Agent::new(ScriptedModel::new())
             .plugin(earlier.clone())
             .plugin(broken);
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let error = agent.start("hi", &store).outcome().await.unwrap_err();
         let finished = earlier.finished.lock().unwrap().clone();
         assert_eq!(
@@ -401,10 +346,10 @@ fn tools_and_tool_hooks_are_per_run() {
                 .turn(|t| t.text("done"))
         };
         let probe = Probe {
-            tools: vec![Arc::new(Echo::new())],
+            tools: vec![Arc::new(echo_text_tool())],
             ..Probe::named("guard")
         };
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let (a, b) = (script(), script());
         let run_a = Agent::new(a.clone())
             .plugin(probe.clone())
@@ -454,7 +399,7 @@ fn continuations_are_capped_at(wanted: u32, cap: u32) {
         let agent = Agent::new(model.clone())
             .limits(Limits::default().max_continuations(cap))
             .plugin(probe.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let mut run = agent.start("go", &store);
         let mut events = Vec::new();
         {
@@ -521,13 +466,13 @@ fn charged_usage_counts() {
             .turn(|t| t.text("done"));
         let probe = Probe {
             charge: Some(charge),
-            tools: vec![Arc::new(Echo::new())],
+            tools: vec![Arc::new(echo_text_tool())],
             ..Probe::named("judge")
         };
         let agent = Agent::new(model.clone())
             .limits(Limits::default().max_tokens(1000))
             .plugin(probe);
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let outcome = agent.run("go", &store).await.unwrap();
         assert_eq!(outcome.stop, StopReason::Limit(LimitKind::Tokens));
         assert_eq!(outcome.usage.cost.total, 1.25);
@@ -584,7 +529,7 @@ fn charges_are_kept_per_plugin(tc: hegel::TestCase) {
         for probe in &probes {
             agent = agent.plugin(probe.clone());
         }
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let mut run = agent.start("go", &store);
         let mut events = Vec::new();
         {
@@ -675,7 +620,7 @@ fn published_bodies_are_reported_and_recorded(tc: hegel::TestCase) {
             publish: bodies.clone(),
             ..Probe::named("publisher")
         };
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let mut run = Agent::new(model)
             .with_loop(driver.clone())
             .plugin(probe)
@@ -724,7 +669,7 @@ fn records_reach_forks() {
             ..Probe::named("ledger")
         };
         let agent = Agent::new(model.clone()).plugin(probe.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let root = agent.run("first", &store).await.unwrap();
         let fork = agent
             .fork(&root.checkpoint())
@@ -762,23 +707,7 @@ fn records_reach_forks() {
 /// failure is reported as an event, and the run stops and finishes.
 #[test]
 fn a_failing_before_stop_is_reported_and_stops() {
-    struct Failing;
-
-    #[async_trait]
-    impl Plugin for Failing {
-        fn name(&self) -> &str {
-            "failing"
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(FailingRun))
-        }
-    }
-
+    #[derive(Clone)]
     struct FailingRun;
 
     #[async_trait]
@@ -796,19 +725,10 @@ fn a_failing_before_stop_is_reported_and_stops() {
         let model = ScriptedModel::new().turn(|t| t.text("done"));
         let later = Probe::named("later");
         let agent = Agent::new(model.clone())
-            .plugin(Failing)
+            .plugin(RunPlugin::new("failing", FailingRun))
             .plugin(later.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let mut run = agent.start("go", &store);
-        let mut events = Vec::new();
-        {
-            use futures_util::StreamExt;
-            let mut stream = run.events();
-            while let Some(event) = stream.next().await {
-                events.push(event);
-            }
-        }
-        let outcome = run.outcome().await.unwrap();
+        let store = memory_store().await;
+        let (events, outcome) = drain_run(agent.start("go", &store)).await;
         assert_eq!(outcome.stop, StopReason::Stop);
         assert_grammar(&events);
         let errors: Vec<(&str, &str)> = events
@@ -918,20 +838,18 @@ impl PluginRun for Pruner {
     }
 }
 
-/// Collects a run's events and outcome.
+/// Collects a run's events and outcome, optionally steering it immediately.
 async fn run_to_end(
     agent: &Agent,
     store: &Store,
     input: &str,
     steer: Option<&str>,
 ) -> (Vec<RunEvent>, heiko_agent::agent::Outcome) {
-    use futures_util::StreamExt;
-    let mut run = agent.start(input, store);
+    let run = agent.start(input, store);
     if let Some(steer) = steer {
         run.steer(steer);
     }
-    let events = run.events().collect().await;
-    (events, run.outcome().await.unwrap())
+    drain_run(run).await
 }
 
 /// A rewrite between turns replaces the working transcript: the next
@@ -953,10 +871,10 @@ fn a_rewrite_replaces_the_transcript() {
         };
         let watcher = Watcher::default();
         let agent = Agent::new(model.clone())
-            .tool(Echo::new())
+            .tool(echo_text_tool())
             .plugin(pruner.clone())
-            .plugin(watcher.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+            .plugin(RunPlugin::new("watcher", watcher.clone()));
+        let store = memory_store().await;
         let (events, outcome) =
             run_to_end(&agent, &store, "go", Some("then this")).await;
         assert_grammar(&events);
@@ -1043,9 +961,9 @@ fn a_bad_rewrite_is_rejected() {
             .turn(|t| t.tool_call("echo", json!({"text": "x"})))
             .turn(|t| t.text("done"));
         let agent = Agent::new(model.clone())
-            .tool(Echo::new())
+            .tool(echo_text_tool())
             .plugin(Pruner::new(Prune::DropLast));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let (events, outcome) = run_to_end(&agent, &store, "go", None).await;
         assert_eq!(outcome.text, "done");
         assert_eq!(model.requests()[1].transcript.len(), 3);
@@ -1097,11 +1015,11 @@ fn the_first_rewrite_takes_an_overflow() {
             ..Pruner::new(Prune::KeepLastUser)
         };
         let agent = Agent::new(model.clone())
-            .tool(Echo::new())
+            .tool(echo_text_tool())
             .plugin(declines.clone())
             .plugin(prunes.clone())
             .plugin(later.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let (events, outcome) =
             run_to_end(&agent, &store, "go", Some("then this")).await;
         assert_eq!(outcome.text, "done");
@@ -1153,7 +1071,7 @@ fn a_fork_is_offered_its_context_before_it_asks() {
             ..Pruner::new(Prune::KeepLastUser)
         };
         let agent = Agent::new(model.clone()).plugin(pruner.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let (_, outcome) = run_to_end(&agent, &store, "go", None).await;
         assert_eq!(pruner.offered.lock().unwrap().clone(), []);
 
@@ -1179,21 +1097,6 @@ fn a_fork_is_offered_its_context_before_it_asks() {
 #[derive(Clone, Default)]
 struct Watcher {
     seen: Arc<Mutex<Vec<(usize, usize)>>>,
-}
-
-#[async_trait]
-impl Plugin for Watcher {
-    fn name(&self) -> &str {
-        "watcher"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(self.clone()))
-    }
 }
 
 #[async_trait]
@@ -1246,7 +1149,7 @@ impl Plugin for Picker {
     }
 
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
-        vec![Arc::new(Echo::new())]
+        vec![Arc::new(echo_text_tool())]
     }
 
     async fn start(
@@ -1304,7 +1207,7 @@ fn before_request_picks_each_turns_effort() {
             .reasoning(Medium)
             .plugin(broken)
             .plugin(picker.clone());
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let (events, outcome) = run_to_end(&agent, &store, "go", None).await;
         assert_eq!(outcome.stop, StopReason::Stop);
         assert_grammar(&events);
@@ -1336,6 +1239,7 @@ fn before_request_picks_each_turns_effort() {
 }
 
 mod side_ask_tests {
+    use crate::common::memory_store;
     use std::{
         sync::{
             Arc,
@@ -1627,7 +1531,7 @@ mod side_ask_tests {
         };
 
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let outcome = Agent::new(provider.clone())
                 .plugin(plugin.clone())
                 .run("go", &store)
@@ -1690,7 +1594,7 @@ mod side_ask_tests {
                 Arc::new(Observer::new(Admission::CancelWhileWaiting));
             let plugin = SideAsk::observed(waiting.clone());
             let scripted = ScriptedModel::new();
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let _ = Agent::new(scripted.clone())
                 .plugin(plugin.clone())
                 .run("go", &store)
@@ -1710,7 +1614,7 @@ mod side_ask_tests {
                 scripted.clone(),
             )));
             let plugin = SideAsk::observed(in_flight.clone());
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let _ = Agent::new(scripted.clone())
                 .plugin(plugin.clone())
                 .run("go", &store)
@@ -1756,7 +1660,7 @@ fn plugins_see_what_a_run_inherits() {
         .turn(|t| t.text("forked"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let agent = Agent::new(llm).plugin(Inherits(seen.clone()));
         let first = agent.run("start", &store).await.unwrap();
         let checkpoint = first.checkpoint();
@@ -1856,7 +1760,7 @@ fn an_idle_compaction_starts_only_the_plugins_that_take_part() {
             });
         let probe = Probe::named("probe");
         let idle = IdleSummary::default();
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let alone = Agent::new(model.clone()).plugin(probe.clone());
         let (_, outcome) = run_to_end(&alone, &store, "go", Some("more")).await;
         let started = probe.log().len();
@@ -1990,7 +1894,7 @@ fn an_idle_compaction_of_a_run_resumed_meanwhile_stores_nothing() {
         let model = ScriptedModel::new()
             .turn(|t| t.text("first"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let agent = Agent::new(model.clone());
         let (_, outcome) = run_to_end(&agent, &store, "go", Some("more")).await;
         let before = store.transcript(&outcome.run.0).await.unwrap();
@@ -2023,9 +1927,6 @@ struct ImageEditor {
     mode: ImageEdit,
 }
 
-struct EmptyRun;
-impl PluginRun for EmptyRun {}
-
 #[derive(Debug, Clone, Copy)]
 enum ImageEdit {
     Keep,
@@ -2057,7 +1958,7 @@ impl Plugin for ImageEditor {
             ImageEdit::Append => plan.images.push(added()),
             ImageEdit::Replace => plan.images = vec![added()],
         }
-        Ok(Box::new(EmptyRun))
+        Ok(Box::new(()))
     }
 }
 
@@ -2067,7 +1968,7 @@ fn run_with_image_editor(
 ) -> (Vec<String>, Vec<String>) {
     block_on(async {
         let model = ScriptedModel::new().turn(|t| t.text("ok"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let plugin = ImageEditor {
             seen: seen.clone(),
@@ -2165,21 +2066,6 @@ fn before_request_can_reset_effort_back_to_model_default() {
     struct ToggleEffort;
 
     #[async_trait]
-    impl Plugin for ToggleEffort {
-        fn name(&self) -> &str {
-            "toggle-effort"
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut heiko_agent::plugin::RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(self.clone()))
-        }
-    }
-
-    #[async_trait]
     impl PluginRun for ToggleEffort {
         async fn before_request(
             &mut self,
@@ -2198,10 +2084,10 @@ fn before_request_can_reset_effort_back_to_model_default() {
         let model = ScriptedModel::new()
             .turn(|t| t.tool_call("echo", json!({"text": "1"})))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let outcome = Agent::new(model.clone())
-            .tool(Echo::new())
-            .plugin(ToggleEffort)
+            .tool(echo_text_tool())
+            .plugin(RunPlugin::new("toggle-effort", ToggleEffort))
             .run("hi", &store)
             .await
             .unwrap();
@@ -2226,21 +2112,6 @@ fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
         name: &'static str,
         target_chars: usize,
         called: Arc<Mutex<u32>>,
-    }
-
-    #[async_trait]
-    impl Plugin for PartialPruner {
-        fn name(&self) -> &str {
-            self.name
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut heiko_agent::plugin::RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(self.clone()))
-        }
     }
 
     #[async_trait]
@@ -2296,20 +2167,26 @@ fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
             .turn(|t| t.tool_call("echo", json!({"text": "tail"})))
             .turn(|t| t.error("context_length_exceeded", "too long"))
             .turn(|t| t.text("recovered"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let outcome = Agent::new(model.clone())
             .model(&model_id)
-            .tool(Echo::new())
-            .plugin(PartialPruner {
-                name: "pruner",
-                target_chars: still_over,
-                called: p1_called.clone(),
-            })
-            .plugin(PartialPruner {
-                name: "compactor",
-                target_chars: 16,
-                called: p2_called.clone(),
-            })
+            .tool(echo_text_tool())
+            .plugin(RunPlugin::new(
+                "pruner",
+                PartialPruner {
+                    name: "pruner",
+                    target_chars: still_over,
+                    called: p1_called.clone(),
+                },
+            ))
+            .plugin(RunPlugin::new(
+                "compactor",
+                PartialPruner {
+                    name: "compactor",
+                    target_chars: 16,
+                    called: p2_called.clone(),
+                },
+            ))
             .run("go", &store)
             .await
             .unwrap();
@@ -2319,47 +2196,32 @@ fn rewrite_context_falls_through_on_overflow_when_still_over_window() {
     });
 }
 
+#[derive(Clone)]
+struct FinishReports(Vec<Value>);
+
+#[async_trait]
+impl PluginRun for FinishReports {
+    async fn finish(&mut self, _run: &FinishedRun<'_>, ctx: &PluginCtx) {
+        for body in &self.0 {
+            ctx.report(body.clone());
+        }
+    }
+}
+
 /// Reports emitted during `PluginRun::finish` (after `RunEnd` already
 /// went out on the event stream) are returned on `Outcome::finish_reports`
 /// without breaking the `RunStart ... RunEnd` event grammar.
 #[test]
 fn finish_reports_are_returned_on_outcome_without_breaking_event_grammar() {
-    struct FinishReporter;
-
-    #[async_trait]
-    impl Plugin for FinishReporter {
-        fn name(&self) -> &str {
-            "finish-reporter"
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(FinishReporterRun))
-        }
-    }
-
-    struct FinishReporterRun;
-
-    #[async_trait]
-    impl PluginRun for FinishReporterRun {
-        async fn finish(&mut self, _run: &FinishedRun<'_>, ctx: &PluginCtx) {
-            ctx.report(json!({ "kind": "view", "band": null }));
-        }
-    }
-
     block_on(async {
-        use futures_util::StreamExt as _;
-
         let model = ScriptedModel::new().turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let mut run =
-            Agent::new(model).plugin(FinishReporter).start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
+        let store = memory_store().await;
+        let agent = Agent::new(model).plugin(RunPlugin::new(
+            "finish-reporter",
+            FinishReports(vec![json!({ "kind": "view", "band": null })]),
+        ));
+        let (events, outcome) = drain_run(agent.start("go", &store)).await;
         assert_grammar(&events);
-        let outcome = run.outcome().await.unwrap();
         assert_eq!(
             outcome.finish_reports,
             vec![(
@@ -2376,43 +2238,7 @@ fn finish_reports_are_returned_on_outcome_without_breaking_event_grammar() {
 /// emits anything after `RunEnd`.
 #[hegel::test(test_cases = 30)]
 fn finish_reports_preserve_order_and_event_grammar(tc: hegel::TestCase) {
-    use futures_util::StreamExt as _;
     use hegel::generators as gs;
-
-    struct BatchReporter {
-        name: String,
-        bodies: Vec<Value>,
-    }
-
-    #[async_trait]
-    impl Plugin for BatchReporter {
-        fn name(&self) -> &str {
-            &self.name
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(BatchReporterRun {
-                bodies: self.bodies.clone(),
-            }))
-        }
-    }
-
-    struct BatchReporterRun {
-        bodies: Vec<Value>,
-    }
-
-    #[async_trait]
-    impl PluginRun for BatchReporterRun {
-        async fn finish(&mut self, _run: &FinishedRun<'_>, ctx: &PluginCtx) {
-            for body in &self.bodies {
-                ctx.report(body.clone());
-            }
-        }
-    }
 
     let plugin_count =
         tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
@@ -2428,20 +2254,18 @@ fn finish_reports_preserve_order_and_event_grammar(tc: hegel::TestCase) {
             expected.push((Arc::from(name.as_str()), body.clone()));
             bodies.push(body);
         }
-        specs.push(BatchReporter { name, bodies });
+        specs.push((name, bodies));
     }
 
     block_on(async {
         let model = ScriptedModel::new().turn(|t| t.text("ok"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let mut agent = Agent::new(model);
-        for plugin in specs {
-            agent = agent.plugin(plugin);
+        for (name, bodies) in specs {
+            agent = agent.plugin(RunPlugin::new(name, FinishReports(bodies)));
         }
-        let mut run = agent.start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
+        let (events, outcome) = drain_run(agent.start("go", &store)).await;
         assert_grammar(&events);
-        let outcome = run.outcome().await.unwrap();
         assert_eq!(outcome.finish_reports, expected);
     });
 }
@@ -2455,38 +2279,9 @@ fn finish_reports_preserve_order_and_event_grammar(tc: hegel::TestCase) {
 fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
     tc: hegel::TestCase,
 ) {
-    use futures_util::StreamExt as _;
     use hegel::generators as gs;
 
     #[derive(Clone)]
-    struct ComposedPlugin {
-        name: String,
-        deny_even: bool,
-        rewrite: bool,
-        charge: bool,
-    }
-
-    #[async_trait]
-    impl Plugin for ComposedPlugin {
-        fn name(&self) -> &str {
-            &self.name
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(ComposedRun {
-                name: self.name.clone(),
-                deny_even: self.deny_even,
-                rewrite: self.rewrite,
-                charge: self.charge,
-                did_rewrite: false,
-            }))
-        }
-    }
-
     struct ComposedRun {
         name: String,
         deny_even: bool,
@@ -2578,11 +2373,12 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
     for p in 0..plugin_count {
         let rewrite = tc.draw(gs::booleans());
         let charge = rewrite && tc.draw(gs::booleans());
-        specs.push(ComposedPlugin {
+        specs.push(ComposedRun {
             name: format!("comp-{p}"),
             deny_even: tc.draw(gs::booleans()),
             rewrite,
             charge,
+            did_rewrite: false,
         });
     }
     let tool_turns = tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
@@ -2623,18 +2419,17 @@ fn multiple_plugins_compose_deterministically_with_rewrites_denials_and_records(
                 }
             }
 
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let mut agent = Agent::new(llm.clone())
                 .clock(std::sync::Arc::new(|| 1_700_000_000_000))
-                .tool(Echo::new());
+                .tool(echo_text_tool());
             for p in &specs {
-                agent = agent.plugin(p.clone());
+                agent = agent.plugin(RunPlugin::new(p.name.clone(), p.clone()));
             }
-            let mut run = agent.start("go", &store);
+            let run = agent.start("go", &store);
             let id = run.id();
-            let events: Vec<RunEvent> = run.events().collect().await;
+            let (events, _outcome) = drain_run(run).await;
             assert_grammar(&events);
-            let _outcome = run.outcome().await.unwrap();
 
             let transcript = store.transcript(&id.0).await.unwrap();
             let mut records = Vec::new();

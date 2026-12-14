@@ -27,68 +27,31 @@ use heiko_agent::{
     agent::Agent,
     error::{PluginError, ToolError},
     event::RunEvent,
-    plugin::{
-        ContextView,
-        Plugin,
-        PluginCtx,
-        PluginRun,
-        Rewrite,
-        RunPlan,
-        Trigger,
-    },
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    plugin::{ContextView, PluginCtx, PluginRun, Rewrite, Trigger},
+    tool::ToolOutput,
 };
 use heiko_ai::message::{AssistantBlock, Message, UserContent, UserMessage};
 use heiko_testing::{block_on, block_on_io, scripted::ScriptedModel};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::common::stored;
+use crate::common::{FnTool, RunPlugin, memory_store, stored};
 
-struct SimpleTool {
-    name: &'static str,
-    fail: bool,
-    schema: Value,
-}
-
-impl SimpleTool {
-    fn new(name: &'static str, fail: bool) -> Self {
-        Self {
-            name,
-            fail,
-            schema: json!({
-                "type": "object",
-                "properties": { "n": { "type": "integer" } },
-                "additionalProperties": true
-            }),
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for SimpleTool {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn description(&self) -> &str {
-        "test tool"
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        if self.fail {
-            Err(ToolError::other("boom"))
-        } else {
-            Ok(ToolOutput::text(args.to_string()))
-        }
-    }
+fn simple_tool(name: &'static str, fail: bool) -> FnTool {
+    FnTool::sync(
+        name,
+        json!({
+            "type": "object",
+            "properties": { "n": { "type": "integer" } },
+            "additionalProperties": true
+        }),
+        move |args, _| {
+            if fail {
+                Err(ToolError::other("boom"))
+            } else {
+                Ok(ToolOutput::text(args.to_string()))
+            }
+        },
+    )
 }
 
 /// Checks provider wire invariants on an outbound request's transcript.
@@ -182,10 +145,10 @@ fn every_outbound_request_has_valid_tool_call_pairing() {
         }
 
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let agent = Agent::new(llm.clone())
-                .tool(SimpleTool::new("ok_tool", false))
-                .tool(SimpleTool::new("fail_tool", true));
+                .tool(simple_tool("ok_tool", false))
+                .tool(simple_tool("fail_tool", true));
 
             let first = agent.run("start", &store).await.unwrap();
             let mut active = first.run.clone();
@@ -257,9 +220,9 @@ fn fork_and_mutate_never_alters_parent_transcript() {
         }
 
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let agent =
-                Agent::new(llm.clone()).tool(SimpleTool::new("echo", false));
+                Agent::new(llm.clone()).tool(simple_tool("echo", false));
 
             let parent = agent.run("parent prompt", &store).await.unwrap();
             let parent_entries_before =
@@ -305,39 +268,6 @@ fn fork_and_mutate_never_alters_parent_transcript() {
     });
 }
 
-/// Tool that sleeps a small virtual duration so mid-tool-batch `steer()`
-/// and `cancel()` interleavings are reliably exercised under paused time.
-struct DelayedTool {
-    delay_ms: u64,
-    schema: Value,
-}
-
-#[async_trait]
-impl AgentTool for DelayedTool {
-    fn name(&self) -> &str {
-        "work"
-    }
-
-    fn description(&self) -> &str {
-        "delayed tool"
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        if self.delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
-        }
-        Ok(ToolOutput::text(args.to_string()))
-    }
-}
-
 /// Invariant 1: Mid-flight `steer()` and `cancel()` at any drawn point
 /// (during streaming text, mid-tool-batch, or between turns) always leave
 /// both every outbound request and the persisted SQLite transcript — as
@@ -376,11 +306,15 @@ fn steer_and_cancel_mid_flight_preserve_wire_validity() {
             .turn(|t| t.text("resumed ok"));
 
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
-            let agent = Agent::new(llm.clone()).tool(DelayedTool {
-                delay_ms: 15,
-                schema: json!({"type": "object"}),
-            });
+            let store = memory_store().await;
+            let agent = Agent::new(llm.clone()).tool(FnTool::new(
+                "work",
+                json!({"type": "object"}),
+                |args, _| async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    Ok(ToolOutput::text(args.to_string()))
+                },
+            ));
 
             let mut run = agent.start("initial prompt", &store);
             let id = run.id();
@@ -483,21 +417,6 @@ struct RecordingCompactor {
 }
 
 #[async_trait]
-impl Plugin for RecordingCompactor {
-    fn name(&self) -> &str {
-        "rec-compactor"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(self.clone()))
-    }
-}
-
-#[async_trait]
 impl PluginRun for RecordingCompactor {
     async fn rewrite_context(
         &mut self,
@@ -551,7 +470,7 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
         let compact_a_after = tc.draw(gs::booleans());
 
         block_on_io(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let seq = Arc::new(AtomicUsize::new(0));
 
             let make_agent =
@@ -570,8 +489,8 @@ fn deep_fork_tree_with_context_rewrites_preserves_isolation_and_records() {
                     };
                     (
                         Agent::new(llm.clone())
-                            .tool(SimpleTool::new("echo", false))
-                            .plugin(plugin),
+                            .tool(simple_tool("echo", false))
+                            .plugin(RunPlugin::new("rec-compactor", plugin)),
                         llm,
                     )
                 };

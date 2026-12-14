@@ -10,7 +10,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::files::AccountId;
-use crate::files::{create_private_dir_async, write_private_async};
+use crate::files::{
+    create_private_dir_async,
+    ignore_not_found,
+    load_json_entries_async,
+    remove_if_exists_async,
+    write_private_async,
+};
 
 /// One saved OpenRouter sign-in record.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,38 +98,15 @@ impl Store {
     }
 
     pub async fn remove(&self, id: &AccountId) -> io::Result<()> {
-        let path = self.account_path(id);
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err),
-        }
+        remove_if_exists_async(&self.account_path(id)).await
     }
 
     pub async fn accounts(&self) -> io::Result<Vec<AccountRecord>> {
-        let mut out = Vec::new();
-        let mut entries = match tokio::fs::read_dir(&self.root).await {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Ok(out);
-            }
-            Err(err) => return Err(err),
-        };
-        while let Some(entry) = entries.next_entry().await? {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if !name.starts_with("account-") || !name.ends_with(".json") {
-                continue;
-            }
-            if let Ok(bytes) = tokio::fs::read(entry.path()).await
-                && let Ok(record) =
-                    serde_json::from_slice::<AccountRecord>(&bytes)
-            {
-                out.push(record);
-            }
-        }
+        let mut out: Vec<AccountRecord> =
+            load_json_entries_async(&self.root, |name| {
+                name.starts_with("account-") && name.ends_with(".json")
+            })
+            .await?;
         out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         Ok(out)
     }
@@ -165,19 +148,15 @@ fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> io::Result<T> {
 fn read_json_sync<T: for<'de> Deserialize<'de>>(
     path: &Path,
 ) -> io::Result<Option<T>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(parse_json(&bytes)?)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }
+    ignore_not_found(std::fs::read(path))?
+        .map(|bytes| parse_json(&bytes))
+        .transpose()
 }
 
 async fn read_json_async<T: for<'de> Deserialize<'de>>(
     path: &Path,
 ) -> io::Result<Option<T>> {
-    match tokio::fs::read(path).await {
-        Ok(bytes) => Ok(Some(parse_json(&bytes)?)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }
+    ignore_not_found(tokio::fs::read(path).await)?
+        .map(|bytes| parse_json(&bytes))
+        .transpose()
 }

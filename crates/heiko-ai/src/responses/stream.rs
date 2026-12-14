@@ -310,18 +310,16 @@ impl StreamProcessor {
         if self.phase.is_finished() {
             return events;
         }
-        self.step(Step::Terminal, &mut events);
         // Nothing but `Start` went out: the turn can be sent again.
         let class = classify(&Failure::Transport {
             before_first_event: self.next_index == 0,
         });
-        events.push(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: "WebSocket stream closed before response.completed"
-                .to_owned(),
-            usage: Usage::default(),
+        self.emit_error(
+            "WebSocket stream closed before response.completed",
+            Usage::default(),
             class,
-        });
+            &mut events,
+        );
         events
     }
 
@@ -360,6 +358,22 @@ impl StreamProcessor {
         });
     }
 
+    fn emit_error(
+        &mut self,
+        message: impl Into<String>,
+        usage: Usage,
+        class: Class,
+        events: &mut Vec<AssistantEvent>,
+    ) {
+        self.step(Step::Terminal, events);
+        events.push(AssistantEvent::Error {
+            reason: ErrorReason::Error,
+            message: message.into(),
+            usage,
+            class,
+        });
+    }
+
     fn alloc_index(&mut self) -> usize {
         let index = self.next_index;
         self.next_index += 1;
@@ -388,15 +402,13 @@ impl StreamProcessor {
         if matches!(item_type, "reasoning" | "message" | "function_call")
             && !self.slots.is_empty()
         {
-            events.push(AssistantEvent::Error {
-                reason: ErrorReason::Error,
-                message: "The response opened an output item while another \
-                          was still open"
-                    .to_owned(),
-                usage: Usage::default(),
-                class: Class::Fatal,
-            });
-            self.step(Step::Terminal, events);
+            self.emit_error(
+                "The response opened an output item while another \
+                 was still open",
+                Usage::default(),
+                Class::Fatal,
+                events,
+            );
             return;
         }
         match item_type {
@@ -474,17 +486,12 @@ impl StreamProcessor {
         self.create_slot(output_index, item, events);
     }
 
-    fn handle_thinking_delta(
+    fn push_thinking_delta(
         &mut self,
-        frame: &Value,
+        output_index: u64,
+        delta: &str,
         events: &mut Vec<AssistantEvent>,
     ) {
-        let (Some(output_index), Some(delta)) = (
-            output_index(frame),
-            frame.get("delta").and_then(Value::as_str),
-        ) else {
-            return;
-        };
         if let Some(Slot::Thinking { index, accumulated }) =
             self.slots.get_mut(&output_index)
         {
@@ -496,22 +503,23 @@ impl StreamProcessor {
         }
     }
 
+    fn handle_thinking_delta(
+        &mut self,
+        frame: &Value,
+        events: &mut Vec<AssistantEvent>,
+    ) {
+        if let Some((output_index, delta)) = output_delta(frame) {
+            self.push_thinking_delta(output_index, delta, events);
+        }
+    }
+
     fn handle_thinking_part_done(
         &mut self,
         frame: &Value,
         events: &mut Vec<AssistantEvent>,
     ) {
-        let Some(output_index) = output_index(frame) else {
-            return;
-        };
-        if let Some(Slot::Thinking { index, accumulated }) =
-            self.slots.get_mut(&output_index)
-        {
-            accumulated.push_str("\n\n");
-            events.push(AssistantEvent::ThinkingDelta {
-                index: *index,
-                delta: "\n\n".to_owned(),
-            });
+        if let Some(output_index) = output_index(frame) {
+            self.push_thinking_delta(output_index, "\n\n", events);
         }
     }
 
@@ -520,10 +528,7 @@ impl StreamProcessor {
         frame: &Value,
         events: &mut Vec<AssistantEvent>,
     ) {
-        let (Some(output_index), Some(delta)) = (
-            output_index(frame),
-            frame.get("delta").and_then(Value::as_str),
-        ) else {
+        let Some((output_index, delta)) = output_delta(frame) else {
             return;
         };
         if let Some(Slot::Text { index }) = self.slots.get(&output_index) {
@@ -539,10 +544,7 @@ impl StreamProcessor {
         frame: &Value,
         events: &mut Vec<AssistantEvent>,
     ) {
-        let (Some(output_index), Some(delta)) = (
-            output_index(frame),
-            frame.get("delta").and_then(Value::as_str),
-        ) else {
+        let Some((output_index, delta)) = output_delta(frame) else {
             return;
         };
         if let Some(Slot::ToolCall {
@@ -720,9 +722,9 @@ impl StreamProcessor {
             )),
         };
         let tool_call = self.phase.tool_call();
-        self.step(Step::Terminal, events);
         match outcome {
             TerminalOutcome::Done(reason) => {
+                self.step(Step::Terminal, events);
                 let reason = if reason == DoneReason::Stop && tool_call {
                     DoneReason::ToolUse
                 } else {
@@ -735,12 +737,7 @@ impl StreamProcessor {
                 });
             }
             TerminalOutcome::Error(message) => {
-                events.push(AssistantEvent::Error {
-                    reason: ErrorReason::Error,
-                    message,
-                    usage,
-                    class: Class::Fatal,
-                });
+                self.emit_error(message, usage, Class::Fatal, events);
             }
         }
     }
@@ -779,18 +776,12 @@ impl StreamProcessor {
         } else {
             "Unknown error (no error details in response)".to_owned()
         };
-        self.step(Step::Terminal, events);
         let class = classify(&Failure::Api {
             code: self.error_code.as_deref(),
             kind: error.and_then(|e| e.get("type")).and_then(Value::as_str),
             status: None,
         });
-        events.push(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message,
-            usage: Usage::default(),
-            class,
-        });
+        self.emit_error(message, Usage::default(), class, events);
     }
 
     fn handle_error(
@@ -813,7 +804,6 @@ impl StreamProcessor {
             .or_else(|| frame.get("detail").and_then(Value::as_str))
             .unwrap_or("");
         let code_text = code.unwrap_or("unknown");
-        self.step(Step::Terminal, events);
         let class = classify(&Failure::Api {
             code,
             kind: field("type"),
@@ -822,21 +812,24 @@ impl StreamProcessor {
                 .and_then(Value::as_u64)
                 .and_then(|status| u16::try_from(status).ok()),
         });
-        events.push(AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: if refuses_model(message, &self.model) {
-                unavailable_model(&self.model)
-            } else {
-                format!("Error Code {code_text}: {message}")
-            },
-            usage: Usage::default(),
-            class,
-        });
+        let message = if refuses_model(message, &self.model) {
+            unavailable_model(&self.model)
+        } else {
+            format!("Error Code {code_text}: {message}")
+        };
+        self.emit_error(message, Usage::default(), class, events);
     }
 }
 
 fn output_index(frame: &Value) -> Option<u64> {
     frame.get("output_index").and_then(Value::as_u64)
+}
+
+fn output_delta(frame: &Value) -> Option<(u64, &str)> {
+    Some((
+        output_index(frame)?,
+        frame.get("delta").and_then(Value::as_str)?,
+    ))
 }
 
 fn response_field_str<'a>(frame: &'a Value, field: &str) -> Option<&'a str> {

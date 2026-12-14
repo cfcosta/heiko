@@ -19,31 +19,27 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::PermissionsExt as _,
     path::Path,
-    sync::Arc,
     time::Duration,
 };
 
 use hegel::{TestCase, generators as gs};
 use heiko_remote::{
-    Address,
     Dot,
     Down,
     FeedCursor,
-    Payload,
     ReplicaId,
-    Server,
-    ServerConfig,
     ServerEvent,
     ServerHandle,
-    SystemClock,
     client,
     devices,
     outbox::Outbox,
 };
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
-fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
-    Payload::encode_wire(v).unwrap()
+use crate::support::{p, pair_with_snapshot, start_server};
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Runtime::new().unwrap().block_on(future)
 }
 
 /// How long an answer may take before the test says none came.
@@ -171,37 +167,18 @@ impl World {
 
 async fn run(steps: Vec<Step>) {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, mut events) = Server::start(ServerConfig {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        dir: dir.path().to_owned(),
-        host: "desk".into(),
-        clock: Arc::new(SystemClock),
-    })
-    .await
-    .unwrap();
-    let address = Address {
-        host: "127.0.0.1".into(),
-        port: handle.local_addr().port(),
-    };
+    let (handle, mut events, address) = start_server(dir.path()).await;
     let outbox = Outbox::new(0);
-    let code = handle.pairing_code(address.clone());
-    let (phone, credentials) = client::pair(
+    let (phone, credentials) = pair_with_snapshot(
+        &handle,
+        &mut events,
         &address,
-        code.fingerprint,
-        &code.secret,
         "Pixel",
         outbox.replica(),
+        vec![p("everything")],
+        WAIT,
     )
-    .await
-    .unwrap();
-    // Taken here rather than by `World`, which has no phone yet.
-    loop {
-        let event = timeout(WAIT, events.recv()).await.unwrap().unwrap();
-        if let ServerEvent::NeedSnapshot { conn, .. } = event {
-            handle.snapshot(conn, vec![p("everything")]);
-            break;
-        }
-    }
+    .await;
     let mut world = World {
         handle,
         events,
@@ -270,7 +247,7 @@ fn a_request_is_taken_once_even_if_saving_fails(tc: TestCase) {
         ]))
         .max_size(8),
     );
-    tokio::runtime::Runtime::new().unwrap().block_on(run(steps));
+    block_on(run(steps));
 }
 
 /// A request the computer could not save is not answered as taken when
@@ -279,9 +256,7 @@ fn a_request_is_taken_once_even_if_saving_fails(tc: TestCase) {
 /// taken.
 #[test]
 fn a_request_not_saved_is_taken_when_sent_again() {
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(run(vec![Step::Full, Step::Ask]));
+    block_on(run(vec![Step::Full, Step::Ask]));
 }
 
 /// A request after one the computer could not save, on the same
@@ -289,12 +264,7 @@ fn a_request_not_saved_is_taken_when_sent_again() {
 /// would tell the phone the earlier one was taken too.
 #[test]
 fn a_request_after_one_not_saved_does_not_answer_for_it() {
-    tokio::runtime::Runtime::new().unwrap().block_on(run(vec![
-        Step::Full,
-        Step::Ask,
-        Step::Free,
-        Step::Ask,
-    ]));
+    block_on(run(vec![Step::Full, Step::Ask, Step::Free, Step::Ask]));
 }
 
 /// What happens to the computer's disk and its phones, in turn, while
@@ -322,18 +292,7 @@ fn on_disk(dir: &Path) -> Vec<heiko_remote::Device> {
 
 async fn meet(steps: Vec<Meet>) {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _events) = Server::start(ServerConfig {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        dir: dir.path().to_owned(),
-        host: "desk".into(),
-        clock: Arc::new(SystemClock),
-    })
-    .await
-    .unwrap();
-    let address = Address {
-        host: "127.0.0.1".into(),
-        port: handle.local_addr().port(),
-    };
+    let (handle, _events, address) = start_server(dir.path()).await;
     let mut code = handle.pairing_code(address.clone());
     // The model: whether the code shown last still pairs, and the
     // phones paired, by their device ids.
@@ -432,9 +391,7 @@ fn a_hello_not_saved_changes_nothing(tc: TestCase) {
         ]))
         .max_size(8),
     );
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(meet(steps));
+    block_on(meet(steps));
 }
 
 /// A phone that pairs while the computer cannot save is not among its
@@ -442,9 +399,7 @@ fn a_hello_not_saved_changes_nothing(tc: TestCase) {
 /// saving failed, and the phone only sent away.
 #[test]
 fn a_phone_paired_but_not_saved_is_not_there() {
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(meet(vec![Meet::Full, Meet::Pair]));
+    block_on(meet(vec![Meet::Full, Meet::Pair]));
 }
 
 /// The pairing code a phone could not pair with, because the computer
@@ -452,10 +407,5 @@ fn a_phone_paired_but_not_saved_is_not_there() {
 /// used up.
 #[test]
 fn a_code_not_saved_still_pairs() {
-    tokio::runtime::Runtime::new().unwrap().block_on(meet(vec![
-        Meet::Full,
-        Meet::Pair,
-        Meet::Free,
-        Meet::Pair,
-    ]));
+    block_on(meet(vec![Meet::Full, Meet::Pair, Meet::Free, Meet::Pair]));
 }

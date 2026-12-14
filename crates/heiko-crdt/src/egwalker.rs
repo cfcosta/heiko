@@ -229,34 +229,14 @@ impl EgText {
         if content.is_empty() {
             return EgText::new();
         }
-        let char_len = self.text.chars().count();
-        let clamped = pos.min(char_len);
-        let all_ready = self.all_events_ready();
-        let parents = if all_ready {
-            self.frontier()
-        } else {
-            self.ready_frontier()
-        };
-        let id = self.context.next_dot(replica);
-        let ev = TextEvent {
-            id,
-            parents,
-            op: TextOpKind::Insert {
+        let clamped = pos.min(self.text.chars().count());
+        self.record_local_op(
+            TextOpKind::Insert {
                 pos: u32::try_from(clamped).expect("draft fits in u32 chars"),
                 content: content.to_owned(),
             },
-        };
-        self.events.insert(id, ev.clone());
-        apply_op_linear(&mut self.text, &ev.op);
-        if all_ready {
-            if let Some(cache) = &mut self.critical_cache {
-                cache.suffix.insert(id);
-            }
-        } else {
-            self.critical_cache = None;
-        }
-        debug_assert_eq!(self.text, replay_events(&self.events, None));
-        Self::single_event_delta(ev)
+            replica,
+        )
     }
 
     /// Deletes `len` Unicode `char`s starting at `pos`, mutating `self` in
@@ -274,6 +254,22 @@ impl EgText {
         if clamped_len == 0 {
             return EgText::new();
         }
+        self.record_local_op(
+            TextOpKind::Delete {
+                pos: u32::try_from(clamped_pos)
+                    .expect("draft fits in u32 chars"),
+                len: u32::try_from(clamped_len)
+                    .expect("draft fits in u32 chars"),
+            },
+            replica,
+        )
+    }
+
+    fn record_local_op(
+        &mut self,
+        op: TextOpKind,
+        replica: ReplicaId,
+    ) -> EgText {
         let all_ready = self.all_events_ready();
         let parents = if all_ready {
             self.frontier()
@@ -281,16 +277,7 @@ impl EgText {
             self.ready_frontier()
         };
         let id = self.context.next_dot(replica);
-        let ev = TextEvent {
-            id,
-            parents,
-            op: TextOpKind::Delete {
-                pos: u32::try_from(clamped_pos)
-                    .expect("draft fits in u32 chars"),
-                len: u32::try_from(clamped_len)
-                    .expect("draft fits in u32 chars"),
-            },
-        };
+        let ev = TextEvent { id, parents, op };
         self.events.insert(id, ev.clone());
         apply_op_linear(&mut self.text, &ev.op);
         if all_ready {
@@ -764,7 +751,7 @@ enum PrepareState {
     Deleted(u32),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Item {
     id: NodeId,
     ch: char,
@@ -1013,6 +1000,131 @@ fn replay_suffix_from_text(
     surviving.into_iter().map(|(_, ch)| ch).collect()
 }
 
+/// Precomputes exact transitive ancestor bitsets `anc[i * words..(i+1)*words]`
+/// restricted to events inside `topo`.
+fn build_ancestor_bitsets(
+    events: &BTreeMap<Dot, TextEvent>,
+    topo: &[Dot],
+    idx_of: &HashMap<Dot, usize>,
+    words: usize,
+) -> Vec<u64> {
+    let mut anc = vec![0u64; topo.len() * words];
+    for (i, &dot) in topo.iter().enumerate() {
+        let row_start = i * words;
+        for &p in &events[&dot].parents {
+            if let Some(&p_idx) = idx_of.get(&p) {
+                set_bit(&mut anc[row_start..row_start + words], p_idx);
+                if p_idx < i {
+                    let (head, tail) = anc.split_at_mut(row_start);
+                    let p_start = p_idx * words;
+                    or_bits(
+                        &mut tail[..words],
+                        &head[p_start..p_start + words],
+                    );
+                }
+            }
+        }
+    }
+    anc
+}
+
+/// Moves the prepare-state cursor from `current_version` to `target` by
+/// retreating active events outside `target` in reverse topological order and
+/// advancing inactive events inside `target` in forward topological order.
+fn move_prepare_version(
+    events: &BTreeMap<Dot, TextEvent>,
+    topo: &[Dot],
+    event_items: &[Vec<NodeId>],
+    items: &mut [Item],
+    item_pos: &HashMap<NodeId, usize>,
+    current_version: &mut [u64],
+    target: &[u64],
+) {
+    if current_version == target {
+        return;
+    }
+    let words = current_version.len();
+    for w in (0..words).rev() {
+        let mut diff = current_version[w] & !target[w];
+        while diff != 0 {
+            let bit = 63 - (diff.leading_zeros() as usize);
+            let e = w * 64 + bit;
+            retreat_event(
+                &events[&topo[e]].op,
+                &event_items[e],
+                items,
+                item_pos,
+            );
+            diff &= !(1u64 << bit);
+        }
+        current_version[w] &= target[w];
+    }
+    for w in 0..words {
+        let mut diff = target[w] & !current_version[w];
+        while diff != 0 {
+            let bit = diff.trailing_zeros() as usize;
+            let e = w * 64 + bit;
+            advance_event(
+                &events[&topo[e]].op,
+                &event_items[e],
+                items,
+                item_pos,
+            );
+            diff &= diff - 1;
+        }
+        current_version[w] = target[w];
+    }
+}
+
+/// Applies `op` for `dot` against the current prepare state, recording affected
+/// [`NodeId`]s into `event_items`.
+fn apply_prepared_op(
+    dot: Dot,
+    op: &TextOpKind,
+    items: &mut Vec<Item>,
+    item_pos: &mut HashMap<NodeId, usize>,
+    event_items: &mut Vec<NodeId>,
+) {
+    match op {
+        TextOpKind::Insert { pos, content } => {
+            for (offset, ch) in content.chars().enumerate() {
+                let id = NodeId::Event(ItemId {
+                    dot,
+                    offset: u32::try_from(offset).expect("insert fits in u32"),
+                });
+                integrate_char(
+                    items,
+                    item_pos,
+                    (*pos as usize) + offset,
+                    id,
+                    ch,
+                );
+                event_items.push(id);
+            }
+        }
+        TextOpKind::Delete { pos, len } => {
+            let start = *pos as usize;
+            let count = *len as usize;
+            let mut visible = 0usize;
+            let mut deleted = 0usize;
+            for item in items.iter_mut() {
+                if item.prepare_state == PrepareState::Inserted {
+                    if visible >= start && deleted < count {
+                        item.effect_deleted = true;
+                        item.prepare_state = PrepareState::Deleted(1);
+                        event_items.push(item.id);
+                        deleted += 1;
+                        if deleted == count {
+                            break;
+                        }
+                    }
+                    visible += 1;
+                }
+            }
+        }
+    }
+}
+
 /// Runs the core Eg-walker prepare/effect replay on a single segment `topo`,
 /// seeded with surviving `placeholders` from a critical prefix (empty for full
 /// replay). Returns surviving `(NodeId, char)` pairs in document order.
@@ -1032,30 +1144,11 @@ fn replay_segment(
         idx_of.insert(dot, i);
     }
 
-    // Precompute exact transitive ancestor bitset `anc[i * words..(i+1)*words]`
-    // restricted to events inside this segment.
     let words = n.div_ceil(64);
-    let mut anc = vec![0u64; n * words];
+    let anc = build_ancestor_bitsets(events, topo, &idx_of, words);
     if let Some(s) = stats {
         s.crdt_events_visited += n;
         s.peak_anc_words = s.peak_anc_words.max(anc.len());
-    }
-    for (i, &dot) in topo.iter().enumerate() {
-        let ev = &events[&dot];
-        let row_start = i * words;
-        for &p in &ev.parents {
-            if let Some(&p_idx) = idx_of.get(&p) {
-                set_bit(&mut anc[row_start..row_start + words], p_idx);
-                if p_idx < i {
-                    let (head, tail) = anc.split_at_mut(row_start);
-                    let p_start = p_idx * words;
-                    or_bits(
-                        &mut tail[..words],
-                        &head[p_start..p_start + words],
-                    );
-                }
-            }
-        }
     }
 
     let mut items: Vec<Item> = Vec::with_capacity(placeholders.len() + n);
@@ -1079,87 +1172,22 @@ fn replay_segment(
 
     for (i, &dot) in topo.iter().enumerate() {
         let target = &anc[i * words..(i + 1) * words];
-
-        if current_version.as_slice() != target {
-            // 1. Retreat active events outside `Anc(i)` in REVERSE topological
-            //    order (so deletes always retreat before their inserts).
-            for w in (0..words).rev() {
-                let mut diff = current_version[w] & !target[w];
-                while diff != 0 {
-                    let bit = 63 - (diff.leading_zeros() as usize);
-                    let e = w * 64 + bit;
-                    retreat_event(
-                        &events[&topo[e]].op,
-                        &event_items[e],
-                        &mut items,
-                        &item_pos,
-                    );
-                    diff &= !(1u64 << bit);
-                }
-                current_version[w] &= target[w];
-            }
-
-            // 2. Advance inactive events inside `Anc(i)` in FORWARD topological
-            //    order (so inserts always advance before their deletes).
-            for w in 0..words {
-                let mut diff = target[w] & !current_version[w];
-                while diff != 0 {
-                    let bit = diff.trailing_zeros() as usize;
-                    let e = w * 64 + bit;
-                    advance_event(
-                        &events[&topo[e]].op,
-                        &event_items[e],
-                        &mut items,
-                        &item_pos,
-                    );
-                    diff &= diff - 1;
-                }
-                current_version[w] = target[w];
-            }
-        }
-
-        // 3. Apply `topo[i]` against the exact prepare state `Anc(i)`.
-        let ev = &events[&dot];
-        match &ev.op {
-            TextOpKind::Insert { pos, content } => {
-                for (offset, ch) in content.chars().enumerate() {
-                    let id = NodeId::Event(ItemId {
-                        dot,
-                        offset: u32::try_from(offset)
-                            .expect("insert fits in u32"),
-                    });
-                    integrate_char(
-                        &mut items,
-                        &mut item_pos,
-                        (*pos as usize) + offset,
-                        id,
-                        ch,
-                    );
-                    event_items[i].push(id);
-                }
-            }
-            TextOpKind::Delete { pos, len } => {
-                let start = *pos as usize;
-                let count = *len as usize;
-                let mut visible = 0usize;
-                let mut deleted = 0usize;
-                for item in &mut items {
-                    if item.prepare_state == PrepareState::Inserted {
-                        if visible >= start && deleted < count {
-                            item.effect_deleted = true;
-                            item.prepare_state = PrepareState::Deleted(1);
-                            event_items[i].push(item.id);
-                            deleted += 1;
-                            if deleted == count {
-                                break;
-                            }
-                        }
-                        visible += 1;
-                    }
-                }
-            }
-        }
-
+        move_prepare_version(
+            events,
+            topo,
+            &event_items,
+            &mut items,
+            &item_pos,
+            &mut current_version,
+            target,
+        );
+        apply_prepared_op(
+            dot,
+            &events[&dot].op,
+            &mut items,
+            &mut item_pos,
+            &mut event_items[i],
+        );
         set_bit(&mut current_version, i);
     }
 
@@ -1496,13 +1524,18 @@ impl DraftSlot {
     /// Maximum [`Hlc`] across `cleared_at` and `active` (for advancing a
     /// receiver's [`HlcClock`]).
     pub fn max_hlc(&self) -> Option<Hlc> {
-        let active = self.active.as_ref().map(|a| a.epoch.max(a.last_edit));
-        match (self.cleared_at, active) {
-            (Some(c), Some(a)) => Some(c.max(a)),
-            (Some(c), None) => Some(c),
-            (None, Some(a)) => Some(a),
-            (None, None) => None,
-        }
+        [
+            self.cleared_at,
+            self.active.as_ref().map(|a| a.epoch.max(a.last_edit)),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+    }
+
+    fn next_stamp(&self, replica: ReplicaId, stamp: Hlc) -> Hlc {
+        self.max_hlc()
+            .map_or(stamp, |prev| next_strictly_after(prev, stamp, replica))
     }
 
     /// Edits this draft to `new_text`, returning the minimal [`DraftSlot`]
@@ -1535,10 +1568,7 @@ impl DraftSlot {
                 }),
             });
         }
-        let epoch = match self.max_hlc() {
-            Some(prev) => next_strictly_after(prev, stamp, replica),
-            None => stamp,
-        };
+        let epoch = self.next_stamp(replica, stamp);
         let next = Self::new_active(new_text, replica, epoch);
         self.active = next.active.clone();
         Some(next)
@@ -1547,10 +1577,7 @@ impl DraftSlot {
     /// Clears this draft at a timestamp strictly greater than any previous
     /// stamp in this slot, returning a tiny `cleared_at`-only delta.
     pub fn clear(&mut self, replica: ReplicaId, stamp: Hlc) -> DraftSlot {
-        let clear_at = match self.max_hlc() {
-            Some(prev) => next_strictly_after(prev, stamp, replica),
-            None => stamp,
-        };
+        let clear_at = self.next_stamp(replica, stamp);
         self.cleared_at = Some(clear_at);
         Self::cleared(clear_at)
     }

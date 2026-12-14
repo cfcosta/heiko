@@ -1082,6 +1082,18 @@ impl HeadlessWorkspace {
         ups
     }
 
+    fn matching_merkle_session(
+        &mut self,
+        generation: u64,
+        domain: Domain,
+        target_root: Hash,
+    ) -> Option<&mut ClassBReconcileSession> {
+        let session = self.merkle_session.as_mut()?;
+        (session.generation == generation
+            && session.target_root(domain) == target_root)
+            .then_some(session)
+    }
+
     /// Processes a host `MerkleReply` batch against the active generation-pinned
     /// staged reconciler. Replies from superseded generations or failing
     /// root-to-bytes verification are rejected without mutating visible state.
@@ -1093,14 +1105,11 @@ impl HeadlessWorkspace {
         answers: &[(NibblePrefix, NodeSummary)],
         now: u64,
     ) -> MerkleReplyApplied {
-        let Some(session) = &mut self.merkle_session else {
+        let Some(session) =
+            self.matching_merkle_session(generation, domain, target_root)
+        else {
             return MerkleReplyApplied::default();
         };
-        if session.generation != generation
-            || session.target_root(domain) != target_root
-        {
-            return MerkleReplyApplied::default();
-        }
         let step = match session.reconciler_mut(domain).apply_reply(answers) {
             Ok(step) => step,
             Err(_) => {
@@ -1149,14 +1158,11 @@ impl HeadlessWorkspace {
         deleted: &[Vec<u8>],
         now: u64,
     ) -> MerkleReplyApplied {
-        let Some(session) = &mut self.merkle_session else {
+        let Some(session) =
+            self.matching_merkle_session(generation, domain, target_root)
+        else {
             return MerkleReplyApplied::default();
         };
-        if session.generation != generation
-            || session.target_root(domain) != target_root
-        {
-            return MerkleReplyApplied::default();
-        }
         if session
             .reconciler_mut(domain)
             .apply_put(&entries, chunks, deleted)
@@ -3115,27 +3121,7 @@ impl HeadlessWorkspace {
         if current == text {
             return None;
         }
-        let value =
-            (!text.is_empty()).then_some(serde_json::Value::String(text));
-        let event = UiEvent {
-            plugin: plugin.clone(),
-            key: key.clone(),
-            value: value.clone(),
-        };
-        let stamp = self.hlc.tick(now);
-        let delta = self.synced.crdt.set_ui(
-            plugin,
-            key,
-            value,
-            self.hlc.replica(),
-            stamp,
-        );
-        let synced = &mut *self.synced;
-        synced.crdt.project_ui(&mut synced.ui_state);
-        (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
-            event,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        })
+        self.write_draft(plugin, key, text, now)
     }
 
     /// Writes `text` as the draft `key`, an empty text clearing it, and
@@ -3146,16 +3132,26 @@ impl HeadlessWorkspace {
         text: String,
         now: u64,
     ) -> Option<WorkspaceEvent> {
+        self.write_draft(COMPOSER_DRAFT_PLUGIN.to_owned(), key, text, now)
+    }
+
+    fn write_draft(
+        &mut self,
+        plugin: String,
+        key: String,
+        text: String,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
         let value =
             (!text.is_empty()).then_some(serde_json::Value::String(text));
         let event = UiEvent {
-            plugin: COMPOSER_DRAFT_PLUGIN.to_owned(),
+            plugin: plugin.clone(),
             key: key.clone(),
             value: value.clone(),
         };
         let stamp = self.hlc.tick(now);
         let delta = self.synced.crdt.set_ui(
-            COMPOSER_DRAFT_PLUGIN,
+            plugin,
             key,
             value,
             self.hlc.replica(),
@@ -3262,7 +3258,7 @@ mod inbox_scope_tests {
 
     #[test]
     fn inbox_is_scoped_to_active_project_including_repo_resolved_runs() {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
         // `heiko-via-repo` leaves `run.project` empty so it must resolve via `repo-heiko`.
         ws.apply(
@@ -3321,7 +3317,7 @@ mod inbox_scope_tests {
 
     #[hegel::test(test_cases = 100)]
     fn project_scoped_inbox_never_leaks_across_projects(tc: TestCase) {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(2));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
         let heiko_has_run = tc.draw(gs::booleans());
         let docbert_has_run = tc.draw(gs::booleans());
@@ -3431,7 +3427,7 @@ mod plugin_ui_tests {
     /// when a draft is typed: the echo is older than the opening.
     #[test]
     fn an_older_echo_never_closes_what_was_opened_since() {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&echo("editor", None, 1_000), 1);
         let opened =
             ws.set_plugin_ui(PLUGIN, "editor", Some(json!({})), 2_000_000_000);
@@ -3455,7 +3451,7 @@ mod plugin_ui_tests {
     /// the last local write.
     #[hegel::test(test_cases = 150)]
     fn the_last_local_write_shows_whatever_older_echoes_arrive(tc: TestCase) {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(1));
         let mut last: Option<Value> = None;
         let mut wrote = false;
         let mut now: u64 = 1_000_000_000;

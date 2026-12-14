@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     agent::{Agent, AgentError},
-    error::{PluginError, ToolError},
+    error::PluginError,
     plugin::{
         ContextView,
         Plugin,
@@ -25,7 +25,7 @@ use heiko_agent::{
         RunPlan,
         Trigger,
     },
-    tool::{AgentTool, ToolCtx, ToolOutput},
+    tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::{Entry, Status};
@@ -34,9 +34,11 @@ use heiko_testing::{
     scripted::ScriptedModel,
     store::{FaultKind, FaultyStore, StoreOp},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::Connection;
 use tokio_util::sync::CancellationToken;
+
+use crate::common::{FnTool, echo_args_tool, memory_store};
 
 static CASE: AtomicUsize = AtomicUsize::new(0);
 
@@ -61,55 +63,19 @@ async fn execute(path: &Path, sql: &'static str) {
     sqlx::query(sql).execute(&mut connection).await.unwrap();
 }
 
-/// Breaks the store when called: the `messages` table goes away, so
-/// the turn that ran this tool cannot be stored.
-struct Sabotage {
-    path: PathBuf,
-    schema: Value,
+/// A tool that runs `sql` against `path` to break the store mid-run.
+fn sql_tool(name: &'static str, path: PathBuf, sql: &'static str) -> FnTool {
+    FnTool::new(name, json!({"type": "object"}), move |_, _| {
+        let path = path.clone();
+        async move {
+            execute(&path, sql).await;
+            Ok(ToolOutput::text("done"))
+        }
+    })
 }
 
-#[async_trait]
-impl AgentTool for Sabotage {
-    fn name(&self) -> &str {
-        "sabotage"
-    }
-    fn description(&self) -> &str {
-        "Breaks the store."
-    }
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-    async fn call(
-        &self,
-        _: Value,
-        _: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        execute(&self.path, "ALTER TABLE messages RENAME TO broken").await;
-        Ok(ToolOutput::text("done"))
-    }
-}
-
-/// Echoes, harmlessly.
-struct Echo(Value);
-
-#[async_trait]
-impl AgentTool for Echo {
-    fn name(&self) -> &str {
-        "echo"
-    }
-    fn description(&self) -> &str {
-        "Echoes."
-    }
-    fn parameters(&self) -> &Value {
-        &self.0
-    }
-    async fn call(
-        &self,
-        args: Value,
-        _: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Ok(ToolOutput::text(args.to_string()))
-    }
+fn sabotage(path: PathBuf) -> FnTool {
+    sql_tool("sabotage", path, "ALTER TABLE messages RENAME TO broken")
 }
 
 /// A write failure after a tool batch, against a model: a run makes a
@@ -143,14 +109,10 @@ fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
     let (path, dir) = database();
     block_on_io(async {
         let store = heiko_store_sqlite::open(&path).await.unwrap();
-        let schema = json!({"type": "object"});
         let agent = Agent::new(llm)
             .with_loop(driver.clone())
-            .tool(Echo(schema.clone()))
-            .tool(Sabotage {
-                path: path.clone(),
-                schema,
-            });
+            .tool(echo_args_tool())
+            .tool(sabotage(path.clone()));
         let run = agent.start("go", &store);
         let id = run.id();
         let error = run.outcome().await.unwrap_err();
@@ -209,10 +171,7 @@ fn a_run_whose_turn_could_not_be_stored_is_failed() {
     let (path, dir) = database();
     block_on_io(async {
         let store = heiko_store_sqlite::open(&path).await.unwrap();
-        let agent = Agent::new(llm).tool(Sabotage {
-            path: path.clone(),
-            schema: json!({"type": "object"}),
-        });
+        let agent = Agent::new(llm).tool(sabotage(path.clone()));
         let run = agent.start("go", &store);
         let id = run.id();
         let error = run.outcome().await.unwrap_err();
@@ -228,39 +187,6 @@ fn a_run_whose_turn_could_not_be_stored_is_failed() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Makes the store refuse to end runs as done.
-struct RefuseDone {
-    path: PathBuf,
-    schema: Value,
-}
-
-#[async_trait]
-impl AgentTool for RefuseDone {
-    fn name(&self) -> &str {
-        "refuse_done"
-    }
-    fn description(&self) -> &str {
-        "Breaks ending runs."
-    }
-    fn parameters(&self) -> &Value {
-        &self.schema
-    }
-    async fn call(
-        &self,
-        _: Value,
-        _: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        execute(
-            &self.path,
-            "CREATE TRIGGER refuse_done BEFORE UPDATE OF status ON runs
-             WHEN NEW.status = 'done'
-             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
-        )
-        .await;
-        Ok(ToolOutput::text("done"))
-    }
-}
-
 /// A run whose ending could not be stored sends no `RunEnd`: a
 /// subscriber never sees it done while the store has it failed.
 #[test]
@@ -272,10 +198,13 @@ fn a_run_whose_ending_could_not_be_stored_sends_no_run_end() {
     block_on_io(async {
         use futures_util::StreamExt;
         let store = heiko_store_sqlite::open(&path).await.unwrap();
-        let agent = Agent::new(llm).tool(RefuseDone {
-            path: path.clone(),
-            schema: json!({"type": "object"}),
-        });
+        let agent = Agent::new(llm).tool(sql_tool(
+            "refuse_done",
+            path.clone(),
+            "CREATE TRIGGER refuse_done BEFORE UPDATE OF status ON runs
+             WHEN NEW.status = 'done'
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+        ));
         let mut run = agent.start("go", &store);
         let id = run.id();
         let mut ends = Vec::new();
@@ -370,7 +299,7 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
     block_on_io(async {
         use futures_util::StreamExt;
 
-        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let inner = memory_store().await;
         let kind = FaultKind::database("injected store fault");
         let faulty = if sticky {
             FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
@@ -381,7 +310,7 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
 
         let agent = Agent::new(llm)
             .with_loop(driver.clone())
-            .tool(Echo(json!({"type": "object"})));
+            .tool(echo_args_tool());
         let mut run = agent.start("go", &store);
         let id = run.id();
 
@@ -464,9 +393,8 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
     follow_llm = follow_llm.turn(|t| t.text("follow done").usage(80, 8));
 
     block_on_io(async {
-        let inner = heiko_store_sqlite::memory().await.unwrap();
-        let schema = json!({"type": "object"});
-        let parent_agent = Agent::new(parent_llm).tool(Echo(schema.clone()));
+        let inner = memory_store().await;
+        let parent_agent = Agent::new(parent_llm).tool(echo_args_tool());
         let parent = parent_agent.run("parent go", &inner).await.unwrap();
 
         let parent_entries_before =
@@ -481,7 +409,7 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
             FaultyStore::wrap(inner.clone()).fail_at(fault_at, kind)
         };
         let store = faulty.as_store();
-        let follow_agent = Agent::new(follow_llm).tool(Echo(schema));
+        let follow_agent = Agent::new(follow_llm).tool(echo_args_tool());
 
         let outcome = if is_fork {
             follow_agent
@@ -543,7 +471,7 @@ fn store_fault_during_resume_or_fork_preserves_prior_history(tc: TestCase) {
 #[test]
 fn faulty_store_op_targeting_surfaces_exact_error_variants() {
     block_on_io(async {
-        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let inner = memory_store().await;
         let llm = ScriptedModel::new().turn(|t| t.text("ok"));
         let parent = Agent::new(llm).run("seed", &inner).await.unwrap();
 
@@ -656,10 +584,9 @@ fn store_fault_during_idle_compaction_preserves_run_and_costs(tc: TestCase) {
     llm = llm.turn(|t| t.text("compacted summary").cost(0.25).usage(40, 4));
 
     block_on_io(async {
-        let inner = heiko_store_sqlite::memory().await.unwrap();
-        let agent = Agent::new(llm)
-            .tool(Echo(json!({"type": "object"})))
-            .plugin(IdleCompactor);
+        let inner = memory_store().await;
+        let agent =
+            Agent::new(llm).tool(echo_args_tool()).plugin(IdleCompactor);
         let parent = agent.run("seed", &inner).await.unwrap();
 
         let transcript_before = inner.transcript(&parent.run.0).await.unwrap();
@@ -769,7 +696,7 @@ fn store_fault_during_subagent_spawn_never_corrupts_parent(tc: TestCase) {
         .turn(|t| t.text("parent finished").usage(100, 10));
 
     block_on_io(async {
-        let inner = heiko_store_sqlite::memory().await.unwrap();
+        let inner = memory_store().await;
         let kind = FaultKind::database("injected subagent store fault");
         let faulty = if sticky {
             FaultyStore::wrap(inner.clone()).fail_from(fault_at, kind)
@@ -835,7 +762,7 @@ impl heiko_ai::llm::Llm for OutOfReach {
 #[test]
 fn a_resume_that_cannot_start_keeps_the_run_as_it_ended() {
     block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let done =
             Agent::new(ScriptedModel::new().turn(|t| t.text("the answer")))
                 .run("ask", &store)

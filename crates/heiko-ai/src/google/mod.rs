@@ -104,15 +104,15 @@ impl OAuthClientConfig {
     /// Loads `HEIKO_GOOGLE_CLIENT_ID` and `HEIKO_GOOGLE_CLIENT_SECRET` from
     /// the process environment.
     pub fn from_env() -> Result<Self, GoogleError> {
-        let id = std::env::var(CLIENT_ID_ENV)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty());
-        let secret = std::env::var(CLIENT_SECRET_ENV)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty());
-        match (id, secret) {
+        let env_non_empty = |name| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| non_empty_trimmed(&v).map(ToOwned::to_owned))
+        };
+        match (
+            env_non_empty(CLIENT_ID_ENV),
+            env_non_empty(CLIENT_SECRET_ENV),
+        ) {
             (Some(client_id), Some(client_secret)) => Ok(Self {
                 client_id,
                 client_secret,
@@ -341,11 +341,10 @@ impl<D: Dialer> GoogleAuth<D> {
             tokens: Some(Tokens {
                 access_token: token.access_token,
                 refresh_token,
-                expires_at_ms: now
-                    .saturating_add(token.expires_in.saturating_mul(1000)),
+                expires_at_ms: add_secs_ms(now, token.expires_in),
                 refresh_expires_at_ms: token
                     .refresh_token_expires_in
-                    .map(|secs| now.saturating_add(secs.saturating_mul(1000))),
+                    .map(|secs| add_secs_ms(now, secs)),
                 scope,
             }),
             // Sign-in and refresh use separate server nonces, so the exchange
@@ -375,18 +374,15 @@ impl<D: Dialer> GoogleAuth<D> {
             .load_account(account)
             .await?
             .ok_or_else(|| GoogleError::NotSignedIn(account.clone()))?;
-        if let Some(tokens) = &record.tokens
-            && tokens.expires_at_ms > now_ms().saturating_add(REFRESH_SKEW_MS)
-        {
-            return Ok(tokens.access_token.clone());
+        if let Some(token) = fresh_access_token(&record) {
+            return Ok(token);
         }
         let _lock = self.store.lock(account).await?;
         // Another instance may have refreshed while this one waited.
         if let Some(record) = self.store.load_account(account).await?
-            && let Some(tokens) = &record.tokens
-            && tokens.expires_at_ms > now_ms().saturating_add(REFRESH_SKEW_MS)
+            && let Some(token) = fresh_access_token(&record)
         {
-            return Ok(tokens.access_token.clone());
+            return Ok(token);
         }
         let refreshed = self.refresh_locked(account).await?;
         refreshed
@@ -439,32 +435,21 @@ impl<D: Dialer> GoogleAuth<D> {
 
         if response.status == 400 {
             let err_code = parse_error_code(&response);
-            let retry_nonce = response
-                .header("dpop-nonce")
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(ToOwned::to_owned);
-            if err_code.as_deref() == Some("use_dpop_nonce")
-                && let Some(new_nonce) = retry_nonce
-            {
-                nonce = Some(new_nonce);
-                let retry_jti = random_token::<24>();
-                response = self
-                    .post_token(
-                        &form,
-                        &dpop_key,
-                        &retry_jti,
-                        nonce.as_deref(),
-                        0,
-                    )
-                    .await?;
-            } else if err_code.as_deref() == Some("invalid_dpop_proof")
-                && let Some(date) = response.header("date")
-                && let Ok(server_time) = httpdate::parse_http_date(date)
-                && let Ok(server_dur) = server_time.duration_since(UNIX_EPOCH)
-            {
-                let server_secs = server_dur.as_secs() as i64;
-                let skew_secs = server_secs - (now_ms() / 1000);
+            let retry_skew = match err_code.as_deref() {
+                Some("use_dpop_nonce") => {
+                    dpop_nonce(&response).map(|new_nonce| {
+                        nonce = Some(new_nonce);
+                        0
+                    })
+                }
+                Some("invalid_dpop_proof") => response
+                    .header("date")
+                    .and_then(|date| httpdate::parse_http_date(date).ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|dur| (dur.as_secs() as i64) - (now_ms() / 1000)),
+                _ => None,
+            };
+            if let Some(skew_secs) = retry_skew {
                 let retry_jti = random_token::<24>();
                 response = self
                     .post_token(
@@ -478,12 +463,7 @@ impl<D: Dialer> GoogleAuth<D> {
             }
         }
 
-        let rotated_nonce = response
-            .header("dpop-nonce")
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(ToOwned::to_owned)
-            .or(nonce);
+        let rotated_nonce = dpop_nonce(&response).or(nonce);
         let token = parse_token_response(&response, true)?;
         let scope_missing = token
             .scope
@@ -498,11 +478,10 @@ impl<D: Dialer> GoogleAuth<D> {
             refresh_token: token
                 .refresh_token
                 .unwrap_or(existing_tokens.refresh_token),
-            expires_at_ms: now
-                .saturating_add(token.expires_in.saturating_mul(1000)),
+            expires_at_ms: add_secs_ms(now, token.expires_in),
             refresh_expires_at_ms: token
                 .refresh_token_expires_in
-                .map(|secs| now.saturating_add(secs.saturating_mul(1000)))
+                .map(|secs| add_secs_ms(now, secs))
                 .or(existing_tokens.refresh_expires_at_ms),
             scope: token.scope.unwrap_or(existing_tokens.scope),
         });
@@ -734,6 +713,30 @@ pub(crate) fn validate_id_token(
         .map(ToOwned::to_owned);
 
     Ok(IdTokenIdentity { subject, email })
+}
+
+fn non_empty_trimmed(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn dpop_nonce(response: &Response) -> Option<String> {
+    response
+        .header("dpop-nonce")
+        .and_then(non_empty_trimmed)
+        .map(ToOwned::to_owned)
+}
+
+fn fresh_access_token(record: &AccountRecord) -> Option<String> {
+    record
+        .tokens
+        .as_ref()
+        .filter(|t| t.expires_at_ms > now_ms().saturating_add(REFRESH_SKEW_MS))
+        .map(|t| t.access_token.clone())
+}
+
+fn add_secs_ms(now: i64, secs: i64) -> i64 {
+    now.saturating_add(secs.saturating_mul(1000))
 }
 
 fn now_ms() -> i64 {

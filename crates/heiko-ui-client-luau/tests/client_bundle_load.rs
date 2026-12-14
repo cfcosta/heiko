@@ -237,28 +237,9 @@ fn client_bundle_load_rejects_incorrect_closures_sdk_and_effects_before_activati
 #[test]
 fn client_bundle_load_checks_service_grants_and_client_multi_contribution_from_the_same_archive()
  {
-    let mut metadata = metadata();
-    metadata.imports = serde_json::from_value(json!({
-        "tasks": {"service":"tracker.tasks","version":1,"queries":["list"],"commands":["finish"]}
-    })).unwrap();
-    let schema = ServiceContract::parse_json(r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row","offline":"queue"}}}}"#).unwrap();
-    let contracts = resolve(
-        &metadata.package,
-        &[],
-        &[PublishedService {
-            provider: PackageId::new("tracker"),
-            name: "tracker.tasks".into(),
-            schema: schema.0["tasks"].clone(),
-        }],
-        &BTreeMap::new(),
-        metadata.imports.clone(),
-        &Resolutions::new(),
-    )
-    .unwrap();
-    let Resolution::Available(pin) = &contracts["tasks"] else {
-        panic!("contract did not resolve")
-    };
-    let pins = BTreeMap::from([("tasks".to_owned(), pin.public.clone())]);
+    let (metadata, contracts, pins) = service_bundle_with(
+        r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row","offline":"queue"}}}}"#,
+    );
     let source = r#"
 local h = require('heiko')
 return h.ui.project_page({ id = 'list', title = 'Verified tasks',
@@ -622,7 +603,9 @@ const TASKS_WITH_NOTE: &str = r#"{
     }
 }"#;
 
-fn service_bundle() -> (
+fn service_bundle_with(
+    contract_json: &str,
+) -> (
     Metadata,
     Resolutions,
     BTreeMap<String, heiko_ui_client::resolve::PublicPin>,
@@ -631,7 +614,7 @@ fn service_bundle() -> (
     meta.imports = serde_json::from_value(json!({
        "tasks": {"service":"tracker.tasks","version":1,"queries":["list"],"commands":["finish"]}
     })).unwrap();
-    let contract = ServiceContract::parse_json(TASKS_WITH_NOTE).unwrap();
+    let contract = ServiceContract::parse_json(contract_json).unwrap();
     let resolved = resolve(
         &meta.package,
         &[],
@@ -652,6 +635,53 @@ fn service_bundle() -> (
     (meta, resolved, pins)
 }
 
+fn service_bundle() -> (
+    Metadata,
+    Resolutions,
+    BTreeMap<String, heiko_ui_client::resolve::PublicPin>,
+) {
+    service_bundle_with(TASKS_WITH_NOTE)
+}
+
+fn task_read(
+    query: &heiko_ui_client::read::QueryKey,
+    pin: &heiko_ui_client::resolve::PublicPin,
+    rev: &str,
+    title: &str,
+) -> heiko_ui_client::read::Page {
+    use heiko_ui_client::{
+        RecordId,
+        Revision,
+        read::{Page, RawPage, RawRecord},
+    };
+    Page::validate(
+        query.clone(),
+        RawPage {
+            snapshot: Revision::new(rev),
+            rows: vec![RawRecord {
+                id: RecordId::new("B"),
+                revision: Revision::new(rev),
+                fields: [("title".into(), json!(title))].into(),
+            }],
+            next: None,
+        },
+        &pin.queries["list"],
+        &pin.row,
+    )
+    .unwrap()
+}
+
+fn first_event(
+    mount: &heiko_ui_client_luau::component::actions::ActionMount,
+    source: heiko_ui_client::activation::Source,
+) -> heiko_ui_client::activation::Event {
+    let binding = *mount.frame().bindings.keys().next().unwrap();
+    heiko_ui_client::activation::Event::capture(
+        mount.handle(binding).unwrap(),
+        source,
+    )
+}
+
 fn update_submit_source() -> &'static str {
     include_str!("../../heiko-plugin/examples/client-sdk/stateful-edit.luau")
 }
@@ -662,11 +692,9 @@ fn client_update_submit_freezes_the_original_row_and_delivers_the_matching_outco
     use std::sync::Arc;
 
     use heiko_ui_client::{
-        RecordId,
         Revision,
         activation::{Dispatcher, Effect, Event, Proposal, Source, Target},
         operation::{Frozen, OperationId, Outcome, Resource},
-        read::{Page, RawPage, RawRecord},
     };
     use heiko_ui_client_luau::{
         Cancellation,
@@ -718,25 +746,9 @@ return h.ui.project_page { id = "direct", title = "Direct", body = h.services.ta
 end) }
 "#.into())].into()), "direct".into(), &resolved).unwrap();
     let query = direct.query("host".into(), "principal".into(), "work".into());
-    let make_read = |rev: &str, title: &str| {
-        Page::validate(
-            query.clone(),
-            RawPage {
-                snapshot: Revision::new(rev),
-                rows: vec![RawRecord {
-                    id: RecordId::new("B"),
-                    revision: Revision::new(rev),
-                    fields: [("title".into(), json!(title))].into(),
-                }],
-                next: None,
-            },
-            &pins["tasks"].queries["list"],
-            &pins["tasks"].row,
-        )
-        .unwrap()
-    };
-    let original = make_read("r-7", "Original");
-    let current = make_read("r-8", "Remote replacement");
+    let original = task_read(&query, &pins["tasks"], "r-7", "Original");
+    let current =
+        task_read(&query, &pins["tasks"], "r-8", "Remote replacement");
     let mut rows = Rows::new(local.id());
     let lua = mlua::Lua::new();
     let base = {
@@ -797,15 +809,7 @@ end) }
     let direct = Frozen::submit(direct_op.request, &proposal, &fields).unwrap();
     assert!(dispatch.finish(direct_op.request));
 
-    let event =
-        |mount: &heiko_ui_client_luau::component::actions::ActionMount| {
-            let binding = *mount.frame().bindings.keys().next().unwrap();
-            Event::capture(
-                mount.handle(binding).unwrap(),
-                Source::Accessibility,
-            )
-        };
-    let review = event(&local);
+    let review = first_event(&local, Source::Accessibility);
     assert!(
         local
             .activate(
@@ -829,7 +833,7 @@ end) }
         matches!(local.frame().plan.root(), Node::Button {label, ..} if label == "Finish Remote replacement")
     );
 
-    let save = event(&local);
+    let save = first_event(&local, Source::Accessibility);
     let frozen = local
         .activate(
             &mut registry,
@@ -916,15 +920,13 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
     use std::{cell::Cell, sync::Arc};
 
     use heiko_ui_client::{
-        RecordId,
-        Revision,
-        activation::{Dispatcher, Effect, Event, Refusal, Source, Target},
-        read::{FieldValue, Page, QueryKey, QueryScope, RawPage, RawRecord},
+        activation::{Dispatcher, Effect, Refusal, Source, Target},
+        read::{FieldValue, QueryKey, QueryScope},
     };
     use heiko_ui_client_luau::{
         Cancellation,
         bundle::{ActionInput, stage_action_component},
-        component::actions::{ActionError, ActionMount, Edit},
+        component::actions::{ActionError, Edit},
         rows::Rows,
     };
 
@@ -958,11 +960,6 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
             &cancel,
         )
     };
-    let event = |mount: &ActionMount| {
-        let binding = *mount.frame().bindings.keys().next().unwrap();
-        Event::capture(mount.handle(binding).unwrap(), Source::Keyboard)
-    };
-
     let mut registry = Registry::default();
     let mut dispatch = Dispatcher::default();
     let invalid_draw = source.replace(
@@ -996,11 +993,12 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         count.set(count.get() + 1);
         true
     };
+    let first = first_event(&active, Source::Keyboard);
     active
         .activate(
             &mut registry,
             &mut dispatch,
-            &event(&active),
+            &first,
             &inputs,
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -1020,24 +1018,15 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         query: "list".into(),
         arguments: BTreeMap::<String, FieldValue>::new(),
     };
-    let ready = Page::validate(
-        QueryKey {
+    let ready = task_read(
+        &QueryKey {
             scope: scope.clone(),
             cursor: None,
         },
-        RawPage {
-            snapshot: Revision::new("r-1"),
-            rows: vec![RawRecord {
-                id: RecordId::new("B"),
-                revision: Revision::new("r-1"),
-                fields: [("title".into(), json!("Task"))].into(),
-            }],
-            next: None,
-        },
-        &pin.queries["list"],
-        &pin.row,
-    )
-    .unwrap();
+        pin,
+        "r-1",
+        "Task",
+    );
     let lua = mlua::Lua::new();
     let mut rows = Rows::new(active.id());
     let original = rows.issue(&lua, &ready).unwrap().remove(0);
@@ -1050,7 +1039,7 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         },
     )]
     .into();
-    let save = event(&active);
+    let save = first_event(&active, Source::Keyboard);
     let error = active
         .activate(
             &mut registry,
@@ -1086,11 +1075,12 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
         Err(ActionError::Dispatch(Refusal::Expired))
     ));
     assert_eq!(count.get(), 0);
+    let replace_ev = first_event(&replacement, Source::Keyboard);
     replacement
         .activate(
             &mut registry,
             &mut dispatch,
-            &event(&replacement),
+            &replace_ev,
             &inputs,
             &edits,
             &BTreeMap::new(),
@@ -1098,10 +1088,11 @@ fn client_update_submit_discards_unsafe_steps_and_old_native_events() {
             &cancel,
         )
         .unwrap();
+    let replace_ev2 = first_event(&replacement, Source::Keyboard);
     let failure = replacement.activate(
         &mut registry,
         &mut dispatch,
-        &event(&replacement),
+        &replace_ev2,
         &inputs,
         &edits,
         &BTreeMap::new(),

@@ -18,7 +18,13 @@ use serde::{Deserialize, Serialize};
 use super::GoogleError;
 pub use crate::files::AccountId;
 pub(crate) use crate::files::AccountLock;
-use crate::files::{create_private_dir_async, write_private_async};
+use crate::files::{
+    create_private_dir_async,
+    ignore_not_found,
+    load_json_entries_async,
+    remove_if_exists_async,
+    write_private_async,
+};
 
 /// OAuth tokens for a signed-in Google AI Ultra account.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,12 +158,10 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<Option<AccountRecord>, GoogleError> {
-        let path = self.account_path(id);
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        ignore_not_found(std::fs::read(self.account_path(id)))?
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Loads one account record by `id`, or `None` if not found.
@@ -165,37 +169,19 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<Option<AccountRecord>, GoogleError> {
-        let path = self.account_path(id);
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        ignore_not_found(tokio::fs::read(self.account_path(id)).await)?
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Lists all saved accounts, sorted by label then subject.
     pub async fn accounts(&self) -> Result<Vec<AccountRecord>, GoogleError> {
-        let dir = self.accounts_dir();
-        let mut entries = match tokio::fs::read_dir(&dir).await {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Vec::new());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let mut records = Vec::new();
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
-            }
-            if let Ok(bytes) = tokio::fs::read(&path).await
-                && let Ok(record) =
-                    serde_json::from_slice::<AccountRecord>(&bytes)
-            {
-                records.push(record);
-            }
-        }
+        let mut records: Vec<AccountRecord> =
+            load_json_entries_async(&self.accounts_dir(), |name| {
+                name.ends_with(".json")
+            })
+            .await?;
         records.sort_by(|a, b| {
             a.label
                 .cmp(&b.label)
@@ -206,20 +192,18 @@ impl Store {
 
     /// Synchronously returns the active account id, if one is set and valid.
     pub fn active(&self) -> Result<Option<AccountId>, GoogleError> {
-        match std::fs::read_to_string(self.active_path()) {
-            Ok(contents) => Ok(AccountId::parse(&contents)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        Ok(
+            ignore_not_found(std::fs::read_to_string(self.active_path()))?
+                .and_then(|contents| AccountId::parse(&contents)),
+        )
     }
 
     /// Returns the active account id, if one is set and valid.
     pub async fn active_async(&self) -> Result<Option<AccountId>, GoogleError> {
-        match tokio::fs::read_to_string(self.active_path()).await {
-            Ok(contents) => Ok(AccountId::parse(&contents)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        Ok(ignore_not_found(
+            tokio::fs::read_to_string(self.active_path()).await,
+        )?
+        .and_then(|contents| AccountId::parse(&contents)))
     }
 
     /// Sets the active account id atomically.
@@ -235,11 +219,7 @@ impl Store {
 
     /// Clears the active account marker.
     pub async fn clear_active_async(&self) -> Result<(), GoogleError> {
-        match tokio::fs::remove_file(self.active_path()).await {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        Ok(remove_if_exists_async(&self.active_path()).await?)
     }
 
     /// Whether the previous sign-in came back short (missing scope or refresh
@@ -257,11 +237,7 @@ impl Store {
             create_private_dir_async(&self.root).await?;
             write_private_async(&self.reconsent_path(), b"1").await?;
         } else {
-            match tokio::fs::remove_file(self.reconsent_path()).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+            remove_if_exists_async(&self.reconsent_path()).await?;
         }
         Ok(())
     }

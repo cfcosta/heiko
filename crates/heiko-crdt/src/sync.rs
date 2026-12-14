@@ -11,7 +11,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     canonical::{Hash, bytes as cbor_bytes},
-    merkle::{MerkleMap, NibblePrefix, NodeSummary, SummaryVerifyError},
+    merkle::{
+        MerkleMap,
+        NibblePrefix,
+        NodeSummary,
+        SummaryVerifyError,
+        nibble_at,
+    },
 };
 
 /// Default byte budget for a single encoded `MerklePut` wire frame (256 KiB,
@@ -99,24 +105,37 @@ pub struct ReconcileStep {
     pub deleted_keys: Vec<Vec<u8>>,
 }
 
-/// Compares a phone's local `MerkleMap` against a host's `MerkleReply` batch,
-/// pruning deleted local subtrees and emitting strictly the next mismatched
-/// prefixes (`next_probes`) and leaf keys (`fetch_keys`).
-///
-/// Repeating this step from `[NibblePrefix::root()]` until `next_probes` and
-/// `fetch_keys` are empty converges `phone_map` to `host_map` in
-/// $O(k \log_{16} N)$ work where $k$ is the number of differing entries.
-pub fn reconcile_merkle_reply(
-    phone_map: &mut MerkleMap,
-    answers: &[(NibblePrefix, NodeSummary)],
-) -> ReconcileStep {
-    let mut step = ReconcileStep::default();
-    let mut seen_probes = BTreeSet::new();
-    let mut seen_fetches = BTreeSet::new();
+#[derive(Default)]
+struct ReconcileState {
+    step: ReconcileStep,
+    seen_probes: BTreeSet<NibblePrefix>,
+    seen_fetches: BTreeSet<Vec<u8>>,
+}
 
-    for (prefix, host_summary) in answers {
-        let local_summary = phone_map.summarize(prefix);
-        match (local_summary, host_summary) {
+impl ReconcileState {
+    fn prune_under(&mut self, map: &mut MerkleMap, prefix: &NibblePrefix) {
+        for key in map.keys_under(prefix) {
+            if map.remove(&key) {
+                self.step.deleted_keys.push(key);
+            }
+        }
+    }
+
+    fn enqueue_probe(&mut self, child_prefix: NibblePrefix) {
+        if self.seen_probes.insert(child_prefix.clone()) {
+            self.step.next_probes.push(child_prefix);
+        }
+    }
+
+    fn apply_summary(
+        &mut self,
+        map: &mut MerkleMap,
+        prefix: &NibblePrefix,
+        host_summary: &NodeSummary,
+        mut record_probe: impl FnMut(&NibblePrefix, Hash) -> bool,
+        mut record_fetch: impl FnMut(&[u8], Hash) -> bool,
+    ) {
+        match (map.summarize(prefix), host_summary) {
             // Exact match: skip entire subtree!
             (NodeSummary::Empty, NodeSummary::Empty) => {}
             (
@@ -130,11 +149,7 @@ pub fn reconcile_merkle_reply(
 
             // Host subtree is empty: delete all local keys under `prefix`.
             (_, NodeSummary::Empty) => {
-                for key in phone_map.keys_under(prefix) {
-                    if phone_map.remove(&key) {
-                        step.deleted_keys.push(key);
-                    }
-                }
+                self.prune_under(map, prefix);
             }
 
             // Host has a single leaf under `prefix`: remove any stale local
@@ -148,15 +163,16 @@ pub fn reconcile_merkle_reply(
                     ..
                 },
             ) => {
-                for local_key in phone_map.keys_under(prefix) {
-                    if local_key != *host_key && phone_map.remove(&local_key) {
-                        step.deleted_keys.push(local_key);
+                for local_key in map.keys_under(prefix) {
+                    if local_key != *host_key && map.remove(&local_key) {
+                        self.step.deleted_keys.push(local_key);
                     }
                 }
-                if phone_map.get_hash(host_key) != Some(*host_vh)
-                    && seen_fetches.insert(host_key.clone())
+                if map.get_hash(host_key) != Some(*host_vh)
+                    && record_fetch(host_key, *host_vh)
+                    && self.seen_fetches.insert(host_key.clone())
                 {
-                    step.fetch_keys.push(host_key.clone());
+                    self.step.fetch_keys.push(host_key.clone());
                 }
             }
 
@@ -171,36 +187,29 @@ pub fn reconcile_merkle_reply(
                     ..
                 },
             ) => {
-                let local_by_nibble: std::collections::BTreeMap<u8, Hash> =
-                    local_children.into_iter().collect();
-                let host_by_nibble: std::collections::BTreeMap<u8, Hash> =
-                    host_children
-                        .iter()
-                        .copied()
-                        .filter(|&(n, _)| n < 16)
-                        .collect();
-
                 if prefix.depth() >= 64 {
-                    continue;
+                    return;
                 }
+                let local_by_nibble: BTreeMap<u8, Hash> =
+                    local_children.into_iter().collect();
+                let host_by_nibble: BTreeMap<u8, Hash> = host_children
+                    .iter()
+                    .copied()
+                    .filter(|&(n, _)| n < 16)
+                    .collect();
 
                 // Any local nibble absent on host: prune immediately!
                 for &nibble in local_by_nibble.keys() {
                     if nibble < 16 && !host_by_nibble.contains_key(&nibble) {
-                        let child_prefix = prefix.push(nibble);
-                        for key in phone_map.keys_under(&child_prefix) {
-                            if phone_map.remove(&key) {
-                                step.deleted_keys.push(key);
-                            }
-                        }
+                        self.prune_under(map, &prefix.push(nibble));
                     }
                 }
                 // Any host nibble missing or hash-mismatched locally: descend!
                 for (&nibble, &host_hash) in &host_by_nibble {
                     if local_by_nibble.get(&nibble) != Some(&host_hash) {
                         let child_prefix = prefix.push(nibble);
-                        if seen_probes.insert(child_prefix.clone()) {
-                            step.next_probes.push(child_prefix);
+                        if record_probe(&child_prefix, host_hash) {
+                            self.enqueue_probe(child_prefix);
                         }
                     }
                 }
@@ -217,45 +226,69 @@ pub fn reconcile_merkle_reply(
                 },
             ) => {
                 if prefix.depth() >= 64 {
-                    continue;
+                    return;
                 }
                 let host_nibbles: BTreeSet<u8> = host_children
                     .iter()
-                    .map(|(n, _)| *n)
+                    .map(|&(n, _)| n)
                     .filter(|&n| n < 16)
                     .collect();
-                if let NodeSummary::Leaf {
+                let local_leaf_child = if let NodeSummary::Leaf {
                     path,
                     key: local_key,
+                    node_hash,
                     ..
                 } = local
                 {
-                    let byte = path[prefix.depth() / 2];
-                    let nibble = if prefix.depth().is_multiple_of(2) {
-                        byte >> 4
-                    } else {
-                        byte & 0x0f
-                    };
-                    if !host_nibbles.contains(&nibble)
-                        && phone_map.remove(&local_key)
+                    let nibble = nibble_at(&path, prefix.depth());
+                    if !host_nibbles.contains(&nibble) && map.remove(&local_key)
                     {
-                        step.deleted_keys.push(local_key);
+                        self.step.deleted_keys.push(local_key);
+                        None
+                    } else {
+                        Some((nibble, node_hash))
                     }
-                }
-                for &(nibble, _) in host_children {
-                    if nibble >= 16 {
+                } else {
+                    None
+                };
+                for &(nibble, host_hash) in host_children {
+                    if nibble >= 16
+                        || local_leaf_child == Some((nibble, host_hash))
+                    {
                         continue;
                     }
                     let child_prefix = prefix.push(nibble);
-                    if seen_probes.insert(child_prefix.clone()) {
-                        step.next_probes.push(child_prefix);
+                    if record_probe(&child_prefix, host_hash) {
+                        self.enqueue_probe(child_prefix);
                     }
                 }
             }
         }
     }
+}
 
-    step
+/// Compares a phone's local `MerkleMap` against a host's `MerkleReply` batch,
+/// pruning deleted local subtrees and emitting strictly the next mismatched
+/// prefixes (`next_probes`) and leaf keys (`fetch_keys`).
+///
+/// Repeating this step from `[NibblePrefix::root()]` until `next_probes` and
+/// `fetch_keys` are empty converges `phone_map` to `host_map` in
+/// $O(k \log_{16} N)$ work where $k$ is the number of differing entries.
+pub fn reconcile_merkle_reply(
+    phone_map: &mut MerkleMap,
+    answers: &[(NibblePrefix, NodeSummary)],
+) -> ReconcileStep {
+    let mut state = ReconcileState::default();
+    for (prefix, host_summary) in answers {
+        state.apply_summary(
+            phone_map,
+            prefix,
+            host_summary,
+            |_, _| true,
+            |_, _| true,
+        );
+    }
+    state.step
 }
 
 /// Reassembles an oversize Merkle leaf from arbitrarily ordered, possibly
@@ -427,9 +460,7 @@ impl VerifiedReconciler {
         }
 
         // Phase 2: apply verified answers to `self.staged`.
-        let mut step = ReconcileStep::default();
-        let mut seen_probes = BTreeSet::new();
-        let mut seen_fetches = BTreeSet::new();
+        let mut state = ReconcileState::default();
 
         for (prefix, host_summary) in answers {
             if self.verified_probes.contains_key(prefix) {
@@ -440,145 +471,49 @@ impl VerifiedReconciler {
             self.verified_probes
                 .insert(prefix.clone(), host_summary.clone());
 
-            let local_summary = self.staged.summarize(prefix);
-            match (local_summary, host_summary) {
-                (NodeSummary::Empty, NodeSummary::Empty) => {}
-                (
-                    NodeSummary::Leaf { node_hash: lh, .. },
-                    NodeSummary::Leaf { node_hash: hh, .. },
-                ) if lh == *hh => {}
-                (
-                    NodeSummary::Branch { node_hash: lh, .. },
-                    NodeSummary::Branch { node_hash: hh, .. },
-                ) if lh == *hh => {}
-
-                (_, NodeSummary::Empty) => {
-                    for key in self.staged.keys_under(prefix) {
-                        if self.staged.remove(&key) {
-                            step.deleted_keys.push(key);
-                        }
+            let Self {
+                staged,
+                pending_probes,
+                verified_probes,
+                expected_fetches,
+                fulfilled_fetches,
+                ..
+            } = self;
+            state.apply_summary(
+                staged,
+                prefix,
+                host_summary,
+                |child_prefix, host_hash| {
+                    if verified_probes.contains_key(child_prefix) {
+                        false
+                    } else {
+                        pending_probes.insert(child_prefix.clone(), host_hash);
+                        true
                     }
-                }
-
-                (
-                    _,
-                    NodeSummary::Leaf {
-                        key: host_key,
-                        value_hash: host_vh,
-                        ..
-                    },
-                ) => {
-                    for local_key in self.staged.keys_under(prefix) {
-                        if local_key != *host_key
-                            && self.staged.remove(&local_key)
-                        {
-                            step.deleted_keys.push(local_key);
-                        }
+                },
+                |host_key, host_vh| {
+                    if fulfilled_fetches.contains_key(host_key) {
+                        false
+                    } else {
+                        expected_fetches.insert(host_key.to_vec(), host_vh);
+                        true
                     }
-                    if self.staged.get_hash(host_key) != Some(*host_vh)
-                        && !self.fulfilled_fetches.contains_key(host_key)
-                    {
-                        self.expected_fetches
-                            .insert(host_key.clone(), *host_vh);
-                        if seen_fetches.insert(host_key.clone()) {
-                            step.fetch_keys.push(host_key.clone());
-                        }
-                    }
-                }
-
-                (
-                    NodeSummary::Branch {
-                        children: local_children,
-                        ..
-                    },
-                    NodeSummary::Branch {
-                        children: host_children,
-                        ..
-                    },
-                ) => {
-                    let local_by_nibble: BTreeMap<u8, Hash> =
-                        local_children.into_iter().collect();
-                    let host_by_nibble: BTreeMap<u8, Hash> =
-                        host_children.iter().copied().collect();
-
-                    for &nibble in local_by_nibble.keys() {
-                        if !host_by_nibble.contains_key(&nibble) {
-                            let child_prefix = prefix.push(nibble);
-                            for key in self.staged.keys_under(&child_prefix) {
-                                if self.staged.remove(&key) {
-                                    step.deleted_keys.push(key);
-                                }
-                            }
-                        }
-                    }
-                    for (&nibble, &host_hash) in &host_by_nibble {
-                        if local_by_nibble.get(&nibble) != Some(&host_hash) {
-                            let child_prefix = prefix.push(nibble);
-                            if !self.verified_probes.contains_key(&child_prefix)
-                            {
-                                self.pending_probes
-                                    .insert(child_prefix.clone(), host_hash);
-                                if seen_probes.insert(child_prefix.clone()) {
-                                    step.next_probes.push(child_prefix);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                (
-                    local,
-                    NodeSummary::Branch {
-                        children: host_children,
-                        ..
-                    },
-                ) => {
-                    let host_nibbles: BTreeSet<u8> =
-                        host_children.iter().map(|(n, _)| *n).collect();
-                    let local_leaf_child: Option<(u8, Hash)> =
-                        if let NodeSummary::Leaf {
-                            path,
-                            key: local_key,
-                            node_hash,
-                            ..
-                        } = local
-                        {
-                            let byte = path[prefix.depth() / 2];
-                            let nibble = if prefix.depth().is_multiple_of(2) {
-                                byte >> 4
-                            } else {
-                                byte & 0x0f
-                            };
-                            if !host_nibbles.contains(&nibble)
-                                && self.staged.remove(&local_key)
-                            {
-                                step.deleted_keys.push(local_key);
-                                None
-                            } else {
-                                Some((nibble, node_hash))
-                            }
-                        } else {
-                            None
-                        };
-
-                    for &(nibble, host_hash) in host_children {
-                        if local_leaf_child == Some((nibble, host_hash)) {
-                            continue;
-                        }
-                        let child_prefix = prefix.push(nibble);
-                        if !self.verified_probes.contains_key(&child_prefix) {
-                            self.pending_probes
-                                .insert(child_prefix.clone(), host_hash);
-                            if seen_probes.insert(child_prefix.clone()) {
-                                step.next_probes.push(child_prefix);
-                            }
-                        }
-                    }
-                }
-            }
+                },
+            );
         }
 
-        Ok(step)
+        Ok(state.step)
+    }
+
+    fn expected_fetch_hash(
+        &self,
+        key: &[u8],
+    ) -> Result<Hash, MerkleVerifyError> {
+        self.expected_fetches
+            .get(key)
+            .or_else(|| self.fulfilled_fetches.get(key))
+            .copied()
+            .ok_or(MerkleVerifyError::UnexpectedKey)
     }
 
     /// Verifies and applies whole leaf entries and/or oversize byte chunks from
@@ -599,12 +534,7 @@ impl VerifiedReconciler {
         // Phase 1: validate all whole entries.
         let mut ready_entries: Vec<(Vec<u8>, Hash, Vec<u8>)> = Vec::new();
         for (key, bytes) in entries {
-            let expected_hash = self
-                .expected_fetches
-                .get(key)
-                .or_else(|| self.fulfilled_fetches.get(key))
-                .copied()
-                .ok_or(MerkleVerifyError::UnexpectedKey)?;
+            let expected_hash = self.expected_fetch_hash(key)?;
             let actual_hash = *blake3::hash(bytes).as_bytes();
             if actual_hash != expected_hash {
                 return Err(MerkleVerifyError::ValueHashMismatch);
@@ -620,12 +550,7 @@ impl VerifiedReconciler {
         let mut completed_from_chunks: BTreeMap<Vec<u8>, (Hash, Vec<u8>)> =
             BTreeMap::new();
         for chunk in chunks {
-            let expected_hash = self
-                .expected_fetches
-                .get(&chunk.key)
-                .or_else(|| self.fulfilled_fetches.get(&chunk.key))
-                .copied()
-                .ok_or(MerkleVerifyError::UnexpectedKey)?;
+            let expected_hash = self.expected_fetch_hash(&chunk.key)?;
 
             let total_len = usize::try_from(chunk.total_len)
                 .map_err(|_| MerkleVerifyError::ChunkOutOfBounds)?;
@@ -640,20 +565,16 @@ impl VerifiedReconciler {
                 .ok_or(MerkleVerifyError::ChunkOutOfBounds)?;
 
             // Duplicate chunk for an already-fulfilled key: must match bytes.
-            if let Some(existing) = self.staged.get(&chunk.key)
-                && self.fulfilled_fetches.contains_key(&chunk.key)
-            {
+            let existing = if self.fulfilled_fetches.contains_key(&chunk.key) {
+                self.staged.get(&chunk.key)
+            } else {
+                completed_from_chunks
+                    .get(&chunk.key)
+                    .map(|(_, assembled)| assembled.as_slice())
+            };
+            if let Some(existing) = existing {
                 if existing.len() != total_len
                     || &existing[offset..end] != chunk.data.as_slice()
-                {
-                    return Err(MerkleVerifyError::ChunkConflict);
-                }
-                continue;
-            }
-            if let Some((_, assembled)) = completed_from_chunks.get(&chunk.key)
-            {
-                if assembled.len() != total_len
-                    || &assembled[offset..end] != chunk.data.as_slice()
                 {
                     return Err(MerkleVerifyError::ChunkConflict);
                 }
@@ -682,17 +603,14 @@ impl VerifiedReconciler {
         }
 
         // Phase 2: commit all validated entries and chunk progress.
-        for (key, expected_hash, bytes) in ready_entries {
+        let committed = ready_entries.into_iter().chain(
+            completed_from_chunks.into_iter().map(
+                |(key, (expected_hash, bytes))| (key, expected_hash, bytes),
+            ),
+        );
+        for (key, expected_hash, bytes) in committed {
             self.staged
                 .try_insert_hashed(key.clone(), expected_hash, bytes)
-                .map_err(|_| MerkleVerifyError::ValueHashMismatch)?;
-            self.expected_fetches.remove(&key);
-            self.partial_chunks.remove(&key);
-            self.fulfilled_fetches.insert(key, expected_hash);
-        }
-        for (key, (expected_hash, assembled)) in completed_from_chunks {
-            self.staged
-                .try_insert_hashed(key.clone(), expected_hash, assembled)
                 .map_err(|_| MerkleVerifyError::ValueHashMismatch)?;
             self.expected_fetches.remove(&key);
             self.partial_chunks.remove(&key);

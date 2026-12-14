@@ -15,7 +15,6 @@ use serde_json::Value;
 use crate::{
     Cancellation,
     Failure,
-    FailureKind,
     Phase,
     Program,
     component::{
@@ -300,11 +299,10 @@ fn failure(
     source: &str,
     message: impl Into<String>,
 ) -> Failure {
-    Failure {
-        package: verified.metadata().package.clone(),
-        source: source.to_owned(),
-        phase: Phase::Load,
-        kind: FailureKind::Runtime,
-        message: message.into(),
-    }
+    Failure::runtime(
+        verified.metadata().package.clone(),
+        source,
+        Phase::Load,
+        message,
+    )
 }

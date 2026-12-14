@@ -23,6 +23,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::common::memory_store;
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct Changes {
     features: Vec<String>,
@@ -56,7 +58,7 @@ fn typed_pipeline_with_parallel_steps() {
     let reviewer_agent = Agent::new(reviewer.clone()).name("reviewer");
 
     let chosen = block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let pipeline = async {
             let changes = scanner_agent
                 .run_typed::<Changes>(
@@ -156,7 +158,7 @@ fn supervisor_with_sub_agents() {
         .build()
         .unwrap()
         .block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let researcher = Agent::new(researcher_llm).name("researcher");
             let coder = Agent::new(coder_llm).name("coder");
             let lead = Agent::new(lead_llm)
@@ -226,7 +228,7 @@ fn fork_fan_out() {
         llm = llm.turn(|t| t.text("Implemented."));
     }
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let debugger = Agent::new(llm.clone()).name("debugger");
         let investigation = debugger
             .run("Find the root cause. Don't fix it yet.", &store)

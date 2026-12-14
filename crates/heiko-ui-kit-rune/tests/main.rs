@@ -68,6 +68,27 @@ fn probe_rect(presented: [f32; 4]) -> ProbeRect {
     }
 }
 
+fn mount<S: 'static>(
+    state: S,
+    view: fn(&S, &mut Cx<S>) -> El,
+    size: (f32, f32),
+) -> Runtime<S> {
+    let mut rt = Runtime::new(state, view, size, Env::new(true, 1.0));
+    register_fonts(&mut rt);
+    rt.frame(0.0);
+    rt
+}
+
+fn click_at<S: 'static>(rt: &mut Runtime<S>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn all_texts<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
+    rt.elements().into_iter().filter_map(|e| e.text).collect()
+}
+
 fn assert_within_width<S: 'static>(
     rt: &Runtime<S>,
     keys: &[&str],
@@ -175,14 +196,7 @@ fn headless_buttons_disabled_verb_and_press_interaction() {
             )
     }
 
-    let mut rt = Runtime::new(
-        AppState::default(),
-        view,
-        (640.0, 200.0),
-        Env::new(true, 1.0),
-    );
-    register_fonts(&mut rt);
-    rt.frame(0.0);
+    let mut rt = mount(AppState::default(), view, (640.0, 200.0));
 
     assert_within_width(
         &rt,
@@ -197,18 +211,16 @@ fn headless_buttons_disabled_verb_and_press_interaction() {
     );
 
     let (px, py) = rt.find("btn-primary").expect("primary button hittable");
-    rt.pointer_down(px, py);
-    rt.pointer_up(px, py);
-    rt.frame(1.0 / 60.0);
+    click_at(&mut rt, px, py);
     assert_eq!(rt.state.clicks, 1);
 
     // Disabled button must not fire its handler.
     let disabled_rect = rt.presented("btn-disabled").unwrap().0;
-    let dx = disabled_rect[0] + disabled_rect[2] * 0.5;
-    let dy = disabled_rect[1] + disabled_rect[3] * 0.5;
-    rt.pointer_down(dx, dy);
-    rt.pointer_up(dx, dy);
-    rt.frame(1.0 / 60.0);
+    click_at(
+        &mut rt,
+        disabled_rect[0] + disabled_rect[2] * 0.5,
+        disabled_rect[1] + disabled_rect[3] * 0.5,
+    );
     assert_eq!(rt.state.clicks, 1);
 }
 
@@ -338,9 +350,7 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
             .child(main)
     }
 
-    let mut rt = Runtime::new((), view, (1200.0, 900.0), Env::new(true, 1.0));
-    register_fonts(&mut rt);
-    rt.frame(0.0);
+    let rt = mount((), view, (1200.0, 900.0));
 
     assert_within_width(
         &rt,
@@ -377,9 +387,7 @@ fn headless_printed_qr_code_renders_within_bounds() {
             )
     }
 
-    let mut rt = Runtime::new((), view, (390.0, 844.0), Env::new(true, 1.0));
-    register_fonts(&mut rt);
-    rt.frame(0.0);
+    let rt = mount((), view, (390.0, 844.0));
 
     assert_within_width(&rt, &["qr"], 390.0);
 }
@@ -563,7 +571,7 @@ new file mode 100644
 ";
 
     for (width, height) in [(1200.0_f32, 900.0_f32), (390.0_f32, 844.0_f32)] {
-        let mut rt = Runtime::new(
+        let rt = mount(
             width,
             |&w: &f32, _| {
                 let t = Theme::heiko();
@@ -607,10 +615,7 @@ new file mode 100644
                     )
             },
             (width, height),
-            Env::new(true, 1.0),
         );
-        register_fonts(&mut rt);
-        rt.frame(0.0);
 
         assert_within_width(
             &rt,
@@ -630,8 +635,7 @@ new file mode 100644
         assert_eq!((dot_a[2], dot_a[3]), (size::DOT, size::DOT));
         assert_eq!((dot_a[2], dot_a[3]), (dot_b[2], dot_b[3]));
 
-        let texts: Vec<String> =
-            rt.elements().into_iter().filter_map(|e| e.text).collect();
+        let texts = all_texts(&rt);
         assert!(
             texts.iter().any(|s| s.contains("@@ -27,4 +27,5 @@")),
             "hunk header should render: {texts:?}"
@@ -682,7 +686,7 @@ fn arbitrary_unified_diffs_render_within_phone_and_desktop_bounds(
         ));
     }
 
-    let mut rt = Runtime::new(
+    let rt = mount(
         (patch, width),
         |(p, w): &(String, f32), _| {
             let t = Theme::heiko();
@@ -692,10 +696,7 @@ fn arbitrary_unified_diffs_render_within_phone_and_desktop_bounds(
                 .child(unified_diff(p, Some("src/lib.rs"), &t).key("diff"))
         },
         (width, 900.0),
-        Env::new(true, 1.0),
     );
-    register_fonts(&mut rt);
-    rt.frame(0.0);
     assert_within_width(&rt, &["diff"], width);
 }
 
@@ -717,7 +718,7 @@ new mode 120000
     assert_eq!(parsed.len(), 3);
 
     for (width, height) in [(1200.0_f32, 900.0_f32), (390.0_f32, 844.0_f32)] {
-        let mut rt = Runtime::new(
+        let rt = mount(
             (parsed.clone(), width),
             |(files, w): &(Vec<heiko_ui_kit_rune::diff::FileDiff>, f32), _| {
                 let t = Theme::heiko();
@@ -727,14 +728,10 @@ new mode 120000
                     .child(file_diffs(files, &t).key("meta-diffs"))
             },
             (width, height),
-            Env::new(true, 1.0),
         );
-        register_fonts(&mut rt);
-        rt.frame(0.0);
         assert_within_width(&rt, &["meta-diffs"], width);
 
-        let texts: Vec<String> =
-            rt.elements().into_iter().filter_map(|e| e.text).collect();
+        let texts = all_texts(&rt);
         assert!(
             texts
                 .iter()

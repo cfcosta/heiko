@@ -306,14 +306,11 @@ mod tests {
         let fixed_path = PathBuf::from("/tmp/fixed-spill.txt");
 
         let sync_out = truncated(&text, budget, |_| Ok(fixed_path.clone()));
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let async_out = rt.block_on(truncated_async(&text, budget, |_| {
-            let p = fixed_path.clone();
-            async move { Ok(p) }
-        }));
+        let async_out =
+            heiko_testing::block_on(truncated_async(&text, budget, |_| {
+                let p = fixed_path.clone();
+                async move { Ok(p) }
+            }));
         assert_eq!(sync_out, async_out);
     }
 

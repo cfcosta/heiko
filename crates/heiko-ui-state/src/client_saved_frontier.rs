@@ -174,6 +174,7 @@ mod tests {
         client_edit_sessions::Open,
         client_fields::Scope,
         client_operations::State,
+        test_support::replica,
     };
 
     const ORDERS: [[usize; 3]; 6] = [
@@ -304,7 +305,7 @@ mod tests {
      {
         let mut cases = 0;
         for returns_to_original in [false, true] {
-            let mut left = PersistedClassA::new(ReplicaId::from_bytes([1; 16]));
+            let mut left = PersistedClassA::new(replica(1));
             let (session, create) = open(&mut left.state, &mut left.hlc);
             let version = FormVersion::capture(&left.state, &session).unwrap();
             let (origin, frozen, applied) =
@@ -330,8 +331,7 @@ mod tests {
                 Some("Body")
             );
 
-            let mut right =
-                PersistedClassA::new(ReplicaId::from_bytes([2; 16]));
+            let mut right = PersistedClassA::new(replica(2));
             right.state.join(create.clone());
             let mut peer_edit = ClassAState::new();
             let field = if returns_to_original {
@@ -371,8 +371,7 @@ mod tests {
 
             let deliveries = [create, peer_edit, *marker];
             for order in ORDERS {
-                let mut restored =
-                    PersistedClassA::new(ReplicaId::from_bytes([3; 16]));
+                let mut restored = PersistedClassA::new(replica(3));
                 for step in order {
                     restored.state.join(deliveries[step].clone());
                     let bytes = encode_wire(&restored).unwrap();
@@ -413,7 +412,7 @@ mod tests {
     #[test]
     fn client_saved_frontier_is_display_only_and_cannot_acknowledge_an_operation()
      {
-        let mut disk = PersistedClassA::new(ReplicaId::from_bytes([4; 16]));
+        let mut disk = PersistedClassA::new(replica(4));
         let (session, _) = open(&mut disk.state, &mut disk.hlc);
         let version = FormVersion::capture(&disk.state, &session).unwrap();
         let (origin, frozen, applied) =
@@ -437,7 +436,7 @@ mod tests {
         ops.answer(&origin, id, Outcome::Denied);
         assert!(ops.confirmed_form_save(&origin, id).is_none());
 
-        let mut second = PersistedClassA::new(ReplicaId::from_bytes([5; 16]));
+        let mut second = PersistedClassA::new(replica(5));
         let (other_session, other_delta) =
             open(&mut second.state, &mut second.hlc);
         let other_version =

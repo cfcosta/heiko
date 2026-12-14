@@ -18,7 +18,6 @@ use serde::Serialize;
 use crate::{
     Cancellation,
     Failure,
-    FailureKind,
     Phase,
     component::{output, snapshot},
     contributions::Collection,
@@ -93,13 +92,12 @@ impl Wrapper {
             || (self.id.package == base.owner.package
                 && self.id.contribution == base.owner.contribution)
         {
-            return Err(Failure {
-                package: self.id.package.clone(),
+            return Err(Failure::runtime(
+                self.id.package.clone(),
                 source,
-                phase: Phase::View,
-                kind: FailureKind::Runtime,
-                message: "recursive composer mount".to_owned(),
-            });
+                Phase::View,
+                "recursive composer mount",
+            ));
         }
 
         let id = self.id.contribution.as_str();

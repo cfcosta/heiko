@@ -142,6 +142,24 @@ pub fn build_request_body(
     Value::Object(body)
 }
 
+fn convert_input_block(block: &InputBlock, pad_empty: bool) -> Value {
+    match block {
+        InputBlock::Text(t) => {
+            let text = if pad_empty && t.text.is_empty() {
+                " "
+            } else {
+                t.text.as_str()
+            };
+            json!({ "type": "text", "text": text })
+        }
+        InputBlock::Image(img) => json!({
+            "type": "image",
+            "mime_type": img.mime_type,
+            "data": img.data,
+        }),
+    }
+}
+
 fn convert_message(message: &Message) -> Vec<Value> {
     match message {
         Message::User(user) => {
@@ -154,21 +172,7 @@ fn convert_message(message: &Message) -> Vec<Value> {
                 UserContent::Blocks(blocks) => {
                     let mut parts: Vec<Value> = blocks
                         .iter()
-                        .map(|block| match block {
-                            InputBlock::Text(t) => {
-                                let text = if t.text.is_empty() {
-                                    " "
-                                } else {
-                                    t.text.as_str()
-                                };
-                                json!({ "type": "text", "text": text })
-                            }
-                            InputBlock::Image(img) => json!({
-                                "type": "image",
-                                "mime_type": img.mime_type,
-                                "data": img.data,
-                            }),
-                        })
+                        .map(|block| convert_input_block(block, true))
                         .collect();
                     if parts.is_empty() {
                         parts.push(json!({ "type": "text", "text": " " }));
@@ -182,16 +186,7 @@ fn convert_message(message: &Message) -> Vec<Value> {
             let mut result: Vec<Value> = tr
                 .content
                 .iter()
-                .map(|block| match block {
-                    InputBlock::Text(t) => {
-                        json!({ "type": "text", "text": t.text })
-                    }
-                    InputBlock::Image(img) => json!({
-                        "type": "image",
-                        "mime_type": img.mime_type,
-                        "data": img.data,
-                    }),
-                })
+                .map(|block| convert_input_block(block, false))
                 .collect();
             if let Some(meter) = tr.meter.as_deref().filter(|m| !m.is_empty()) {
                 result.push(json!({ "type": "text", "text": meter }));
@@ -425,17 +420,41 @@ impl InteractionsParser {
             self.handle_event(&ev, &mut out);
         }
         if !self.finished {
-            self.ensure_started(None, &mut out);
-            self.close_active(&mut out);
-            self.finished = true;
-            out.push(AssistantEvent::Error {
-                reason: ErrorReason::Error,
-                message: reason.to_owned(),
-                usage: self.latest_usage.clone(),
-                class: Class::Retryable,
-            });
+            self.emit_error(reason, &mut out);
         }
         out
+    }
+
+    fn emit_error(
+        &mut self,
+        message: impl Into<String>,
+        out: &mut Vec<AssistantEvent>,
+    ) {
+        self.ensure_started(None, out);
+        self.close_active(out);
+        self.finished = true;
+        out.push(AssistantEvent::Error {
+            reason: ErrorReason::Error,
+            message: message.into(),
+            usage: self.latest_usage.clone(),
+            class: Class::Retryable,
+        });
+    }
+
+    fn alloc_index(&mut self, out: &mut Vec<AssistantEvent>) -> usize {
+        self.close_active(out);
+        let index = self.next_index;
+        self.next_index += 1;
+        index
+    }
+
+    fn set_thought_signature(&mut self, sig: &str) {
+        if let Some(ActiveBlock::Thinking { signature, .. }) = &mut self.active
+        {
+            *signature = Some(sig.to_owned());
+        } else {
+            self.pending_signature = Some(sig.to_owned());
+        }
     }
 
     fn ensure_started(
@@ -526,9 +545,7 @@ impl InteractionsParser {
     }
 
     fn start_text(&mut self, initial: &str, out: &mut Vec<AssistantEvent>) {
-        self.close_active(out);
-        let index = self.next_index;
-        self.next_index += 1;
+        let index = self.alloc_index(out);
         out.push(AssistantEvent::TextStart { index });
         let mut text = String::new();
         if !initial.is_empty() {
@@ -547,9 +564,7 @@ impl InteractionsParser {
         signature: Option<String>,
         out: &mut Vec<AssistantEvent>,
     ) {
-        self.close_active(out);
-        let index = self.next_index;
-        self.next_index += 1;
+        let index = self.alloc_index(out);
         let sig = signature.or_else(|| self.pending_signature.take());
         out.push(AssistantEvent::ThinkingStart { index });
         let mut thinking = String::new();
@@ -574,9 +589,7 @@ impl InteractionsParser {
         args: Option<Map<String, Value>>,
         out: &mut Vec<AssistantEvent>,
     ) {
-        self.close_active(out);
-        let index = self.next_index;
-        self.next_index += 1;
+        let index = self.alloc_index(out);
         self.tool_counter += 1;
         self.saw_tool_call = true;
         let name = name.unwrap_or_else(|| "tool".to_owned());
@@ -603,16 +616,10 @@ impl InteractionsParser {
             return;
         }
         let Ok(event) = serde_json::from_str::<Value>(data) else {
-            self.ensure_started(None, out);
-            self.close_active(out);
-            self.finished = true;
-            out.push(AssistantEvent::Error {
-                reason: ErrorReason::Error,
-                message: "malformed JSON in Google Interactions SSE frame"
-                    .into(),
-                usage: self.latest_usage.clone(),
-                class: Class::Retryable,
-            });
+            self.emit_error(
+                "malformed JSON in Google Interactions SSE frame",
+                out,
+            );
             return;
         };
 
@@ -635,16 +642,8 @@ impl InteractionsParser {
                     .get("error")
                     .and_then(|e| e.get("message"))
                     .and_then(Value::as_str)
-                    .unwrap_or("Google Interactions stream failed")
-                    .to_owned();
-                self.close_active(out);
-                self.finished = true;
-                out.push(AssistantEvent::Error {
-                    reason: ErrorReason::Error,
-                    message: msg,
-                    usage: self.latest_usage.clone(),
-                    class: Class::Retryable,
-                });
+                    .unwrap_or("Google Interactions stream failed");
+                self.emit_error(msg, out);
             }
             "step.start" => {
                 let Some(step) = event.get("step").and_then(Value::as_object)
@@ -653,10 +652,7 @@ impl InteractionsParser {
                 };
                 match step.get("type").and_then(Value::as_str) {
                     Some("thought") => {
-                        let sig = step
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned);
+                        let sig = map_str(step, "signature");
                         let initial = join_text_parts(step.get("summary"));
                         if !matches!(
                             self.active,
@@ -670,19 +666,16 @@ impl InteractionsParser {
                         self.start_text(&initial, out);
                     }
                     Some("function_call") => {
-                        let id = step
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned);
-                        let name = step
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned);
                         let args = step
                             .get("arguments")
                             .and_then(Value::as_object)
                             .cloned();
-                        self.start_tool_call(id, name, args, out);
+                        self.start_tool_call(
+                            map_str(step, "id"),
+                            map_str(step, "name"),
+                            args,
+                            out,
+                        );
                     }
                     _ => {}
                 }
@@ -741,15 +734,7 @@ impl InteractionsParser {
                             .and_then(Value::as_str)
                             .filter(|s| !s.is_empty())
                         {
-                            if let Some(ActiveBlock::Thinking {
-                                signature,
-                                ..
-                            }) = &mut self.active
-                            {
-                                *signature = Some(sig.to_owned());
-                            } else {
-                                self.pending_signature = Some(sig.to_owned());
-                            }
+                            self.set_thought_signature(sig);
                         }
                     }
                     "arguments" | "arguments_delta" => {
@@ -762,15 +747,12 @@ impl InteractionsParser {
                             self.active,
                             Some(ActiveBlock::ToolCall { .. })
                         ) {
-                            let id = delta
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned);
-                            let name = delta
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned);
-                            self.start_tool_call(id, name, None, out);
+                            self.start_tool_call(
+                                map_str(delta, "id"),
+                                map_str(delta, "name"),
+                                None,
+                                out,
+                            );
                         }
                         if let Some(ActiveBlock::ToolCall {
                             index,
@@ -793,15 +775,7 @@ impl InteractionsParser {
                             .filter(|s| !s.is_empty())
                             && delta.get("text").is_none()
                         {
-                            if let Some(ActiveBlock::Thinking {
-                                signature,
-                                ..
-                            }) = &mut self.active
-                            {
-                                *signature = Some(sig.to_owned());
-                            } else {
-                                self.pending_signature = Some(sig.to_owned());
-                            }
+                            self.set_thought_signature(sig);
                         }
                     }
                 }
@@ -827,14 +801,10 @@ impl InteractionsParser {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if status.eq_ignore_ascii_case("failed") {
-                    self.finished = true;
-                    out.push(AssistantEvent::Error {
-                        reason: ErrorReason::Error,
-                        message: "interaction completed with status: failed"
-                            .into(),
-                        usage: self.latest_usage.clone(),
-                        class: Class::Retryable,
-                    });
+                    self.emit_error(
+                        "interaction completed with status: failed",
+                        out,
+                    );
                     return;
                 }
                 // A cut-off reply stays `Length` even with a tool call
@@ -874,6 +844,10 @@ impl SseParser for InteractionsParser {
             "Google Interactions stream read error: {error}"
         ))
     }
+}
+
+fn map_str(map: &Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
 }
 
 fn join_text_parts(value: Option<&Value>) -> String {

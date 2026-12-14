@@ -392,21 +392,17 @@ fn render_diff_line(line: &HunkLine, spans: Vec<Span>, t: &Theme) -> El {
         None => "    ".to_owned(),
     };
     let code_font = text_style(Type::CODE);
-    let code_el = if spans.is_empty() {
+    let base = if spans.is_empty() {
         text(line.text.clone())
-            .font(code_font)
-            .color(text_color)
-            .selectable(true)
-            .wrap_anywhere()
-            .shrink()
     } else {
         rich(line.text.clone(), spans)
-            .font(code_font)
-            .color(text_color)
-            .selectable(true)
-            .wrap_anywhere()
-            .shrink()
     };
+    let code_el = base
+        .font(code_font)
+        .color(text_color)
+        .selectable(true)
+        .wrap_anywhere()
+        .shrink();
 
     let mut line_row = row()
         .w_full()

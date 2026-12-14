@@ -204,28 +204,72 @@ pub async fn create_private_dir_async(dir: &Path) -> io::Result<()> {
     builder.create(dir).await
 }
 
+async fn run_write_blocking<T: Send + 'static>(
+    path: &Path,
+    bytes: &[u8],
+    f: fn(&Path, &[u8]) -> io::Result<T>,
+) -> io::Result<T> {
+    let path = path.to_path_buf();
+    let bytes = bytes.to_vec();
+    tokio::task::spawn_blocking(move || f(&path, &bytes))
+        .await
+        .map_err(io::Error::other)?
+}
+
 /// Writes `bytes` asynchronously to a new owner-only file beside `path`,
 /// creating the directory owner-only too, and returns where.
 pub async fn write_private_temp_async(
     path: &Path,
     bytes: &[u8],
 ) -> io::Result<PathBuf> {
-    let path = path.to_path_buf();
-    let bytes = bytes.to_vec();
-    tokio::task::spawn_blocking(move || write_private_temp(&path, &bytes))
-        .await
-        .map_err(io::Error::other)?
+    run_write_blocking(path, bytes, write_private_temp).await
 }
 
 /// [`write_private`] on Tokio's blocking pool, for async code (ADR 0028):
 /// the new contents go to an owner-only file beside `path`, which then
 /// takes its place, so a reader sees the old contents or the new ones.
 pub async fn write_private_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let path = path.to_path_buf();
-    let bytes = bytes.to_vec();
-    tokio::task::spawn_blocking(move || write_private(&path, &bytes))
-        .await
-        .map_err(io::Error::other)?
+    run_write_blocking(path, bytes, write_private).await
+}
+
+pub(crate) fn ignore_not_found<T>(
+    result: io::Result<T>,
+) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+pub(crate) async fn remove_if_exists_async(path: &Path) -> io::Result<()> {
+    ignore_not_found(tokio::fs::remove_file(path).await).map(|_| ())
+}
+
+pub(crate) async fn load_json_entries_async<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    matches_name: impl Fn(&str) -> bool,
+) -> io::Result<Vec<T>> {
+    let Some(mut entries) = ignore_not_found(tokio::fs::read_dir(dir).await)?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !matches_name(name) {
+            continue;
+        }
+        if let Ok(bytes) = tokio::fs::read(entry.path()).await
+            && let Ok(record) = serde_json::from_slice::<T>(&bytes)
+        {
+            out.push(record);
+        }
+    }
+    Ok(out)
 }
 
 /// Companion backup path `<file>.corrupt` beside `path`.
@@ -238,16 +282,21 @@ fn corrupt_backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Logs a decode failure for persisted state at `path` and moves it aside to
-/// `<path>.corrupt` so startup recovers cleanly without silently destroying
-/// forensic data.
-pub fn backup_corrupt(path: &Path, reason: &dyn std::fmt::Display) {
+fn log_corrupt_backup(path: &Path, reason: &dyn fmt::Display) -> PathBuf {
     let backup = corrupt_backup_path(path);
     eprintln!(
         "heiko: corrupt state file {} ({reason}); backing up to {}",
         path.display(),
         backup.display()
     );
+    backup
+}
+
+/// Logs a decode failure for persisted state at `path` and moves it aside to
+/// `<path>.corrupt` so startup recovers cleanly without silently destroying
+/// forensic data.
+pub fn backup_corrupt(path: &Path, reason: &dyn std::fmt::Display) {
+    let backup = log_corrupt_backup(path, reason);
     let _ = fs::rename(path, &backup);
 }
 
@@ -256,12 +305,7 @@ pub async fn backup_corrupt_async(
     path: &Path,
     reason: &(dyn std::fmt::Display + Sync),
 ) {
-    let backup = corrupt_backup_path(path);
-    eprintln!(
-        "heiko: corrupt state file {} ({reason}); backing up to {}",
-        path.display(),
-        backup.display()
-    );
+    let backup = log_corrupt_backup(path, reason);
     let _ = tokio::fs::rename(path, &backup).await;
 }
 

@@ -72,10 +72,6 @@ impl Launcher for Launchers {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
 mod tests {
     use super::*;
 
@@ -143,10 +139,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let launch = runtime.block_on(launchers.launch(Path::new("/")));
+        let launch = heiko_testing::block_on(launchers.launch(Path::new("/")));
         let prefix: Vec<OsString> = parts
             .iter()
             .flat_map(|(prefix, _)| prefix.iter().map(OsString::from))

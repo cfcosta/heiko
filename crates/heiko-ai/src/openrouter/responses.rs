@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::Value;
 
-use super::{APP_REFERER, APP_TITLE, AccountId, OpenRouterAuth};
+use super::{AccountId, OpenRouterAuth, with_attribution};
 use crate::{
     event::AssistantEvent,
     http::{Dialer, Request, Tls},
@@ -365,13 +365,10 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
                     .map_err(|error| {
                         (error.to_string(), Class::Fatal, error.to_refusal())
                     })?;
-                let base = client
+                let url = client
                     .auth
                     .endpoints()
-                    .api_base_url
-                    .as_str()
-                    .trim_end_matches('/');
-                let url = url::Url::parse(&format!("{base}/responses"))
+                    .api_url("responses")
                     .map_err(|_| {
                         (
                             "invalid OpenRouter Responses API URL".to_owned(),
@@ -379,10 +376,9 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
                             None,
                         )
                     })?;
-                Ok(Request::post_json(url, &body)
-                    .bearer(&api_key)
-                    .header("HTTP-Referer", APP_REFERER)
-                    .header("X-Title", APP_TITLE))
+                Ok(with_attribution(
+                    Request::post_json(url, &body).bearer(&api_key),
+                ))
             },
         )
     }

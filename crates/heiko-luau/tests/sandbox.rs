@@ -43,6 +43,38 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+fn request(
+    call_id: &str,
+    code: impl Into<String>,
+    timeout_ms: Option<u64>,
+    cancel: CancellationToken,
+) -> Request {
+    Request {
+        call_id: call_id.into(),
+        source: Source {
+            code: code.into(),
+            options: Options {
+                timeout_ms,
+                ..Options::default()
+            },
+        },
+        store: Snapshot::default(),
+        cancel,
+        inputs: Vec::new(),
+    }
+}
+
+fn run_empty(
+    call_id: &str,
+    code: impl Into<String>,
+    timeout_ms: Option<u64>,
+) -> heiko_luau::Outcome {
+    block_on(run(
+        Arc::new(EmptyHost),
+        request(call_id, code, timeout_ms, CancellationToken::new()),
+    ))
+}
+
 /// Property: `json::decode` accepts every integer literal within Luau's exact
 /// double range `[-2^53, 2^53]`, rejects every integer literal strictly outside
 /// that range, and never falsely rejects huge integer text inside JSON strings
@@ -147,22 +179,7 @@ fn luau_sandbox_blocks_forbidden_globals_and_mutations(tc: TestCase) {
         "local ok = pcall(function() table.evil = 1 end); return not ok",
         "local ok = pcall(function() math.evil = 1 end); return not ok",
     ]));
-    let outcome = block_on(run(
-        Arc::new(EmptyHost),
-        Request {
-            call_id: "c1".into(),
-            source: Source {
-                code: probe.to_owned(),
-                options: Options {
-                    timeout_ms: Some(1_000),
-                    ..Options::default()
-                },
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
-    ));
+    let outcome = run_empty("c1", probe, Some(1_000));
     assert!(
         outcome.failure.is_none(),
         "probe `{probe}` failed: {:?}",
@@ -181,22 +198,8 @@ fn luau_sandbox_blocks_forbidden_globals_and_mutations(tc: TestCase) {
 #[test]
 fn luau_engine_preempts_timeout_cancel_and_memory_exhaustion() {
     // 1. Tight infinite loop preempted by deadline timeout.
-    let timed = block_on(run(
-        Arc::new(EmptyHost),
-        Request {
-            call_id: "t1".into(),
-            source: Source {
-                code: "local x = 0; while true do x += 1 end".into(),
-                options: Options {
-                    timeout_ms: Some(40),
-                    ..Options::default()
-                },
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
-    ));
+    let timed =
+        run_empty("t1", "local x = 0; while true do x += 1 end", Some(40));
     assert!(
         matches!(timed.failure, Some(Failure::TimedOut { .. })),
         "expected TimedOut, got {:?}",
@@ -213,19 +216,12 @@ fn luau_engine_preempts_timeout_cancel_and_memory_exhaustion() {
         });
         run(
             Arc::new(EmptyHost),
-            Request {
-                call_id: "t2".into(),
-                source: Source {
-                    code: "local x = 0; while true do x += 1 end".into(),
-                    options: Options {
-                        timeout_ms: Some(5_000),
-                        ..Options::default()
-                    },
-                },
-                store: Snapshot::default(),
+            request(
+                "t2",
+                "local x = 0; while true do x += 1 end",
+                Some(5_000),
                 cancel,
-                inputs: Vec::new(),
-            },
+            ),
         )
         .await
     });
@@ -236,30 +232,18 @@ fn luau_engine_preempts_timeout_cancel_and_memory_exhaustion() {
     );
 
     // 3. Unbounded memory growth is trapped by MEMORY_LIMIT.
-    let oom = block_on(run(
-        Arc::new(EmptyHost),
-        Request {
-            call_id: "t3".into(),
-            source: Source {
-                code: r#"
-                    local t = {}
-                    local chunk = string.rep("x", 1024 * 1024)
-                    for i = 1, 512 do
-                        t[i] = chunk .. tostring(i)
-                    end
-                    return #t
-                "#
-                .into(),
-                options: Options {
-                    timeout_ms: Some(5_000),
-                    ..Options::default()
-                },
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
-    ));
+    let oom = run_empty(
+        "t3",
+        r#"
+            local t = {}
+            local chunk = string.rep("x", 1024 * 1024)
+            for i = 1, 512 do
+                t[i] = chunk .. tostring(i)
+            end
+            return #t
+        "#,
+        Some(5_000),
+    );
     assert!(
         oom.failure.is_some(),
         "expected memory limit failure, got Ok"
@@ -267,19 +251,7 @@ fn luau_engine_preempts_timeout_cancel_and_memory_exhaustion() {
 }
 
 fn syntax_error(code: &str) -> String {
-    let outcome = block_on(run(
-        Arc::new(EmptyHost),
-        Request {
-            call_id: "syn".into(),
-            source: Source {
-                code: code.to_owned(),
-                options: Options::default(),
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
-    ));
+    let outcome = run_empty("syn", code, None);
     match outcome.failure {
         Some(Failure::Error(message)) => message,
         other => {
@@ -289,19 +261,7 @@ fn syntax_error(code: &str) -> String {
 }
 
 fn eval_text(code: &str) -> String {
-    let outcome = block_on(run(
-        Arc::new(EmptyHost),
-        Request {
-            call_id: "ok".into(),
-            source: Source {
-                code: code.to_owned(),
-                options: Options::default(),
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
-    ));
+    let outcome = run_empty("ok", code, None);
     assert!(
         outcome.failure.is_none(),
         "expected `{code}` to succeed, got {:?}",
@@ -369,16 +329,7 @@ end
     let host = Arc::new(CountingHost::new());
     let outcome = block_on(run(
         host.clone(),
-        Request {
-            call_id: "issue90-invalid".into(),
-            source: Source {
-                code: invalid.to_owned(),
-                options: Options::default(),
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
+        request("issue90-invalid", invalid, None, CancellationToken::new()),
     ));
     let message = match outcome.failure {
         Some(Failure::Error(message)) => message,
@@ -399,16 +350,7 @@ end
     let valid_host = Arc::new(CountingHost::new());
     let valid_outcome = block_on(run(
         valid_host.clone(),
-        Request {
-            call_id: "issue90-valid".into(),
-            source: Source {
-                code: valid,
-                options: Options::default(),
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
+        request("issue90-valid", valid, None, CancellationToken::new()),
     ));
     assert!(
         valid_outcome.failure.is_none(),
@@ -542,16 +484,7 @@ fn invalid_luau_never_executes_or_invokes_tools(tc: TestCase) {
     let host = Arc::new(CountingHost::new());
     let outcome = block_on(run(
         host.clone(),
-        Request {
-            call_id: "prop-invalid".into(),
-            source: Source {
-                code,
-                options: Options::default(),
-            },
-            store: Snapshot::default(),
-            cancel: CancellationToken::new(),
-            inputs: Vec::new(),
-        },
+        request("prop-invalid", code, None, CancellationToken::new()),
     ));
     assert!(
         matches!(outcome.failure, Some(Failure::Error(_))),

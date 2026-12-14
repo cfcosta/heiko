@@ -150,15 +150,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// Asks for the next response to `transcript`. `timestamp` becomes
-    /// the response's timestamp.
-    pub fn respond(
-        &mut self,
-        transcript: &[Message],
+    fn send_body(
+        &self,
+        request: Body,
         timestamp: Timestamp,
     ) -> SessionResponse {
-        let request =
-            Body::new(self.fields.clone(), self.input.input(transcript));
         SessionResponse {
             response: self.lane.request(
                 request,
@@ -170,6 +166,18 @@ impl Session {
         }
     }
 
+    /// Asks for the next response to `transcript`. `timestamp` becomes
+    /// the response's timestamp.
+    pub fn respond(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+    ) -> SessionResponse {
+        let request =
+            Body::new(self.fields.clone(), self.input.input(transcript));
+        self.send_body(request, timestamp)
+    }
+
     /// A warm-up (`docs/reference/openai-websocket.md`, "Warm-up"): the
     /// session's instructions and tools with no input and `generate:
     /// false`. It produces no output; the lane's next request continues
@@ -177,16 +185,7 @@ impl Session {
     pub fn warm_up(&self, timestamp: Timestamp) -> SessionResponse {
         let mut fields = (*self.fields).clone();
         fields.insert("generate".into(), false.into());
-        let request = Body::new(Arc::new(fields), Vec::new());
-        SessionResponse {
-            response: self.lane.request(
-                request,
-                self.settings.model.clone(),
-                timestamp,
-            ),
-            model: self.model,
-            tier: service_tier(self.wire.service_tier.as_deref()),
-        }
+        self.send_body(Body::new(Arc::new(fields), Vec::new()), timestamp)
     }
 
     pub fn settings(&self) -> &Settings {

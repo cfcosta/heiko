@@ -842,13 +842,13 @@ impl ClassBMerkleIndex {
                     let meta_changed = prev.raw_meta != raw_meta
                         || prev.items.len() != run.items.len();
                     if meta_changed {
-                        let mut stripped = raw_meta.clone();
-                        stripped.strip_for_phones();
-                        self.runs.insert(
-                            run_meta_key(&run.id),
-                            encode_run_meta_leaf(&stripped, run.items.len()),
+                        Self::insert_run_meta(
+                            &mut self.runs,
+                            &mut self.metrics,
+                            &run.id,
+                            &raw_meta,
+                            run.items.len(),
                         );
-                        self.metrics.runs_meta_encoded += 1;
                         prev.raw_meta = raw_meta;
                         changed = true;
                     }
@@ -875,13 +875,13 @@ impl ClassBMerkleIndex {
                     }
                 }
                 None => {
-                    let mut stripped = raw_meta.clone();
-                    stripped.strip_for_phones();
-                    self.runs.insert(
-                        run_meta_key(&run.id),
-                        encode_run_meta_leaf(&stripped, run.items.len()),
+                    Self::insert_run_meta(
+                        &mut self.runs,
+                        &mut self.metrics,
+                        &run.id,
+                        &raw_meta,
+                        run.items.len(),
                     );
-                    self.metrics.runs_meta_encoded += 1;
                     for (idx, item) in run.items.iter().enumerate() {
                         self.runs.insert(
                             run_item_key(&run.id, idx),
@@ -905,6 +905,22 @@ impl ClassBMerkleIndex {
             self.publish_generation();
         }
         self.generation
+    }
+
+    fn insert_run_meta(
+        runs: &mut MerkleMap,
+        metrics: &mut ClassBMerkleMetrics,
+        id: &RunId,
+        raw_meta: &RunView,
+        item_count: usize,
+    ) {
+        let mut stripped = raw_meta.clone();
+        stripped.strip_for_phones();
+        runs.insert(
+            run_meta_key(id),
+            encode_run_meta_leaf(&stripped, item_count),
+        );
+        metrics.runs_meta_encoded += 1;
     }
 
     fn publish_generation(&mut self) {
@@ -1252,7 +1268,13 @@ mod tests {
     use super::*;
     use crate::{
         phones::PhoneUp,
-        test_support::{replica, run_id},
+        test_support::{
+            answer_phone_up,
+            drain_phone_reconcile,
+            phone_digest,
+            replica,
+            run_id,
+        },
         view::Item,
         workspace::headless::HeadlessWorkspace,
     };
@@ -1274,127 +1296,14 @@ mod tests {
         }
     }
 
-    fn phone_digest(
-        index: &mut ClassBMerkleIndex,
-        synced: &Synced,
-    ) -> (u64, RootDigest) {
-        let (_, generation, root) = index
-            .root_digests_for_devices(
-                synced,
-                &synced.crdt,
-                vec![("phone".into(), DotContext::new(), BTreeMap::new())],
-            )
-            .swap_remove(0);
-        (generation, root)
-    }
-
-    fn answer_phone_up(
-        index: &ClassBMerkleIndex,
-        phone: &mut HeadlessWorkspace,
-        up: PhoneUp,
-        budget: usize,
-        now: u64,
-    ) -> Option<Vec<PhoneUp>> {
-        match up {
-            PhoneUp::MerkleProbe {
-                generation,
-                domain,
-                target_root,
-                prefixes,
-            } => {
-                let ans = index.answer_probe_pinned(
-                    "phone",
-                    generation,
-                    domain,
-                    target_root,
-                    &prefixes,
-                )?;
-                Some(
-                    phone
-                        .apply_merkle_reply(
-                            generation,
-                            domain,
-                            target_root,
-                            &ans,
-                            now,
-                        )
-                        .ups,
-                )
-            }
-            PhoneUp::MerkleFetch {
-                generation,
-                domain,
-                target_root,
-                keys,
-            } => {
-                let (batches, deleted) = index.answer_fetch_pinned(
-                    "phone",
-                    generation,
-                    domain,
-                    target_root,
-                    &keys,
-                    budget,
-                )?;
-                let mut ups = Vec::new();
-                for b in batches {
-                    ups.extend(
-                        phone
-                            .apply_merkle_put(
-                                generation,
-                                domain,
-                                target_root,
-                                b.entries,
-                                &b.chunks,
-                                &deleted,
-                                now,
-                            )
-                            .ups,
-                    );
-                }
-                Some(ups)
-            }
-            _ => Some(Vec::new()),
-        }
-    }
-
-    fn drain_phone_reconcile(
-        index: &ClassBMerkleIndex,
-        phone: &mut HeadlessWorkspace,
-        mut ups: Vec<PhoneUp>,
-        budget: usize,
-        now: u64,
-        max_rounds: Option<usize>,
-        mut after_up: impl FnMut(&HeadlessWorkspace),
-    ) {
-        let mut rounds = 0usize;
-        while !ups.is_empty() {
-            rounds += 1;
-            if let Some(limit) = max_rounds {
-                assert!(
-                    rounds <= limit,
-                    "quiescent reconciliation must terminate"
-                );
-            }
-            let mut next = Vec::new();
-            for up in ups {
-                next.extend(
-                    answer_phone_up(index, phone, up, budget, now)
-                        .expect("pinned generation still retained"),
-                );
-                after_up(phone);
-            }
-            ups = next;
-        }
-    }
-
     #[test]
     fn class_b_merkle_round_trips_synced_and_views_deterministically() {
         let mut synced = Synced::default();
         synced.runs.push(sample_run("r1", "hello"));
         synced.runs.push(sample_run("r2", "world"));
-        synced.closed.insert(RunId("r2".into()));
-        synced.closed.insert(RunId("r1".into()));
-        synced.proposed.insert(RunId("r1".into()));
+        synced.closed.insert(run_id("r2"));
+        synced.closed.insert(run_id("r1"));
+        synced.proposed.insert(run_id("r1"));
         synced.ui_state.apply(&heiko_ui_plugin::UiEvent {
             plugin: "plugin-a".into(),
             key: "draft".into(),
@@ -1659,7 +1568,7 @@ mod tests {
 
         // Crash/reload through PersistedReplica preserves exact root hash.
         let dir = tempfile::tempdir().unwrap();
-        let replica = ReplicaId::from_bytes([7; 16]);
+        let replica = replica(7);
         let persisted = PersistedReplica {
             version: REPLICA_FORMAT_VERSION,
             hlc: HlcClock::new(replica),

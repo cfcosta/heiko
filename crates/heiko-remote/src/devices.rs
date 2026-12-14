@@ -75,6 +75,17 @@ struct DevicesData {
     executed: ExecutedIntents,
 }
 
+impl DevicesData {
+    fn fresh() -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            host_id: ReplicaId::random(),
+            devices: Vec::new(),
+            executed: ExecutedIntents::new(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DevicesError {
     #[error("could not read or write the paired phones: {0}")]
@@ -225,13 +236,7 @@ impl DevicesFile {
     async fn write(&self) -> Result<(), DevicesError> {
         let (path, data) = {
             let devices = self.lock();
-            let data = DevicesData {
-                version: FORMAT_VERSION,
-                host_id: devices.host_id,
-                devices: devices.list.clone(),
-                executed: devices.executed.clone(),
-            };
-            (devices.path.clone(), data)
+            (devices.path.clone(), devices.snapshot_data())
         };
         let bytes = canonical::encode(&data)?;
         heiko_ai::files::write_private_async(&path, &bytes).await?;
@@ -241,14 +246,16 @@ impl DevicesFile {
 }
 
 impl Devices {
-    /// Creates an empty, in-memory device registry with no backing file on
-    /// disk, for pure sans-I/O drivers and tests.
-    pub fn in_memory(clock: Arc<dyn Clock>) -> Self {
+    fn from_data(
+        path: PathBuf,
+        data: DevicesData,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
-            path: PathBuf::new(),
-            host_id: ReplicaId::random(),
-            list: Vec::new(),
-            executed: ExecutedIntents::new(),
+            path,
+            host_id: data.host_id,
+            list: data.devices,
+            executed: data.executed,
             secret: None,
             secret_failures: 0,
             secret_turns: 0,
@@ -256,16 +263,33 @@ impl Devices {
         }
     }
 
-    /// Encodes the durable device registry and executed-intent log as
-    /// canonical CBOR bytes (the exact on-disk `phones.cbor` format).
-    pub fn encode(&self) -> Result<Vec<u8>, DevicesError> {
-        let data = DevicesData {
+    fn snapshot_data(&self) -> DevicesData {
+        DevicesData {
             version: FORMAT_VERSION,
             host_id: self.host_id,
             devices: self.list.clone(),
             executed: self.executed.clone(),
-        };
-        Ok(canonical::encode(&data)?)
+        }
+    }
+
+    fn find_stored(&self, id: &str) -> Option<&Stored> {
+        self.list.iter().find(|stored| stored.device.id == id)
+    }
+
+    fn find_stored_mut(&mut self, id: &str) -> Option<&mut Stored> {
+        self.list.iter_mut().find(|stored| stored.device.id == id)
+    }
+
+    /// Creates an empty, in-memory device registry with no backing file on
+    /// disk, for pure sans-I/O drivers and tests.
+    pub fn in_memory(clock: Arc<dyn Clock>) -> Self {
+        Self::from_data(PathBuf::new(), DevicesData::fresh(), clock)
+    }
+
+    /// Encodes the durable device registry and executed-intent log as
+    /// canonical CBOR bytes (the exact on-disk `phones.cbor` format).
+    pub fn encode(&self) -> Result<Vec<u8>, DevicesError> {
+        Ok(canonical::encode(&self.snapshot_data())?)
     }
 
     /// Decodes a canonical CBOR `phones.cbor` snapshot into an in-memory
@@ -274,17 +298,11 @@ impl Devices {
         bytes: &[u8],
         clock: Arc<dyn Clock>,
     ) -> Result<Self, DevicesError> {
-        let data: DevicesData = canonical::decode(bytes)?;
-        Ok(Self {
-            path: PathBuf::new(),
-            host_id: data.host_id,
-            list: data.devices,
-            executed: data.executed,
-            secret: None,
-            secret_failures: 0,
-            secret_turns: 0,
+        Ok(Self::from_data(
+            PathBuf::new(),
+            canonical::decode(bytes)?,
             clock,
-        })
+        ))
     }
 
     pub(crate) async fn load(
@@ -297,34 +315,15 @@ impl Devices {
                 Ok(data) => data,
                 Err(error) => {
                     heiko_ai::files::backup_corrupt_async(&path, &error).await;
-                    DevicesData {
-                        version: FORMAT_VERSION,
-                        host_id: ReplicaId::random(),
-                        devices: Vec::new(),
-                        executed: ExecutedIntents::new(),
-                    }
+                    DevicesData::fresh()
                 }
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                DevicesData {
-                    version: FORMAT_VERSION,
-                    host_id: ReplicaId::random(),
-                    devices: Vec::new(),
-                    executed: ExecutedIntents::new(),
-                }
+                DevicesData::fresh()
             }
             Err(error) => return Err(error.into()),
         };
-        Ok(Self {
-            path,
-            host_id: data.host_id,
-            list: data.devices,
-            executed: data.executed,
-            secret: None,
-            secret_failures: 0,
-            secret_turns: 0,
-            clock,
-        })
+        Ok(Self::from_data(path, data, clock))
     }
 
     pub fn host_id(&self) -> ReplicaId {
@@ -347,9 +346,7 @@ impl Devices {
     /// Executed intent dots recorded for paired device `device_id`, scoped
     /// strictly to that device's replica.
     pub fn executed_for_device(&self, device_id: &str) -> DotContext {
-        self.list
-            .iter()
-            .find(|stored| stored.device.id == device_id)
+        self.find_stored(device_id)
             .map(|stored| self.executed.for_replica(stored.replica))
             .unwrap_or_default()
     }
@@ -460,9 +457,7 @@ impl Devices {
                 }
             }
             UndoInner::Resume { id, last_seen } => {
-                if let Some(stored) =
-                    self.list.iter_mut().find(|stored| stored.device.id == id)
-                {
+                if let Some(stored) = self.find_stored_mut(&id) {
                     stored.device.last_seen = last_seen;
                 }
             }
@@ -470,15 +465,13 @@ impl Devices {
                 self.executed.remove(dot);
             }
             UndoInner::Revoke { stored, index } => {
-                if !self.list.iter().any(|s| s.device.id == stored.device.id) {
+                if self.find_stored(&stored.device.id).is_none() {
                     let at = index.min(self.list.len());
                     self.list.insert(at, *stored);
                 }
             }
             UndoInner::Rename { id, previous } => {
-                if let Some(stored) =
-                    self.list.iter_mut().find(|stored| stored.device.id == id)
-                {
+                if let Some(stored) = self.find_stored_mut(&id) {
                     stored.device.name = previous;
                 }
             }
@@ -500,10 +493,7 @@ impl Devices {
 
     /// Returns the paired [`Device`] for `id`, or `None` if revoked/unknown.
     pub fn device(&self, id: &str) -> Option<Device> {
-        self.list
-            .iter()
-            .find(|stored| stored.device.id == id)
-            .map(|stored| stored.device.clone())
+        self.find_stored(id).map(|stored| stored.device.clone())
     }
 
     /// Whether `dot` has already been durably recorded as executed (or is the
@@ -529,19 +519,13 @@ impl Devices {
         id: &str,
         dot: Dot,
     ) -> Option<(bool, Device)> {
-        let device = self
-            .list
-            .iter()
-            .find(|stored| stored.device.id == id)?
-            .device
-            .clone();
+        let device = self.device(id)?;
         let taken = self.executed.take(dot);
         Some((taken, device))
     }
 
     pub fn rename(&mut self, id: &str, name: &str) -> Option<Undo> {
-        let stored =
-            self.list.iter_mut().find(|stored| stored.device.id == id)?;
+        let stored = self.find_stored_mut(id)?;
         let previous =
             std::mem::replace(&mut stored.device.name, name.trim().to_owned());
         Some(Undo(UndoInner::Rename {
@@ -552,10 +536,7 @@ impl Devices {
 }
 
 fn digest(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex::encode(Sha256::digest(token.as_bytes()))
 }
 
 /// `len` random bytes, as base64url.
@@ -584,6 +565,10 @@ mod tests {
             .block_on(future)
     }
 
+    fn load_file(dir: &Path) -> DevicesFile {
+        run(DevicesFile::load(dir, Arc::new(crate::SystemClock))).unwrap()
+    }
+
     /// The devices kept in `dir`, after `change` and a save.
     fn changed<T>(dir: &Path, change: impl FnOnce(&mut Devices) -> T) -> T {
         run(async {
@@ -607,9 +592,7 @@ mod tests {
     fn a_secret_pairs_once_and_the_token_resumes() {
         let dir = tempfile::tempdir().unwrap();
         let replica = ReplicaId::random();
-        let file =
-            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
-                .unwrap();
+        let file = load_file(dir.path());
         let mut devices = file.lock();
         let secret = devices.open_secret();
         assert_eq!(
@@ -726,9 +709,7 @@ mod tests {
 
     fn secret_turns(turns: &[Turn]) {
         let dir = tempfile::tempdir().unwrap();
-        let file =
-            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
-                .unwrap();
+        let file = load_file(dir.path());
         let mut devices = file.lock();
         let mut shown: Option<PairingSecret> = None;
         let mut open: Option<PairingSecret> = None;
@@ -787,9 +768,7 @@ mod tests {
     #[test]
     fn secret_locks_out_after_max_failed_guesses() {
         let dir = tempfile::tempdir().unwrap();
-        let file =
-            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
-                .unwrap();
+        let file = load_file(dir.path());
         let mut devices = file.lock();
         let secret = devices.open_secret();
         for _ in 0..(MAX_SECRET_FAILURES - 1) {
@@ -847,9 +826,7 @@ mod tests {
     fn revoke_and_rename_roll_back_when_save_fails() {
         let dir = tempfile::tempdir().unwrap();
         let replica = ReplicaId::random();
-        let file =
-            run(DevicesFile::load(dir.path(), Arc::new(crate::SystemClock)))
-                .unwrap();
+        let file = load_file(dir.path());
         let (device, token) = {
             let mut d = file.lock();
             let secret = d.open_secret();

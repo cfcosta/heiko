@@ -15,9 +15,7 @@ use heiko_remote::{
     feed::{Feed, Joined},
 };
 
-fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
-    Payload::encode_wire(v).unwrap()
-}
+use crate::support::p;
 
 /// Numbers start here, as they start from the clock on a computer.
 const FIRST: u64 = 1_000;

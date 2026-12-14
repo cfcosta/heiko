@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use common::stored;
+use common::{drain_run, memory_store, stored};
 use futures_util::StreamExt;
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
@@ -107,11 +107,12 @@ fn retryable_failures_are_retried_within_the_policy(tc: TestCase) {
     }
     llm = llm.turn(|t| t.text("done").usage(10, 1));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let started = Instant::now();
-        let mut run = Agent::new(llm.clone()).retry(policy).start("go", &store);
-        let events: Vec<RunEvent> = run.events().collect().await;
-        let outcome = run.outcome().await.unwrap();
+        let (events, outcome) = drain_run(
+            Agent::new(llm.clone()).retry(policy).start("go", &store),
+        )
+        .await;
         let elapsed = started.elapsed();
 
         let retries: Vec<(u32, Duration)> = events
@@ -185,7 +186,7 @@ fn fatal_failures_are_not_retried() {
     for case in cases {
         let llm = ScriptedModel::new().turn(case).turn(|t| t.text("never"));
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let outcome =
                 Agent::new(llm.clone()).run("go", &store).await.unwrap();
             assert!(matches!(outcome.stop, StopReason::Error(_)));
@@ -205,7 +206,7 @@ fn a_cancel_during_backoff_ends_the_run() {
         .turn(|t| t.error("server_error", "try again"))
         .turn(|t| t.text("never"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let policy = RetryPolicy {
             max_attempts: 3,
             base: Duration::from_secs(3600),
@@ -237,7 +238,7 @@ fn a_retried_attempt_is_paid_for() {
         .turn(|t| t.error("server_error", "try again").usage(100, 7))
         .turn(|t| t.text("done").usage(100, 3));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let policy = RetryPolicy {
             base: Duration::ZERO,
             max_delay: Duration::ZERO,

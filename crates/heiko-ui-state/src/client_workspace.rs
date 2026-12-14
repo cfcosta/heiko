@@ -80,6 +80,14 @@ impl HeadlessWorkspace {
     }
 }
 
+fn has_invalid_repo_name(repo_names: &[String]) -> bool {
+    repo_names.iter().any(|name| {
+        name.trim().is_empty()
+            || name.len() > 1024
+            || name.chars().any(char::is_control)
+    })
+}
+
 impl HeadlessWorkspace {
     /// Captures the same filter targets used by the combined diff screen.
     pub fn client_repository_filter(
@@ -94,11 +102,7 @@ impl HeadlessWorkspace {
         let snapshot = self.project_workspace(&project)?;
         if snapshot.surface() != ProjectWorkspaceSurface::CombinedDiff
             || !(2..=128).contains(&snapshot.repo_names.len())
-            || snapshot.repo_names.iter().any(|name| {
-                name.trim().is_empty()
-                    || name.len() > 1024
-                    || name.chars().any(char::is_control)
-            })
+            || has_invalid_repo_name(&snapshot.repo_names)
         {
             return None;
         }
@@ -159,11 +163,7 @@ impl HeadlessWorkspace {
                 | ProjectWorkspaceSurface::YourChanges
         ) || snapshot.repo_names.is_empty()
             || snapshot.repo_names.len() > 128
-            || snapshot.repo_names.iter().any(|name| {
-                name.trim().is_empty()
-                    || name.len() > 1024
-                    || name.chars().any(char::is_control)
-            })
+            || has_invalid_repo_name(&snapshot.repo_names)
         {
             return None;
         }
@@ -231,20 +231,19 @@ impl HeadlessWorkspace {
 #[cfg(test)]
 mod tests {
     use heiko_agent::tool::RunId;
-    use heiko_crdt::dot::ReplicaId;
     use heiko_ui_client::run_header::Status;
 
     use super::*;
     use crate::{
         catalog::{Catalog, Project},
         route::Route,
+        test_support::replica,
         update::HostUpdate,
         view::{Item, RunView},
     };
 
     fn seeded(count: usize, messages: usize) -> HeadlessWorkspace {
-        let mut workspace =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([7; 16]));
+        let mut workspace = HeadlessWorkspace::new(replica(7));
         workspace.apply(
             &HostUpdate::Catalog(Box::new(Catalog {
                 projects: vec![
@@ -310,7 +309,7 @@ mod tests {
                 .unwrap(),
             bytes
         );
-        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
+        let mut phone = HeadlessWorkspace::new(replica(8));
         let disk = tempfile::tempdir().unwrap();
         desktop.persisted_replica().store(disk.path()).unwrap();
         let snapshot =
@@ -440,7 +439,6 @@ mod tests {
 #[cfg(test)]
 mod repository_filter_tests {
     use hegel::{TestCase, generators as gs};
-    use heiko_crdt::dot::ReplicaId;
     use heiko_ui_data::diff::ChangeKind;
     use heiko_ui_plugin::ProjectId;
 
@@ -453,12 +451,12 @@ mod repository_filter_tests {
             ProjectWorkspaceSnapshot,
         },
         route::Route,
+        test_support::replica,
         update::HostUpdate,
     };
 
     fn fixture() -> HeadlessWorkspace {
-        let mut workspace =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
+        let mut workspace = HeadlessWorkspace::new(replica(5));
         workspace.apply(
             &HostUpdate::catalog(Catalog {
                 projects: vec![

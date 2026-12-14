@@ -31,6 +31,7 @@ use crate::files::{
     create_private_dir,
     create_private_dir_async,
     default_config_dir,
+    ignore_not_found,
     write_private_async,
     write_private_temp_async,
 };
@@ -273,24 +274,16 @@ impl Store {
 
     pub fn load(&self, id: &AccountId) -> Result<Credentials, ChatGptError> {
         let path = self.account_path(id);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ChatGptError::UnknownAccount(id.to_string()));
-            }
-            Err(error) => return Err(storage(&path, error)),
-        };
-        serde_json::from_str(&text)
-            .map_err(|error| corrupt(&path, error.to_string()))
+        let text = ignore_not_found(fs::read_to_string(&path))
+            .map_err(|error| storage(&path, error))?;
+        parse_account_record(&path, id, text)
     }
 
     pub fn active(&self) -> Result<Option<AccountId>, ChatGptError> {
         let path = self.dir.join("active");
-        match fs::read_to_string(&path) {
-            Ok(text) => Ok(AccountId::parse(&text)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(storage(&path, error)),
-        }
+        let text = ignore_not_found(fs::read_to_string(&path))
+            .map_err(|error| storage(&path, error))?;
+        Ok(text.as_deref().and_then(AccountId::parse))
     }
 
     /// This host's id, made and saved the first time it is asked for.
@@ -337,15 +330,9 @@ impl Store {
         id: &AccountId,
     ) -> Result<Credentials, ChatGptError> {
         let path = self.account_path(id);
-        let text = match tokio::fs::read_to_string(&path).await {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ChatGptError::UnknownAccount(id.to_string()));
-            }
-            Err(error) => return Err(storage(&path, error)),
-        };
-        serde_json::from_str(&text)
-            .map_err(|error| corrupt(&path, error.to_string()))
+        let text = ignore_not_found(tokio::fs::read_to_string(&path).await)
+            .map_err(|error| storage(&path, error))?;
+        parse_account_record(&path, id, text)
     }
 
     /// Saves `credentials` under their id, replacing the old record whole.
@@ -392,11 +379,9 @@ impl Store {
         &self,
     ) -> Result<Option<AccountId>, ChatGptError> {
         let path = self.dir.join("active");
-        match tokio::fs::read_to_string(&path).await {
-            Ok(text) => Ok(AccountId::parse(&text)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(storage(&path, error)),
-        }
+        let text = ignore_not_found(tokio::fs::read_to_string(&path).await)
+            .map_err(|error| storage(&path, error))?;
+        Ok(text.as_deref().and_then(AccountId::parse))
     }
 
     pub async fn set_active(&self, id: &AccountId) -> Result<(), ChatGptError> {
@@ -464,6 +449,17 @@ fn pick_label(
         count += 1;
     }
     label
+}
+
+fn parse_account_record(
+    path: &Path,
+    id: &AccountId,
+    text: Option<String>,
+) -> Result<Credentials, ChatGptError> {
+    let text =
+        text.ok_or_else(|| ChatGptError::UnknownAccount(id.to_string()))?;
+    serde_json::from_str(&text)
+        .map_err(|error| corrupt(path, error.to_string()))
 }
 
 fn storage(path: &Path, error: io::Error) -> ChatGptError {

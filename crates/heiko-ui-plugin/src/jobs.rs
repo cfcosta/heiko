@@ -105,22 +105,12 @@ impl JobCx {
             fraction.clamp(0., 1.)
         };
         let line = line.into();
-        let changed = {
-            let mut running = self.jobs.0.running.lock().expect("not poisoned");
-            match running.get_mut(&self.key()) {
-                Some(job) if job.id == self.id => {
-                    let changed =
-                        job.info.fraction != fraction || job.info.line != line;
-                    job.info.fraction = fraction;
-                    job.info.line = line;
-                    changed
-                }
-                _ => false,
-            }
-        };
-        if changed {
-            self.jobs.refresh_soon();
-        }
+        self.update_info(|info| {
+            let changed = info.fraction != fraction || info.line != line;
+            info.fraction = fraction;
+            info.line = line;
+            changed
+        });
     }
 
     /// Names the page that shows the job's work, a link of the plugin's
@@ -128,15 +118,19 @@ impl JobCx {
     /// opens it. A job may name it as it starts, or once it has
     /// something to show.
     pub fn page(&self, link: Link) {
+        let link = Some(link.from(&self.plugin));
+        self.update_info(|info| {
+            let changed = info.page != link;
+            info.page = link;
+            changed
+        });
+    }
+
+    fn update_info(&self, update: impl FnOnce(&mut JobInfo) -> bool) {
         let changed = {
             let mut running = self.jobs.0.running.lock().expect("not poisoned");
             match running.get_mut(&self.key()) {
-                Some(job) if job.id == self.id => {
-                    let link = Some(link.from(&self.plugin));
-                    let changed = job.info.page != link;
-                    job.info.page = link;
-                    changed
-                }
+                Some(job) if job.id == self.id => update(&mut job.info),
                 _ => false,
             }
         };

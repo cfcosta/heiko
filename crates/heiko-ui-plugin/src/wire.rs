@@ -192,41 +192,34 @@ pub trait Wired: Sized + 'static {
     fn from_wire(value: WireOut) -> Option<Self>;
 }
 
+fn unbox<T>(value: Box<T>) -> T {
+    *value
+}
+
 macro_rules! wired {
-    ($($variant:ident => $out:ty),* $(,)?) => {$(
+    (@impl $variant:ident => $out:ty, $to:path, $from:path) => {
         impl Wired for $out {
             fn to_wire(&self) -> Option<WireOut> {
-                Some(WireOut::$variant(self.clone()))
+                Some(WireOut::$variant($to(self.clone())))
             }
 
             fn from_wire(value: WireOut) -> Option<Self> {
                 match value {
-                    WireOut::$variant(out) => Some(out),
+                    WireOut::$variant(out) => Some($from(out)),
                     _ => None,
                 }
             }
         }
+    };
+    (boxed $($variant:ident => $out:ty),* $(,)?) => {$(
+        wired!(@impl $variant => $out, Box::new, unbox);
     )*};
-}
-
-macro_rules! wired_boxed {
     ($($variant:ident => $out:ty),* $(,)?) => {$(
-        impl Wired for $out {
-            fn to_wire(&self) -> Option<WireOut> {
-                Some(WireOut::$variant(Box::new(self.clone())))
-            }
-
-            fn from_wire(value: WireOut) -> Option<Self> {
-                match value {
-                    WireOut::$variant(out) => Some(*out),
-                    _ => None,
-                }
-            }
-        }
+        wired!(@impl $variant => $out, std::convert::identity, std::convert::identity);
     )*};
 }
 
-wired_boxed!(
+wired!(boxed
     Node => crate::tree::Node,
     Step => crate::step::Step,
     PaneView => crate::points::PaneView,

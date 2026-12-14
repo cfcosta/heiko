@@ -9,7 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use common::{assert_grammar, stored};
+use common::{FnTool, RunPlugin, assert_grammar, memory_store, stored};
 use futures_util::future::join_all;
 use hegel::generators as gs;
 use heiko_agent::{
@@ -315,21 +315,6 @@ impl PluginRun for Recorder {
     }
 }
 
-#[async_trait]
-impl Plugin for Recorder {
-    fn name(&self) -> &str {
-        "recorder"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(self.clone()))
-    }
-}
-
 impl Recorder {
     fn events(&self) -> Vec<RunEvent> {
         self.events.lock().unwrap().clone()
@@ -395,7 +380,7 @@ fn nested_events(events: &[RunEvent]) -> Vec<(&'static str, String, String)> {
 #[test]
 fn a_tool_calls_another_through_the_loop() {
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let recorder = Recorder::default();
         let llm = script(json!({
             "calls": [{"name": "echo", "args": {"text": "hi"}}]
@@ -403,7 +388,7 @@ fn a_tool_calls_another_through_the_loop() {
         let agent = Agent::new(llm.clone())
             .tool(Caller::default())
             .tool(Echo::new("echo"))
-            .plugin(recorder.clone());
+            .plugin(RunPlugin::new("recorder", recorder.clone()));
         let run = agent.start("go", &store);
         let id = run.id();
         run.outcome().await.unwrap();
@@ -461,7 +446,7 @@ fn a_tool_calls_another_through_the_loop() {
 #[test]
 fn before_tool_blocks_a_nested_call() {
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let recorder = Recorder {
             block: Some("echo"),
             ..Recorder::default()
@@ -473,7 +458,7 @@ fn before_tool_blocks_a_nested_call() {
         })))
         .tool(Caller::default())
         .tool(echo)
-        .plugin(recorder.clone());
+        .plugin(RunPlugin::new("recorder", recorder.clone()));
         let run = agent.start("go", &store);
         let id = run.id();
         run.outcome().await.unwrap();
@@ -502,7 +487,7 @@ fn before_tool_blocks_a_nested_call() {
 #[test]
 fn the_model_cannot_call_a_nested_tool() {
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let llm = ScriptedModel::new()
             .turn(|t| {
                 t.tool_call(
@@ -576,7 +561,7 @@ fn a_tool_sources_tools_are_callable_but_not_declared() {
     }
 
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let echo = Echo::new("mcp__x__echo").exposure(Exposure::Nested);
         let log = echo.log.clone();
         let shadowed = Echo::new("echo");
@@ -660,7 +645,7 @@ fn add_tool_declares_a_tool_for_that_run_only() {
     }
 
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let adder = Adder {
             log: Arc::default(),
             runs: Arc::default(),
@@ -709,7 +694,7 @@ fn add_tool_declares_a_tool_for_that_run_only() {
 #[test]
 fn ending_the_caller_ends_its_nested_calls() {
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let recorder = Recorder::default();
         let echo = Echo::new("echo");
         let log = echo.log.clone();
@@ -721,7 +706,7 @@ fn ending_the_caller_ends_its_nested_calls() {
         })))
         .tool(caller)
         .tool(echo)
-        .plugin(recorder.clone());
+        .plugin(RunPlugin::new("recorder", recorder.clone()));
         agent.run("go", &store).await.unwrap();
 
         let ran = log.lock().unwrap().clone();
@@ -749,7 +734,7 @@ fn ending_the_caller_ends_its_nested_calls() {
 fn a_sequential_tools_nested_calls_run_one_at_a_time() {
     for mode in [ExecutionMode::Sequential, ExecutionMode::Parallel] {
         block_on(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let echo = Echo::new("echo").mode(mode);
             let log = echo.log.clone();
             let call =
@@ -788,7 +773,7 @@ fn nested_calls_are_numbered_in_order(tc: hegel::TestCase) {
     );
     let parallel: bool = tc.draw(gs::booleans());
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let recorder = Recorder::default();
         let calls: Vec<Value> = names
             .iter()
@@ -811,7 +796,7 @@ fn nested_calls_are_numbered_in_order(tc: hegel::TestCase) {
         })
         .tool(Echo::new("echo"))
         .tool(Echo::new("hidden").exposure(Exposure::Nested))
-        .plugin(recorder.clone());
+        .plugin(RunPlugin::new("recorder", recorder.clone()));
         let run = agent.start("go", &store);
         let id = run.id();
         run.outcome().await.unwrap();
@@ -931,7 +916,7 @@ impl Plugin for Taker {
 fn calls_keep_running_while_a_hook_waits_on_them() {
     for nested in [false, true] {
         block_on_io(async {
-            let store = heiko_store_sqlite::memory().await.unwrap();
+            let store = memory_store().await;
             let lock = Arc::new(tokio::sync::Mutex::new(()));
             let llm = if nested {
                 script(json!({
@@ -1018,7 +1003,7 @@ impl AgentTool for Mutator {
 /// and whether any two calls on different files overlapped.
 fn mutations(calls: &[(String, u64)], nested: bool) -> (Vec<Vec<u64>>, bool) {
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let mutator = Mutator::default();
         let log = mutator.log.clone();
         let args: Vec<Value> = calls
@@ -1274,7 +1259,7 @@ fn nested_mutators_on_shared_paths_never_deadlock_or_overlap(
     }
 
     block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let tool = NestedMutator::default();
         let log = tool.log.clone();
         let deadlocks = tool.deadlocks.clone();
@@ -1342,7 +1327,7 @@ fn nested_mutators_on_shared_paths_never_deadlock_or_overlap(
 #[test]
 fn cross_file_nested_mutations_detect_deadlock_instead_of_hanging() {
     block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let tool = NestedMutator::default();
         let deadlocks = tool.deadlocks.clone();
         let llm = ScriptedModel::new()
@@ -1394,7 +1379,7 @@ fn cross_file_nested_mutations_detect_deadlock_instead_of_hanging() {
 #[test]
 fn nested_mutator_on_same_path_with_queued_sibling_does_not_deadlock() {
     block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let tool = NestedMutator::default();
         let log = tool.log.clone();
         let llm = ScriptedModel::new()
@@ -1476,7 +1461,7 @@ fn cancelled_mutator_waiting_on_slow_predecessor_stops_immediately() {
     }
 
     block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let llm = ScriptedModel::new()
             .turn(|t| {
                 t.tool_call(
@@ -1507,35 +1492,15 @@ fn cancelled_mutator_waiting_on_slow_predecessor_stops_immediately() {
 /// unwinding and crashing the entire runner task.
 #[test]
 fn panicking_tool_returns_error_instead_of_crashing_runner() {
-    struct Boom;
-    #[async_trait]
-    impl AgentTool for Boom {
-        fn name(&self) -> &str {
-            "boom"
-        }
-        fn description(&self) -> &str {
-            "Panics."
-        }
-        fn parameters(&self) -> &Value {
-            static SCHEMA: std::sync::OnceLock<Value> =
-                std::sync::OnceLock::new();
-            SCHEMA.get_or_init(|| json!({"type": "object"}))
-        }
-        async fn call(
-            &self,
-            _args: Value,
-            _ctx: ToolCtx,
-        ) -> Result<ToolOutput, ToolError> {
-            panic!("boom inside tool");
-        }
-    }
-
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let llm = ScriptedModel::new()
             .turn(|t| t.tool_call("boom", json!({})))
             .turn(|t| t.text("recovered"));
-        let agent = Agent::new(llm).tool(Boom);
+        let boom = FnTool::sync("boom", json!({"type": "object"}), |_, _| {
+            panic!("boom inside tool")
+        });
+        let agent = Agent::new(llm).tool(boom);
         let outcome = agent.run("go", &store).await.unwrap();
         assert_eq!(outcome.stop, heiko_agent::event::StopReason::Stop);
         assert_eq!(outcome.text, "recovered");

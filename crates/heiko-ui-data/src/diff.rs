@@ -91,45 +91,20 @@ impl FileDiff {
             });
         }
         if self.hunks.is_empty() && !self.binary {
-            match self.kind {
-                ChangeKind::Added => {
-                    return Some(match self.new_mode.as_deref() {
-                        Some("100755") => {
-                            "Empty file added (mode 100755, executable)"
-                                .to_owned()
-                        }
-                        Some("120000") => {
-                            "Symlink added (mode 120000)".to_owned()
-                        }
-                        Some("160000") => {
-                            "Submodule added (mode 160000)".to_owned()
-                        }
-                        Some("100644") | None => "Empty file added".to_owned(),
-                        Some(mode) => format!("Empty file added (mode {mode})"),
-                    });
+            let (verb, mode) = match self.kind {
+                ChangeKind::Added => ("added", self.new_mode.as_deref()),
+                ChangeKind::Removed => ("removed", self.old_mode.as_deref()),
+                ChangeKind::Modified => return None,
+            };
+            return Some(match mode {
+                Some("100755") => {
+                    format!("Empty file {verb} (mode 100755, executable)")
                 }
-                ChangeKind::Removed => {
-                    return Some(match self.old_mode.as_deref() {
-                        Some("100755") => {
-                            "Empty file removed (mode 100755, executable)"
-                                .to_owned()
-                        }
-                        Some("120000") => {
-                            "Symlink removed (mode 120000)".to_owned()
-                        }
-                        Some("160000") => {
-                            "Submodule removed (mode 160000)".to_owned()
-                        }
-                        Some("100644") | None => {
-                            "Empty file removed".to_owned()
-                        }
-                        Some(mode) => {
-                            format!("Empty file removed (mode {mode})")
-                        }
-                    });
-                }
-                ChangeKind::Modified => {}
-            }
+                Some("120000") => format!("Symlink {verb} (mode 120000)"),
+                Some("160000") => format!("Submodule {verb} (mode 160000)"),
+                Some("100644") | None => format!("Empty file {verb}"),
+                Some(mode) => format!("Empty file {verb} (mode {mode})"),
+            });
         }
         None
     }
@@ -397,32 +372,28 @@ pub fn parse_files(diff: &str) -> Vec<FileDiff> {
         let Some(file) = files.last_mut() else {
             continue;
         };
-        if let Some(mode) = line.strip_prefix("new file mode ") {
+        let parse_mode = |rest: &str| {
+            let trimmed = rest.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        };
+        if let Some(rest) = line.strip_prefix("new file mode") {
             file.kind = ChangeKind::Added;
-            let mode = mode.trim();
-            if !mode.is_empty() {
-                file.new_mode = Some(mode.to_owned());
+            if let Some(mode) = rest.strip_prefix(' ').and_then(parse_mode) {
+                file.new_mode = Some(mode);
             }
-        } else if line.starts_with("new file mode") {
-            file.kind = ChangeKind::Added;
-        } else if let Some(mode) = line.strip_prefix("deleted file mode ") {
+        } else if let Some(rest) = line.strip_prefix("deleted file mode") {
             file.kind = ChangeKind::Removed;
-            let mode = mode.trim();
-            if !mode.is_empty() {
-                file.old_mode = Some(mode.to_owned());
+            if let Some(mode) = rest.strip_prefix(' ').and_then(parse_mode) {
+                file.old_mode = Some(mode);
             }
-        } else if line.starts_with("deleted file mode") {
-            file.kind = ChangeKind::Removed;
-        } else if let Some(mode) = line.strip_prefix("old mode ") {
-            let mode = mode.trim();
-            if !mode.is_empty() {
-                file.old_mode = Some(mode.to_owned());
-            }
-        } else if let Some(mode) = line.strip_prefix("new mode ") {
-            let mode = mode.trim();
-            if !mode.is_empty() {
-                file.new_mode = Some(mode.to_owned());
-            }
+        } else if let Some(mode) =
+            line.strip_prefix("old mode ").and_then(parse_mode)
+        {
+            file.old_mode = Some(mode);
+        } else if let Some(mode) =
+            line.strip_prefix("new mode ").and_then(parse_mode)
+        {
+            file.new_mode = Some(mode);
         } else if line.starts_with("Binary files ") {
             file.binary = true;
             in_git_header = false;
@@ -634,6 +605,16 @@ mod tests {
         assert_eq!(squares(1, 500), (1, 4));
     }
 
+    fn hunk_lines(
+        file: &FileDiff,
+    ) -> Vec<(DiffKind, Option<u32>, Option<u32>, &str)> {
+        file.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
+            .collect()
+    }
+
     /// Added `++ foo` (`+++ foo`) and removed `-- bar` (`--- bar`) lines
     /// inside an active hunk stay hunk lines instead of starting a new
     /// file, and plain `---`/`+++` headers after a hunk finishes open the
@@ -660,13 +641,8 @@ mod tests {
         assert_eq!(files[0].path, "first.sql");
         assert_eq!(files[0].kind, ChangeKind::Modified);
         assert_eq!((files[0].added, files[0].removed), (1, 1));
-        let first_lines: Vec<_> = files[0].hunks[0]
-            .lines
-            .iter()
-            .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
-            .collect();
         assert_eq!(
-            first_lines,
+            hunk_lines(&files[0]),
             [
                 (DiffKind::Context, Some(1), Some(1), "-- heading"),
                 (DiffKind::Removed, Some(2), None, "-- bar"),
@@ -678,13 +654,8 @@ mod tests {
         assert_eq!(files[1].path, "second.rs");
         assert_eq!(files[1].kind, ChangeKind::Added);
         assert_eq!((files[1].added, files[1].removed), (2, 0));
-        let second_lines: Vec<_> = files[1].hunks[0]
-            .lines
-            .iter()
-            .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
-            .collect();
         assert_eq!(
-            second_lines,
+            hunk_lines(&files[1]),
             [
                 (DiffKind::Added, None, Some(1), "++ added_increment"),
                 (DiffKind::Added, None, Some(2), "done"),
@@ -787,12 +758,7 @@ mod tests {
             assert_eq!(&file.path, path);
             assert_eq!(file.added, *added);
             assert_eq!(file.removed, *removed);
-            let actual: Vec<_> = file.hunks[0]
-                .lines
-                .iter()
-                .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
-                .collect();
-            assert_eq!(&actual, lines);
+            assert_eq!(&hunk_lines(file), lines);
         }
     }
 

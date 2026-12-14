@@ -75,6 +75,18 @@ impl Default for Endpoints {
     }
 }
 
+impl Endpoints {
+    pub(crate) fn api_url(&self, suffix: &str) -> Result<Url, url::ParseError> {
+        let base = self.api_base_url.as_str().trim_end_matches('/');
+        Url::parse(&format!("{base}/{suffix}"))
+    }
+}
+
+pub(crate) fn with_attribution(req: Request) -> Request {
+    req.header("HTTP-Referer", APP_REFERER)
+        .header("X-Title", APP_TITLE)
+}
+
 /// Errors returned by OpenRouter OAuth sign-in and account lookups.
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -325,10 +337,10 @@ impl<D: Dialer> OpenRouterAuth<D> {
             "code_verifier": pkce.verifier,
             "code_challenge_method": "S256",
         });
-        let req =
-            Request::post_json(self.endpoints.exchange_url.clone(), &body)
-                .header("HTTP-Referer", APP_REFERER)
-                .header("X-Title", APP_TITLE);
+        let req = with_attribution(Request::post_json(
+            self.endpoints.exchange_url.clone(),
+            &body,
+        ));
         let resp = http::send(&self.dialer, &req).await?;
         if !resp.is_success() {
             return Err(AuthError::ExchangeRejected {
@@ -368,10 +380,9 @@ impl<D: Dialer> OpenRouterAuth<D> {
     }
 
     async fn fetch_key_label(&self, api_key: &str) -> Option<String> {
-        let req = Request::get(self.endpoints.key_info_url.clone())
-            .bearer(api_key)
-            .header("HTTP-Referer", APP_REFERER)
-            .header("X-Title", APP_TITLE);
+        let req = with_attribution(
+            Request::get(self.endpoints.key_info_url.clone()).bearer(api_key),
+        );
         let resp = http::send(&self.dialer, &req).await.ok()?;
         if !resp.is_success() {
             return None;
@@ -402,13 +413,11 @@ impl<D: Dialer> OpenRouterAuth<D> {
         account: &AccountId,
     ) -> Result<Vec<OpenRouterModelInfo>, AuthError> {
         let key = self.api_key(account).await?;
-        let base = self.endpoints.api_base_url.as_str().trim_end_matches('/');
-        let url = Url::parse(&format!("{base}/models"))
+        let url = self
+            .endpoints
+            .api_url("models")
             .map_err(|e| AuthError::InvalidResponse(e.to_string()))?;
-        let req = Request::get(url)
-            .bearer(&key)
-            .header("HTTP-Referer", APP_REFERER)
-            .header("X-Title", APP_TITLE);
+        let req = with_attribution(Request::get(url).bearer(&key));
         let resp = http::send(&self.dialer, &req).await?;
         if !resp.is_success() {
             return Err(AuthError::ExchangeRejected {

@@ -1366,43 +1366,21 @@ impl ProjectWorkspaceViewState {
             }
             ProjectWorkspaceIntent::ClickMoveToRun => {
                 if let Some(snap) = snapshot
-                    && !snap.repo_names.is_empty()
-                    && snap.is_dirty()
-                    && !snap.has_conflicts()
-                    && self.effective_queued_route(snap).is_none()
-                    && self.pending_move.is_none()
-                    && self.pending_extract.is_none()
+                    && self.can_act_on_dirty(snap)
                     && let Some(target_run) = self.target_run.clone()
                 {
                     let title = self.commit_title.trim().to_owned();
-                    self.had_dirty_or_queued = true;
-                    self.confirming_discard = None;
-                    self.local_notice = None;
-                    self.pending_move = Some(PendingWorkspaceMove {
-                        request: None,
-                        target_run: target_run.clone(),
-                        title: title.clone(),
-                        submitted_revision: snap.revision,
-                    });
-                    self.move_feedback = Some(WorkspaceMoveFeedback::Pending {
-                        target_run: target_run.clone(),
-                    });
-                    events.push(WorkspaceEvent::MoveWorkspaceToRun {
-                        project: snap.project.clone(),
+                    self.begin_move_to_run(
+                        snap,
                         target_run,
                         title,
-                        request: None,
-                    });
+                        &mut events,
+                    );
                 }
             }
             ProjectWorkspaceIntent::ClickStartNewRun { model, request } => {
                 if let Some(snap) = snapshot
-                    && !snap.repo_names.is_empty()
-                    && snap.is_dirty()
-                    && !snap.has_conflicts()
-                    && self.effective_queued_route(snap).is_none()
-                    && self.pending_move.is_none()
-                    && self.pending_extract.is_none()
+                    && self.can_act_on_dirty(snap)
                 {
                     let title = self.commit_title.trim().to_owned();
                     self.had_dirty_or_queued = true;
@@ -1468,24 +1446,12 @@ impl ProjectWorkspaceViewState {
                         typed.to_owned()
                     };
                     self.target_run = Some(target_run.clone());
-                    self.had_dirty_or_queued = true;
-                    self.confirming_discard = None;
-                    self.local_notice = None;
-                    self.pending_move = Some(PendingWorkspaceMove {
-                        request: None,
-                        target_run: target_run.clone(),
-                        title: title.clone(),
-                        submitted_revision: snap.revision,
-                    });
-                    self.move_feedback = Some(WorkspaceMoveFeedback::Pending {
-                        target_run: target_run.clone(),
-                    });
-                    events.push(WorkspaceEvent::MoveWorkspaceToRun {
-                        project: snap.project.clone(),
+                    self.begin_move_to_run(
+                        snap,
                         target_run,
                         title,
-                        request: None,
-                    });
+                        &mut events,
+                    );
                 }
             }
             ProjectWorkspaceIntent::DismissDependency => {
@@ -1534,12 +1500,7 @@ impl ProjectWorkspaceViewState {
             }
             ProjectWorkspaceIntent::ClickDiscard => {
                 if let Some(snap) = snapshot
-                    && !snap.repo_names.is_empty()
-                    && snap.is_dirty()
-                    && !snap.has_conflicts()
-                    && self.effective_queued_route(snap).is_none()
-                    && self.pending_move.is_none()
-                    && self.pending_extract.is_none()
+                    && self.can_act_on_dirty(snap)
                 {
                     self.local_notice = None;
                     self.confirming_discard = Some(snap.discard_scope());
@@ -1549,12 +1510,7 @@ impl ProjectWorkspaceViewState {
                 let confirmed_scope = self.confirming_discard.take();
                 if let Some(scope) = confirmed_scope
                     && let Some(snap) = snapshot
-                    && !snap.repo_names.is_empty()
-                    && snap.is_dirty()
-                    && !snap.has_conflicts()
-                    && self.effective_queued_route(snap).is_none()
-                    && self.pending_move.is_none()
-                    && self.pending_extract.is_none()
+                    && self.can_act_on_dirty(snap)
                 {
                     if scope == snap.discard_scope() {
                         events.push(WorkspaceEvent::DiscardWorkspaceEdits {
@@ -1668,25 +1624,52 @@ impl ProjectWorkspaceViewState {
         events
     }
 
-    /// Builds an honest loading [`ProjectWorkspaceViewModel`] when a project
-    /// has listed repositories in the catalog but the first authoritative
-    /// [`ProjectWorkspaceSnapshot`] has not arrived from the host yet.
-    pub fn loading_view_model(
-        project: ProjectId,
-        repo_names: Vec<String>,
+    fn can_act_on_dirty(&self, snap: &ProjectWorkspaceSnapshot) -> bool {
+        !snap.repo_names.is_empty()
+            && snap.is_dirty()
+            && !snap.has_conflicts()
+            && self.effective_queued_route(snap).is_none()
+            && self.pending_move.is_none()
+            && self.pending_extract.is_none()
+    }
+
+    fn begin_move_to_run(
+        &mut self,
+        snap: &ProjectWorkspaceSnapshot,
+        target_run: RunId,
+        title: String,
+        events: &mut Vec<WorkspaceEvent>,
+    ) {
+        self.had_dirty_or_queued = true;
+        self.confirming_discard = None;
+        self.local_notice = None;
+        self.pending_move = Some(PendingWorkspaceMove {
+            request: None,
+            target_run: target_run.clone(),
+            title: title.clone(),
+            submitted_revision: snap.revision,
+        });
+        self.move_feedback = Some(WorkspaceMoveFeedback::Pending {
+            target_run: target_run.clone(),
+        });
+        events.push(WorkspaceEvent::MoveWorkspaceToRun {
+            project: snap.project.clone(),
+            target_run,
+            title,
+            request: None,
+        });
+    }
+
+    fn empty_view_model(
+        surface: ProjectWorkspaceSurface,
     ) -> ProjectWorkspaceViewModel {
-        let surface = if repo_names.is_empty() {
-            ProjectWorkspaceSurface::EmptyNoRepos
-        } else {
-            ProjectWorkspaceSurface::CombinedDiff
-        };
         ProjectWorkspaceViewModel {
-            project: Some(project),
+            project: None,
             snapshot_loaded: false,
             surface,
             primary_action: None,
             sidebar_indicator: None,
-            repo_names,
+            repo_names: Vec::new(),
             runs: Vec::new(),
             included_run_count: 0,
             target_run: None,
@@ -1722,6 +1705,25 @@ impl ProjectWorkspaceViewState {
         }
     }
 
+    /// Builds an honest loading [`ProjectWorkspaceViewModel`] when a project
+    /// has listed repositories in the catalog but the first authoritative
+    /// [`ProjectWorkspaceSnapshot`] has not arrived from the host yet.
+    pub fn loading_view_model(
+        project: ProjectId,
+        repo_names: Vec<String>,
+    ) -> ProjectWorkspaceViewModel {
+        let surface = if repo_names.is_empty() {
+            ProjectWorkspaceSurface::EmptyNoRepos
+        } else {
+            ProjectWorkspaceSurface::CombinedDiff
+        };
+        ProjectWorkspaceViewModel {
+            project: Some(project),
+            repo_names,
+            ..Self::empty_view_model(surface)
+        }
+    }
+
     /// Computes the pure, fully sanitized [`ProjectWorkspaceViewModel`] for
     /// rendering the Workspace screen.
     pub fn view_model(
@@ -1743,44 +1745,9 @@ impl ProjectWorkspaceViewState {
 
         let Some(snap) = snapshot else {
             return ProjectWorkspaceViewModel {
-                project: None,
-                snapshot_loaded: false,
-                surface,
                 primary_action,
-                sidebar_indicator: None,
-                repo_names: Vec::new(),
-                runs: Vec::new(),
-                included_run_count: 0,
-                target_run: None,
-                selected_file: None,
-                selected_diff: None,
-                selected_diff_state: None,
-                conflicts: Vec::new(),
-                dirty_files: Vec::new(),
-                dirty_repo_count: 0,
-                dirty_file_count: 0,
-                dirty_added: 0,
-                dirty_removed: 0,
-                user_commits_above_megamerge: 0,
-                visible_combined_files: Vec::new(),
-                total_combined_file_count: 0,
-                omitted_large_files: Vec::new(),
-                repo_errors: Vec::new(),
-                repo_filter: None,
-                run_filter: None,
                 commit_title,
-                queued_route: None,
-                move_feedback: None,
-                extract_outcome: None,
-                dependency_block: None,
-                origin_sync: WorkspaceOriginSync::default(),
-                resolving_with_agent: false,
-                last_notice: None,
-                confirming_discard: false,
-                terminal_picker_open: false,
-                can_move_to_run: false,
-                can_start_new_run: false,
-                can_discard: false,
+                ..Self::empty_view_model(surface)
             };
         };
 
@@ -1987,10 +1954,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use hegel::{Generator as _, TestCase, generators as gs};
-    use heiko_crdt::{
-        canonical,
-        dot::{DotContext, ReplicaId},
-    };
+    use heiko_crdt::{canonical, dot::DotContext};
     use heiko_ui_data::diff::{DiffKind, Hunk, HunkLine};
     use heiko_ui_plugin::RepoId;
 
@@ -2001,7 +1965,7 @@ mod tests {
         class_b::ClassBMerkle,
         models::Effort,
         route::Route,
-        test_support::run_id,
+        test_support::{replica, run_id},
         update::HostUpdate,
         workspace::headless::HeadlessWorkspace,
     };
@@ -2032,12 +1996,8 @@ mod tests {
         added: usize,
     ) -> ProjectWorkspaceDirtyFile {
         ProjectWorkspaceDirtyFile {
-            repo: repo.into(),
-            path: path.into(),
             kind: ChangeKind::Added,
-            added,
-            removed: 0,
-            diff: None,
+            ..dirty_mod(repo, path, added, 0)
         }
     }
 
@@ -2406,7 +2366,7 @@ mod tests {
     #[test]
     fn headless_workspace_refreshes_on_workspace_route_and_prunes_removed_projects()
      {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(3));
         let mut catalog = Catalog {
             projects: vec![
                 Project::new(
@@ -2516,10 +2476,8 @@ mod tests {
                 ..Catalog::default()
             };
 
-            let mut desktop_ws =
-                HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
-            let mut phone_ws =
-                HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+            let mut desktop_ws = HeadlessWorkspace::new(replica(1));
+            let mut phone_ws = HeadlessWorkspace::new(replica(2));
             let cat_up = HostUpdate::Catalog(Box::new(catalog));
             desktop_ws.apply(&cat_up, 1);
             let phone_cat = cat_up.for_phones().expect("catalog for phones");
@@ -3565,7 +3523,7 @@ mod tests {
     }
 
     fn check_move_rejection_schedule(tc: TestCase, project: &ProjectId) {
-        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
+        let mut ws = HeadlessWorkspace::new(replica(3));
         let mut dirty = base_snapshot(1);
         assert_eq!(&dirty.project, project);
         dirty

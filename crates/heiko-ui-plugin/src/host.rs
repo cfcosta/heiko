@@ -1277,16 +1277,8 @@ impl HostCx {
         &self,
         project: &ProjectId,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        Ok(self
-            .records_everywhere(HOST_RECORD)
-            .await?
-            .into_iter()
-            .filter(|(_, body)| {
-                serde_json::from_value::<HostRecord>(body.clone())
-                    .is_ok_and(|record| &record.project == project)
-            })
-            .map(|(run, _)| run)
-            .collect())
+        self.runs_matching(|record| &record.project == project)
+            .await
     }
 
     /// Every stored run that works in `repo`.
@@ -1294,13 +1286,21 @@ impl HostCx {
         &self,
         repo: &RepoCtx,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
+        self.runs_matching(|record| record.repos.contains(&repo.id))
+            .await
+    }
+
+    async fn runs_matching(
+        &self,
+        matches: impl Fn(&HostRecord) -> bool,
+    ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
         Ok(self
             .records_everywhere(HOST_RECORD)
             .await?
             .into_iter()
             .filter(|(_, body)| {
                 serde_json::from_value::<HostRecord>(body.clone())
-                    .is_ok_and(|record| record.repos.contains(&repo.id))
+                    .is_ok_and(|record| matches(&record))
             })
             .map(|(run, _)| run)
             .collect())
@@ -1624,6 +1624,51 @@ mod tests {
         assert_eq!(*heard_commits.lock().unwrap(), expected_commits);
     }
 
+    fn test_host(
+        services: Services,
+    ) -> (
+        tokio::runtime::Runtime,
+        Store,
+        HostCx,
+        Arc<Mutex<Vec<Push>>>,
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
+        let heard = pushes.clone();
+        let cx = HostCx::new(
+            store.clone(),
+            runtime.handle().clone(),
+            services,
+            PathBuf::from("/data/heiko"),
+            Vec::new(),
+            Arc::new(move |push| heard.lock().unwrap().push(push)),
+        );
+        (runtime, store, cx, pushes)
+    }
+
+    fn create_test_run(
+        runtime: &tokio::runtime::Runtime,
+        store: &Store,
+        id: &str,
+    ) -> RunId {
+        let run = RunId(id.into());
+        runtime
+            .block_on(store.create_run(&heiko_store::NewRun {
+                id: &run.0,
+                workflow_id: None,
+                agent: "test",
+                kind: heiko_store::RunKind::Root,
+                model: "test-model",
+                turns: 0,
+            }))
+            .unwrap();
+        run
+    }
+
     /// A host half's settings come back as it saved them, by plugin; one
     /// with none, or with settings of another shape, reads the default;
     /// and each save asks the interface for the catalog again.
@@ -1637,22 +1682,10 @@ mod tests {
             ))
             .max_size(6),
         );
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
-        let heard = pushes.clone();
-        let cx = HostCx::new(
-            store,
-            runtime.handle().clone(),
+        let (_runtime, _, cx, pushes) = test_host(
             Services::default()
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(PathBuf::from("/config/heiko"))),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(move |push| heard.lock().unwrap().push(push)),
         );
         let mut expected: [Vec<u32>; 2] = Default::default();
         for (second, value) in &saves {
@@ -1676,19 +1709,8 @@ mod tests {
     /// keeps none reads the plugin's.
     #[test]
     fn a_repositorys_settings_fall_back_to_the_plugins() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let cx = HostCx::new(
-            store,
-            runtime.handle().clone(),
-            Services::default().with(SavedSettings::in_memory()),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(|_| {}),
-        );
+        let (runtime, _, cx, _) =
+            test_host(Services::default().with(SavedSettings::in_memory()));
         runtime.block_on(cx.save_settings("a", &1u32)).unwrap();
         runtime
             .block_on(cx.save_settings_in("a", "x", &2u32))
@@ -1702,32 +1724,8 @@ mod tests {
 
     #[test]
     fn publish_enforces_scoped_plugin_ownership_and_rejects_unscoped() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let run = RunId("run-1".into());
-        runtime
-            .block_on(store.create_run(&heiko_store::NewRun {
-                id: &run.0,
-                workflow_id: None,
-                agent: "test",
-                kind: heiko_store::RunKind::Root,
-                model: "test-model",
-                turns: 0,
-            }))
-            .unwrap();
-        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
-        let heard = pushes.clone();
-        let unscoped = HostCx::new(
-            store.clone(),
-            runtime.handle().clone(),
-            Services::default(),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(move |push| heard.lock().unwrap().push(push)),
-        );
+        let (runtime, store, unscoped, pushes) = test_host(Services::default());
+        let run = create_test_run(&runtime, &store, "run-1");
         let body = serde_json::json!({ "kind": "note", "n": 1 });
 
         // Unscoped context cannot publish records.
@@ -1765,32 +1763,8 @@ mod tests {
             tc.draw(gs::vecs(gs::sampled_from(owners.to_vec())).max_size(4));
         let payload = tc.draw(gs::integers::<u32>());
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let run = RunId("run-prop".into());
-        runtime
-            .block_on(store.create_run(&heiko_store::NewRun {
-                id: &run.0,
-                workflow_id: None,
-                agent: "test",
-                kind: heiko_store::RunKind::Root,
-                model: "test-model",
-                turns: 0,
-            }))
-            .unwrap();
-        let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
-        let heard = pushes.clone();
-        let base = HostCx::new(
-            store.clone(),
-            runtime.handle().clone(),
-            Services::default(),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(move |push| heard.lock().unwrap().push(push)),
-        );
+        let (runtime, store, base, pushes) = test_host(Services::default());
+        let run = create_test_run(&runtime, &store, "run-prop");
         let mut cx = base.scoped(owner, &[]);
         for target in attempts {
             cx = cx.scoped(target, &[]);
@@ -1816,20 +1790,9 @@ mod tests {
 
     #[test]
     fn save_settings_enforces_scoped_plugin_ownership() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let saved = SavedSettings::in_memory();
-        let base = HostCx::new(
-            store,
-            runtime.handle().clone(),
-            Services::default().with(saved.clone()),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(|_| {}),
-        );
+        let (runtime, _, base, _) =
+            test_host(Services::default().with(saved.clone()));
         let scoped = base.scoped("plugin-a", &[]);
 
         // Own settings succeed (both global and repo-scoped).
@@ -1883,21 +1846,9 @@ mod tests {
             tc.draw(gs::vecs(gs::sampled_from(plugins.to_vec())).max_size(3));
         let repo_scoped: bool = tc.draw(gs::booleans());
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let saved = SavedSettings::in_memory();
-        let mut cx = HostCx::new(
-            store,
-            runtime.handle().clone(),
-            Services::default().with(saved),
-            PathBuf::from("/data/heiko"),
-            Vec::new(),
-            Arc::new(|_| {}),
-        )
-        .scoped(owner, &[]);
+        let (runtime, _, base, _) =
+            test_host(Services::default().with(SavedSettings::in_memory()));
+        let mut cx = base.scoped(owner, &[]);
         for attempt in rescopes {
             cx = cx.scoped(attempt, &[]);
         }

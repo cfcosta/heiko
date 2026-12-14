@@ -27,15 +27,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Data;
 
-use crate::{
-    Cancellation,
-    ClientVm,
-    Failure,
-    FailureKind,
-    Phase,
-    Program,
-    require,
-};
+use crate::{Cancellation, ClientVm, Failure, Phase, Program, require};
 
 pub mod actions;
 
@@ -163,39 +155,37 @@ impl Component {
         pins: Option<Pins>,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
+        let source = format!("src/{module}.luau");
         if installation.as_ref().is_some_and(|installation| {
             installation.instance.0.trim().is_empty()
                 || installation.instance.0.chars().any(char::is_control)
         }) {
-            return Err(Failure {
-                package: program.package.clone(),
-                source: format!("src/{module}.luau"),
-                phase: Phase::Load,
-                kind: FailureKind::Runtime,
-                message: "invalid component instance key".into(),
-            });
+            return Err(Failure::runtime(
+                program.package.clone(),
+                source,
+                Phase::Load,
+                "invalid component instance key",
+            ));
         }
         let previous = saved.zip(installation.as_ref()).filter(|(old, new)| {
             old.package == program.package
                 && old.module == module
                 && old.installation.instance == new.instance
         });
-        let source = format!("src/{module}.luau");
         if previous.is_some_and(|(old, new)| {
             old.installation.generation > new.generation
         }) {
-            return Err(Failure {
-                package: program.package.clone(),
+            return Err(Failure::runtime(
+                program.package.clone(),
                 source,
-                phase: Phase::Load,
-                kind: FailureKind::Runtime,
-                message: "component installation generation is stale".into(),
-            });
+                Phase::Load,
+                "component installation generation is stale",
+            ));
         }
         let mut vm = new_vm(&program, pins.as_ref())?;
         let (schema, has_migration) =
             vm.evaluate(&source, Phase::Load, cancel.clone(), |lua| {
-                let component = Table::from_lua(require(lua, &module)?, lua)?;
+                let component = component_table(lua, &module)?;
                 let schema = match component
                     .raw_get::<Value>("schema_version")?
                 {
@@ -221,18 +211,16 @@ impl Component {
             Some((old, new))
                 if old.installation.generation == new.generation =>
             {
-                return Err(Failure {
-                    package: program.package.clone(),
+                return Err(Failure::runtime(
+                    program.package.clone(),
                     source,
-                    phase: Phase::Migrate,
-                    kind: FailureKind::Runtime,
-                    message: "component schema changed within one approved generation".into(),
-                });
+                    Phase::Migrate,
+                    "component schema changed within one approved generation",
+                ));
             }
             Some((old, _)) if has_migration => {
                 vm.evaluate(&source, Phase::Migrate, cancel.clone(), |lua| {
-                    let component =
-                        Table::from_lua(require(lua, &module)?, lua)?;
+                    let component = component_table(lua, &module)?;
                     let migrate: Function = component.raw_get("migrate")?;
                     let mut results: MultiValue = migrate.call((
                         snapshot(lua, &old.model)?,
@@ -251,7 +239,7 @@ impl Component {
             }
             // With no hook, an incompatible instance starts from init.
             _ => vm.evaluate(&source, Phase::Init, cancel.clone(), |lua| {
-                let component = Table::from_lua(require(lua, &module)?, lua)?;
+                let component = component_table(lua, &module)?;
                 let init: Function = component.raw_get("init")?;
                 let result = init.call(snapshot(lua, &props)?)?;
                 output(lua, result)
@@ -286,21 +274,22 @@ impl Component {
         inputs: &Data,
         cancel: &Cancellation,
     ) -> Result<(), Failure> {
-        let saved = self.checkpoint().ok_or_else(|| Failure {
-            package: self.program.package.clone(),
-            source: format!("src/{}.luau", self.module),
-            phase: Phase::Load,
-            kind: FailureKind::Runtime,
-            message: "reload requires a named component installation".into(),
+        let source = format!("src/{}.luau", self.module);
+        let saved = self.checkpoint().ok_or_else(|| {
+            Failure::runtime(
+                self.program.package.clone(),
+                source.clone(),
+                Phase::Load,
+                "reload requires a named component installation",
+            )
         })?;
         if generation <= saved.installation.generation {
-            return Err(Failure {
-                package: program.package.clone(),
-                source: format!("src/{}.luau", self.module),
-                phase: Phase::Load,
-                kind: FailureKind::Runtime,
-                message: "component installation generation is stale".into(),
-            });
+            return Err(Failure::runtime(
+                program.package.clone(),
+                source,
+                Phase::Load,
+                "component installation generation is stale",
+            ));
         }
         let installation = Installation {
             instance: saved.installation.instance.clone(),
@@ -376,8 +365,7 @@ impl Component {
         let source = format!("src/{}.luau", self.module);
         let (model, intents) =
             vm.evaluate(&source, Phase::Update, cancel.clone(), |lua| {
-                let component =
-                    Table::from_lua(require(lua, &self.module)?, lua)?;
+                let component = component_table(lua, &self.module)?;
                 let update: Function = component.raw_get("update")?;
                 let (model, intents) = update.call((
                     snapshot(lua, &self.frame.model)?,
@@ -412,8 +400,7 @@ impl Component {
         let source = format!("src/{}.luau", self.module);
         let (model, intent) =
             vm.evaluate(&source, Phase::Update, cancel.clone(), |lua| {
-                let component =
-                    Table::from_lua(require(lua, &self.module)?, lua)?;
+                let component = component_table(lua, &self.module)?;
                 let update: Function = component.raw_get("update")?;
                 let edit_inputs = actions::edit_inputs(lua, edits)?;
                 let model = snapshot(lua, &self.frame.model)?;
@@ -448,6 +435,10 @@ impl Component {
     }
 }
 
+fn component_table(lua: &Lua, module: &str) -> mlua::Result<Table> {
+    Table::from_lua(require(lua, module)?, lua)
+}
+
 fn new_vm(program: &Program, pins: Option<&Pins>) -> Result<ClientVm, Failure> {
     let vm = ClientVm::new(program.clone())?;
     if let Some(pins) = pins {
@@ -468,7 +459,7 @@ fn candidate(
     let source = format!("src/{module}.luau");
     let subscriptions =
         vm.evaluate(&source, Phase::Select, cancel.clone(), |lua| {
-            let component = Table::from_lua(require(lua, module)?, lua)?;
+            let component = component_table(lua, module)?;
             let Some(select): Option<Function> = component.raw_get("select")?
             else {
                 return Ok(Vec::new());
@@ -479,7 +470,7 @@ fn candidate(
         })?;
     let (plan, bindings, targets) =
         vm.evaluate(&source, Phase::View, cancel.clone(), |lua| {
-            let component = Table::from_lua(require(lua, module)?, lua)?;
+            let component = component_table(lua, module)?;
             let view: Function = component.raw_get("view")?;
             let args = (snapshot(lua, &model)?, snapshot(lua, inputs)?);
             if scoped {

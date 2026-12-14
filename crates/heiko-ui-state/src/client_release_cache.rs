@@ -1028,7 +1028,7 @@ fn invalid(error: impl ToString) -> io::Error {
 mod tests {
     use std::num::NonZeroU64;
 
-    use heiko_crdt::dot::{HlcClock, ReplicaId};
+    use heiko_crdt::dot::HlcClock;
     use heiko_ui_client::{
         ApiVersion,
         release::{FORMAT, chunks::Chunk, required_grants},
@@ -1037,8 +1037,17 @@ mod tests {
     use super::*;
     use crate::{
         class_b::{PersistedReplica, REPLICA_FILE},
+        test_support::replica,
         workspace::Synced,
     };
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
 
     const ARCHIVE: &[u8] =
         include_bytes!("../../heiko-ui-client/tests/fixtures/client-v1.bundle");
@@ -1196,7 +1205,7 @@ mod tests {
         let mut synced = Synced::default();
         synced.catalog.set_client_release(HOST, Some(release));
         let state = PersistedReplica::new(
-            HlcClock::new(ReplicaId::from_bytes([3; 16])),
+            HlcClock::new(replica(3)),
             synced,
             Default::default(),
         );
@@ -1222,119 +1231,60 @@ mod tests {
         let duplicate = tc.draw(gs::booleans());
         let fail_promotion = tc.draw(gs::booleans());
         let invalid_transfer = tc.draw(gs::booleans());
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let root = tempfile::tempdir().unwrap();
-                let started = cache(root.path());
-                let active = notice("publisher");
-                let main =
-                    started.begin(HOST.into(), active.clone()).await.unwrap();
-                let adjacent = started
-                    .begin(HOST.into(), notice("another"))
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let started = cache(root.path());
+            let active = notice("publisher");
+            let main =
+                started.begin(HOST.into(), active.clone()).await.unwrap();
+            let adjacent =
+                started.begin(HOST.into(), notice("another")).await.unwrap();
+            let original = started.pending(main.clone()).await.unwrap();
+            finish(&started, &main).await;
+            finish(&started, &adjacent).await;
+
+            let path =
+                started.dir.join(main.file_name()).join("release.bundle");
+            let mut damaged = ARCHIVE.to_vec();
+            if truncate {
+                damaged.truncate(position);
+            } else {
+                damaged[position] ^= 1;
+            }
+            fs::write(&path, &damaged).unwrap();
+            let restored = cache(root.path());
+            assert!(restored.ready(main.clone()).await.is_err());
+            assert_eq!(
+                restored.begin(HOST.into(), active).await.unwrap(),
+                main
+            );
+            assert!(
+                restored
+                    .accept(main.clone(), "foreign".into(), reply(&original[0]))
                     .await
-                    .unwrap();
-                let original = started.pending(main.clone()).await.unwrap();
-                finish(&started, &main).await;
-                finish(&started, &adjacent).await;
+                    .is_err()
+            );
+            let mut stale = reply(&original[0]);
+            stale.request.generation = 2.try_into().unwrap();
+            assert!(
+                restored
+                    .accept(main.clone(), HOST.into(), stale)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(fs::read(&path).unwrap(), damaged);
 
-                let path =
-                    started.dir.join(main.file_name()).join("release.bundle");
-                let mut damaged = ARCHIVE.to_vec();
-                if truncate {
-                    damaged.truncate(position);
-                } else {
-                    damaged[position] ^= 1;
-                }
-                fs::write(&path, &damaged).unwrap();
-                let restored = cache(root.path());
-                assert!(restored.ready(main.clone()).await.is_err());
-                assert_eq!(
-                    restored.begin(HOST.into(), active).await.unwrap(),
-                    main
-                );
+            if resume_by_accepting {
                 assert!(
                     restored
-                        .accept(
-                            main.clone(),
-                            "foreign".into(),
-                            reply(&original[0])
-                        )
+                        .accept(main.clone(), HOST.into(), reply(&original[0]))
                         .await
-                        .is_err()
+                        .unwrap()
+                        .is_none()
                 );
-                let mut stale = reply(&original[0]);
-                stale.request.generation = 2.try_into().unwrap();
-                assert!(
-                    restored
-                        .accept(main.clone(), HOST.into(), stale)
-                        .await
-                        .is_err()
-                );
-                assert_eq!(fs::read(&path).unwrap(), damaged);
-
-                if resume_by_accepting {
-                    assert!(
-                        restored
-                            .accept(
-                                main.clone(),
-                                HOST.into(),
-                                reply(&original[0])
-                            )
-                            .await
-                            .unwrap()
-                            .is_none()
-                    );
-                }
-                if invalid_transfer {
-                    for request in &original[..original.len() - 1] {
-                        assert!(
-                            restored
-                                .accept(
-                                    main.clone(),
-                                    HOST.into(),
-                                    reply(request)
-                                )
-                                .await
-                                .unwrap()
-                                .is_none()
-                        );
-                    }
-                    let mut invalid = reply(original.last().unwrap());
-                    let ChunkAnswer::Ready { chunk } = &mut invalid.answer
-                    else {
-                        unreachable!()
-                    };
-                    chunk.bytes[0] ^= 1;
-                    assert_eq!(
-                        restored
-                            .accept(main.clone(), HOST.into(), invalid)
-                            .await
-                            .unwrap_err()
-                            .kind(),
-                        io::ErrorKind::InvalidData
-                    );
-                    assert!(
-                        restored.ready(main.clone()).await.unwrap().is_none()
-                    );
-                }
-                let mut requests =
-                    restored.pending(main.clone()).await.unwrap();
-                assert_eq!(
-                    requests.as_slice(),
-                    if resume_by_accepting && !invalid_transfer {
-                        &original[1..]
-                    } else {
-                        &original
-                    }
-                );
-                if reverse {
-                    requests.reverse();
-                }
-                let final_request = requests.pop().unwrap();
-                for request in &requests {
+            }
+            if invalid_transfer {
+                for request in &original[..original.len() - 1] {
                     assert!(
                         restored
                             .accept(main.clone(), HOST.into(), reply(request))
@@ -1342,64 +1292,88 @@ mod tests {
                             .unwrap()
                             .is_none()
                     );
-                    assert!(
-                        restored.ready(main.clone()).await.unwrap().is_none()
-                    );
-                    if duplicate {
-                        assert!(
-                            restored
-                                .accept(
-                                    main.clone(),
-                                    HOST.into(),
-                                    reply(request)
-                                )
-                                .await
-                                .unwrap()
-                                .is_none()
-                        );
-                    }
                 }
-                if fail_promotion {
-                    let key = main.clone();
-                    let last = reply(&final_request);
-                    let error = restored
-                        .locked(move |cache| {
-                            cache.store_chunk(
-                                &key,
-                                HOST,
-                                last,
-                                |path, bytes| {
-                                    if path.ends_with("release.bundle") {
-                                        Err(io::Error::from_raw_os_error(28))
-                                    } else {
-                                        write_private(path, bytes)
-                                    }
-                                },
-                            )
-                        })
+                let mut invalid = reply(original.last().unwrap());
+                let ChunkAnswer::Ready { chunk } = &mut invalid.answer else {
+                    unreachable!()
+                };
+                chunk.bytes[0] ^= 1;
+                assert_eq!(
+                    restored
+                        .accept(main.clone(), HOST.into(), invalid)
                         .await
-                        .unwrap_err();
-                    assert_eq!(error.raw_os_error(), Some(28));
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::InvalidData
+                );
+                assert!(restored.ready(main.clone()).await.unwrap().is_none());
+            }
+            let mut requests = restored.pending(main.clone()).await.unwrap();
+            assert_eq!(
+                requests.as_slice(),
+                if resume_by_accepting && !invalid_transfer {
+                    &original[1..]
+                } else {
+                    &original
+                }
+            );
+            if reverse {
+                requests.reverse();
+            }
+            let final_request = requests.pop().unwrap();
+            for request in &requests {
+                assert!(
+                    restored
+                        .accept(main.clone(), HOST.into(), reply(request))
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(restored.ready(main.clone()).await.unwrap().is_none());
+                if duplicate {
                     assert!(
-                        restored.ready(main.clone()).await.unwrap().is_none()
+                        restored
+                            .accept(main.clone(), HOST.into(), reply(request))
+                            .await
+                            .unwrap()
+                            .is_none()
                     );
                 }
-                let reopened = cache(root.path());
-                let complete = reopened
-                    .accept(main.clone(), HOST.into(), reply(&final_request))
+            }
+            if fail_promotion {
+                let key = main.clone();
+                let last = reply(&final_request);
+                let error = restored
+                    .locked(move |cache| {
+                        cache.store_chunk(&key, HOST, last, |path, bytes| {
+                            if path.ends_with("release.bundle") {
+                                Err(io::Error::from_raw_os_error(28))
+                            } else {
+                                write_private(path, bytes)
+                            }
+                        })
+                    })
                     .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(complete.as_bytes(), ARCHIVE);
-                assert_eq!(
-                    reopened.ready(main).await.unwrap().unwrap().as_bytes(),
-                    ARCHIVE
-                );
-                assert_eq!(
-                    reopened.ready(adjacent).await.unwrap().unwrap().as_bytes(),
-                    ARCHIVE
-                );
-            });
+                    .unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(28));
+                assert!(restored.ready(main.clone()).await.unwrap().is_none());
+            }
+            let reopened = cache(root.path());
+            let complete = reopened
+                .accept(main.clone(), HOST.into(), reply(&final_request))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(complete.as_bytes(), ARCHIVE);
+            assert_eq!(
+                reopened.ready(main).await.unwrap().unwrap().as_bytes(),
+                ARCHIVE
+            );
+            assert_eq!(
+                reopened.ready(adjacent).await.unwrap().unwrap().as_bytes(),
+                ARCHIVE
+            );
+        });
     }
 
     #[hegel::test(test_cases = 32)]
@@ -1410,97 +1384,90 @@ mod tests {
 
         let slot = tc.draw(gs::integers::<usize>().max_value(5));
         let rotate = tc.draw(gs::integers::<usize>().max_value(5));
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let root = tempfile::tempdir().unwrap();
-                let cache = cache(root.path());
-                let key = cache
-                    .begin(HOST.into(), notice("publisher"))
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let cache = cache(root.path());
+            let key =
+                cache.begin(HOST.into(), notice("publisher")).await.unwrap();
+            let mut requests = cache.pending(key.clone()).await.unwrap();
+            let selected = requests.remove(slot);
+            assert!(
+                cache
+                    .accept(key.clone(), "host-b".into(), reply(&selected))
+                    .await
+                    .is_err()
+            );
+            let mut overlap = selected.clone();
+            overlap.offset += 1;
+            overlap.length -= 1;
+            assert!(
+                cache
+                    .accept(key.clone(), HOST.into(), reply(&overlap))
+                    .await
+                    .is_err()
+            );
+            requests.rotate_left(rotate);
+            for request in &requests {
+                assert!(
+                    cache
+                        .accept(key.clone(), HOST.into(), reply(request))
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            let mut changed = reply(&requests[0]);
+            if let ChunkAnswer::Ready { chunk } = &mut changed.answer {
+                chunk.bytes[0] ^= 1;
+            }
+            assert!(
+                cache
+                    .accept(key.clone(), HOST.into(), changed)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                cache.pending(key.clone()).await.unwrap(),
+                [selected.clone()]
+            );
+            assert!(cache.ready(key.clone()).await.unwrap().is_none());
+            assert_eq!(
+                cache
+                    .accept(key.clone(), HOST.into(), reply(&selected))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_bytes(),
+                ARCHIVE
+            );
+
+            let mut damaged = notice("other-publisher");
+            let Release::Published { digest, .. } = &mut damaged.release else {
+                unreachable!()
+            };
+            *digest = "12".repeat(32);
+            let bad = cache.begin(HOST.into(), damaged).await.unwrap();
+            let mut ranges = cache.pending(bad.clone()).await.unwrap();
+            let final_range = ranges.pop().unwrap();
+            for request in &ranges {
+                cache
+                    .accept(bad.clone(), HOST.into(), reply(request))
                     .await
                     .unwrap();
-                let mut requests = cache.pending(key.clone()).await.unwrap();
-                let selected = requests.remove(slot);
-                assert!(
-                    cache
-                        .accept(key.clone(), "host-b".into(), reply(&selected))
-                        .await
-                        .is_err()
-                );
-                let mut overlap = selected.clone();
-                overlap.offset += 1;
-                overlap.length -= 1;
-                assert!(
-                    cache
-                        .accept(key.clone(), HOST.into(), reply(&overlap))
-                        .await
-                        .is_err()
-                );
-                requests.rotate_left(rotate);
-                for request in &requests {
-                    assert!(
-                        cache
-                            .accept(key.clone(), HOST.into(), reply(request))
-                            .await
-                            .unwrap()
-                            .is_none()
-                    );
-                }
-                let mut changed = reply(&requests[0]);
-                if let ChunkAnswer::Ready { chunk } = &mut changed.answer {
-                    chunk.bytes[0] ^= 1;
-                }
-                assert!(
-                    cache
-                        .accept(key.clone(), HOST.into(), changed)
-                        .await
-                        .is_err()
-                );
-                assert_eq!(
-                    cache.pending(key.clone()).await.unwrap(),
-                    [selected.clone()]
-                );
-                assert!(cache.ready(key.clone()).await.unwrap().is_none());
-                assert_eq!(
-                    cache
-                        .accept(key.clone(), HOST.into(), reply(&selected))
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .as_bytes(),
-                    ARCHIVE
-                );
-
-                let mut damaged = notice("other-publisher");
-                let Release::Published { digest, .. } = &mut damaged.release
-                else {
-                    unreachable!()
-                };
-                *digest = "12".repeat(32);
-                let bad = cache.begin(HOST.into(), damaged).await.unwrap();
-                let mut ranges = cache.pending(bad.clone()).await.unwrap();
-                let final_range = ranges.pop().unwrap();
-                for request in &ranges {
-                    cache
-                        .accept(bad.clone(), HOST.into(), reply(request))
-                        .await
-                        .unwrap();
-                }
-                assert!(
-                    cache
-                        .accept(bad.clone(), HOST.into(), reply(&final_range))
-                        .await
-                        .is_err()
-                );
-                assert!(cache.ready(bad.clone()).await.unwrap().is_none());
-                assert_eq!(
-                    cache.pending(bad).await.unwrap().len(),
-                    ranges.len() + 1
-                );
-                assert!(cache.ready(key).await.unwrap().is_some());
-            });
+            }
+            assert!(
+                cache
+                    .accept(bad.clone(), HOST.into(), reply(&final_range))
+                    .await
+                    .is_err()
+            );
+            assert!(cache.ready(bad.clone()).await.unwrap().is_none());
+            assert_eq!(
+                cache.pending(bad).await.unwrap().len(),
+                ranges.len() + 1
+            );
+            assert!(cache.ready(key).await.unwrap().is_some());
+        });
     }
 
     #[tokio::test]
@@ -1559,166 +1526,152 @@ mod tests {
         let promoted = tc.draw(gs::booleans());
         let pin = tc.draw(gs::booleans());
         let retained_junk = tc.draw(gs::integers::<usize>().max_value(96));
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let root = tempfile::tempdir().unwrap();
-                let first = cache(root.path());
-                let target = notice("recovering");
-                let sibling = notice("healthy");
-                let key =
-                    first.begin(HOST.into(), target.clone()).await.unwrap();
-                let other =
-                    first.begin(HOST.into(), sibling.clone()).await.unwrap();
-                finish(&first, &other).await;
-                if promoted {
-                    finish(&first, &key).await;
-                } else {
-                    let one =
-                        first.pending(key.clone()).await.unwrap().remove(0);
-                    first
-                        .accept(key.clone(), HOST.into(), reply(&one))
-                        .await
-                        .unwrap();
-                }
-                let target_dir = first.dir.join(key.file_name());
-                let meta = target_dir.join("notice.json");
-                let mut different = notice("wrong-key");
-                match damage {
-                    0 => fs::write(&meta, b"{").unwrap(),
-                    1 => {
-                        let mut unsupported =
-                            serde_json::to_value(&target).unwrap();
-                        unsupported["format"] = 999.into();
-                        fs::write(
-                            &meta,
-                            serde_json::to_vec(&unsupported).unwrap(),
-                        )
-                        .unwrap();
-                    }
-                    2 => fs::write(
-                        &meta,
-                        serde_json::to_vec(&different).unwrap(),
-                    )
-                    .unwrap(),
-                    _ => fs::remove_file(&meta).unwrap(),
-                }
-                fs::write(target_dir.join("retained"), vec![0; retained_junk])
-                    .unwrap();
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let first = cache(root.path());
+            let target = notice("recovering");
+            let sibling = notice("healthy");
+            let key = first.begin(HOST.into(), target.clone()).await.unwrap();
+            let other =
+                first.begin(HOST.into(), sibling.clone()).await.unwrap();
+            finish(&first, &other).await;
+            if promoted {
+                finish(&first, &key).await;
+            } else {
+                let one = first.pending(key.clone()).await.unwrap().remove(0);
                 first
-                    .protect_activation(BTreeSet::from([other.clone()]))
+                    .accept(key.clone(), HOST.into(), reply(&one))
                     .await
                     .unwrap();
-                if pin {
-                    first.protect(BTreeSet::from([key.clone()])).await.unwrap();
-                }
-                let size = Entry::load(first.dir.join(other.file_name()))
-                    .unwrap()
-                    .reserved_bytes();
-                let reopened = Cache {
-                    max_reserved_bytes: size * 3,
-                    ..cache(root.path())
-                };
-                assert_eq!(
-                    reopened.installed_notices(HOST).unwrap(),
-                    vec![sibling]
-                );
-                assert!(
-                    reopened.ready(key.clone()).await.unwrap_or(None).is_none()
-                );
-                if cross_host {
-                    different.host = "another-host".into();
-                }
-                let Release::Published { ref mut digest, .. } =
-                    different.release
-                else {
-                    unreachable!()
-                };
-                let mut fresh_archive = ARCHIVE.to_vec();
-                let version = b"\"version\":\"0.1.0\"";
-                let position = fresh_archive
-                    .windows(version.len())
-                    .position(|part| part == version)
-                    .unwrap();
-                fresh_archive[position..position + version.len()]
-                    .copy_from_slice(b"\"version\":\"0.2.0\"");
-                *digest = bundle_digest(&fresh_archive);
-                let foreign_host = different.host.clone();
-                let foreign_key = Key::for_notice(&different).unwrap();
-                assert_eq!(
-                    reopened
-                        .begin(foreign_host.clone(), different)
-                        .await
-                        .unwrap(),
-                    foreign_key
-                );
-                for request in
-                    reopened.pending(foreign_key.clone()).await.unwrap()
-                {
-                    reopened
-                        .accept(
-                            foreign_key.clone(),
-                            foreign_host.clone(),
-                            reply_from(&request, &fresh_archive),
-                        )
-                        .await
+            }
+            let target_dir = first.dir.join(key.file_name());
+            let meta = target_dir.join("notice.json");
+            let mut different = notice("wrong-key");
+            match damage {
+                0 => fs::write(&meta, b"{").unwrap(),
+                1 => {
+                    let mut unsupported =
+                        serde_json::to_value(&target).unwrap();
+                    unsupported["format"] = 999.into();
+                    fs::write(&meta, serde_json::to_vec(&unsupported).unwrap())
                         .unwrap();
                 }
+                2 => fs::write(&meta, serde_json::to_vec(&different).unwrap())
+                    .unwrap(),
+                _ => fs::remove_file(&meta).unwrap(),
+            }
+            fs::write(target_dir.join("retained"), vec![0; retained_junk])
+                .unwrap();
+            first
+                .protect_activation(BTreeSet::from([other.clone()]))
+                .await
+                .unwrap();
+            if pin {
+                first.protect(BTreeSet::from([key.clone()])).await.unwrap();
+            }
+            let size = Entry::load(first.dir.join(other.file_name()))
+                .unwrap()
+                .reserved_bytes();
+            let reopened = Cache {
+                max_reserved_bytes: size * 3,
+                ..cache(root.path())
+            };
+            assert_eq!(
+                reopened.installed_notices(HOST).unwrap(),
+                vec![sibling]
+            );
+            assert!(
+                reopened.ready(key.clone()).await.unwrap_or(None).is_none()
+            );
+            if cross_host {
+                different.host = "another-host".into();
+            }
+            let Release::Published { ref mut digest, .. } = different.release
+            else {
+                unreachable!()
+            };
+            let mut fresh_archive = ARCHIVE.to_vec();
+            let version = b"\"version\":\"0.1.0\"";
+            let position = fresh_archive
+                .windows(version.len())
+                .position(|part| part == version)
+                .unwrap();
+            fresh_archive[position..position + version.len()]
+                .copy_from_slice(b"\"version\":\"0.2.0\"");
+            *digest = bundle_digest(&fresh_archive);
+            let foreign_host = different.host.clone();
+            let foreign_key = Key::for_notice(&different).unwrap();
+            assert_eq!(
+                reopened
+                    .begin(foreign_host.clone(), different)
+                    .await
+                    .unwrap(),
+                foreign_key
+            );
+            for request in reopened.pending(foreign_key.clone()).await.unwrap()
+            {
+                reopened
+                    .accept(
+                        foreign_key.clone(),
+                        foreign_host.clone(),
+                        reply_from(&request, &fresh_archive),
+                    )
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                reopened
+                    .ready(foreign_key.clone())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_bytes(),
+                fresh_archive
+            );
+            let (a, b) = tokio::join!(
+                reopened.begin(HOST.into(), target.clone()),
+                reopened.begin(HOST.into(), target)
+            );
+            assert_eq!(a.unwrap(), key);
+            assert_eq!(b.unwrap(), key);
+            assert_eq!(
+                reopened.pending(key.clone()).await.unwrap().is_empty(),
+                promoted
+            );
+            if !promoted {
                 assert_eq!(
                     reopened
-                        .ready(foreign_key.clone())
+                        .pending(key.clone())
                         .await
                         .unwrap()
+                        .first()
                         .unwrap()
-                        .as_bytes(),
-                    fresh_archive
+                        .offset,
+                    0
                 );
-                let (a, b) = tokio::join!(
-                    reopened.begin(HOST.into(), target.clone()),
-                    reopened.begin(HOST.into(), target)
-                );
-                assert_eq!(a.unwrap(), key);
-                assert_eq!(b.unwrap(), key);
-                assert_eq!(
-                    reopened.pending(key.clone()).await.unwrap().is_empty(),
-                    promoted
-                );
-                if !promoted {
-                    assert_eq!(
-                        reopened
-                            .pending(key.clone())
-                            .await
-                            .unwrap()
-                            .first()
-                            .unwrap()
-                            .offset,
-                        0
-                    );
-                    finish(&reopened, &key).await;
-                }
-                assert_eq!(
-                    reopened
-                        .ready(other.clone())
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .as_bytes(),
-                    ARCHIVE
-                );
-                assert!(reopened.dir.join(foreign_key.file_name()).exists());
-                let total = [key, other, foreign_key]
-                    .iter()
-                    .map(|key| {
-                        let entry = reopened.entry(key).unwrap();
-                        entry
-                            .reserved_bytes()
-                            .max(directory_bytes(&entry.dir).unwrap())
-                    })
-                    .sum::<u64>();
-                assert_eq!(total, reopened.max_reserved_bytes);
-            });
+                finish(&reopened, &key).await;
+            }
+            assert_eq!(
+                reopened
+                    .ready(other.clone())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_bytes(),
+                ARCHIVE
+            );
+            assert!(reopened.dir.join(foreign_key.file_name()).exists());
+            let total = [key, other, foreign_key]
+                .iter()
+                .map(|key| {
+                    let entry = reopened.entry(key).unwrap();
+                    entry
+                        .reserved_bytes()
+                        .max(directory_bytes(&entry.dir).unwrap())
+                })
+                .sum::<u64>();
+            assert_eq!(total, reopened.max_reserved_bytes);
+        });
     }
 
     #[tokio::test]
@@ -1785,82 +1738,73 @@ mod tests {
         let pinned = tc.draw(gs::integers::<u64>().min_value(4).max_value(6));
         let selected = 7;
         let retain_pin = tc.draw(gs::booleans());
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let root = tempfile::tempdir().unwrap();
-                let cache = Cache::at(root.path());
-                let notices = (1..=COUNT)
-                    .map(|generation| {
-                        let mut release =
-                            notice(&format!("publisher-{generation}"));
-                        release.generation = generation.try_into().unwrap();
-                        release
-                    })
-                    .collect::<Vec<_>>();
-                for index in 0..COUNT {
-                    let index =
-                        if descending { COUNT - 1 - index } else { index };
-                    let notice = &notices[((index + offset) % COUNT) as usize];
-                    let key = cache
-                        .begin(HOST.to_owned(), notice.clone())
-                        .await
-                        .unwrap();
-                    finish(&cache, &key).await;
-                }
-                let notice_at =
-                    |generation| &notices[(generation - 1) as usize];
-                cache
-                    .protect_activation(BTreeSet::from([Key::for_notice(
-                        notice_at(active),
-                    )
-                    .unwrap()]))
-                    .await
-                    .unwrap();
-                cache
-                    .protect(BTreeSet::from([Key::for_notice(notice_at(
-                        pinned,
-                    ))
-                    .unwrap()]))
-                    .await
-                    .unwrap();
-                if !retain_pin {
-                    cache.protect(BTreeSet::new()).await.unwrap();
-                }
-                let choice =
-                    crate::client_release_selection::Identity::from_notice(
-                        notice_at(selected),
-                    )
-                    .unwrap();
-                let reopened = Cache::at(root.path());
-                let existing =
-                    reopened.installed_notices_for(HOST, &[&choice]).unwrap();
-                let expected = [selected, active]
-                    .into_iter()
-                    .chain(retain_pin.then_some(pinned))
-                    .chain((8..=COUNT).rev())
-                    .take(MAX_INSTALLED_NOTICES)
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(existing.len(), MAX_INSTALLED_NOTICES);
-                assert_eq!(
-                    existing
-                        .iter()
-                        .map(|notice| notice.generation.get())
-                        .collect::<BTreeSet<_>>(),
-                    expected
-                );
-                assert!(existing.iter().all(|notice| notice.host == HOST));
-                assert_eq!(
-                    reopened
-                        .installed_archive(HOST, notice_at(selected))
-                        .unwrap()
-                        .unwrap()
-                        .as_bytes(),
-                    ARCHIVE
-                );
-            });
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let cache = Cache::at(root.path());
+            let notices = (1..=COUNT)
+                .map(|generation| {
+                    let mut release =
+                        notice(&format!("publisher-{generation}"));
+                    release.generation = generation.try_into().unwrap();
+                    release
+                })
+                .collect::<Vec<_>>();
+            for index in 0..COUNT {
+                let index = if descending { COUNT - 1 - index } else { index };
+                let notice = &notices[((index + offset) % COUNT) as usize];
+                let key =
+                    cache.begin(HOST.to_owned(), notice.clone()).await.unwrap();
+                finish(&cache, &key).await;
+            }
+            let notice_at = |generation| &notices[(generation - 1) as usize];
+            cache
+                .protect_activation(BTreeSet::from([Key::for_notice(
+                    notice_at(active),
+                )
+                .unwrap()]))
+                .await
+                .unwrap();
+            cache
+                .protect(BTreeSet::from([
+                    Key::for_notice(notice_at(pinned)).unwrap()
+                ]))
+                .await
+                .unwrap();
+            if !retain_pin {
+                cache.protect(BTreeSet::new()).await.unwrap();
+            }
+            let choice =
+                crate::client_release_selection::Identity::from_notice(
+                    notice_at(selected),
+                )
+                .unwrap();
+            let reopened = Cache::at(root.path());
+            let existing =
+                reopened.installed_notices_for(HOST, &[&choice]).unwrap();
+            let expected = [selected, active]
+                .into_iter()
+                .chain(retain_pin.then_some(pinned))
+                .chain((8..=COUNT).rev())
+                .take(MAX_INSTALLED_NOTICES)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(existing.len(), MAX_INSTALLED_NOTICES);
+            assert_eq!(
+                existing
+                    .iter()
+                    .map(|notice| notice.generation.get())
+                    .collect::<BTreeSet<_>>(),
+                expected
+            );
+            assert!(existing.iter().all(|notice| notice.host == HOST));
+            assert_eq!(
+                reopened
+                    .installed_archive(HOST, notice_at(selected))
+                    .unwrap()
+                    .unwrap()
+                    .as_bytes(),
+                ARCHIVE
+            );
+        });
     }
     fn downloaded_offer(
         scope: &ClientScope,
@@ -1914,7 +1858,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
         let scope = ClientScope {
-            host: ReplicaId([9; 16]),
+            host: replica(9),
             pairing: "phone".into(),
         };
         let cache = Cache::at(dir);
@@ -2024,125 +1968,114 @@ mod tests {
         let obsolete = tc.draw(gs::booleans());
         let canceled = tc.draw(gs::booleans());
         let position = tc.draw(gs::integers::<usize>().max_value(2));
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let root = tempfile::tempdir().unwrap();
-                let dir = root.path();
-                let scope = ClientScope {
-                    host: ReplicaId([1; 16]),
-                    pairing: "original".into(),
-                };
-                let first_cache = Cache::at(dir);
-                let (offer, bytes) = downloaded_offer(&scope, 1);
-                let first_ticket = Epoch::default().advance();
-                let first = first_cache
-                    .begin_phone_download(
-                        scope.clone(),
-                        offer,
-                        first_ticket.clone(),
-                    )
-                    .await
-                    .unwrap();
-                let requests = first.pending().await.unwrap();
-                assert_eq!(requests.len(), 3);
-                let lease_file = first_cache.dir.join(PHONE_DOWNLOAD);
-                let stored = fs::read(&lease_file).unwrap();
-                let serialized: serde_json::Value =
-                    serde_json::from_slice(&stored).unwrap();
-                assert_eq!(
-                    serialized["lease"],
-                    first.transfer.lease.to_string()
-                );
-                let transfer: Transfer =
-                    serde_json::from_slice(&stored).unwrap();
-                assert!(transfer == first.transfer);
-                let reencoded = serde_json::to_vec(&transfer).unwrap();
-                assert!(
-                    serde_json::from_slice::<Transfer>(&reencoded).unwrap()
-                        == first.transfer
-                );
-                first
-                    .accept(reply_from(&requests[position], &bytes))
-                    .await
-                    .unwrap();
+        block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path();
+            let scope = ClientScope {
+                host: replica(1),
+                pairing: "original".into(),
+            };
+            let first_cache = Cache::at(dir);
+            let (offer, bytes) = downloaded_offer(&scope, 1);
+            let first_ticket = Epoch::default().advance();
+            let first = first_cache
+                .begin_phone_download(
+                    scope.clone(),
+                    offer,
+                    first_ticket.clone(),
+                )
+                .await
+                .unwrap();
+            let requests = first.pending().await.unwrap();
+            assert_eq!(requests.len(), 3);
+            let lease_file = first_cache.dir.join(PHONE_DOWNLOAD);
+            let stored = fs::read(&lease_file).unwrap();
+            let serialized: serde_json::Value =
+                serde_json::from_slice(&stored).unwrap();
+            assert_eq!(serialized["lease"], first.transfer.lease.to_string());
+            let transfer: Transfer = serde_json::from_slice(&stored).unwrap();
+            assert!(transfer == first.transfer);
+            let reencoded = serde_json::to_vec(&transfer).unwrap();
+            assert!(
+                serde_json::from_slice::<Transfer>(&reencoded).unwrap()
+                    == first.transfer
+            );
+            first
+                .accept(reply_from(&requests[position], &bytes))
+                .await
+                .unwrap();
 
-                let restored = Cache::at(dir);
-                let mut next_scope = scope.clone();
-                if different_pair {
-                    next_scope.pairing = "re-paired".into();
-                }
-                if different_host {
-                    next_scope.host = ReplicaId([2; 16]);
-                }
-                // Distinct Epochs model independent phone processes. An old
-                // epoch staying current must not restore a retired disk lease.
-                let ticket = Epoch::default().advance();
-                let generation = if obsolete { 2 } else { 1 };
-                let (offer, _) = downloaded_offer(&next_scope, generation);
-                let expected_resume =
-                    next_scope == scope && !canceled && !obsolete;
-                let decision = if canceled {
-                    DownloadChoice::Stop(scope)
-                } else {
-                    DownloadChoice::AwaitingOffer(next_scope.clone())
-                };
-                restored
-                    .reconcile_phone_download(decision, ticket.clone())
-                    .await
-                    .unwrap();
-                let current = restored
-                    .begin_phone_download(next_scope, offer, ticket)
-                    .await
-                    .unwrap();
-                assert!(first_ticket.is_current());
-                let pending = current.pending().await.unwrap();
-                let mut expected = requests
+            let restored = Cache::at(dir);
+            let mut next_scope = scope.clone();
+            if different_pair {
+                next_scope.pairing = "re-paired".into();
+            }
+            if different_host {
+                next_scope.host = replica(2);
+            }
+            // Distinct Epochs model independent phone processes. An old
+            // epoch staying current must not restore a retired disk lease.
+            let ticket = Epoch::default().advance();
+            let generation = if obsolete { 2 } else { 1 };
+            let (offer, _) = downloaded_offer(&next_scope, generation);
+            let expected_resume = next_scope == scope && !canceled && !obsolete;
+            let decision = if canceled {
+                DownloadChoice::Stop(scope)
+            } else {
+                DownloadChoice::AwaitingOffer(next_scope.clone())
+            };
+            restored
+                .reconcile_phone_download(decision, ticket.clone())
+                .await
+                .unwrap();
+            let current = restored
+                .begin_phone_download(next_scope, offer, ticket)
+                .await
+                .unwrap();
+            assert!(first_ticket.is_current());
+            let pending = current.pending().await.unwrap();
+            let mut expected = requests
+                .iter()
+                .map(|request| request.offset)
+                .collect::<Vec<_>>();
+            if expected_resume {
+                expected.remove(position);
+                assert_eq!(first.transfer.lease, current.transfer.lease);
+            } else {
+                assert_ne!(first.transfer.lease, current.transfer.lease);
+                assert_eq!(
+                    first
+                        .accept(reply_from(
+                            &requests[(position + 1) % 3],
+                            &bytes
+                        ))
+                        .await
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::Interrupted
+                );
+            }
+            let on_disk: Transfer =
+                serde_json::from_slice(&fs::read(lease_file).unwrap()).unwrap();
+            assert!(on_disk == current.transfer);
+            assert_eq!(
+                pending
                     .iter()
                     .map(|request| request.offset)
-                    .collect::<Vec<_>>();
-                if expected_resume {
-                    expected.remove(position);
-                    assert_eq!(first.transfer.lease, current.transfer.lease);
-                } else {
-                    assert_ne!(first.transfer.lease, current.transfer.lease);
-                    assert_eq!(
-                        first
-                            .accept(reply_from(
-                                &requests[(position + 1) % 3],
-                                &bytes
-                            ))
-                            .await
-                            .unwrap_err()
-                            .kind(),
-                        io::ErrorKind::Interrupted
-                    );
-                }
-                let on_disk: Transfer =
-                    serde_json::from_slice(&fs::read(lease_file).unwrap())
-                        .unwrap();
-                assert!(on_disk == current.transfer);
-                assert_eq!(
-                    pending
-                        .iter()
-                        .map(|request| request.offset)
-                        .collect::<Vec<_>>(),
-                    expected
-                );
-                let disk = fs::read_dir(&restored.dir)
-                    .unwrap()
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.file_type().unwrap().is_dir())
-                    .collect::<Vec<_>>();
-                assert_eq!(disk.len(), 1);
-                let entry = restored.entry(&current.transfer.key).unwrap();
-                assert_eq!(disk[0].path(), entry.dir);
-                assert!(
-                    directory_bytes(&entry.dir).unwrap()
-                        <= entry.reserved_bytes()
-                );
-            });
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let disk = fs::read_dir(&restored.dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .collect::<Vec<_>>();
+            assert_eq!(disk.len(), 1);
+            let entry = restored.entry(&current.transfer.key).unwrap();
+            assert_eq!(disk[0].path(), entry.dir);
+            assert!(
+                directory_bytes(&entry.dir).unwrap() <= entry.reserved_bytes()
+            );
+        });
     }
 }

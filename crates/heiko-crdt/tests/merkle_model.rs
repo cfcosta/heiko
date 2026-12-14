@@ -26,6 +26,45 @@ use heiko_crdt::{
 };
 use serde_json::{Value, json};
 
+fn merkle_from_entries(
+    entries: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
+) -> MerkleMap {
+    let mut map = MerkleMap::new();
+    for (k, v) in entries {
+        map.insert(k, v);
+    }
+    map
+}
+
+fn merkle_to_vec(map: &MerkleMap) -> Vec<(Vec<u8>, Vec<u8>)> {
+    map.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect()
+}
+
+fn summary_hash(summary: &NodeSummary) -> Hash {
+    match summary {
+        NodeSummary::Empty => ZERO_HASH,
+        NodeSummary::Leaf { node_hash, .. }
+        | NodeSummary::Branch { node_hash, .. } => *node_hash,
+    }
+}
+
+fn summarize_probes(
+    host: &MerkleMap,
+    probes: &[NibblePrefix],
+) -> Vec<(NibblePrefix, NodeSummary)> {
+    probes
+        .iter()
+        .map(|p| (p.clone(), host.summarize(p)))
+        .collect()
+}
+
+fn cbor_roundtrip<T: serde::Serialize + serde::de::DeserializeOwned>(
+    value: &T,
+) -> T {
+    let bytes = canonical::encode(value).unwrap();
+    canonical::decode(&bytes).unwrap()
+}
+
 /// `MerkleMap` root hash is 100% invariant to insertion, update, and deletion
 /// order (canonical history-independent Radix-16 BLAKE3 tree).
 #[hegel::test(test_cases = 250)]
@@ -38,14 +77,12 @@ fn merkle_map_is_order_independent(tc: TestCase) {
         let v = format!("val-{i}").into_bytes();
         entries.insert(k, v);
     }
-    let mut map_fwd = MerkleMap::new();
-    for (k, v) in &entries {
-        map_fwd.insert(k.clone(), v.clone());
-    }
-    let mut map_rev = MerkleMap::new();
-    for (k, v) in entries.iter().rev() {
-        map_rev.insert(k.clone(), v.clone());
-    }
+    let map_fwd = merkle_from_entries(
+        entries.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
+    let map_rev = merkle_from_entries(
+        entries.iter().rev().map(|(k, v)| (k.clone(), v.clone())),
+    );
     assert_eq!(map_fwd.root(), map_rev.root());
 
     // Insert extra keys then delete them: branch collapse must restore exact root.
@@ -81,10 +118,7 @@ fn run_merkle_reconcile(
     let mut deleted = 0;
     while !probes.is_empty() {
         rounds += 1;
-        let answers: Vec<_> = probes
-            .iter()
-            .map(|p| (p.clone(), host.summarize(p)))
-            .collect();
+        let answers = summarize_probes(host, &probes);
         let step = reconcile_merkle_reply(phone, &answers);
         deleted += step.deleted_keys.len();
         for key in step.fetch_keys {
@@ -294,42 +328,20 @@ impl PhoneNode {
             crdt: self.crdt.clone(),
             intents: self.intents.clone(),
             executed_ack: self.executed_ack.clone(),
-            catalog: self
-                .catalog
-                .iter()
-                .map(|(k, v)| (k.to_vec(), v.to_vec()))
-                .collect(),
-            runs: self
-                .runs
-                .iter()
-                .map(|(k, v)| (k.to_vec(), v.to_vec()))
-                .collect(),
-            views: self
-                .views
-                .iter()
-                .map(|(k, v)| (k.to_vec(), v.to_vec()))
-                .collect(),
+            catalog: merkle_to_vec(&self.catalog),
+            runs: merkle_to_vec(&self.runs),
+            views: merkle_to_vec(&self.views),
         };
-        let bytes = canonical::encode(&saved).unwrap();
-        let loaded: PersistedPhone = canonical::decode(&bytes).unwrap();
+        let loaded = cbor_roundtrip(&saved);
 
         self.replica_id = loaded.replica_id;
         self.clock = loaded.clock;
         self.crdt = loaded.crdt;
         self.intents = loaded.intents;
         self.executed_ack = loaded.executed_ack;
-        self.catalog = MerkleMap::new();
-        for (k, v) in loaded.catalog {
-            self.catalog.insert(k, v);
-        }
-        self.runs = MerkleMap::new();
-        for (k, v) in loaded.runs {
-            self.runs.insert(k, v);
-        }
-        self.views = MerkleMap::new();
-        for (k, v) in loaded.views {
-            self.views.insert(k, v);
-        }
+        self.catalog = merkle_from_entries(loaded.catalog);
+        self.runs = merkle_from_entries(loaded.runs);
+        self.views = merkle_from_entries(loaded.views);
     }
 }
 
@@ -384,6 +396,17 @@ impl OfflineCrdtSyncMachine {
         }
     }
 
+    fn execute_intent(&mut self, dot: Dot, payload: String) {
+        if self.host_executed.take(dot) {
+            self.executed_log.push(payload.clone());
+            // Host side effect mutates Class B `runs`!
+            self.host_runs.insert(
+                format!("effect-{payload}").into_bytes(),
+                canonical::encode(&payload).unwrap(),
+            );
+        }
+    }
+
     fn sync_phone(&mut self, idx: usize) {
         if !self.phones[idx].online {
             return;
@@ -397,11 +420,8 @@ impl OfflineCrdtSyncMachine {
         }
 
         // 1. Class A: Bidirectional CRDT exchange over canonical CBOR.
-        let phone_wire = canonical::encode(&self.phones[idx].crdt).unwrap();
-        let phone_rx: SharedCrdt = canonical::decode(&phone_wire).unwrap();
-
-        let host_wire = canonical::encode(&self.host_crdt).unwrap();
-        let host_rx: SharedCrdt = canonical::decode(&host_wire).unwrap();
+        let phone_rx = cbor_roundtrip(&self.phones[idx].crdt);
+        let host_rx = cbor_roundtrip(&self.host_crdt);
 
         self.host_crdt.join(phone_rx);
         self.phones[idx].crdt.join(host_rx);
@@ -427,14 +447,7 @@ impl OfflineCrdtSyncMachine {
             .intents
             .pending_for(self.host_executed.context());
         for (dot, payload) in pending {
-            if self.host_executed.take(dot) {
-                self.executed_log.push(payload.clone());
-                // Host side effect mutates Class B `runs`!
-                self.host_runs.insert(
-                    format!("effect-{payload}").into_bytes(),
-                    canonical::encode(&payload).unwrap(),
-                );
-            }
+            self.execute_intent(dot, payload);
         }
         self.phones[idx]
             .intents
@@ -460,53 +473,30 @@ impl OfflineCrdtSyncMachine {
         let val = json!({ "seq": self.seq });
         let bool_val = tc.draw(gs::booleans());
 
-        if who == 0 {
+        let (crdt, replica, stamp) = if who == 0 {
             let stamp = self.host_clock.tick(self.host_wall_ms);
-            match kind {
-                0 => {
-                    self.host_crdt.ui.set(key, val, self.host_id, stamp);
-                }
-                1 => {
-                    self.host_crdt.ui.remove(&key);
-                }
-                2 => {
-                    if bool_val {
-                        self.host_crdt
-                            .hidden_projects
-                            .insert(key, self.host_id);
-                    } else {
-                        self.host_crdt.hidden_projects.remove(&key);
-                    }
-                }
-                _ => {
-                    self.host_crdt.closed.set(
-                        key,
-                        bool_val,
-                        self.host_id,
-                        stamp,
-                    );
-                }
-            }
+            (&mut self.host_crdt, self.host_id, stamp)
         } else {
             let p = &mut self.phones[who - 1];
             let stamp = p.clock.tick(p.wall_ms);
-            match kind {
-                0 => {
-                    p.crdt.ui.set(key, val, p.replica_id, stamp);
+            (&mut p.crdt, p.replica_id, stamp)
+        };
+        match kind {
+            0 => {
+                crdt.ui.set(key, val, replica, stamp);
+            }
+            1 => {
+                crdt.ui.remove(&key);
+            }
+            2 => {
+                if bool_val {
+                    crdt.hidden_projects.insert(key, replica);
+                } else {
+                    crdt.hidden_projects.remove(&key);
                 }
-                1 => {
-                    p.crdt.ui.remove(&key);
-                }
-                2 => {
-                    if bool_val {
-                        p.crdt.hidden_projects.insert(key, p.replica_id);
-                    } else {
-                        p.crdt.hidden_projects.remove(&key);
-                    }
-                }
-                _ => {
-                    p.crdt.closed.set(key, bool_val, p.replica_id, stamp);
-                }
+            }
+            _ => {
+                crdt.closed.set(key, bool_val, replica, stamp);
             }
         }
     }
@@ -582,13 +572,7 @@ impl OfflineCrdtSyncMachine {
                 if self.phones[idx].online {
                     let dup = self.phones[idx].intents.pending.clone();
                     for (dot, payload) in dup {
-                        if self.host_executed.take(dot) {
-                            self.executed_log.push(payload.clone());
-                            self.host_runs.insert(
-                                format!("effect-{payload}").into_bytes(),
-                                canonical::encode(&payload).unwrap(),
-                            );
-                        }
+                        self.execute_intent(dot, payload);
                     }
                 }
             }
@@ -774,14 +758,9 @@ fn merkle_map_public_paths_always_bind_bytes_to_digest(tc: TestCase) {
     }
 
     // Round-trip through canonical CBOR sync representation preserves binding.
-    let pairs: Vec<(Vec<u8>, Vec<u8>)> =
-        map.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect();
-    let wire = canonical::encode(&pairs).unwrap();
-    let decoded: Vec<(Vec<u8>, Vec<u8>)> = canonical::decode(&wire).unwrap();
-    let mut rebuilt = MerkleMap::new();
-    for (k, v) in decoded {
-        rebuilt.insert(k, v);
-    }
+    let pairs = merkle_to_vec(&map);
+    let decoded: Vec<(Vec<u8>, Vec<u8>)> = cbor_roundtrip(&pairs);
+    let rebuilt = merkle_from_entries(decoded);
     assert_eq!(rebuilt.root(), map.root());
     assert_eq!(rebuilt, map);
 }
@@ -885,12 +864,7 @@ fn oracle_summarize_slice(
                 if !bucket.is_empty() {
                     let child_summary =
                         oracle_summarize_slice(&bucket, depth + 1);
-                    let child_hash = match child_summary {
-                        NodeSummary::Empty => ZERO_HASH,
-                        NodeSummary::Leaf { node_hash, .. }
-                        | NodeSummary::Branch { node_hash, .. } => node_hash,
-                    };
-                    children.push((nibble, child_hash));
+                    children.push((nibble, summary_hash(&child_summary)));
                 }
             }
             let node_hash = oracle_branch_hash(depth, &children);
@@ -903,11 +877,7 @@ fn oracle_summarize_slice(
 }
 
 fn oracle_root(entries: &BTreeMap<Vec<u8>, Vec<u8>>) -> Hash {
-    match oracle_summarize(entries, &NibblePrefix::root()) {
-        NodeSummary::Empty => ZERO_HASH,
-        NodeSummary::Leaf { node_hash, .. }
-        | NodeSummary::Branch { node_hash, .. } => node_hash,
-    }
+    summary_hash(&oracle_summarize(entries, &NibblePrefix::root()))
 }
 
 /// Finds two distinct keys whose `oracle_key_path` shares at least `min_nibbles`
@@ -1045,12 +1015,7 @@ fn merkle_map_matches_independent_oracle_over_arbitrary_histories(
                 let cp = root_p.push(nibble);
                 let cs = prod.summarize(&cp);
                 assert_eq!(cs, oracle_summarize(&flat, &cp));
-                let actual_hash = match cs {
-                    NodeSummary::Empty => ZERO_HASH,
-                    NodeSummary::Leaf { node_hash, .. }
-                    | NodeSummary::Branch { node_hash, .. } => node_hash,
-                };
-                assert_eq!(actual_hash, expected_child_hash);
+                assert_eq!(summary_hash(&cs), expected_child_hash);
             }
         }
     }
@@ -1088,9 +1053,6 @@ fn merkle_map_matches_independent_oracle_over_arbitrary_histories(
 
 #[hegel::test(test_cases = 150)]
 fn verified_reconciler_matches_flat_map_diff_on_frozen_host(tc: TestCase) {
-    let mut host_flat: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
-    let mut phone_flat: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
-
     // Cover empty/nonempty, disjoint, overlapping, and shared-prefix keys.
     let (sa, sb) = find_shared_prefix_keys(2);
     let mut pool = vec![sa, sb];
@@ -1098,33 +1060,29 @@ fn verified_reconciler_matches_flat_map_diff_on_frozen_host(tc: TestCase) {
         pool.push(format!("key-{i:02}").into_bytes());
     }
 
-    let host_n = tc.draw(gs::integers::<usize>().max_value(18));
-    for _ in 0..host_n {
-        let k = pool
-            [tc.draw(gs::integers::<usize>().max_value(pool.len() - 1))]
-        .clone();
-        let v = format!("hv-{}", tc.draw(gs::integers::<u8>().max_value(8)))
-            .into_bytes();
-        host_flat.insert(k, v);
-    }
-    let phone_n = tc.draw(gs::integers::<usize>().max_value(18));
-    for _ in 0..phone_n {
-        let k = pool
-            [tc.draw(gs::integers::<usize>().max_value(pool.len() - 1))]
-        .clone();
-        let v = format!("hv-{}", tc.draw(gs::integers::<u8>().max_value(8)))
-            .into_bytes();
-        phone_flat.insert(k, v);
-    }
+    let gen_flat = || {
+        let mut flat = BTreeMap::new();
+        let n = tc.draw(gs::integers::<usize>().max_value(18));
+        for _ in 0..n {
+            let k = pool
+                [tc.draw(gs::integers::<usize>().max_value(pool.len() - 1))]
+            .clone();
+            let v =
+                format!("hv-{}", tc.draw(gs::integers::<u8>().max_value(8)))
+                    .into_bytes();
+            flat.insert(k, v);
+        }
+        flat
+    };
+    let host_flat = gen_flat();
+    let phone_flat = gen_flat();
 
-    let mut host = MerkleMap::new();
-    for (k, v) in &host_flat {
-        host.insert(k.clone(), v.clone());
-    }
-    let mut phone = MerkleMap::new();
-    for (k, v) in &phone_flat {
-        phone.insert(k.clone(), v.clone());
-    }
+    let host = merkle_from_entries(
+        host_flat.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
+    let phone = merkle_from_entries(
+        phone_flat.iter().map(|(k, v)| (k.clone(), v.clone())),
+    );
 
     // Flat-map diff oracle: exact expected fetches and deletions.
     let expected_fetches: BTreeSet<Vec<u8>> = host_flat
@@ -1147,10 +1105,7 @@ fn verified_reconciler_matches_flat_map_diff_on_frozen_host(tc: TestCase) {
     while !probes.is_empty() {
         rounds += 1;
         assert!(rounds <= 65, "reconciliation must terminate");
-        let mut answers: Vec<_> = probes
-            .iter()
-            .map(|p| (p.clone(), host.summarize(p)))
-            .collect();
+        let mut answers = summarize_probes(&host, &probes);
         if tc.draw(gs::booleans()) {
             answers.reverse();
         }
@@ -1219,10 +1174,7 @@ fn verified_reconciler_rejects_forged_empty_and_mismatched_put_nondestructively(
     let mut probes = step.next_probes;
     let mut fetch_keys = Vec::new();
     while !probes.is_empty() && fetch_keys.is_empty() {
-        let ans: Vec<_> = probes
-            .iter()
-            .map(|p| (p.clone(), host.summarize(p)))
-            .collect();
+        let ans = summarize_probes(&host, &probes);
         let s = rec.apply_reply(&ans).unwrap();
         fetch_keys.extend(s.fetch_keys);
         probes = s.next_probes;
@@ -1378,10 +1330,7 @@ fn pack_merkle_puts_caps_frame_bytes_and_reassembles_out_of_order(
     let mut probes = rec.initial_probes();
     let mut to_fetch = Vec::new();
     while !probes.is_empty() {
-        let ans: Vec<_> = probes
-            .iter()
-            .map(|p| (p.clone(), host.summarize(p)))
-            .collect();
+        let ans = summarize_probes(&host, &probes);
         let step = rec.apply_reply(&ans).unwrap();
         to_fetch.extend(step.fetch_keys);
         probes = step.next_probes;

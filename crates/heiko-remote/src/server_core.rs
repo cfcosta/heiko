@@ -315,9 +315,7 @@ impl ServerCore {
         );
     }
 
-    /// Numbers `body` and broadcasts it to all live connections taking messages.
-    pub fn broadcast(&mut self, body: Payload) -> Vec<ServerAction> {
-        let (down, conns) = self.feed.broadcast(body);
+    fn send_many(conns: Vec<ConnId>, down: Down) -> Vec<ServerAction> {
         if conns.is_empty() {
             Vec::new()
         } else {
@@ -325,14 +323,23 @@ impl ServerCore {
         }
     }
 
+    fn detach_conn(&mut self, conn: ConnId) {
+        self.feed.leave(conn);
+        for flight in self.in_flight.values_mut() {
+            flight.conns.retain(|c| *c != conn);
+        }
+    }
+
+    /// Numbers `body` and broadcasts it to all live connections taking messages.
+    pub fn broadcast(&mut self, body: Payload) -> Vec<ServerAction> {
+        let (down, conns) = self.feed.broadcast(body);
+        Self::send_many(conns, down)
+    }
+
     /// Sends an unnumbered transient frame to all live connections.
     pub fn transient(&self, body: Payload) -> Vec<ServerAction> {
         let (down, conns) = self.feed.transient(body);
-        if conns.is_empty() {
-            Vec::new()
-        } else {
-            vec![ServerAction::SendMany { conns, down }]
-        }
+        Self::send_many(conns, down)
     }
 
     /// Sends an unnumbered transient frame only to connections belonging to
@@ -349,11 +356,7 @@ impl ServerCore {
                 self.conns.get(id).is_some_and(|conn| conn.device == device)
             })
             .collect();
-        if conns.is_empty() {
-            Vec::new()
-        } else {
-            vec![ServerAction::SendMany { conns, down }]
-        }
+        Self::send_many(conns, down)
     }
 
     /// Answers a [`ServerEvent::NeedSnapshot`] for `conn`.
@@ -383,12 +386,9 @@ impl ServerCore {
             }
             keep
         });
-        for conn_id in &cut_conns {
-            self.feed.leave(*conn_id);
-            for flight in self.in_flight.values_mut() {
-                flight.conns.retain(|c| c != conn_id);
-            }
-            actions.push(ServerAction::Close { conn: *conn_id });
+        for &conn_id in &cut_conns {
+            self.detach_conn(conn_id);
+            actions.push(ServerAction::Close { conn: conn_id });
         }
         if !cut_conns.is_empty() {
             actions.push(ServerAction::Event(ServerEvent::Left {
@@ -400,10 +400,7 @@ impl ServerCore {
 
     /// Connection `conn` is gone: nothing more is sent on it or taken from it.
     pub fn leave(&mut self, conn: ConnId) -> Vec<ServerAction> {
-        self.feed.leave(conn);
-        for flight in self.in_flight.values_mut() {
-            flight.conns.retain(|c| *c != conn);
-        }
+        self.detach_conn(conn);
         let Some(closed) = self.conns.remove(&conn) else {
             return Vec::new();
         };
@@ -760,6 +757,48 @@ mod capability_tests {
 
     use super::*;
 
+    fn pair_hello(replica: ReplicaId, secret: &str, version: u32) -> Hello {
+        Hello::Pair {
+            version,
+            replica,
+            capabilities: Capabilities::offer(),
+            secret: secret.to_owned(),
+            name: "phone".to_owned(),
+        }
+    }
+
+    fn resume_hello(
+        replica: ReplicaId,
+        token: &str,
+        capabilities: Capabilities,
+    ) -> Hello {
+        Hello::Resume {
+            version: VERSION,
+            replica,
+            capabilities,
+            token: token.to_owned(),
+            last: None,
+        }
+    }
+
+    fn accept_hello(
+        server: &mut ServerCore,
+        devices: &mut Devices,
+        conn: ConnId,
+        hello: Hello,
+    ) -> Answer {
+        let HelloDecision::Persist(pending) =
+            server.begin_hello(conn, hello, devices)
+        else {
+            panic!("expected hello to be accepted");
+        };
+        let mut actions = server.finish_hello(*pending, true, devices);
+        let ServerAction::Welcome { answer, .. } = actions.remove(0) else {
+            panic!("expected Welcome action");
+        };
+        answer
+    }
+
     #[test]
     fn client_targeted_reply_rejects_a_recycled_connection_and_pending_revocation()
      {
@@ -768,34 +807,21 @@ mod capability_tests {
         let replica = ReplicaId::from_bytes([1; 16]);
         let secret = devices.open_secret();
         let conn = ConnId(1);
-        let HelloDecision::Persist(paired) = server.begin_hello(
-            conn,
-            Hello::Pair {
-                version: VERSION,
-                replica,
-                capabilities: Capabilities::offer(),
-                secret: secret.as_str().to_owned(),
-                name: "phone".to_owned(),
-            },
-            &mut devices,
-        ) else {
-            panic!("expected to pair");
-        };
-        let actions = server.finish_hello(*paired, true, &devices);
-        let ServerAction::Welcome {
-            answer:
-                Answer::Welcome {
-                    device,
-                    token: Some(token),
-                    ..
-                },
+        let Answer::Welcome {
+            device,
+            token: Some(token),
             ..
-        } = &actions[0]
+        } = accept_hello(
+            &mut server,
+            &mut devices,
+            conn,
+            pair_hello(replica, secret.as_str(), VERSION),
+        )
         else {
             panic!("expected a paired connection");
         };
         let target =
-            server.client_reply_target(conn, device, &devices).unwrap();
+            server.client_reply_target(conn, &device, &devices).unwrap();
         let seq = server.feed_seq();
         let bytes = Payload::from(vec![1]);
         assert_eq!(
@@ -810,28 +836,20 @@ mod capability_tests {
         );
         server.leave(conn);
 
-        let HelloDecision::Persist(reconnected) = server.begin_hello(
-            conn,
-            Hello::Resume {
-                version: VERSION,
-                replica,
-                capabilities: Capabilities::offer(),
-                token: token.clone(),
-                last: None,
-            },
+        accept_hello(
+            &mut server,
             &mut devices,
-        ) else {
-            panic!("expected to resume");
-        };
-        server.finish_hello(*reconnected, true, &devices);
+            conn,
+            resume_hello(replica, &token, Capabilities::offer()),
+        );
         assert_eq!(
             server.client_reply(&target, 5, bytes.clone(), &devices),
             Err(ClientReplyError::Unavailable),
         );
         let current =
-            server.client_reply_target(conn, device, &devices).unwrap();
+            server.client_reply_target(conn, &device, &devices).unwrap();
         devices
-            .revoke(device)
+            .revoke(&device)
             .expect("remove device before connection closes");
         assert!(server.has_conn(conn));
         assert_eq!(
@@ -848,21 +866,20 @@ mod capability_tests {
         let replica = ReplicaId::from_bytes([1; 16]);
         let secret = devices.open_secret();
         let conn = ConnId(1);
-        let pair = |version| Hello::Pair {
-            version,
-            replica,
-            capabilities: Capabilities::offer(),
-            secret: secret.as_str().to_owned(),
-            name: "phone".to_owned(),
-        };
         assert!(matches!(
-            server.begin_hello(conn, pair(VERSION + 1), &mut devices),
+            server.begin_hello(
+                conn,
+                pair_hello(replica, secret.as_str(), VERSION + 1),
+                &mut devices,
+            ),
             HelloDecision::Refuse(Refusal::Version { speaks: VERSION })
         ));
         assert_eq!(server.client_services(conn), None);
-        let HelloDecision::Persist(pending) =
-            server.begin_hello(conn, pair(VERSION), &mut devices)
-        else {
+        let HelloDecision::Persist(pending) = server.begin_hello(
+            conn,
+            pair_hello(replica, secret.as_str(), VERSION),
+            &mut devices,
+        ) else {
             panic!("pairing refused")
         };
         assert_eq!(server.client_services(conn), None);
@@ -891,14 +908,8 @@ mod capability_tests {
         assert!(matches!(
             server.begin_hello(
                 ConnId(2),
-                Hello::Resume {
-                    version: VERSION,
-                    replica,
-                    token: "rejected".to_owned(),
-                    last: None,
-                    capabilities: Capabilities::offer(),
-                },
-                &mut devices
+                resume_hello(replica, "rejected", Capabilities::offer()),
+                &mut devices,
             ),
             HelloDecision::Refuse(Refusal::UnknownToken)
         ));
@@ -910,25 +921,12 @@ mod capability_tests {
             let wants = Capabilities {
                 client_services: offered,
             };
-            let HelloDecision::Persist(pending) = server.begin_hello(
-                conn,
-                Hello::Resume {
-                    version: VERSION,
-                    replica,
-                    token: token.clone(),
-                    last: None,
-                    capabilities: wants.clone(),
-                },
+            let Answer::Welcome { capabilities, .. } = accept_hello(
+                &mut server,
                 &mut devices,
+                conn,
+                resume_hello(replica, &token, wants.clone()),
             ) else {
-                panic!("reconnect refused")
-            };
-            let actions = server.finish_hello(*pending, true, &devices);
-            let ServerAction::Welcome {
-                answer: Answer::Welcome { capabilities, .. },
-                ..
-            } = &actions[0]
-            else {
                 panic!("missing welcome")
             };
             let expected = if index == 2 {
@@ -936,7 +934,7 @@ mod capability_tests {
             } else {
                 None
             };
-            assert_eq!(wants.common_services(capabilities), expected);
+            assert_eq!(wants.common_services(&capabilities), expected);
             assert_eq!(server.client_services(conn), expected);
             server.leave(conn);
             assert_eq!(server.client_services(conn), None);

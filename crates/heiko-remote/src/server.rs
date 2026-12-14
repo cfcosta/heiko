@@ -439,25 +439,23 @@ impl State {
                     self.hello(conn, hello, out).await;
                 }
                 Command::Up { conn, id, body } => {
-                    let actions = {
-                        let devices = self.devices.lock();
-                        self.core.up(conn, id, body, &devices)
-                    };
+                    let actions =
+                        self.core.up(conn, id, body, &self.devices.lock());
                     self.dispatch(actions);
                 }
                 Command::CommitUp { dot, ok } => self.commit_up(dot, ok).await,
                 Command::Ephemeral { conn, body } => {
-                    let actions = {
-                        let devices = self.devices.lock();
-                        self.core.ephemeral(conn, body, &devices)
-                    };
+                    let actions =
+                        self.core.ephemeral(conn, body, &self.devices.lock());
                     self.dispatch(actions);
                 }
                 Command::ClientUp { conn, id, body } => {
-                    let actions = {
-                        let devices = self.devices.lock();
-                        self.core.client_up(conn, id, body, &devices)
-                    };
+                    let actions = self.core.client_up(
+                        conn,
+                        id,
+                        body,
+                        &self.devices.lock(),
+                    );
                     self.dispatch(actions);
                 }
                 Command::Closed(conn) => self.leave(conn),
@@ -491,6 +489,13 @@ impl State {
         self.outs.remove(&conn);
         let actions = self.core.leave(conn);
         self.dispatch(actions);
+    }
+
+    fn close_and_leave(&mut self, conn: ConnId) {
+        if let Some(out) = self.outs.remove(&conn) {
+            close(&out);
+        }
+        self.leave(conn);
     }
 
     fn broadcast(&mut self, body: Payload) {
@@ -556,10 +561,7 @@ impl State {
             match action {
                 ServerAction::Welcome { conn, answer } => {
                     let Some(frame) = try_to_frame(&answer) else {
-                        if let Some(out) = self.outs.remove(&conn) {
-                            close(&out);
-                        }
-                        self.leave(conn);
+                        self.close_and_leave(conn);
                         continue;
                     };
                     let failed = self.outs.get(&conn).is_none_or(|out| {
@@ -581,10 +583,7 @@ impl State {
                         // Frame could not be encoded within transfer limits:
                         // close the connection rather than silently skipping
                         // a snapshot or numbered frame.
-                        if let Some(out) = self.outs.remove(&conn) {
-                            close(&out);
-                        }
-                        self.leave(conn);
+                        self.close_and_leave(conn);
                         continue;
                     };
                     let msg = if frames.len() == 1 {
@@ -612,10 +611,7 @@ impl State {
                         // instead of skipping a sequence number.
                         if down.seq().is_some() {
                             for conn in conns {
-                                if let Some(out) = self.outs.remove(&conn) {
-                                    close(&out);
-                                }
-                                self.leave(conn);
+                                self.close_and_leave(conn);
                             }
                         }
                         continue;
@@ -654,10 +650,7 @@ impl State {
                         frames.extend(encoded);
                     }
                     if encode_failed {
-                        if let Some(out) = self.outs.remove(&conn) {
-                            close(&out);
-                        }
-                        self.leave(conn);
+                        self.close_and_leave(conn);
                         continue;
                     }
                     let failed = self.outs.get(&conn).is_none_or(|out| {
@@ -705,6 +698,13 @@ fn refuse(out: &mpsc::Sender<Out>, reason: Refusal) {
     }
 }
 
+async fn send_ws<S, E>(sink: &mut S, msg: Message) -> bool
+where
+    S: futures_util::Sink<Message, Error = E> + Unpin,
+{
+    matches!(timeout(WRITE_TIMEOUT, sink.send(msg)).await, Ok(Ok(())))
+}
+
 /// Refuses a client whose opening frame is not a readable v4 CBOR [`Hello`]
 /// (such as a pre-v4 JSON text client or an older CBOR schema).
 async fn refuse_incompatible<S, E>(sink: &mut S)
@@ -714,14 +714,14 @@ where
     if let Some(frame) = try_to_frame(&Answer::Refused {
         reason: Refusal::Version { speaks: VERSION },
     }) {
-        let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(frame))).await;
+        send_ws(sink, Message::Binary(frame)).await;
     }
-    let _ = timeout(
-        WRITE_TIMEOUT,
-        sink.send(Message::Close(Some(CloseFrame {
+    send_ws(
+        sink,
+        Message::Close(Some(CloseFrame {
             code: CloseCode::Unsupported,
             reason: format!("protocol v{VERSION} required").into(),
-        }))),
+        })),
     )
     .await;
 }
@@ -827,24 +827,18 @@ async fn serve(
     // we deliver `Welcome`, and never read `Up` frames before authentication.
     match timeout(HANDSHAKE, outgoing.recv()).await {
         Ok(Some(Out::Welcome(bytes))) => {
-            if !matches!(
-                timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
-                Ok(Ok(()))
-            ) {
+            if !send_ws(&mut sink, Message::Binary(bytes)).await {
                 let _ = commands.send(Command::Closed(conn));
                 return;
             }
         }
         Ok(Some(Out::Refuse(bytes))) => {
-            let _ =
-                timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await;
-            let _ =
-                timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+            send_ws(&mut sink, Message::Binary(bytes)).await;
+            send_ws(&mut sink, Message::Close(None)).await;
             return;
         }
         _ => {
-            let _ =
-                timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+            send_ws(&mut sink, Message::Close(None)).await;
             let _ = commands.send(Command::Closed(conn));
             return;
         }
@@ -858,32 +852,26 @@ async fn serve(
         tokio::select! {
             out = outgoing.recv(), if pending_replay.is_empty() => match out {
                 Some(Out::Frame(bytes) | Out::Welcome(bytes)) => {
-                    if !matches!(
-                        timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
-                        Ok(Ok(()))
-                    ) {
+                    if !send_ws(&mut sink, Message::Binary(bytes)).await {
                         break;
                     }
                 }
                 Some(Out::Refuse(bytes)) => {
-                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await;
-                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+                    send_ws(&mut sink, Message::Binary(bytes)).await;
+                    send_ws(&mut sink, Message::Close(None)).await;
                     break;
                 }
                 Some(Out::Frames(frames)) => {
                     pending_replay.extend(frames);
                 }
                 Some(Out::Close) | None => {
-                    let _ = timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+                    send_ws(&mut sink, Message::Close(None)).await;
                     break;
                 }
             },
             () = std::future::ready(()), if !pending_replay.is_empty() => {
                 let bytes = pending_replay.pop_front().expect("checked non-empty");
-                if !matches!(
-                    timeout(WRITE_TIMEOUT, sink.send(Message::Binary(bytes))).await,
-                    Ok(Ok(()))
-                ) {
+                if !send_ws(&mut sink, Message::Binary(bytes)).await {
                     break;
                 }
             }
@@ -908,12 +896,12 @@ async fn serve(
                                 "heiko-remote: invalid Up frame on {conn:?}: \
                                  {error}"
                             );
-                            let _ = timeout(
-                                WRITE_TIMEOUT,
-                                sink.send(Message::Close(Some(CloseFrame {
+                            send_ws(
+                                &mut sink,
+                                Message::Close(Some(CloseFrame {
                                     code: CloseCode::Invalid,
                                     reason: "invalid CBOR frame".into(),
-                                }))),
+                                })),
                             )
                             .await;
                             break;
@@ -925,10 +913,7 @@ async fn serve(
             },
             _ = ping.tick() => {
                 if heard.elapsed() > IDLE
-                    || !matches!(
-                        timeout(WRITE_TIMEOUT, sink.send(Message::Ping(Vec::new().into()))).await,
-                        Ok(Ok(()))
-                    )
+                    || !send_ws(&mut sink, Message::Ping(Vec::new().into())).await
                 {
                     break;
                 }
@@ -975,22 +960,28 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn stalled_connection_is_evicted_when_outbound_queue_fills() {
+    async fn test_state()
+    -> (tempfile::TempDir, State, UnboundedReceiver<ServerEvent>) {
         let dir = tempfile::tempdir().unwrap();
         let devices = Arc::new(
             DevicesFile::load(dir.path(), Arc::new(crate::SystemClock))
                 .await
                 .unwrap(),
         );
-        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-        let mut state = State {
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let state = State {
             core: ServerCore::new("host".into()),
             outs: HashMap::new(),
             devices,
             events: events_tx,
             next_transfer_id: 1,
         };
+        (dir, state, events_rx)
+    }
+
+    #[tokio::test]
+    async fn stalled_connection_is_evicted_when_outbound_queue_fills() {
+        let (_dir, mut state, mut events_rx) = test_state().await;
         // Register a connection whose receiver is never drained (`_rx` held).
         let (tx, _rx) = mpsc::channel(CONN_QUEUE);
         let conn_id = ConnId(1);
@@ -1019,22 +1010,9 @@ mod tests {
 
     #[tokio::test]
     async fn resuming_phone_with_more_than_conn_queue_missed_is_not_evicted() {
-        let dir = tempfile::tempdir().unwrap();
-        let devices = Arc::new(
-            DevicesFile::load(dir.path(), Arc::new(crate::SystemClock))
-                .await
-                .unwrap(),
-        );
-        let secret = devices.lock().open_secret().as_str().to_owned();
+        let (_dir, mut state, _events_rx) = test_state().await;
+        let secret = state.devices.lock().open_secret().as_str().to_owned();
         let replica = ReplicaId::random();
-        let (events_tx, _events_rx) = mpsc::unbounded_channel();
-        let mut state = State {
-            core: ServerCore::new("host".into()),
-            outs: HashMap::new(),
-            devices,
-            events: events_tx,
-            next_transfer_id: 1,
-        };
         let (pair_tx, mut pair_rx) = mpsc::channel(CONN_QUEUE);
         state
             .hello(

@@ -471,13 +471,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::models::Effort;
-
-    fn replica(idx: u8) -> ReplicaId {
-        let mut b = [0u8; 16];
-        b[0] = idx;
-        ReplicaId::from_bytes(b)
-    }
+    use crate::{models::Effort, test_support::replica};
 
     fn apply_random_ops(
         tc: &TestCase,

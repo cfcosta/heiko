@@ -360,12 +360,12 @@ impl HeadlessWorkspace {
 #[cfg(test)]
 mod tests {
     use heiko_agent::tool::RunId;
-    use heiko_crdt::dot::ReplicaId;
 
     use super::*;
     use crate::{
         catalog::{Catalog, Project},
         route::Route as WorkspaceRoute,
+        test_support::replica,
         update::HostUpdate,
         view::Item,
     };
@@ -392,7 +392,7 @@ mod tests {
         for (count, pages, bytes) in
             [(16, 1, 1282), (256, 6, 19524), (1024, 21, 77892)]
         {
-            let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
+            let mut ws = HeadlessWorkspace::new(replica(5));
             let _ = ws.apply(
                 &HostUpdate::Catalog(Box::new(Catalog {
                     projects: vec![Project::new("work", "Work", [])],
@@ -486,7 +486,7 @@ mod tests {
      {
         let limit = NonZeroUsize::new(13).unwrap();
         for seed in 0..24 {
-            let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
+            let mut ws = HeadlessWorkspace::new(replica(8));
             let mut snapshot = Synced {
                 catalog: navigation_catalog(),
                 ..Synced::default()
@@ -620,8 +620,7 @@ mod tests {
 
     #[test]
     fn client_navigation_snapshot_pages_visible_headers_without_transcripts() {
-        let mut workspace =
-            HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let mut workspace = HeadlessWorkspace::new(replica(1));
         let mut hidden = Project::new("hidden", "Hidden", []);
         hidden.hidden = true;
         workspace.apply(

@@ -93,6 +93,29 @@ impl Host {
         (connection, credentials, replica, conn, seq)
     }
 
+    async fn resume_legacy(
+        &mut self,
+        creds: &Credentials,
+        replica: ReplicaId,
+    ) -> (Connection, ConnId) {
+        let (mut legacy, _) = open(
+            &creds.address,
+            creds.fingerprint,
+            &Hello::Resume {
+                version: VERSION,
+                capabilities: Capabilities::default(),
+                replica,
+                token: creds.token.clone(),
+                last: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (legacy_conn, _) = self.snapshot(&mut legacy).await;
+        assert_eq!(legacy.client_services(), None);
+        (legacy, legacy_conn)
+    }
+
     async fn request(
         &mut self,
         phone: &Connection,
@@ -137,21 +160,7 @@ async fn client_targeted_reply_is_private_bounded_and_absent_from_resume() {
     let (mut asking, creds, replica, asking_conn, baseline) = host.pair().await;
     let (mut other, other_creds, _, _, _) = host.pair().await;
 
-    let (mut legacy, _) = open(
-        &creds.address,
-        creds.fingerprint,
-        &Hello::Resume {
-            version: VERSION,
-            capabilities: Capabilities::default(),
-            replica,
-            token: creds.token.clone(),
-            last: None,
-        },
-    )
-    .await
-    .unwrap();
-    let (legacy_conn, _) = host.snapshot(&mut legacy).await;
-    assert_eq!(legacy.client_services(), None);
+    let (mut legacy, legacy_conn) = host.resume_legacy(&creds, replica).await;
     assert_eq!(
         host.handle
             .client_reply_target(legacy_conn, &creds.device)
@@ -271,21 +280,7 @@ async fn client_targeted_reply_is_private_bounded_and_absent_from_resume() {
 async fn client_authenticated_origin_requires_a_negotiated_stream() {
     let mut host = Host::start().await;
     let (mut phone, creds, replica, _, _) = host.pair().await;
-    let (mut legacy, _) = open(
-        &creds.address,
-        creds.fingerprint,
-        &Hello::Resume {
-            version: VERSION,
-            capabilities: Capabilities::default(),
-            replica,
-            token: creds.token.clone(),
-            last: None,
-        },
-    )
-    .await
-    .unwrap();
-    let (legacy_conn, _) = host.snapshot(&mut legacy).await;
-    assert_eq!(legacy.client_services(), None);
+    let (legacy, legacy_conn) = host.resume_legacy(&creds, replica).await;
 
     let private = Payload::from(vec![91]);
     for id in [None, Some(1)] {

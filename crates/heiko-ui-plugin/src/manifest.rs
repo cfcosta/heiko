@@ -385,7 +385,7 @@ impl<P: UiPlugin> Manifest<P> {
     /// [`Self::contribute`], placed by `order` among the point's
     /// contributions: lower first.
     pub fn contribute_at<Cx: PointCx, Out: 'static>(
-        mut self,
+        self,
         point: Point<Cx, Out>,
         order: i32,
         contribute: impl for<'a> Fn(&Cx, &mut ViewCx<'a, P>) -> Option<Out>
@@ -393,20 +393,9 @@ impl<P: UiPlugin> Manifest<P> {
         + Sync
         + 'static,
     ) -> Self {
-        self.contributions.push(Contribution {
-            point: point.name,
-            order,
-            contribute: Box::new(move |cx, view| {
-                let Some(cx) = cx.downcast_ref::<Cx>() else {
-                    return Vec::new();
-                };
-                contribute(cx, view)
-                    .into_iter()
-                    .map(|out| Box::new(out) as Box<dyn Any>)
-                    .collect()
-            }),
-        });
-        self
+        self.contribute_many_at(point, order, move |cx, view| {
+            contribute(cx, view).into_iter().collect()
+        })
     }
 
     /// Contributes zero or more items to `point` in a single evaluation pass

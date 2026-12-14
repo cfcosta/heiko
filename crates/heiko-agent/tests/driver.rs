@@ -8,7 +8,6 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
 use heiko_agent::{
     agent::{Agent, Compacted},
     runner::{
@@ -20,6 +19,8 @@ use heiko_ai::message::UserContent;
 use heiko_store::StoreError;
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use tokio_util::sync::CancellationToken;
+
+use crate::common::{drain_run, memory_store};
 
 /// Takes part in an idle run's compaction, rewriting nothing.
 struct Idle;
@@ -75,20 +76,18 @@ fn an_agents_loop_drives_its_runs() {
         let model = ScriptedModel::new()
             .turn(|t| t.text("first"))
             .turn(|t| t.text("again"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let counting = Arc::new(Counting::default());
         let agent = Agent::new(model.clone())
             .plugin(Idle)
             .with_loop(counting.clone());
-        let mut run = agent.start("go", &store);
-        let _: Vec<_> = run.events().collect().await;
-        let outcome = run.outcome().await.unwrap();
+        let (_, outcome) = drain_run(agent.start("go", &store)).await;
         assert_eq!(outcome.text, "first");
         assert_eq!(counting.runs.load(Ordering::SeqCst), 1);
 
-        let mut resumed = agent.resume(&outcome.run).start("more", &store);
-        let _: Vec<_> = resumed.events().collect().await;
-        assert_eq!(resumed.outcome().await.unwrap().text, "again");
+        let (_, resumed) =
+            drain_run(agent.resume(&outcome.run).start("more", &store)).await;
+        assert_eq!(resumed.text, "again");
         assert_eq!(counting.runs.load(Ordering::SeqCst), 2);
 
         agent
@@ -135,12 +134,11 @@ impl Loop for Canned {
 fn a_loop_in_place_of_the_kernels_decides_the_outcome() {
     block_on(async {
         let model = ScriptedModel::new().turn(|t| t.text("never asked"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let agent = Agent::new(model.clone()).with_loop(Arc::new(Canned));
-        let mut run = agent.start("go", &store);
+        let run = agent.start("go", &store);
         let id = run.id();
-        let _: Vec<_> = run.events().collect().await;
-        let outcome = run.outcome().await.unwrap();
+        let (_, outcome) = drain_run(run).await;
         assert_eq!(outcome.stop, heiko_agent::event::StopReason::Cancelled);
         assert!(model.requests().is_empty());
         // Its loop could only end it through the run's own end, so the

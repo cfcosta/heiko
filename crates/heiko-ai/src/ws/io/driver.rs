@@ -178,16 +178,21 @@ impl Transport {
         self.refusal.lock().expect("not poisoned").clone()
     }
 
+    async fn ask<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> Result<T, Stopped> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(command(reply)).map_err(|_| Stopped)?;
+        answer.await.map_err(|_| Stopped)
+    }
+
     /// Opens a lane for a new run of `affinity`'s conversation.
     pub async fn open_lane(
         &self,
         affinity: Affinity,
     ) -> Result<LaneHandle, Stopped> {
-        let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(Command::OpenLane(affinity, reply))
-            .map_err(|_| Stopped)?;
-        let lane = answer.await.map_err(|_| Stopped)?;
+        let lane = self.ask(|reply| Command::OpenLane(affinity, reply)).await?;
         Ok(LaneHandle {
             lane,
             commands: self.commands.clone(),
@@ -201,20 +206,13 @@ impl Transport {
         &self,
         path: &str,
     ) -> Result<Option<CacheLapse>, Stopped> {
-        let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(Command::CacheLapse(path.into(), reply))
-            .map_err(|_| Stopped)?;
-        answer.await.map_err(|_| Stopped)
+        self.ask(|reply| Command::CacheLapse(path.into(), reply))
+            .await
     }
 
     /// The pool's counters.
     pub async fn stats(&self) -> Result<PoolStats, Stopped> {
-        let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(Command::Stats(reply))
-            .map_err(|_| Stopped)?;
-        answer.await.map_err(|_| Stopped)
+        self.ask(Command::Stats).await
     }
 }
 
@@ -427,19 +425,10 @@ impl<C: Connector> Driver<C> {
                 connection,
                 refusal,
             } => {
-                self.skipping.remove(&connection);
-                self.interrupting.retain(|_, on| *on != connection);
                 if let Some(refusal) = &refusal {
-                    *self.refusal.lock().expect("not poisoned") =
-                        Some(refusal.clone());
+                    self.set_refusal(Some(refusal.clone()));
                 }
-                if self.connections.remove(&connection).is_some() {
-                    if let Some(refusal) = refusal {
-                        self.refused_on(connection, refusal);
-                    }
-                    let actions = self.pool.connection_lost(connection);
-                    self.apply(actions);
-                }
+                self.lose_connection(connection, refusal);
             }
             ConnectionEvent::Frame { connection, frame } => {
                 // Frames still queued from a connection the pool closed
@@ -476,7 +465,7 @@ impl<C: Connector> Driver<C> {
     fn frame(&mut self, connection: ConnectionId, frame: &Value) {
         // A refusal belongs to the account, not to a lane.
         if let Some(refusal) = Refusal::from_frame(frame) {
-            *self.refusal.lock().expect("not poisoned") = Some(refusal);
+            self.set_refusal(Some(refusal));
         }
         let kind = frame.get("type").and_then(Value::as_str);
         let response_id = frame
@@ -549,7 +538,7 @@ impl<C: Connector> Driver<C> {
     fn report(&mut self, lane: LaneId, events: Vec<Event>) {
         for event in events {
             if matches!(event, Event::Completed { .. }) {
-                *self.refusal.lock().expect("not poisoned") = None;
+                self.set_refusal(None);
             }
             if let Ok(actions) = self.pool.handle(lane, event) {
                 self.apply(actions);
@@ -557,12 +546,27 @@ impl<C: Connector> Driver<C> {
         }
     }
 
+    fn set_refusal(&self, refusal: Option<Refusal>) {
+        *self.refusal.lock().expect("not poisoned") = refusal;
+    }
+
     /// Closes `connection` as if it were lost: the pool sends a request
     /// waiting there elsewhere.
     fn lose(&mut self, connection: ConnectionId) {
+        self.lose_connection(connection, None);
+    }
+
+    fn lose_connection(
+        &mut self,
+        connection: ConnectionId,
+        refusal: Option<Refusal>,
+    ) {
         self.skipping.remove(&connection);
         self.interrupting.retain(|_, on| *on != connection);
         if self.connections.remove(&connection).is_some() {
+            if let Some(refusal) = refusal {
+                self.refused_on(connection, refusal);
+            }
             let actions = self.pool.connection_lost(connection);
             self.apply(actions);
         }

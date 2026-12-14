@@ -890,22 +890,21 @@ fn finite<'de, D: Deserializer<'de>>(de: D) -> Result<f32, D::Error> {
     }
 }
 
+#[derive(Deserialize)]
+struct Finite(#[serde(deserialize_with = "finite")] f32);
+
 fn finite_size<'de, D: Deserializer<'de>>(
     de: D,
 ) -> Result<Option<f32>, D::Error> {
-    #[derive(Deserialize)]
-    struct Size(#[serde(deserialize_with = "finite")] f32);
-    Ok(Option::<Size>::deserialize(de)?.map(|Size(size)| size))
+    Ok(Option::<Finite>::deserialize(de)?.map(|Finite(size)| size))
 }
 
 fn finite_sizes<'de, D: Deserializer<'de>>(
     de: D,
 ) -> Result<Vec<f32>, D::Error> {
-    #[derive(Deserialize)]
-    struct Size(#[serde(deserialize_with = "finite")] f32);
-    Ok(Vec::<Size>::deserialize(de)?
+    Ok(Vec::<Finite>::deserialize(de)?
         .into_iter()
-        .map(|Size(size)| size)
+        .map(|Finite(size)| size)
         .collect())
 }
 
@@ -1299,184 +1298,63 @@ impl Node {
     /// or a card's pieces. A piece that holds none is given back as it
     /// is. Every walk of a tree goes through here, so a piece that
     /// holds others is known in one place.
-    pub fn map_children(self, f: &mut dyn FnMut(Node) -> Node) -> Node {
-        fn each(
-            nodes: Vec<Node>,
-            f: &mut dyn FnMut(Node) -> Node,
-        ) -> Vec<Node> {
-            nodes.into_iter().map(&mut *f).collect()
+    pub fn map_children(mut self, f: &mut dyn FnMut(Node) -> Node) -> Node {
+        fn each(nodes: &mut Vec<Node>, f: &mut dyn FnMut(Node) -> Node) {
+            *nodes = std::mem::take(nodes).into_iter().map(&mut *f).collect();
         }
-        match self {
-            Self::Stack { children } => Self::Stack {
-                children: each(children, f),
-            },
-            Self::Row { children } => Self::Row {
-                children: each(children, f),
-            },
-            Self::Line { children } => Self::Line {
-                children: each(children, f),
-            },
-            Self::Scroll { height, children } => Self::Scroll {
-                height,
-                children: each(children, f),
-            },
-            Self::Card { children } => Self::Card {
-                children: each(children, f),
-            },
+        match &mut self {
+            Self::Stack { children }
+            | Self::Row { children }
+            | Self::Line { children }
+            | Self::Scroll { children, .. }
+            | Self::Card { children }
+            | Self::Setting { children, .. }
+            | Self::Keys { children, .. }
+            | Self::Modal { children, .. } => each(children, f),
+            Self::List { items } => each(items, f),
             Self::Ask {
-                text,
-                answers,
-                children,
-            } => Self::Ask {
-                text,
-                answers: each(answers, f),
-                children: each(children, f),
-            },
-            Self::List { items } => Self::List {
-                items: each(items, f),
-            },
-            Self::Header {
-                title,
-                meta,
-                actions,
-            } => Self::Header {
-                title,
-                meta: each(meta, f),
-                actions: each(actions, f),
-            },
-            Self::Change {
-                id,
-                title,
-                mono,
-                named,
-                trailing,
-                to,
-                action,
-                args,
-            } => Self::Change {
-                id,
-                title,
-                mono,
-                named,
-                trailing: each(trailing, f),
-                to,
-                action,
-                args,
-            },
-            Self::RuleRow {
-                name,
-                text,
-                checks,
-                example,
-                total,
-                marks,
-                labels,
-                state,
-                count,
-                actions,
-            } => Self::RuleRow {
-                name,
-                text,
-                checks,
-                example,
-                total,
-                marks,
-                labels,
-                state,
-                count,
-                actions: each(actions, f),
-            },
+                answers, children, ..
+            } => {
+                each(answers, f);
+                each(children, f);
+            }
+            Self::Header { meta, actions, .. } => {
+                each(meta, f);
+                each(actions, f);
+            }
+            Self::Change { trailing, .. } => each(trailing, f),
+            Self::RuleRow { actions, .. } => each(actions, f),
             Self::Server {
-                state,
-                name,
-                command,
-                actions,
-                children,
-            } => Self::Server {
-                state,
-                name,
-                command,
-                actions: each(actions, f),
-                children: each(children, f),
-            },
-            Self::Setting { label, children } => Self::Setting {
-                label,
-                children: each(children, f),
-            },
-            Self::Section {
-                id,
-                title,
-                open,
-                small,
-                lead,
-                children,
-            } => Self::Section {
-                id,
-                title,
-                open,
-                small,
-                lead: each(lead, f),
-                children: each(children, f),
-            },
-            Self::Keys {
-                id,
-                keys,
-                through,
-                action,
-                focus,
-                children,
-            } => Self::Keys {
-                id,
-                keys,
-                through,
-                action,
-                focus,
-                children: each(children, f),
-            },
-            Self::Modal {
-                title,
-                children,
-                dismiss,
-            } => Self::Modal {
-                title,
-                children: each(children, f),
-                dismiss,
-            },
-            Self::Table { head, rows, widths } => Self::Table {
-                head,
-                rows: rows.into_iter().map(|row| each(row, f)).collect(),
-                widths,
-            },
-            Self::Tabs { id, tabs, before } => Self::Tabs {
-                id,
-                before: each(before, f),
-                tabs: tabs
-                    .into_iter()
-                    .map(|tab| Tab {
-                        children: each(tab.children, f),
-                        ..tab
-                    })
-                    .collect(),
-            },
-            Self::Board { action, columns } => Self::Board {
-                action,
-                columns: columns
-                    .into_iter()
-                    .map(|column| BoardColumn {
-                        cards: column
-                            .cards
-                            .into_iter()
-                            .map(|card| BoardCard {
-                                id: card.id,
-                                children: each(card.children, f),
-                            })
-                            .collect(),
-                        ..column
-                    })
-                    .collect(),
-            },
-            other => other,
+                actions, children, ..
+            } => {
+                each(actions, f);
+                each(children, f);
+            }
+            Self::Section { lead, children, .. } => {
+                each(lead, f);
+                each(children, f);
+            }
+            Self::Table { rows, .. } => {
+                for row in rows {
+                    each(row, f);
+                }
+            }
+            Self::Tabs { tabs, before, .. } => {
+                each(before, f);
+                for tab in tabs {
+                    each(&mut tab.children, f);
+                }
+            }
+            Self::Board { columns, .. } => {
+                for column in columns {
+                    for card in &mut column.cards {
+                        each(&mut card.children, f);
+                    }
+                }
+            }
+            _ => {}
         }
+        self
     }
 
     /// The pieces this one holds, in the order they are drawn.
@@ -1547,6 +1425,28 @@ mod tests {
 
     use super::*;
 
+    fn assert_stack_round_trips(wire: &Value) -> Vec<Node> {
+        let node = Node::read(wire);
+        let Node::Stack { children } = &node else {
+            panic!("a stack: {node:?}")
+        };
+        assert!(
+            children
+                .iter()
+                .all(|child| !matches!(child, Node::Invalid { .. })),
+            "{node:?}"
+        );
+        assert_eq!(node.value(), *wire);
+        assert_eq!(Node::read(&node.value()), node);
+        children.clone()
+    }
+
+    fn assert_invalid(cases: impl IntoIterator<Item = Value>) {
+        for bad in cases {
+            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
+        }
+    }
+
     /// Trees read in the shape `heiko.ui` builds them, and write back the
     /// same.
     #[test]
@@ -1565,12 +1465,7 @@ mod tests {
             { "piece": "link", "label": "Notes", "to": { "plugin": null, "page": "notes", "params": {} } },
             { "piece": "icon", "name": "memory", "tone": "info" },
         ]});
-        let node = Node::read(&wire);
-        assert!(
-            matches!(&node, Node::Stack { children } if children.len() == 12)
-        );
-        assert_eq!(Node::read(&node.value()), node);
-        assert_eq!(node.value(), wire);
+        assert_eq!(assert_stack_round_trips(&wire).len(), 12);
     }
 
     /// What Luau's builders leave out reads as missing: a bare string is
@@ -1831,7 +1726,7 @@ mod tests {
     /// names one says so where it stands.
     #[test]
     fn the_old_pieces_do_not_read() {
-        for old in [
+        assert_invalid([
             json!({ "piece": "kanji", "text": "憶" }),
             json!({ "piece": "slip", "text": "a note" }),
             json!({ "piece": "stamp", "label": "exit 0" }),
@@ -1846,9 +1741,7 @@ mod tests {
             json!({ "piece": "button", "label": "x", "action": "a", "kind": "hot" }),
             json!({ "piece": "button", "label": "x", "action": "a", "kind": "danger" }),
             json!({ "piece": "button", "label": "x", "action": "a", "kind": "secondary" }),
-        ] {
-            assert!(matches!(Node::read(&old), Node::Invalid { .. }), "{old}");
-        }
+        ]);
     }
 
     /// States, counts, measures and the rows of the project's screens
@@ -1896,18 +1789,7 @@ mod tests {
                 { "piece": "toned", "text": "What the code does.", "tone": "neutral", "mono": false },
             ] },
         ]});
-        let node = Node::read(&wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        assert!(
-            children
-                .iter()
-                .all(|child| !matches!(child, Node::Invalid { .. })),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), wire);
-        assert_eq!(Node::read(&node.value()), node);
+        assert_stack_round_trips(&wire);
         assert_eq!(
             Node::read(&json!({ "piece": "bars" })),
             Node::Bars {
@@ -1951,7 +1833,7 @@ mod tests {
                 hot: false,
             }
         );
-        for bad in [
+        assert_invalid([
             json!({ "piece": "status", "state": "happy" }),
             json!({ "piece": "status" }),
             json!({ "piece": "bars", "look": "loud" }),
@@ -1959,9 +1841,7 @@ mod tests {
             json!({ "piece": "badge", "text": "x", "hot": "yes" }),
             json!({ "piece": "server", "name": "db" }),
             json!({ "piece": "change" }),
-        ] {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
-        }
+        ]);
     }
 
     /// Headers, marked lines and buttons read and write their wire
@@ -1985,17 +1865,7 @@ mod tests {
             { "piece": "button", "label": "Skip", "action": "skip", "args": {},
               "kind": "ghost", "icon": null, "size": "small", "wide": true },
         ]});
-        let node = Node::read(&wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        assert!(
-            children
-                .iter()
-                .all(|child| !matches!(child, Node::Invalid { .. })),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), wire);
+        let children = assert_stack_round_trips(&wire);
         assert_eq!(
             children[3],
             Node::Button {
@@ -2023,15 +1893,13 @@ mod tests {
                 spans: Vec::new(),
             }
         );
-        for bad in [
+        assert_invalid([
             json!({ "piece": "button", "label": "Go", "action": "go", "size": "huge" }),
             json!({ "piece": "button", "label": "Go", "action": "go", "wide": "yes" }),
             json!({ "piece": "marked", "text": "x", "spans": [[1]] }),
             json!({ "piece": "header" }),
             json!({ "piece": "header", "title": "x", "meta": "3 files" }),
-        ] {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
-        }
+        ]);
     }
 
     /// Gaps, the QR code, segments and tabs with counts read and write
@@ -2054,18 +1922,7 @@ mod tests {
                 { "label": "Plain", "children": [] },
             ] },
         ]});
-        let node = Node::read(&wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        assert!(
-            children
-                .iter()
-                .all(|child| !matches!(child, Node::Invalid { .. })),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), wire);
-        assert_eq!(Node::read(&node.value()), node);
+        assert_stack_round_trips(&wire);
         assert_eq!(
             Node::read(&json!({ "piece": "gap" })),
             Node::Gap {
@@ -2081,13 +1938,11 @@ mod tests {
                 args: Value::Null,
             }
         );
-        for bad in [
+        assert_invalid([
             json!({ "piece": "gap", "size": "huge" }),
             json!({ "piece": "segments", "choices": [{ "label": "x", "value": 1 }] }),
             json!({ "piece": "segments", "action": "pick", "choices": [{ "value": 1 }] }),
-        ] {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
-        }
+        ]);
     }
 
     /// A walk of a tree reaches every piece a piece holds, by either

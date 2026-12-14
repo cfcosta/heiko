@@ -395,7 +395,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
         &self,
         env: Env<'_>,
         f: impl for<'b> FnOnce(&mut ViewCx<'b, P>) -> R,
-    ) -> Option<R> {
+    ) -> R {
         let mut view = ViewCx::new(
             &self.plugin,
             env.state.map(PluginValue::get::<P::State>),
@@ -413,7 +413,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
         .with_others(env.others)
         .with_ui_state(env.ui_state)
         .with_transient_ui(env.transient_ui);
-        Some(f(&mut view))
+        f(&mut view)
     }
 }
 
@@ -775,7 +775,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             }
             out
         })
-        .unwrap_or_default()
     }
 
     fn has_settings(&self) -> bool {
@@ -784,7 +783,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 
     fn draw_settings(&self, env: Env<'_>) -> Option<Node> {
         let draw = self.manifest.settings.as_ref()?;
-        self.with_view(env, |view| draw(view))
+        Some(self.with_view(env, |view| draw(view)))
     }
 
     fn pages(&self) -> Vec<PageInfo> {
@@ -821,12 +820,12 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 
     fn page_title(&self, page: &str, env: Env<'_>) -> Option<String> {
         let page = self.manifest.pages.iter().find(|p| p.name == page)?;
-        self.with_view(env, |view| page.title_of(view))
+        Some(self.with_view(env, |view| page.title_of(view)))
     }
 
     fn draw_page(&self, page: &str, env: Env<'_>) -> Option<(Node, bool)> {
         let page = self.manifest.pages.iter().find(|p| p.name == page)?;
-        self.with_view(env, |view| page.draw(view))
+        Some(self.with_view(env, |view| page.draw(view)))
     }
 
     fn commands(&self, at: CommandsAt<'_>) -> Vec<CommandInfo> {
@@ -868,15 +867,14 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         if let Some(command) =
             self.manifest.commands.iter().find(|c| c.name == name)
         {
-            return self
-                .with_view(env, |view| command.run(args, view))
-                .is_some();
+            self.with_view(env, |view| command.run(args, view));
+            return true;
         }
         let Some(listed) = &self.manifest.listed else {
             return false;
         };
-        self.with_view(env, |view| (listed.run)(name, args, project, view))
-            .is_some()
+        self.with_view(env, |view| (listed.run)(name, args, project, view));
+        true
     }
 
     fn command_popover(
@@ -889,12 +887,10 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             self.manifest.commands.iter().find(|c| c.name == name)
         {
             return self
-                .with_view(env, |view| command.draw_popover(args, view))
-                .flatten();
+                .with_view(env, |view| command.draw_popover(args, view));
         }
         let popover = self.manifest.listed.as_ref()?.popover.as_ref()?;
         self.with_view(env, |view| popover(name, args, view))
-            .flatten()
     }
 
     fn keys(&self) -> Vec<&'static str> {
@@ -914,9 +910,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
 
     fn press_key(&self, key: &str, at: &crate::KeyAt, env: Env<'_>) -> bool {
         if let Some(bound) = self.manifest.keys.iter().find(|k| k.key == key) {
-            return self
-                .with_view(env, |view| (bound.press)(at, view))
-                .is_some();
+            self.with_view(env, |view| (bound.press)(at, view));
+            return true;
         }
         let Some(listed) = &self.manifest.listed_keys else {
             return false;
@@ -925,8 +920,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         if !active.iter().any(|k| k == key) {
             return false;
         }
-        self.with_view(env, |view| (listed.press)(key, at, view))
-            .is_some()
+        self.with_view(env, |view| (listed.press)(key, at, view));
+        true
     }
 
     fn read_prompt(&self, prompt: &str) -> Option<String> {

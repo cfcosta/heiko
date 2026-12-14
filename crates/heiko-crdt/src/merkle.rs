@@ -68,7 +68,7 @@ impl NibblePrefix {
 }
 
 #[inline]
-fn nibble_at(hash: &Hash, depth: usize) -> u8 {
+pub(crate) fn nibble_at(hash: &Hash, depth: usize) -> u8 {
     let byte = hash[depth / 2];
     if depth.is_multiple_of(2) {
         byte >> 4

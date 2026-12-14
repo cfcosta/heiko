@@ -115,19 +115,22 @@ impl Outbox {
         fresh
     }
 
+    fn encode_bytes(&self) -> io::Result<Vec<u8>> {
+        canonical::encode(self)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
+
     /// Atomically persists the outbox (and stable [`ReplicaId`]) to
     /// `dir/outbox.cbor` as canonical binary CBOR, owner-only.
     pub fn store(&self, dir: &Path) -> io::Result<()> {
-        let bytes = canonical::encode(self)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let bytes = self.encode_bytes()?;
         heiko_ai::files::write_private(&dir.join(OUTBOX_FILE), &bytes)
     }
 
     /// Async counterpart to [`Self::store`] that performs encoding and
     /// `fsync` off the UI / async runtime thread (ADR 0028).
     pub async fn store_async(&self, dir: &Path) -> io::Result<()> {
-        let bytes = canonical::encode(self)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let bytes = self.encode_bytes()?;
         heiko_ai::files::write_private_async(&dir.join(OUTBOX_FILE), &bytes)
             .await
     }

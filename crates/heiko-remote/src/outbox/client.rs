@@ -247,6 +247,19 @@ impl Outbox {
         Ok(dot)
     }
 
+    fn scoped_operation_mut(
+        &mut self,
+        scope: &ClientScope,
+        id: OperationId,
+    ) -> Option<&mut PendingClientOperation> {
+        if !self.matches_client_scope(scope) {
+            return None;
+        }
+        self.client_operations
+            .values_mut()
+            .find(|entry| entry.id == id)
+    }
+
     /// Saves a scoped status independently of transport acknowledgement.
     pub fn record_client_outcome(
         &mut self,
@@ -254,15 +267,10 @@ impl Outbox {
         id: OperationId,
         outcome: Status,
     ) -> bool {
-        if !self.matches_client_scope(scope) || !is_review_or_terminal(&outcome)
-        {
+        if !is_review_or_terminal(&outcome) {
             return false;
         }
-        let Some(record) = self
-            .client_operations
-            .values_mut()
-            .find(|entry| entry.id == id)
-        else {
+        let Some(record) = self.scoped_operation_mut(scope, id) else {
             return false;
         };
         if !record.delivery_confirmed
@@ -280,14 +288,7 @@ impl Outbox {
         scope: &ClientScope,
         id: OperationId,
     ) -> bool {
-        if !self.matches_client_scope(scope) {
-            return false;
-        }
-        let Some(record) = self
-            .client_operations
-            .values_mut()
-            .find(|entry| entry.id == id)
-        else {
+        let Some(record) = self.scoped_operation_mut(scope, id) else {
             return false;
         };
         if record.outcome_to_confirm().is_none() {

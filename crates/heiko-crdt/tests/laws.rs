@@ -49,7 +49,7 @@ use heiko_crdt::{
     WallNanos,
     canonical,
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
@@ -299,6 +299,31 @@ fn replicas() -> [ReplicaId; 3] {
     ]
 }
 
+fn clocks(rs: [ReplicaId; 3]) -> [HlcClock; 3] {
+    rs.map(HlcClock::new)
+}
+
+fn maybe_sync<T: Clone + JoinSemilattice>(
+    tc: &TestCase,
+    states: &mut [T; 3],
+    i: usize,
+) {
+    let j = tc.draw(gs::integers::<usize>().max_value(2));
+    if i != j {
+        let other = states[j].clone();
+        states[i].join(other);
+    }
+}
+
+fn cbor_roundtrip<T: Serialize + DeserializeOwned>(value: &T) -> T {
+    let bytes = canonical::encode(value).unwrap();
+    canonical::decode(&bytes).unwrap()
+}
+
+fn assert_panics(f: impl FnOnce() + std::panic::UnwindSafe, msg: &str) {
+    assert!(std::panic::catch_unwind(f).is_err(), "{msg}");
+}
+
 fn word(tc: &TestCase) -> String {
     tc.draw(gs::from_regex("[a-z0-9_-]{1,6}").fullmatch(true))
 }
@@ -335,14 +360,7 @@ fn gen_causal_dot_set_triple(tc: &TestCase) -> [Causal<DotSet>; 3] {
                     states[i].store.0.remove(&dot);
                 }
             }
-            _ => {
-                // Partial sync from another replica
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = states[j].clone();
-                    states[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut states, i),
         }
     }
     states
@@ -368,13 +386,7 @@ fn gen_causal_dot_fun_triple(tc: &TestCase) -> [Causal<DotFun<i32>>; 3] {
             1 => {
                 states[i].store.0.clear();
             }
-            _ => {
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = states[j].clone();
-                    states[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut states, i),
         }
     }
     states
@@ -395,11 +407,7 @@ fn gen_lww_map_history(
         CausalLwwMap::new(),
         CausalLwwMap::new(),
     ];
-    let mut clocks = [
-        HlcClock::new(rs[0]),
-        HlcClock::new(rs[1]),
-        HlcClock::new(rs[2]),
-    ];
+    let mut clocks = clocks(rs);
     let mut deltas = Vec::new();
     let keys = ["k0", "k1", "k2", "k3"];
     let steps = tc.draw(gs::integers::<usize>().max_value(25));
@@ -424,13 +432,7 @@ fn gen_lww_map_history(
                 assert_mutator_laws(&before, &maps[i].inner, &delta);
                 deltas.push(delta);
             }
-            _ => {
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = maps[j].clone();
-                    maps[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut maps, i),
         }
     }
     (maps, deltas)
@@ -461,13 +463,7 @@ fn gen_aw_set_history(tc: &TestCase) -> ([AwSet<String>; 3], Vec<AwSetDelta>) {
                 assert_mutator_laws(&before, &sets[i].inner, &delta);
                 deltas.push(delta);
             }
-            _ => {
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = sets[j].clone();
-                    sets[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut sets, i),
         }
     }
     (sets, deltas)
@@ -484,11 +480,7 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
         NestedUiCrdt::new(),
         NestedUiCrdt::new(),
     ];
-    let mut clocks = [
-        HlcClock::new(rs[0]),
-        HlcClock::new(rs[1]),
-        HlcClock::new(rs[2]),
-    ];
+    let mut clocks = clocks(rs);
     let plugins = ["p0", "p1"];
     let keys = ["k0", "k1", "k2"];
     let steps = tc.draw(gs::integers::<usize>().max_value(24));
@@ -521,13 +513,7 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
                     }
                 }
             }
-            _ => {
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = states[j].clone();
-                    states[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut states, i),
         }
     }
     states
@@ -786,8 +772,7 @@ fn executed_intents_formal_laws_and_exactly_once(tc: TestCase) {
         expected.insert(cmd);
 
         if tc.draw(gs::booleans()) {
-            let disk = canonical::encode(&host).unwrap();
-            host = canonical::decode(&disk).unwrap();
+            host = cbor_roundtrip(&host);
         }
         let batch: Vec<_> = pending
             .iter()
@@ -857,38 +842,35 @@ impl JoinSemilattice for NonAssociativeAvg {
 #[test]
 fn fault_probes_catch_non_commutative_non_idempotent_and_non_associative_merges()
  {
-    assert!(
-        std::panic::catch_unwind(|| {
+    assert_panics(
+        || {
             assert_join_semilattice_laws(
                 &LeftBiased(1),
                 &LeftBiased(2),
                 &LeftBiased(3),
             );
-        })
-        .is_err(),
-        "left-biased merge must fail commutativity"
+        },
+        "left-biased merge must fail commutativity",
     );
-    assert!(
-        std::panic::catch_unwind(|| {
+    assert_panics(
+        || {
             assert_join_semilattice_laws(
                 &NonIdempotentSum(1),
                 &NonIdempotentSum(2),
                 &NonIdempotentSum(3),
             );
-        })
-        .is_err(),
-        "sum merge must fail idempotence"
+        },
+        "sum merge must fail idempotence",
     );
-    assert!(
-        std::panic::catch_unwind(|| {
+    assert_panics(
+        || {
             assert_join_semilattice_laws(
                 &NonAssociativeAvg(0),
                 &NonAssociativeAvg(0),
                 &NonAssociativeAvg(4),
             );
-        })
-        .is_err(),
-        "midpoint merge must fail associativity"
+        },
+        "midpoint merge must fail associativity",
     );
 }
 
@@ -896,9 +878,10 @@ fn fault_probes_catch_non_commutative_non_idempotent_and_non_associative_merges(
 // ADR 0072 Phase 5: Eg-walker (`EgText`) & `DraftSlot` Formal Law Suites
 // ---------------------------------------------------------------------------
 
-/// Generates a valid random topological ordering of `text.events()` via
-/// randomized Kahn's algorithm.
-fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
+fn kahn_topo_order(
+    text: &EgText,
+    mut pick: impl FnMut(&mut Vec<Dot>) -> Dot,
+) -> Vec<Dot> {
     let events = text.events();
     let mut children: BTreeMap<Dot, Vec<Dot>> = BTreeMap::new();
     let mut in_degree: BTreeMap<Dot, usize> = BTreeMap::new();
@@ -918,9 +901,7 @@ fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
     }
     let mut out = Vec::with_capacity(in_degree.len());
     while !frontier.is_empty() {
-        let pick =
-            tc.draw(gs::integers::<usize>().max_value(frontier.len() - 1));
-        let dot = frontier.swap_remove(pick);
+        let dot = pick(&mut frontier);
         out.push(dot);
         if let Some(kids) = children.get(&dot) {
             for &kid in kids {
@@ -936,41 +917,28 @@ fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
     out
 }
 
+/// Generates a valid random topological ordering of `text.events()` via
+/// randomized Kahn's algorithm.
+fn random_topo_order(text: &EgText, tc: &TestCase) -> Vec<Dot> {
+    kahn_topo_order(text, |frontier| {
+        let pick =
+            tc.draw(gs::integers::<usize>().max_value(frontier.len() - 1));
+        frontier.swap_remove(pick)
+    })
+}
+
 /// Generates a reverse-tie-broken topological ordering (always popping the
 /// LARGEST ready dot instead of the smallest).
 fn reverse_tie_topo_order(text: &EgText) -> Vec<Dot> {
-    let events = text.events();
-    let mut children: BTreeMap<Dot, Vec<Dot>> = BTreeMap::new();
-    let mut in_degree: BTreeMap<Dot, usize> = BTreeMap::new();
-    let mut frontier = BTreeSet::new();
-    for (&dot, ev) in events {
-        if ev.parents.iter().all(|p| events.contains_key(p)) {
-            let deg = ev.parents.len();
-            in_degree.insert(dot, deg);
-            if deg == 0 {
-                frontier.insert(dot);
-            } else {
-                for &p in &ev.parents {
-                    children.entry(p).or_default().push(dot);
-                }
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(in_degree.len());
-    while let Some(dot) = frontier.pop_last() {
-        out.push(dot);
-        if let Some(kids) = children.get(&dot) {
-            for &kid in kids {
-                if let Some(deg) = in_degree.get_mut(&kid) {
-                    *deg -= 1;
-                    if *deg == 0 {
-                        frontier.insert(kid);
-                    }
-                }
-            }
-        }
-    }
-    out
+    kahn_topo_order(text, |frontier| {
+        let max_idx = frontier
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, d)| *d)
+            .map(|(i, _)| i)
+            .unwrap();
+        frontier.swap_remove(max_idx)
+    })
 }
 
 fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
@@ -1037,14 +1005,7 @@ fn gen_eg_text_history(tc: &TestCase) -> ([EgText; 3], Vec<EgText>) {
                 assert_mutator_laws(&before, &docs[i], &delta);
                 deltas.push(delta);
             }
-            _ => {
-                // Partial sync from another replica
-                let j = tc.draw(gs::integers::<usize>().max_value(2));
-                if i != j {
-                    let other = docs[j].clone();
-                    docs[i].join(other);
-                }
-            }
+            _ => maybe_sync(tc, &mut docs, i),
         }
     }
     (docs, deltas)
@@ -1080,8 +1041,7 @@ fn eg_text_formal_laws_and_topological_independence(tc: TestCase) {
     }
 
     // Canonical CBOR round-trip reconstructs identical text & events.
-    let bytes = canonical::encode(&merged).unwrap();
-    let decoded: EgText = canonical::decode(&bytes).unwrap();
+    let decoded: EgText = cbor_roundtrip(&merged);
     assert_eq!(decoded, merged);
     assert_eq!(decoded.text(), merged.text());
 }
@@ -1145,11 +1105,7 @@ fn eg_text_concurrent_prepend_and_append_keeps_both_words() {
 #[hegel::test(test_cases = 300)]
 fn draft_slot_formal_laws(tc: TestCase) {
     let rs = replicas();
-    let mut clocks = [
-        HlcClock::new(rs[0]),
-        HlcClock::new(rs[1]),
-        HlcClock::new(rs[2]),
-    ];
+    let mut clocks = clocks(rs);
 
     // Seed an optional shared initial draft so we test BOTH concurrent
     // same-epoch collaborative edits AND concurrent fresh creations / clears.
@@ -1611,11 +1567,7 @@ impl Fig5Clock {
 #[hegel::test(test_cases = 300)]
 fn hlc_clock_matches_kulkarni_fig5_and_enforces_happened_before(tc: TestCase) {
     let rs = replicas();
-    let mut prod = [
-        HlcClock::new(rs[0]),
-        HlcClock::new(rs[1]),
-        HlcClock::new(rs[2]),
-    ];
+    let mut prod = clocks(rs);
     let mut model = [Fig5Clock::new(), Fig5Clock::new(), Fig5Clock::new()];
     // Per-node wall clock skew (including negative/backwards jumps).
     let mut wall = [
@@ -1697,8 +1649,7 @@ fn hlc_clock_matches_kulkarni_fig5_and_enforces_happened_before(tc: TestCase) {
                 // Persist, reload via CBOR, and rotate replica id (`with_fresh_replica`).
                 let before =
                     (prod[node].last().millis, prod[node].last().logical);
-                let bytes = canonical::encode(&prod[node]).unwrap();
-                let reloaded: HlcClock = canonical::decode(&bytes).unwrap();
+                let reloaded: HlcClock = cbor_roundtrip(&prod[node]);
                 prod[node] = reloaded.with_fresh_replica();
                 assert_eq!(
                     (prod[node].last().millis, prod[node].last().logical),
@@ -1805,6 +1756,28 @@ fn aw_set_identical_context_different_liveness_minimum_delta_witness() {
     );
 }
 
+fn assert_exhaustive_minimum_delta<S: DotStore + Debug>(
+    states: &[Causal<S>],
+    label: &str,
+) {
+    for a in states {
+        for b in states {
+            let delta = a.delta_against(b);
+            let target = join_of(b, a);
+            assert_eq!(join_of(b, &delta), target);
+            assert_eq!(delta == Causal::default(), leq(a, b));
+            for cand in states {
+                if join_of(b, cand) == target {
+                    assert!(
+                        leq(&delta, cand),
+                        "{label} delta was not least: delta={delta:?}, cand={cand:?}, a={a:?}, b={b:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Exhaustively enumerates ALL 3^3 = 27 valid states in a 3-dot bounded
 /// universe for `Causal<DotSet>`, `AwSet`, and `CausalLwwMap` (with concurrent
 /// values on the same key and distinct keys), checking EVERY ordered pair
@@ -1842,23 +1815,7 @@ fn bounded_universe_minimum_delta_is_exact_least_for_dot_stores() {
         }
         dot_set_states.push(s);
     }
-
-    for a in &dot_set_states {
-        for b in &dot_set_states {
-            let delta = a.delta_against(b);
-            let target = join_of(b, a);
-            assert_eq!(join_of(b, &delta), target);
-            assert_eq!(delta == Causal::default(), leq(a, b));
-            for cand in &dot_set_states {
-                if join_of(b, cand) == target {
-                    assert!(
-                        leq(&delta, cand),
-                        "delta was not least: delta={delta:?}, cand={cand:?}, a={a:?}, b={b:?}"
-                    );
-                }
-            }
-        }
-    }
+    assert_exhaustive_minimum_delta(&dot_set_states, "Causal<DotSet>");
 
     // 2. CausalLwwMap: two dots collide on key "k0" (concurrent values),
     //    third dot belongs to key "k1". Each dot has a fixed immutable payload.
@@ -1886,25 +1843,9 @@ fn bounded_universe_minimum_delta_is_exact_least_for_dot_stores() {
                 }
             }
         }
-        map_states.push(CausalLwwMap { inner });
+        map_states.push(inner);
     }
-
-    for a in &map_states {
-        for b in &map_states {
-            let delta = a.delta_against(b);
-            let target = join_of(&b.inner, &a.inner);
-            assert_eq!(join_of(&b.inner, &delta), target);
-            assert_eq!(delta == Causal::default(), leq(&a.inner, &b.inner));
-            for cand in &map_states {
-                if join_of(&b.inner, &cand.inner) == target {
-                    assert!(
-                        leq(&delta, &cand.inner),
-                        "CausalLwwMap delta was not least"
-                    );
-                }
-            }
-        }
-    }
+    assert_exhaustive_minimum_delta(&map_states, "CausalLwwMap");
 }
 
 /// Property-tests `DotContext::difference` and `Causal::delta_against` under
@@ -1991,76 +1932,107 @@ fn minimum_delta_handles_sparse_contexts_and_concurrent_values(tc: TestCase) {
 // no DotContext intervals) + semantic fault probes + restart immutability
 // ---------------------------------------------------------------------------
 
-/// Independent observed-remove history model for `AwSet`: records unique
-/// writes `(dot, elem)` and which write dots each op observed. Surviving dots
-/// in any cut are strictly `{ writes in cut } \ { observed_by_any_op in cut }`.
+/// Independent observed-remove history model shared by `AwSet` and
+/// `CausalLwwMap`: records unique writes `(dot, payload)` and which write dots
+/// each op observed. Surviving dots in any cut are strictly
+/// `{ writes in cut } \ { observed_by_any_op in cut }`.
 #[derive(Debug, Clone)]
-enum SetHistoryOp {
-    Add {
+enum HistoryOp<W> {
+    Write {
         dot: Dot,
-        elem: String,
-        observed_same_elem: BTreeSet<Dot>,
+        payload: W,
+        observed: BTreeSet<Dot>,
     },
     Remove {
-        observed_same_elem: BTreeSet<Dot>,
+        observed: BTreeSet<Dot>,
     },
 }
 
-struct SetCutExpectation {
-    live_by_elem: BTreeMap<String, BTreeSet<Dot>>,
+struct CutExpectation<W> {
+    live: BTreeMap<Dot, W>,
     observed: BTreeSet<Dot>,
     removed: BTreeSet<Dot>,
 }
 
-fn eval_set_cut(
-    ops: &[SetHistoryOp],
+fn eval_cut<W: Clone>(
+    ops: &[HistoryOp<W>],
     delivered: &[usize],
-) -> SetCutExpectation {
-    let mut writes: BTreeMap<Dot, String> = BTreeMap::new();
+) -> CutExpectation<W> {
+    let mut writes: BTreeMap<Dot, W> = BTreeMap::new();
     let mut observed: BTreeSet<Dot> = BTreeSet::new();
     let mut removed: BTreeSet<Dot> = BTreeSet::new();
 
     for &idx in delivered {
         match &ops[idx] {
-            SetHistoryOp::Add {
+            HistoryOp::Write {
                 dot,
-                elem,
-                observed_same_elem,
+                payload,
+                observed: obs_set,
             } => {
-                writes.insert(*dot, elem.clone());
+                writes.insert(*dot, payload.clone());
                 observed.insert(*dot);
-                for &obs in observed_same_elem {
-                    observed.insert(obs);
-                    removed.insert(obs);
-                }
+                observed.extend(obs_set.iter().copied());
+                removed.extend(obs_set.iter().copied());
             }
-            SetHistoryOp::Remove { observed_same_elem } => {
-                for &obs in observed_same_elem {
-                    observed.insert(obs);
-                    removed.insert(obs);
-                }
+            HistoryOp::Remove { observed: obs_set } => {
+                observed.extend(obs_set.iter().copied());
+                removed.extend(obs_set.iter().copied());
             }
         }
     }
 
-    let mut live_by_elem: BTreeMap<String, BTreeSet<Dot>> = BTreeMap::new();
-    for (dot, elem) in writes {
-        if !removed.contains(&dot) {
-            live_by_elem.entry(elem).or_default().insert(dot);
-        }
-    }
-    SetCutExpectation {
-        live_by_elem,
+    let live = writes
+        .into_iter()
+        .filter(|(dot, _)| !removed.contains(dot))
+        .collect();
+    CutExpectation {
+        live,
         observed,
         removed,
     }
 }
 
+fn assert_observed_removed_dots(
+    ctx: &DotContext,
+    actual_live_flat: &BTreeSet<Dot>,
+    expected_observed: &BTreeSet<Dot>,
+    expected_removed: &BTreeSet<Dot>,
+    all_dots: &BTreeSet<Dot>,
+    label: &str,
+) {
+    for &dot in all_dots {
+        assert_eq!(
+            ctx.contains(dot),
+            expected_observed.contains(&dot),
+            "{label} observed membership mismatch for {dot:?}"
+        );
+        let actual_removed =
+            ctx.contains(dot) && !actual_live_flat.contains(&dot);
+        assert_eq!(
+            actual_removed,
+            expected_removed.contains(&dot),
+            "{label} removed membership mismatch for {dot:?}"
+        );
+    }
+}
+
+fn sample_reverse_cut(tc: &TestCase, len: usize) -> Vec<usize> {
+    (0..len).rev().filter(|_| tc.draw(gs::booleans())).collect()
+}
+
 fn assert_aw_set_matches_oracle(
     actual: &AwSet<String>,
-    expected: &SetCutExpectation,
+    expected: &CutExpectation<String>,
     all_dots: &BTreeSet<Dot>,
 ) {
+    let mut expected_by_elem: BTreeMap<String, BTreeSet<Dot>> = BTreeMap::new();
+    for (&dot, elem) in &expected.live {
+        expected_by_elem
+            .entry(elem.clone())
+            .or_default()
+            .insert(dot);
+    }
+
     // 1. Exact live dots per element (no phantom entries, no empty DotSets).
     let actual_live: BTreeMap<String, BTreeSet<Dot>> = actual
         .inner
@@ -2070,7 +2042,7 @@ fn assert_aw_set_matches_oracle(
         .map(|(k, ds)| (k.clone(), ds.0.clone()))
         .collect();
     assert_eq!(
-        actual_live, expected.live_by_elem,
+        actual_live, expected_by_elem,
         "AwSet live dots diverged from oracle"
     );
 
@@ -2079,111 +2051,41 @@ fn assert_aw_set_matches_oracle(
         .values()
         .flat_map(|s| s.iter().copied())
         .collect();
-    for &dot in all_dots {
-        assert_eq!(
-            actual.context().contains(dot),
-            expected.observed.contains(&dot),
-            "AwSet observed membership mismatch for {dot:?}"
-        );
-        let actual_removed =
-            actual.context().contains(dot) && !actual_live_flat.contains(&dot);
-        assert_eq!(
-            actual_removed,
-            expected.removed.contains(&dot),
-            "AwSet removed membership mismatch for {dot:?}"
-        );
-    }
+    assert_observed_removed_dots(
+        actual.context(),
+        &actual_live_flat,
+        &expected.observed,
+        &expected.removed,
+        all_dots,
+        "AwSet",
+    );
 
     // 3. Public query surface (`contains`, `len`, `is_empty`, `iter`).
-    assert_eq!(actual.len(), expected.live_by_elem.len());
-    assert_eq!(actual.is_empty(), expected.live_by_elem.is_empty());
+    assert_eq!(actual.len(), expected_by_elem.len());
+    assert_eq!(actual.is_empty(), expected_by_elem.is_empty());
     let actual_elems: Vec<String> = actual.iter().cloned().collect();
     let expected_elems: Vec<String> =
-        expected.live_by_elem.keys().cloned().collect();
+        expected_by_elem.keys().cloned().collect();
     assert_eq!(actual_elems, expected_elems);
     for elem in &expected_elems {
         assert!(actual.contains(elem));
     }
 }
 
-/// Independent observed-remove history model for `CausalLwwMap`: records each
-/// write's immutable `(dot, key, hlc, value)` and the live dots for `key`
-/// observed by each overwrite or remove.
-#[derive(Debug, Clone)]
-enum MapHistoryOp {
-    Set {
-        dot: Dot,
-        key: String,
-        hlc: Hlc,
-        value: i32,
-        observed_same_key: BTreeSet<Dot>,
-    },
-    Remove {
-        observed_same_key: BTreeSet<Dot>,
-    },
-}
-
-struct MapCutExpectation {
-    live_by_key: BTreeMap<String, BTreeMap<Dot, (Hlc, i32)>>,
-    observed: BTreeSet<Dot>,
-    removed: BTreeSet<Dot>,
-}
-
-fn eval_map_cut(
-    ops: &[MapHistoryOp],
-    delivered: &[usize],
-) -> MapCutExpectation {
-    let mut writes: BTreeMap<Dot, (String, Hlc, i32)> = BTreeMap::new();
-    let mut observed: BTreeSet<Dot> = BTreeSet::new();
-    let mut removed: BTreeSet<Dot> = BTreeSet::new();
-
-    for &idx in delivered {
-        match &ops[idx] {
-            MapHistoryOp::Set {
-                dot,
-                key,
-                hlc,
-                value,
-                observed_same_key,
-            } => {
-                writes.insert(*dot, (key.clone(), *hlc, *value));
-                observed.insert(*dot);
-                for &obs in observed_same_key {
-                    observed.insert(obs);
-                    removed.insert(obs);
-                }
-            }
-            MapHistoryOp::Remove { observed_same_key } => {
-                for &obs in observed_same_key {
-                    observed.insert(obs);
-                    removed.insert(obs);
-                }
-            }
-        }
-    }
-
-    let mut live_by_key: BTreeMap<String, BTreeMap<Dot, (Hlc, i32)>> =
-        BTreeMap::new();
-    for (dot, (key, hlc, value)) in writes {
-        if !removed.contains(&dot) {
-            live_by_key
-                .entry(key)
-                .or_default()
-                .insert(dot, (hlc, value));
-        }
-    }
-    MapCutExpectation {
-        live_by_key,
-        observed,
-        removed,
-    }
-}
-
 fn assert_lww_map_matches_oracle(
     actual: &CausalLwwMap<String, i32>,
-    expected: &MapCutExpectation,
+    expected: &CutExpectation<(String, Hlc, i32)>,
     all_dots: &BTreeSet<Dot>,
 ) {
+    let mut expected_by_key: BTreeMap<String, BTreeMap<Dot, (Hlc, i32)>> =
+        BTreeMap::new();
+    for (&dot, (key, hlc, value)) in &expected.live {
+        expected_by_key
+            .entry(key.clone())
+            .or_default()
+            .insert(dot, (*hlc, *value));
+    }
+
     // 1. Exact live DotFun entries per key (including competing hidden values!).
     let actual_live: BTreeMap<String, BTreeMap<Dot, (Hlc, i32)>> = actual
         .inner
@@ -2193,7 +2095,7 @@ fn assert_lww_map_matches_oracle(
         .map(|(k, fun)| (k.clone(), fun.0.clone()))
         .collect();
     assert_eq!(
-        actual_live, expected.live_by_key,
+        actual_live, expected_by_key,
         "CausalLwwMap live DotFun entries (including hidden concurrent values) diverged from oracle"
     );
 
@@ -2202,25 +2104,20 @@ fn assert_lww_map_matches_oracle(
         .values()
         .flat_map(|m| m.keys().copied())
         .collect();
-    for &dot in all_dots {
-        assert_eq!(
-            actual.context().contains(dot),
-            expected.observed.contains(&dot),
-            "CausalLwwMap observed membership mismatch for {dot:?}"
-        );
-        let actual_removed =
-            actual.context().contains(dot) && !actual_live_flat.contains(&dot);
-        assert_eq!(
-            actual_removed,
-            expected.removed.contains(&dot),
-            "CausalLwwMap removed membership mismatch for {dot:?}"
-        );
-    }
+    assert_observed_removed_dots(
+        actual.context(),
+        &actual_live_flat,
+        &expected.observed,
+        &expected.removed,
+        all_dots,
+        "CausalLwwMap",
+    );
 
     // 3. Public query projection (`get`, `get_with_stamp`, `iter`, `len`).
-    assert_eq!(actual.len(), expected.live_by_key.len());
-    assert_eq!(actual.is_empty(), expected.live_by_key.is_empty());
-    for (k, entries) in &expected.live_by_key {
+    assert_eq!(actual.len(), expected_by_key.len());
+    assert_eq!(actual.is_empty(), expected_by_key.is_empty());
+    let mut expected_iter = Vec::with_capacity(expected_by_key.len());
+    for (k, entries) in &expected_by_key {
         let expected_winner = entries
             .iter()
             .max_by_key(|&(dot, (hlc, _))| (*hlc, *dot))
@@ -2231,21 +2128,10 @@ fn assert_lww_map_matches_oracle(
             Some(expected_winner)
         );
         assert_eq!(actual.get(k), Some(&expected_winner.1));
+        expected_iter.push((k.clone(), expected_winner.1));
     }
     let actual_iter: Vec<(String, i32)> =
         actual.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    let expected_iter: Vec<(String, i32)> = expected
-        .live_by_key
-        .iter()
-        .map(|(k, entries)| {
-            let winner = entries
-                .iter()
-                .max_by_key(|&(dot, (hlc, _))| (*hlc, *dot))
-                .map(|(_, &(_, v))| v)
-                .unwrap();
-            (k.clone(), winner)
-        })
-        .collect();
     assert_eq!(actual_iter, expected_iter);
 }
 
@@ -2258,7 +2144,7 @@ fn aw_set_matches_independent_observed_remove_oracle(tc: TestCase) {
     let elems = ["a", "b", "c", "ns/x"];
     let mut nodes = [AwSet::<String>::new(), AwSet::new(), AwSet::new()];
     let mut node_ops: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    let mut history: Vec<SetHistoryOp> = Vec::new();
+    let mut history: Vec<HistoryOp<String>> = Vec::new();
     let mut deltas: Vec<AwSetDelta> = Vec::new();
     let mut all_dots: BTreeSet<Dot> = BTreeSet::new();
 
@@ -2270,8 +2156,8 @@ fn aw_set_matches_independent_observed_remove_oracle(tc: TestCase) {
             let gap_dot = Dot::new(rs[i], skip);
             nodes[i].inner.context.insert(gap_dot);
             let op_idx = history.len();
-            history.push(SetHistoryOp::Remove {
-                observed_same_elem: BTreeSet::from([gap_dot]),
+            history.push(HistoryOp::Remove {
+                observed: BTreeSet::from([gap_dot]),
             });
             let mut gap_delta = AwSetDelta::default();
             gap_delta.context.insert(gap_dot);
@@ -2286,41 +2172,32 @@ fn aw_set_matches_independent_observed_remove_oracle(tc: TestCase) {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
         let elem =
             elems[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
+        let observed = nodes[i]
+            .inner
+            .store
+            .0
+            .get(&elem)
+            .map(|ds| ds.0.clone())
+            .unwrap_or_default();
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
-                let observed_same_elem: BTreeSet<Dot> = nodes[i]
-                    .inner
-                    .store
-                    .0
-                    .get(&elem)
-                    .map(|ds| ds.0.clone())
-                    .unwrap_or_default();
                 let delta = nodes[i].insert(elem.clone(), rs[i]);
                 let new_dot =
                     *delta.store.0.get(&elem).unwrap().0.iter().next().unwrap();
                 all_dots.insert(new_dot);
-                let op_idx = history.len();
-                history.push(SetHistoryOp::Add {
+                node_ops[i].push(history.len());
+                history.push(HistoryOp::Write {
                     dot: new_dot,
-                    elem,
-                    observed_same_elem,
+                    payload: elem,
+                    observed,
                 });
                 deltas.push(delta);
-                node_ops[i].push(op_idx);
             }
             2 => {
-                let observed_same_elem: BTreeSet<Dot> = nodes[i]
-                    .inner
-                    .store
-                    .0
-                    .get(&elem)
-                    .map(|ds| ds.0.clone())
-                    .unwrap_or_default();
                 let delta = nodes[i].remove(&elem);
-                let op_idx = history.len();
-                history.push(SetHistoryOp::Remove { observed_same_elem });
+                node_ops[i].push(history.len());
+                history.push(HistoryOp::Remove { observed });
                 deltas.push(delta);
-                node_ops[i].push(op_idx);
             }
             _ => {
                 let j = tc.draw(gs::integers::<usize>().max_value(2));
@@ -2333,26 +2210,18 @@ fn aw_set_matches_independent_observed_remove_oracle(tc: TestCase) {
             }
         }
         // Check live node state against oracle after every step.
-        let exp = eval_set_cut(&history, &node_ops[i]);
+        let exp = eval_cut(&history, &node_ops[i]);
         assert_aw_set_matches_oracle(&nodes[i], &exp, &all_dots);
     }
 
     // Deliver arbitrary subsets in reverse order (remove-before-add!) + CBOR round-trip.
-    let mut cut_indices = Vec::new();
-    for idx in (0..deltas.len()).rev() {
-        if tc.draw(gs::booleans()) {
-            cut_indices.push(idx);
-        }
-    }
+    let cut_indices = sample_reverse_cut(&tc, deltas.len());
     let mut receiver = AwSet::<String>::new();
     for &idx in &cut_indices {
-        let bytes = canonical::encode(&deltas[idx]).unwrap();
-        let decoded: AwSetDelta = canonical::decode(&bytes).unwrap();
-        receiver.join_delta(decoded);
+        receiver.join_delta(cbor_roundtrip(&deltas[idx]));
     }
-    let bytes = canonical::encode(&receiver).unwrap();
-    let roundtripped: AwSet<String> = canonical::decode(&bytes).unwrap();
-    let exp = eval_set_cut(&history, &cut_indices);
+    let roundtripped: AwSet<String> = cbor_roundtrip(&receiver);
+    let exp = eval_cut(&history, &cut_indices);
     assert_aw_set_matches_oracle(&roundtripped, &exp, &all_dots);
 }
 
@@ -2369,13 +2238,9 @@ fn causal_lww_map_matches_independent_observed_remove_oracle(tc: TestCase) {
         CausalLwwMap::new(),
         CausalLwwMap::new(),
     ];
-    let mut clocks = [
-        HlcClock::new(rs[0]),
-        HlcClock::new(rs[1]),
-        HlcClock::new(rs[2]),
-    ];
+    let mut clocks = clocks(rs);
     let mut node_ops: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    let mut history: Vec<MapHistoryOp> = Vec::new();
+    let mut history: Vec<HistoryOp<(String, Hlc, i32)>> = Vec::new();
     let mut deltas: Vec<LwwMapDelta> = Vec::new();
     let mut all_dots: BTreeSet<Dot> = BTreeSet::new();
 
@@ -2384,15 +2249,15 @@ fn causal_lww_map_matches_independent_observed_remove_oracle(tc: TestCase) {
         let i = tc.draw(gs::integers::<usize>().max_value(2));
         let key =
             keys[tc.draw(gs::integers::<usize>().max_value(3))].to_owned();
+        let observed: BTreeSet<Dot> = nodes[i]
+            .inner
+            .store
+            .0
+            .get(&key)
+            .map(|fun| fun.0.keys().copied().collect())
+            .unwrap_or_default();
         match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 | 1 => {
-                let observed_same_key: BTreeSet<Dot> = nodes[i]
-                    .inner
-                    .store
-                    .0
-                    .get(&key)
-                    .map(|fun| fun.0.keys().copied().collect())
-                    .unwrap_or_default();
                 let stamp = clocks[i].tick_wall(WallNanos::from_nanos(
                     tc.draw(gs::integers::<u64>().max_value(500)),
                 ));
@@ -2402,30 +2267,19 @@ fn causal_lww_map_matches_independent_observed_remove_oracle(tc: TestCase) {
                 let new_dot =
                     *delta.store.0.get(&key).unwrap().0.keys().next().unwrap();
                 all_dots.insert(new_dot);
-                let op_idx = history.len();
-                history.push(MapHistoryOp::Set {
+                node_ops[i].push(history.len());
+                history.push(HistoryOp::Write {
                     dot: new_dot,
-                    key,
-                    hlc: stamp,
-                    value: val,
-                    observed_same_key,
+                    payload: (key, stamp, val),
+                    observed,
                 });
                 deltas.push(delta);
-                node_ops[i].push(op_idx);
             }
             2 => {
-                let observed_same_key: BTreeSet<Dot> = nodes[i]
-                    .inner
-                    .store
-                    .0
-                    .get(&key)
-                    .map(|fun| fun.0.keys().copied().collect())
-                    .unwrap_or_default();
                 let delta = nodes[i].remove(&key);
-                let op_idx = history.len();
-                history.push(MapHistoryOp::Remove { observed_same_key });
+                node_ops[i].push(history.len());
+                history.push(HistoryOp::Remove { observed });
                 deltas.push(delta);
-                node_ops[i].push(op_idx);
             }
             _ => {
                 let j = tc.draw(gs::integers::<usize>().max_value(2));
@@ -2437,27 +2291,18 @@ fn causal_lww_map_matches_independent_observed_remove_oracle(tc: TestCase) {
                 }
             }
         }
-        let exp = eval_map_cut(&history, &node_ops[i]);
+        let exp = eval_cut(&history, &node_ops[i]);
         assert_lww_map_matches_oracle(&nodes[i], &exp, &all_dots);
     }
 
     // Reverse-order subset cut (remove-before-add!) + CBOR round-trip.
-    let mut cut_indices = Vec::new();
-    for idx in (0..deltas.len()).rev() {
-        if tc.draw(gs::booleans()) {
-            cut_indices.push(idx);
-        }
-    }
+    let cut_indices = sample_reverse_cut(&tc, deltas.len());
     let mut receiver = CausalLwwMap::<String, i32>::new();
     for &idx in &cut_indices {
-        let bytes = canonical::encode(&deltas[idx]).unwrap();
-        let decoded: LwwMapDelta = canonical::decode(&bytes).unwrap();
-        receiver.join_delta(decoded);
+        receiver.join_delta(cbor_roundtrip(&deltas[idx]));
     }
-    let bytes = canonical::encode(&receiver).unwrap();
-    let roundtripped: CausalLwwMap<String, i32> =
-        canonical::decode(&bytes).unwrap();
-    let exp = eval_map_cut(&history, &cut_indices);
+    let roundtripped: CausalLwwMap<String, i32> = cbor_roundtrip(&receiver);
+    let exp = eval_cut(&history, &cut_indices);
     assert_lww_map_matches_oracle(&roundtripped, &exp, &all_dots);
 }
 
@@ -2525,26 +2370,22 @@ fn observed_remove_oracle_catches_wrong_remove_and_wrong_key_mutations() {
 
     let all_dots = BTreeSet::from([dot_k1, dot_k2]);
     let history = vec![
-        MapHistoryOp::Set {
+        HistoryOp::Write {
             dot: dot_k1,
-            key: "k1".into(),
-            hlc: s1,
-            value: 1,
-            observed_same_key: BTreeSet::new(),
+            payload: ("k1".into(), s1, 1),
+            observed: BTreeSet::new(),
         },
-        MapHistoryOp::Set {
+        HistoryOp::Write {
             dot: dot_k2,
-            key: "k2".into(),
-            hlc: s2,
-            value: 2,
-            observed_same_key: BTreeSet::new(),
+            payload: ("k2".into(), s2, 2),
+            observed: BTreeSet::new(),
         },
         // Expected op 2: remove "k1" (observes dot_k1).
-        MapHistoryOp::Remove {
-            observed_same_key: BTreeSet::from([dot_k1]),
+        HistoryOp::Remove {
+            observed: BTreeSet::from([dot_k1]),
         },
     ];
-    let expected = eval_map_cut(&history, &[0, 1, 2]);
+    let expected = eval_cut(&history, &[0, 1, 2]);
 
     // Fault 1: "wrong-remove" — remove emits empty delta (fails to observe dot_k1).
     // Still a valid join-semilattice state, yet MUST fail the oracle!
@@ -2552,12 +2393,9 @@ fn observed_remove_oracle_catches_wrong_remove_and_wrong_key_mutations() {
     let mut wrong_remove = map.clone();
     wrong_remove.join_delta(wrong_remove_delta);
     assert_bounded_semilattice_laws(&map, &wrong_remove, &CausalLwwMap::new());
-    assert!(
-        std::panic::catch_unwind(|| {
-            assert_lww_map_matches_oracle(&wrong_remove, &expected, &all_dots);
-        })
-        .is_err(),
-        "oracle must catch wrong-remove bug"
+    assert_panics(
+        || assert_lww_map_matches_oracle(&wrong_remove, &expected, &all_dots),
+        "oracle must catch wrong-remove bug",
     );
 
     // Fault 2: "wrong-key" — removing "k1" accidentally removes "k2"'s dot.
@@ -2567,12 +2405,9 @@ fn observed_remove_oracle_catches_wrong_remove_and_wrong_key_mutations() {
     let mut wrong_key = map.clone();
     wrong_key.join_delta(wrong_key_delta);
     assert_bounded_semilattice_laws(&map, &wrong_key, &CausalLwwMap::new());
-    assert!(
-        std::panic::catch_unwind(|| {
-            assert_lww_map_matches_oracle(&wrong_key, &expected, &all_dots);
-        })
-        .is_err(),
-        "oracle must catch wrong-key bug"
+    assert_panics(
+        || assert_lww_map_matches_oracle(&wrong_key, &expected, &all_dots),
+        "oracle must catch wrong-key bug",
     );
 }
 

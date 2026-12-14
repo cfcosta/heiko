@@ -8,9 +8,12 @@ use std::{
 
 use async_trait::async_trait;
 use common::{
+    FnTool,
+    RunPlugin,
     assert_grammar,
     assert_results_follow_calls,
     counter_clock,
+    memory_store,
     stored,
 };
 use hegel::{TestCase, generators as gs};
@@ -18,7 +21,7 @@ use heiko_agent::{
     agent::Agent,
     error::{PluginError, ToolError},
     event::{RunEvent, StopReason},
-    plugin::{Decision, Plugin, PluginCtx, PluginRun, RunPlan, ToolCall},
+    plugin::{Decision, PluginCtx, PluginRun, ToolCall},
     runner::{CANCELLED, TRUNCATED},
     tool::{AgentTool, ExecutionMode, ToolCtx, ToolOutput},
 };
@@ -124,21 +127,6 @@ impl PluginRun for Recorder {
     }
 }
 
-#[async_trait]
-impl Plugin for Recorder {
-    fn name(&self) -> &str {
-        "recorder"
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(self.clone()))
-    }
-}
-
 impl Recorder {
     fn events(&self) -> Vec<RunEvent> {
         self.0.lock().unwrap().clone()
@@ -220,14 +208,14 @@ fn loop_over_generated_scripts_body(tc: TestCase) {
     llm = llm.turn(|t| t.text("done").usage(last.0, last.1));
 
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let recorder = Recorder::default();
         let agent = Agent::new(llm.clone())
             .with_loop(driver.clone())
             .tool(Probe::new("probe", ExecutionMode::Parallel, log.clone()))
             .tool(Probe::new("serial", ExecutionMode::Sequential, log.clone()))
-            .plugin(recorder.clone())
+            .plugin(RunPlugin::new("recorder", recorder.clone()))
             .clock(counter_clock());
         let run = agent.start("go", &store);
         let id = run.id();
@@ -581,7 +569,7 @@ fn truncated_calls_never_run() {
         })
         .turn(|t| t.text("ok"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(llm).tool(Probe::new(
             "probe",
@@ -637,7 +625,7 @@ fn images_go_with_the_input_and_with_steering() {
         .turn(|t| t.tool_call("probe", json!({"ms": 100})))
         .turn(|t| t.text("seen"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(llm.clone()).tool(Probe::new(
             "probe",
@@ -689,7 +677,7 @@ fn steering_cuts_a_streaming_response_short() {
         })
         .turn(|t| t.text("heard you"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(llm.clone()).tool(Probe::new(
             "probe",
@@ -742,7 +730,7 @@ fn a_response_cut_before_anything_finished_leaves_nothing() {
         })
         .turn(|t| t.text("heard you"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let run = Agent::new(llm.clone()).start("go", &store);
         let id = run.id();
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -764,7 +752,7 @@ fn control_steers_and_cancels_while_events_are_read() {
         .turn(|t| t.tool_call("probe", json!({"ms": 5_000})))
         .turn(|t| t.text("never reached"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(llm.clone()).tool(Probe::new(
             "probe",
@@ -866,21 +854,6 @@ impl PluginRun for Hook {
     }
 }
 
-#[async_trait]
-impl Plugin for Hook {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    async fn start(
-        &self,
-        _plan: &mut RunPlan,
-        _ctx: &PluginCtx,
-    ) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(self.clone()))
-    }
-}
-
 /// How a call ends, as the fold below predicts it.
 #[derive(Debug, PartialEq)]
 enum Ends {
@@ -956,18 +929,21 @@ fn before_tool_hooks_fold_in_order_and_the_first_stop_wins(tc: TestCase) {
         })
         .turn(|t| t.text("ok"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut agent = Agent::new(llm)
             .with_loop(driver.clone())
             .tool(Probe::new("probe", ExecutionMode::Parallel, log.clone()));
         for (name, script) in names.iter().zip(&scripts) {
-            agent = agent.plugin(Hook {
-                name,
-                script: script.clone(),
-                seen: seen.clone(),
-            });
+            agent = agent.plugin(RunPlugin::new(
+                *name,
+                Hook {
+                    name,
+                    script: script.clone(),
+                    seen: seen.clone(),
+                },
+            ));
         }
         let run = agent.start("go", &store);
         let id = run.id();
@@ -1005,32 +981,6 @@ fn before_tool_hooks_fold_in_order_and_the_first_stop_wins(tc: TestCase) {
     });
 }
 
-/// A tool that fails with output of its own.
-struct FailsWithOutput(Value);
-
-#[async_trait]
-impl AgentTool for FailsWithOutput {
-    fn name(&self) -> &str {
-        "fails"
-    }
-    fn description(&self) -> &str {
-        "Fails, keeping its output."
-    }
-    fn parameters(&self) -> &Value {
-        &self.0
-    }
-    async fn call(
-        &self,
-        _args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        let mut output =
-            ToolOutput::text("partial\n\nCommand exited with code 2");
-        output.details = Some(json!({"terminal": {"exitCode": 2}}));
-        Err(ToolError::output(output))
-    }
-}
-
 /// A failure that carries output is an error result with that output's
 /// text and its details, in the `ToolEnd` event and in the store
 /// (`docs/reference/agent-loop.md`, "Tool execution").
@@ -1040,11 +990,17 @@ fn a_failure_with_output_keeps_its_details() {
         .turn(|t| t.tool_call("fails", json!({})))
         .turn(|t| t.text("ok"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let recorder = Recorder::default();
+        let fails = FnTool::sync("fails", json!({"type": "object"}), |_, _| {
+            let mut output =
+                ToolOutput::text("partial\n\nCommand exited with code 2");
+            output.details = Some(json!({"terminal": {"exitCode": 2}}));
+            Err(ToolError::output(output))
+        });
         let run = Agent::new(llm)
-            .tool(FailsWithOutput(json!({"type": "object"})))
-            .plugin(recorder.clone())
+            .tool(fails)
+            .plugin(RunPlugin::new("recorder", recorder.clone()))
             .start("go", &store);
         let id = run.id();
         run.outcome().await.unwrap();
@@ -1090,25 +1046,11 @@ fn slow_hook_holds_only_its_run() {
         }
     }
 
-    #[async_trait]
-    impl Plugin for Gate {
-        fn name(&self) -> &str {
-            "gate"
-        }
-
-        async fn start(
-            &self,
-            _plan: &mut RunPlan,
-            _ctx: &PluginCtx,
-        ) -> Result<Box<dyn PluginRun>, PluginError> {
-            Ok(Box::new(self.clone()))
-        }
-    }
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let slow = Agent::new(ScriptedModel::new().turn(|t| t.text("slow")))
-            .plugin(Gate(gate.clone()))
+            .plugin(RunPlugin::new("gate", Gate(gate.clone())))
             .start("go", &store);
         let fast = Agent::new(ScriptedModel::new().turn(|t| t.text("fast")))
             .run("go", &store)
@@ -1131,7 +1073,7 @@ fn slow_hook_holds_only_its_run() {
 fn settings_reach_the_model() {
     let llm = ScriptedModel::new().turn(|t| t.text("ok"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         Agent::new(llm.clone())
             .model("gpt-5.4-mini")
@@ -1155,31 +1097,6 @@ fn settings_reach_the_model() {
     });
 }
 
-/// A tool that says it started, then waits for the run's cancel.
-struct Waiter(Arc<tokio::sync::Notify>, Value);
-
-#[async_trait]
-impl AgentTool for Waiter {
-    fn name(&self) -> &str {
-        "wait"
-    }
-    fn description(&self) -> &str {
-        "Waits for cancellation."
-    }
-    fn parameters(&self) -> &Value {
-        &self.1
-    }
-    async fn call(
-        &self,
-        _: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        self.0.notify_one();
-        ctx.cancel.cancelled().await;
-        return Err("cancelled while waiting".into());
-    }
-}
-
 /// Cancelling a run mid-batch ends it as cancelled; the running tool sees
 /// the token and every call still gets a result. The cancel waits for the
 /// tool to start rather than for virtual time, which store writes can
@@ -1193,11 +1110,21 @@ fn cancel_mid_batch() {
         })
         .turn(|t| t.text("never"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let started = Arc::new(tokio::sync::Notify::new());
+        let notify = started.clone();
+        let waiter =
+            FnTool::new("wait", json!({"type": "object"}), move |_, ctx| {
+                let notify = notify.clone();
+                async move {
+                    notify.notify_one();
+                    ctx.cancel.cancelled().await;
+                    Err("cancelled while waiting".into())
+                }
+            });
         let run = Agent::new(llm.clone())
-            .tool(Waiter(started.clone(), json!({"type": "object"})))
+            .tool(waiter)
             .tool(Probe::new("probe", ExecutionMode::Parallel, log.clone()))
             .start("go", &store);
         let id = run.id();
@@ -1236,11 +1163,21 @@ fn a_cancel_skips_the_groups_still_to_start() {
         })
         .turn(|t| t.text("never"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let started = Arc::new(tokio::sync::Notify::new());
+        let notify = started.clone();
+        let waiter =
+            FnTool::new("wait", json!({"type": "object"}), move |_, ctx| {
+                let notify = notify.clone();
+                async move {
+                    notify.notify_one();
+                    ctx.cancel.cancelled().await;
+                    Err("cancelled while waiting".into())
+                }
+            });
         let run = Agent::new(llm.clone())
-            .tool(Waiter(started.clone(), json!({"type": "object"})))
+            .tool(waiter)
             .tool(Probe::new("g", ExecutionMode::Grouped, log.clone()))
             .tool(Probe::new("h", ExecutionMode::Grouped, log.clone()))
             .start("go", &store);
@@ -1293,7 +1230,7 @@ fn failed_response_runs_no_tools() {
         message
     });
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let outcome = Agent::new(llm)
             .tool(Probe::new("probe", ExecutionMode::Parallel, log.clone()))
@@ -1318,7 +1255,7 @@ fn warm_up_runs_once_per_run_when_on() {
         .turn(|t| t.text("two"))
         .turn(|t| t.text("three"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let agent = Agent::new(llm.clone()).instructions("Be brief.");
         agent.run("cold", &store).await.unwrap();
         assert!(llm.warm_ups().is_empty());
@@ -1337,7 +1274,7 @@ fn warm_up_runs_once_per_run_when_on() {
 fn tools_adds_several_in_order() {
     let llm = ScriptedModel::new().turn(|t| t.text("ok"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let kit: Vec<Arc<dyn AgentTool>> = vec![
             Arc::new(Probe::new("a", ExecutionMode::Parallel, log.clone())),
@@ -1385,7 +1322,7 @@ fn grouped_calls_run_together_and_apart(tc: TestCase) {
         })
         .turn(|t| t.text("done"));
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(llm.clone())
             .with_loop(driver.clone())
@@ -1516,7 +1453,7 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
         .turn(|t| t.text("done"));
 
     block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let log = Arc::new(Mutex::new(Vec::new()));
         let outcome = Agent::new(llm)
             .clock(clock)
@@ -1576,43 +1513,20 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
 /// invokes it normally.
 #[test]
 fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
-    struct OptionalScopeTool {
-        calls: Arc<Mutex<Vec<Value>>>,
-    }
-
-    #[async_trait]
-    impl AgentTool for OptionalScopeTool {
-        fn name(&self) -> &str {
-            "scoped"
-        }
-
-        fn description(&self) -> &str {
-            "Tool with an optional scope parameter."
-        }
-
-        fn parameters(&self) -> &Value {
-            static SCHEMA: std::sync::OnceLock<Value> =
-                std::sync::OnceLock::new();
-            SCHEMA.get_or_init(|| {
-                json!({
-                    "type": "object",
-                    "properties": {
-                        "scope": { "type": "string" }
-                    },
-                    "additionalProperties": false
-                })
-            })
-        }
-
-        async fn call(
-            &self,
-            args: Value,
-            _ctx: ToolCtx,
-        ) -> Result<ToolOutput, ToolError> {
-            self.calls.lock().unwrap().push(args);
-            Ok(ToolOutput::text("ok"))
-        }
-    }
+    let scoped_tool = |calls: Arc<Mutex<Vec<Value>>>| {
+        FnTool::sync(
+            "scoped",
+            json!({
+                "type": "object",
+                "properties": { "scope": { "type": "string" } },
+                "additionalProperties": false
+            }),
+            move |args, _| {
+                calls.lock().unwrap().push(args);
+                Ok(ToolOutput::text("ok"))
+            },
+        )
+    };
 
     let drive_call = |final_args: &str| -> heiko_ai::message::ToolCall {
         let mut proc = heiko_ai::responses::stream::StreamProcessor::new(
@@ -1677,11 +1591,9 @@ fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
                 timestamp: 0,
             })
             .turn(|t| t.text("recovered"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
+        let store = memory_store().await;
         let outcome = Agent::new(llm)
-            .tool(OptionalScopeTool {
-                calls: calls.clone(),
-            })
+            .tool(scoped_tool(calls.clone()))
             .run("go", &store)
             .await
             .unwrap();
@@ -1716,11 +1628,9 @@ fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
                 timestamp: 0,
             })
             .turn(|t| t.text("done"));
-        let store_ok = heiko_store_sqlite::memory().await.unwrap();
+        let store_ok = memory_store().await;
         Agent::new(llm_ok)
-            .tool(OptionalScopeTool {
-                calls: ok_calls.clone(),
-            })
+            .tool(scoped_tool(ok_calls.clone()))
             .run("go", &store_ok)
             .await
             .unwrap();

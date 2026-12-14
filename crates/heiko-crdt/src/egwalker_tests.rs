@@ -26,6 +26,46 @@ fn test_replicas() -> [ReplicaId; 3] {
     ]
 }
 
+fn first_dot(delta: &EgText) -> Dot {
+    *delta.events().keys().next().unwrap()
+}
+
+fn event_item_id(nid: NodeId) -> ItemId {
+    match nid {
+        NodeId::Event(id) => id,
+        NodeId::Placeholder(_) => unreachable!("expected event item id"),
+    }
+}
+
+fn item_id(dot: Dot, offset: u32) -> ItemId {
+    ItemId { dot, offset }
+}
+
+fn subset_events(
+    events: &BTreeMap<Dot, TextEvent>,
+    cut: &BTreeSet<Dot>,
+) -> BTreeMap<Dot, TextEvent> {
+    cut.iter()
+        .filter_map(|d| events.get(d).cloned().map(|e| (*d, e)))
+        .collect()
+}
+
+fn cbor_roundtrip(doc: &EgText) -> EgText {
+    let bytes = canonical::encode(doc).unwrap();
+    canonical::decode(&bytes).unwrap()
+}
+
+fn assert_matches_generic_replay(doc: &EgText) {
+    assert_eq!(
+        doc.ready_frontier(),
+        independent_ready_frontier(doc.events())
+    );
+    assert_eq!(
+        doc.text(),
+        replay_events_internal(doc.events(), None, false, None)
+    );
+}
+
 /// Projects the causally ready subgraph of `events` to surviving `(ItemId, char)`
 /// pairs using unsegmented full replay (bypassing all fast paths).
 fn materialize_items(
@@ -42,12 +82,7 @@ fn materialize_items(
     };
     replay_segment(events, topo, &[], None)
         .into_iter()
-        .map(|(nid, ch)| match nid {
-            NodeId::Event(id) => (id, ch),
-            NodeId::Placeholder(_) => {
-                unreachable!("unsegmented replay has no placeholders")
-            }
-        })
+        .map(|(nid, ch)| (event_item_id(nid), ch))
         .collect()
 }
 
@@ -76,10 +111,7 @@ fn materialize_items_critical(
     }
     surviving
         .into_iter()
-        .map(|(nid, ch)| match nid {
-            NodeId::Event(id) => (id, ch),
-            NodeId::Placeholder(_) => unreachable!("carried real ItemIds"),
-        })
+        .map(|(nid, ch)| (event_item_id(nid), ch))
         .collect()
 }
 
@@ -182,19 +214,11 @@ fn gen_oracle_history(tc: &TestCase, max_steps: usize) -> OracleHistory {
                     gs::integers::<usize>().max_value(snippets.len() - 1),
                 )];
                 let delta = docs[i].insert(pos, s, rs[i]);
-                let dot = *delta.events().keys().next().unwrap();
+                let dot = first_dot(&delta);
                 let chars: Vec<(ItemId, char)> = s
                     .chars()
                     .enumerate()
-                    .map(|(off, ch)| {
-                        (
-                            ItemId {
-                                dot,
-                                offset: off as u32,
-                            },
-                            ch,
-                        )
-                    })
+                    .map(|(off, ch)| (item_id(dot, off as u32), ch))
                     .collect();
                 inserted.insert(dot, (pos, chars));
                 deltas.push(delta);
@@ -215,7 +239,7 @@ fn gen_oracle_history(tc: &TestCase, max_steps: usize) -> OracleHistory {
                         .map(|(id, _)| *id)
                         .collect();
                     let delta = docs[i].delete(pos, del_len, rs[i]);
-                    let dot = *delta.events().keys().next().unwrap();
+                    let dot = first_dot(&delta);
                     deleted_targets.insert(dot, targets);
                     deltas.push(delta);
                     cuts.push(docs[i].events().keys().copied().collect());
@@ -265,10 +289,7 @@ fn check_strong_list_spec(history: &OracleHistory) {
     let mut global_order: HashMap<(ItemId, ItemId), bool> = HashMap::new();
 
     for cut in &all_cuts {
-        let sub_events: BTreeMap<Dot, TextEvent> = cut
-            .iter()
-            .filter_map(|d| history.events.get(d).cloned().map(|e| (*d, e)))
-            .collect();
+        let sub_events = subset_events(&history.events, cut);
         let actual = materialize_items(&sub_events, None);
 
         // 1. Exact-once surviving membership & values.
@@ -358,14 +379,14 @@ fn issue_68_repeated_chars_delete_targets_exact_id() {
     let [r_a, r_b, _] = test_replicas();
     let mut a = EgText::new();
     let d_init = a.insert(0, "aa", r_a);
-    let init_dot = *d_init.events().keys().next().unwrap();
+    let init_dot = first_dot(&d_init);
 
     let mut b = a.clone();
     // Replica A deletes the FIRST 'a' (offset 0).
     let d_a = a.delete(0, 1, r_a);
     // Replica B inserts 'X' after the FIRST 'a' (between offset 0 and offset 1).
     let d_b = b.insert(1, "X", r_b);
-    let b_dot = *d_b.events().keys().next().unwrap();
+    let b_dot = first_dot(&d_b);
 
     a.join(d_b);
     b.join(d_a);
@@ -375,22 +396,7 @@ fn issue_68_repeated_chars_delete_targets_exact_id() {
     // Offset 0 was deleted; 'X' and offset 1 MUST survive in order ['X', 'a'@1].
     assert_eq!(
         items,
-        vec![
-            (
-                ItemId {
-                    dot: b_dot,
-                    offset: 0
-                },
-                'X'
-            ),
-            (
-                ItemId {
-                    dot: init_dot,
-                    offset: 1
-                },
-                'a'
-            ),
-        ]
+        vec![(item_id(b_dot, 0), 'X'), (item_id(init_dot, 1), 'a')]
     );
 }
 
@@ -399,7 +405,7 @@ fn issue_68_concurrent_double_delete_and_insert_inside_deleted_range() {
     let [r_a, r_b, r_c] = test_replicas();
     let mut base = EgText::new();
     let d0 = base.insert(0, "a🦀🦀b", r_a);
-    let d0_dot = *d0.events().keys().next().unwrap();
+    let d0_dot = first_dot(&d0);
 
     let mut a = base.clone();
     let mut b = base.clone();
@@ -410,7 +416,7 @@ fn issue_68_concurrent_double_delete_and_insert_inside_deleted_range() {
     let d_b = b.delete(1, 2, r_b);
     // C concurrently inserts "日" INSIDE the deleted range at pos 2.
     let d_c = c.insert(2, "日", r_c);
-    let c_dot = *d_c.events().keys().next().unwrap();
+    let c_dot = first_dot(&d_c);
 
     a.join(d_b);
     a.join(d_c);
@@ -422,27 +428,9 @@ fn issue_68_concurrent_double_delete_and_insert_inside_deleted_range() {
     assert_eq!(
         items,
         vec![
-            (
-                ItemId {
-                    dot: d0_dot,
-                    offset: 0
-                },
-                'a'
-            ),
-            (
-                ItemId {
-                    dot: c_dot,
-                    offset: 0
-                },
-                '日'
-            ),
-            (
-                ItemId {
-                    dot: d0_dot,
-                    offset: 3
-                },
-                'b'
-            ),
+            (item_id(d0_dot, 0), 'a'),
+            (item_id(c_dot, 0), '日'),
+            (item_id(d0_dot, 3), 'b'),
         ]
     );
 }
@@ -451,16 +439,6 @@ fn issue_68_concurrent_double_delete_and_insert_inside_deleted_range() {
 // Issue #69: Prepare/effect transitions and concurrent swaps
 // (Eg-walker Appendix C, Lemmas C.3–C.8)
 // ===========================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SemanticItem {
-    id: NodeId,
-    ch: char,
-    origin_left: Option<NodeId>,
-    origin_right: Option<NodeId>,
-    prepare_state: PrepareState,
-    effect_deleted: bool,
-}
 
 struct ReplayMachine<'a> {
     events: &'a BTreeMap<Dot, TextEvent>,
@@ -483,23 +461,7 @@ impl<'a> ReplayMachine<'a> {
             idx_of.insert(dot, i);
         }
         let words = n.div_ceil(64).max(1);
-        let mut anc = vec![0u64; n * words];
-        for (i, &dot) in topo.iter().enumerate() {
-            let row_start = i * words;
-            for &p in &events[&dot].parents {
-                if let Some(&p_idx) = idx_of.get(&p) {
-                    set_bit(&mut anc[row_start..row_start + words], p_idx);
-                    if p_idx < i {
-                        let (head, tail) = anc.split_at_mut(row_start);
-                        let p_start = p_idx * words;
-                        or_bits(
-                            &mut tail[..words],
-                            &head[p_start..p_start + words],
-                        );
-                    }
-                }
-            }
-        }
+        let anc = build_ancestor_bitsets(events, &topo, &idx_of, words);
         Self {
             events,
             topo,
@@ -514,28 +476,15 @@ impl<'a> ReplayMachine<'a> {
         }
     }
 
-    fn semantic_state(&self) -> Vec<SemanticItem> {
-        self.items
-            .iter()
-            .map(|it| SemanticItem {
-                id: it.id,
-                ch: it.ch,
-                origin_left: it.origin_left,
-                origin_right: it.origin_right,
-                prepare_state: it.prepare_state,
-                effect_deleted: it.effect_deleted,
-            })
-            .collect()
+    fn semantic_state(&self) -> Vec<Item> {
+        self.items.clone()
     }
 
     fn prepare_visible_ids(&self) -> Vec<(ItemId, char)> {
         self.items
             .iter()
             .filter(|it| it.prepare_state == PrepareState::Inserted)
-            .map(|it| match it.id {
-                NodeId::Event(id) => (id, it.ch),
-                NodeId::Placeholder(_) => unreachable!(),
-            })
+            .map(|it| (event_item_id(it.id), it.ch))
             .collect()
     }
 
@@ -543,47 +492,27 @@ impl<'a> ReplayMachine<'a> {
         self.items
             .iter()
             .filter(|it| !it.effect_deleted)
-            .map(|it| match it.id {
-                NodeId::Event(id) => (id, it.ch),
-                NodeId::Placeholder(_) => unreachable!(),
-            })
+            .map(|it| (event_item_id(it.id), it.ch))
+            .collect()
+    }
+
+    fn all_item_ids(&self) -> Vec<(ItemId, char)> {
+        self.items
+            .iter()
+            .map(|it| (event_item_id(it.id), it.ch))
             .collect()
     }
 
     fn move_prepare_to_bits(&mut self, target: &[u64]) {
-        if self.current_version.as_slice() == target {
-            return;
-        }
-        for w in (0..self.words).rev() {
-            let mut diff = self.current_version[w] & !target[w];
-            while diff != 0 {
-                let bit = 63 - (diff.leading_zeros() as usize);
-                let e = w * 64 + bit;
-                retreat_event(
-                    &self.events[&self.topo[e]].op,
-                    &self.event_items[e],
-                    &mut self.items,
-                    &self.item_pos,
-                );
-                diff &= !(1u64 << bit);
-            }
-            self.current_version[w] &= target[w];
-        }
-        for w in 0..self.words {
-            let mut diff = target[w] & !self.current_version[w];
-            while diff != 0 {
-                let bit = diff.trailing_zeros() as usize;
-                let e = w * 64 + bit;
-                advance_event(
-                    &self.events[&self.topo[e]].op,
-                    &self.event_items[e],
-                    &mut self.items,
-                    &self.item_pos,
-                );
-                diff &= diff - 1;
-            }
-            self.current_version[w] = target[w];
-        }
+        move_prepare_version(
+            self.events,
+            &self.topo,
+            &self.event_items,
+            &mut self.items,
+            &self.item_pos,
+            &mut self.current_version,
+            target,
+        );
     }
 
     fn move_prepare_to_dots(&mut self, dots: &BTreeSet<Dot>) {
@@ -609,45 +538,13 @@ impl<'a> ReplayMachine<'a> {
     fn apply_next_prepared(&mut self) {
         let i = self.applied_count;
         let dot = self.topo[i];
-        let ev = &self.events[&dot];
-        match &ev.op {
-            TextOpKind::Insert { pos, content } => {
-                for (offset, ch) in content.chars().enumerate() {
-                    let id = NodeId::Event(ItemId {
-                        dot,
-                        offset: u32::try_from(offset).unwrap(),
-                    });
-                    integrate_char(
-                        &mut self.items,
-                        &mut self.item_pos,
-                        (*pos as usize) + offset,
-                        id,
-                        ch,
-                    );
-                    self.event_items[i].push(id);
-                }
-            }
-            TextOpKind::Delete { pos, len } => {
-                let start = *pos as usize;
-                let count = *len as usize;
-                let mut visible = 0usize;
-                let mut deleted = 0usize;
-                for item in &mut self.items {
-                    if item.prepare_state == PrepareState::Inserted {
-                        if visible >= start && deleted < count {
-                            item.effect_deleted = true;
-                            item.prepare_state = PrepareState::Deleted(1);
-                            self.event_items[i].push(item.id);
-                            deleted += 1;
-                            if deleted == count {
-                                break;
-                            }
-                        }
-                        visible += 1;
-                    }
-                }
-            }
-        }
+        apply_prepared_op(
+            dot,
+            &self.events[&dot].op,
+            &mut self.items,
+            &mut self.item_pos,
+            &mut self.event_items[i],
+        );
         set_bit(&mut self.current_version, i);
         self.applied_count += 1;
     }
@@ -662,6 +559,12 @@ impl<'a> ReplayMachine<'a> {
             self.step_next();
         }
     }
+}
+
+fn full_item_order(events: &BTreeMap<Dot, TextEvent>) -> Vec<(ItemId, char)> {
+    let mut m = ReplayMachine::new(events, canonical_topo_order(events));
+    m.run_to_end();
+    m.all_item_ids()
 }
 
 fn check_c3_c4_and_swaps(history: &OracleHistory) {
@@ -802,14 +705,14 @@ fn issue_69_concurrent_double_delete_retreat_one_keeps_deleted() {
     let [r_a, r_b, _] = test_replicas();
     let mut base = EgText::new();
     let d0 = base.insert(0, "xyz", r_a);
-    let d0_dot = *d0.events().keys().next().unwrap();
+    let d0_dot = first_dot(&d0);
 
     let mut a = base.clone();
     let mut b = base;
     let d_a = a.delete(1, 1, r_a); // deletes 'y'
     let d_b = b.delete(1, 1, r_b); // concurrently deletes 'y'
-    let da_dot = *d_a.events().keys().next().unwrap();
-    let db_dot = *d_b.events().keys().next().unwrap();
+    let da_dot = first_dot(&d_a);
+    let db_dot = first_dot(&d_b);
 
     a.join(d_b);
     let topo = vec![d0_dot, da_dot, db_dot];
@@ -819,10 +722,7 @@ fn issue_69_concurrent_double_delete_retreat_one_keeps_deleted() {
     // Advance prepare cursor to include ALL three events: 'y' has Deleted(2).
     let all: BTreeSet<Dot> = [d0_dot, da_dot, db_dot].into_iter().collect();
     m.move_prepare_to_dots(&all);
-    let y_id = NodeId::Event(ItemId {
-        dot: d0_dot,
-        offset: 1,
-    });
+    let y_id = NodeId::Event(item_id(d0_dot, 1));
     assert_eq!(
         m.items[m.item_pos[&y_id]].prepare_state,
         PrepareState::Deleted(2)
@@ -921,7 +821,7 @@ fn issue_69_exhaustive_small_dag_swaps_all_op_pairs() {
     );
 
     let all_set: BTreeSet<Dot> = dots.iter().copied().collect();
-    let mut baseline: Option<Vec<SemanticItem>> = None;
+    let mut baseline: Option<Vec<Item>> = None;
     for ord in all_orders {
         let mut m = ReplayMachine::new(events, ord);
         m.run_to_end();
@@ -1309,17 +1209,7 @@ fn issue_70_integrate_char_matches_fuguemax_and_def4(tc: TestCase) {
 
     // Also inspect full (including tombstones) item list from ReplayMachine
     // against Definition 4 & Lemma 5.
-    let topo = canonical_topo_order(merged.events());
-    let mut m = ReplayMachine::new(merged.events(), topo);
-    m.run_to_end();
-    let full_order: Vec<(ItemId, char)> = m
-        .items
-        .iter()
-        .map(|it| match it.id {
-            NodeId::Event(id) => (id, it.ch),
-            NodeId::Placeholder(_) => unreachable!(),
-        })
-        .collect();
+    let full_order = full_item_order(merged.events());
     assert_fuguemax_properties(merged.events(), &full_order, &origins);
 }
 
@@ -1385,17 +1275,7 @@ fn issue_70_fuguemax_fig6_and_backward_chains_with_deleted_anchor() {
     assert_eq!(a.text(), "axbz");
     let (fugue, origins) = run_fuguemax_oracle(a.events());
     assert_eq!(materialize_items(a.events(), None), fugue);
-    let topo = canonical_topo_order(a.events());
-    let mut m = ReplayMachine::new(a.events(), topo);
-    m.run_to_end();
-    let full: Vec<(ItemId, char)> = m
-        .items
-        .iter()
-        .map(|it| match it.id {
-            NodeId::Event(id) => (id, it.ch),
-            NodeId::Placeholder(_) => unreachable!(),
-        })
-        .collect();
+    let full = full_item_order(a.events());
     assert_fuguemax_properties(a.events(), &full, &origins);
 
     // 2. Two concurrent backward chains at a deleted anchor:
@@ -1520,10 +1400,7 @@ fn issue_71_batched_edits_match_unbatched_single_char_oracle(tc: TestCase) {
     let history = gen_oracle_history(&tc, 20);
 
     for cut in &history.cuts {
-        let sub: BTreeMap<Dot, TextEvent> = cut
-            .iter()
-            .filter_map(|d| history.events.get(d).cloned().map(|e| (*d, e)))
-            .collect();
+        let sub = subset_events(&history.events, cut);
         let batched_items = materialize_items(&sub, None);
 
         let (unbatched_events, id_map) = expand_to_unbatched(&sub);
@@ -1547,31 +1424,15 @@ fn issue_71_fast_paths_match_forced_generic_replay(tc: TestCase) {
     // Check every replica's immediate local state against forced generic replay
     // (bypassing both linear fast path and critical-cut fast path).
     for doc in &history.docs {
-        assert_eq!(
-            doc.ready_frontier(),
-            independent_ready_frontier(doc.events())
-        );
-        assert_eq!(
-            doc.text(),
-            replay_events_internal(doc.events(), None, false, None)
-        );
+        assert_matches_generic_replay(doc);
     }
 
     // Deliver deltas in reversed/orphan-first order, interleaved with CBOR
     // round-trips, verifying every step against forced generic replay.
     let mut receiver = EgText::new();
     for delta in history.deltas.iter().rev() {
-        let bytes = canonical::encode(delta).unwrap();
-        let decoded: EgText = canonical::decode(&bytes).unwrap();
-        receiver.join(decoded);
-        assert_eq!(
-            receiver.ready_frontier(),
-            independent_ready_frontier(receiver.events())
-        );
-        assert_eq!(
-            receiver.text(),
-            replay_events_internal(receiver.events(), None, false, None)
-        );
+        receiver.join(cbor_roundtrip(delta));
+        assert_matches_generic_replay(&receiver);
     }
 
     // Also deliver in forward order (exercising `linear_chain` fast path) and
@@ -1579,14 +1440,7 @@ fn issue_71_fast_paths_match_forced_generic_replay(tc: TestCase) {
     let mut linear_rx = EgText::new();
     for delta in &history.deltas {
         linear_rx.join(delta.clone());
-        assert_eq!(
-            linear_rx.ready_frontier(),
-            independent_ready_frontier(linear_rx.events())
-        );
-        assert_eq!(
-            linear_rx.text(),
-            replay_events_internal(linear_rx.events(), None, false, None)
-        );
+        assert_matches_generic_replay(&linear_rx);
     }
     assert_eq!(receiver, linear_rx);
     assert_eq!(receiver.text(), linear_rx.text());
@@ -1613,17 +1467,8 @@ fn issue_71_noop_edits_and_orphan_then_late_sibling_match_generic_replay() {
     // Receiver gets orphan d3 first, then d1, then d2, then late sibling d_late.
     let mut rx = EgText::new();
     for delta in [d3, d1, d2, d_late] {
-        let bytes = canonical::encode(&delta).unwrap();
-        let decoded: EgText = canonical::decode(&bytes).unwrap();
-        rx.join(decoded);
-        assert_eq!(
-            rx.ready_frontier(),
-            independent_ready_frontier(rx.events())
-        );
-        assert_eq!(
-            rx.text(),
-            replay_events_internal(rx.events(), None, false, None)
-        );
+        rx.join(cbor_roundtrip(&delta));
+        assert_matches_generic_replay(&rx);
     }
 }
 
@@ -1636,7 +1481,7 @@ fn issue_72_disjoint_edit_to_preserves_middle_id_against_concurrent_delete() {
     let [r_a, r_b, _] = test_replicas();
     let mut a = EgText::new();
     let d_init = a.insert(0, "[abc]", r_a);
-    let init_dot = *d_init.events().keys().next().unwrap();
+    let init_dot = first_dot(&d_init);
 
     let mut b = a.clone();
     // Replica A uppercases only 'a' and 'c' in one `edit_to` call.
@@ -1644,13 +1489,7 @@ fn issue_72_disjoint_edit_to_preserves_middle_id_against_concurrent_delete() {
     // Verify 'b' kept its original ItemId (offset 2 of `init_dot`)!
     let a_items = materialize_items(a.events(), None);
     assert!(
-        a_items.contains(&(
-            ItemId {
-                dot: init_dot,
-                offset: 2
-            },
-            'b'
-        )),
+        a_items.contains(&(item_id(init_dot, 2), 'b')),
         "untouched 'b' lost its original ItemId: {a_items:?}"
     );
 
@@ -1779,15 +1618,13 @@ fn issue_73_long_prefix_short_fork_bounds_replay_work_and_invalidates_on_late_ev
     let mut mid_branch = mid_snapshot.unwrap();
 
     // Fork at the tail (after event 300) with 2 concurrent edits on A and B.
+    let mut at_300 = base.clone();
     let mut a = base.clone();
     let mut b = base;
     let d_a1 = a.insert(0, "A1", r_a);
     let d_b1 = b.insert(0, "B1", r_b);
     let d_b2 = b.insert(2, "B2", r_b);
 
-    // Join B's 2-event suffix onto A: wait, A already has `d_a1` (frontier=[d_a1]),
-    // so let's join BOTH concurrent forks onto a replica still at the 300-event
-    // prefix first, AND onto A!
     let mut rx = a.clone();
     let mut fork_delta = d_b1.clone();
     fork_delta.join(d_b2.clone());
@@ -1795,18 +1632,6 @@ fn issue_73_long_prefix_short_fork_bounds_replay_work_and_invalidates_on_late_ev
     // First: replica sitting at event 300 receives a 3-event concurrent fork
     // `{d_a1, d_b1, d_b2}`: cached critical cut at event 300 visits ONLY 3
     // CRDT events and allocates ONLY 3 u64 words!
-    let mut rx_at_300 = EgText::new();
-    rx_at_300.join(a.clone());
-    // Re-create clean replica at event 300 by cloning before fork:
-    let mut at_300 = EgText::new();
-    for (&dot, ev) in a.events() {
-        if dot != *d_a1.events().keys().next().unwrap() {
-            let mut single = EgText::new();
-            single.context.insert(dot);
-            single.events.insert(dot, ev.clone());
-            at_300.join(single);
-        }
-    }
     let mut combined_fork = d_a1.clone();
     combined_fork.join(fork_delta.clone());
 
@@ -1888,10 +1713,7 @@ fn issue_73_critical_version_replay_matches_full_replay_by_identity(
     // 1. Segmented critical-version replay matches unsegmented full replay
     //    both in plain text AND in surviving `ItemId` identity.
     for cut in &history.cuts {
-        let sub: BTreeMap<Dot, TextEvent> = cut
-            .iter()
-            .filter_map(|d| history.events.get(d).cloned().map(|e| (*d, e)))
-            .collect();
+        let sub = subset_events(&history.events, cut);
         let full_text = replay_events_internal(&sub, None, false, None);
         let crit_text = replay_events_internal(&sub, None, true, None);
         assert_eq!(crit_text, full_text);
