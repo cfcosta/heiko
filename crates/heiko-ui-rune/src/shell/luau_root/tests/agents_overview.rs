@@ -9,7 +9,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const OVERVIEW_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -18,7 +18,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.agents_overview then
         return agents_overview.render(window.agents_overview, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -30,28 +30,6 @@ fn agents_route() -> Route {
         page: "agents".into(),
         params: Default::default(),
     }
-}
-
-fn install_overview_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), OVERVIEW_ROOT.into()),
-                (
-                    "agents-overview".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agents-overview.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn agent_project(project_id: &str, agent_name: &str, hidden: bool) -> Project {
@@ -119,50 +97,6 @@ fn make_run(id: &str, project: &str) -> RunView {
     run
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing agents overview control {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(needle))
-}
-
 fn setup_runner(
     width: f32,
     catalog: Catalog,
@@ -177,16 +111,10 @@ fn setup_runner(
     state.select_workspace_project(&ProjectId::from("home"));
     state.navigate_workspace(agents_route());
     state.take_workspace_events();
-    install_overview_root(&mut state);
+    install_default_root_with(&mut state, OVERVIEW_ROOT, &["agents-overview"]);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("agents overview root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 

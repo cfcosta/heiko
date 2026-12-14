@@ -4,7 +4,7 @@ use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{pairing::ClientScope, setup::SetupStep};
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::openrouter_account;
 
 const TOKEN_CANARY: &str = "sk-or-v1-secret-canary-99182";
@@ -23,25 +23,13 @@ return ui.root { id = "window", render = function(window, nav, body, slots)
 end }
 "#;
 
-fn fixture_root() -> Root {
-    Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("openrouter-fixture"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "openrouter-account".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/openrouter-account.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap()
+fn install_fixture_root(state: &mut RuneShellState) {
+    install_package_root_with(
+        state,
+        "openrouter-fixture",
+        ROOT,
+        &["openrouter-account"],
+    );
 }
 
 fn publish_openrouter(state: &mut RuneShellState, data: Value) {
@@ -96,16 +84,11 @@ fn client_openrouter_account_replays_setup_and_models_lifecycle_and_same_label_s
             }),
         );
         state.navigate_workspace(openrouter_setup_route());
-        state.install_local_root(fixture_root()).unwrap();
+        install_fixture_root(&mut state);
 
         let mut runner = RuneScreenRunner::new(state, (width, height));
         {
-            let ActiveRoot::Installed {
-                client: Some(live), ..
-            } = &runner.state().window_root
-            else {
-                panic!("expected installed Luau root");
-            };
+            let live = live_root(&runner);
             let live = live.lock().unwrap();
             let rendered = live.rendered.as_ref().unwrap();
             assert_eq!(rendered.owner.package.as_str(), "openrouter-fixture");
@@ -259,7 +242,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
         }),
     );
     state.navigate_workspace(openrouter_setup_route());
-    state.install_local_root(fixture_root()).unwrap();
+    install_fixture_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     // 1. Token & callback URL redaction across projected View and accessibility tree.

@@ -88,7 +88,7 @@ impl Projection {
                     cached.diff_key == revisions && cached.diff.path == *path
                 })
                 .map_or(Content::Unavailable, |cached| {
-                    if bounded(&cached.diff) {
+                    if file_diff_bounded(&cached.diff) {
                         Content::Diff(cached.diff.clone())
                     } else {
                         Content::TooLarge
@@ -116,7 +116,7 @@ impl Projection {
     }
 }
 
-fn bounded(diff: &FileDiff) -> bool {
+pub(super) fn file_diff_bounded(diff: &FileDiff) -> bool {
     if diff.truncated {
         return false;
     }

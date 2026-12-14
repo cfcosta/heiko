@@ -21,21 +21,29 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     plugins::Origin,
     route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, col};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as display,
+    mirrors::agents::{
+        AgentData,
+        NoticeData,
+        OverviewData,
+        PLUGIN,
+        StatusData,
+        TriggerKindData,
+        read_overview as read_overview_opt,
+    },
+    plugin_helpers::emit_plugin_act,
     scoped_plugin::{Mounted, Scope},
 };
 use crate::{RuneShellState, plugins};
 
-const PLUGIN: &str = "heiko-agents";
 const PAGE: &str = "agents";
 const NEW_PAGE: &str = "new-agent";
 const ALLOW_MORE_LABEL: &str = "Allow as much again today";
@@ -43,113 +51,6 @@ const NEEDS_YOU_WIDTHS: [f32; 4] = [1.6, 1.0, 6.0, 2.4];
 
 pub(super) const SLOT: &str = NEEDS_YOU_SLOT;
 pub(super) const FETCH_PREFIX: &str = "heiko-agents-needs-you/";
-
-/// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
-/// Intentionally omits `secrets` so private key material is never projected.
-#[derive(Debug, Default, Deserialize)]
-struct OverviewData {
-    #[serde(default)]
-    agents: Vec<AgentData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentData {
-    name: String,
-    #[serde(default)]
-    purpose: String,
-    status: StatusData,
-    #[serde(default)]
-    triggers: Vec<TriggerData>,
-    #[serde(default)]
-    used_today: u64,
-    #[serde(default)]
-    cap_today: u64,
-    #[serde(default)]
-    queued: usize,
-    #[serde(default)]
-    last: Option<LastData>,
-    #[serde(default)]
-    chat: Option<String>,
-    #[serde(default)]
-    sandbox: Option<String>,
-    #[serde(default)]
-    notices: Vec<NoticeData>,
-    #[serde(default)]
-    scheduled: Vec<ScheduledData>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum StatusData {
-    Waiting,
-    Working,
-    Paused,
-    AtCap,
-    Broken {
-        #[serde(default)]
-        error: String,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-struct TriggerData {
-    kind: TriggerKindData,
-    #[serde(default)]
-    next: Option<i64>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TriggerKindData {
-    Schedule {
-        #[serde(default)]
-        every: Option<String>,
-        #[serde(default)]
-        at: Option<String>,
-        #[serde(default)]
-        days: Vec<String>,
-    },
-    Command {
-        command: String,
-        #[serde(default)]
-        hint: Option<String>,
-    },
-    Poll {
-        source: String,
-        every: String,
-    },
-    Stream {
-        url: String,
-    },
-    Mcp {
-        server: String,
-        uri: String,
-    },
-    Message,
-}
-
-#[derive(Debug, Deserialize)]
-struct ScheduledData {
-    #[serde(default)]
-    next: i64,
-}
-
-#[derive(Debug, Deserialize)]
-struct LastData {
-    at: i64,
-    line: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct NoticeData {
-    id: String,
-    at: i64,
-    text: String,
-    #[serde(default)]
-    choices: Option<Vec<String>>,
-}
 
 fn is_overview_route(route: &Route) -> bool {
     matches!(
@@ -160,13 +61,7 @@ fn is_overview_route(route: &Route) -> bool {
 }
 
 fn read_overview(workspace: &HeadlessWorkspace) -> OverviewData {
-    workspace
-        .synced
-        .catalog
-        .plugin_data
-        .get(PLUGIN)
-        .and_then(|value| serde_json::from_value(value.json().clone()).ok())
-        .unwrap_or_default()
+    read_overview_opt(workspace).unwrap_or_default()
 }
 
 fn status_kind(status: &StatusData) -> StatusKind {
@@ -537,17 +432,13 @@ impl AgentsOverview {
                 {
                     return;
                 }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "allow_more",
-                            "agent": target.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "allow_more",
+                        "agent": target.name,
+                    }),
                 );
             }
         }

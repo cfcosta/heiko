@@ -12,7 +12,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::state::ShellAction;
 
 const PLUGIN_CHATS_ROOT: &str = r#"
@@ -32,37 +32,17 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if #items > 0 then
         return ui.stack(items)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 fn install_plugin_chats_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("plugin-chats-fixture"),
-            [
-                ("client".into(), PLUGIN_CHATS_ROOT.into()),
-                (
-                    "plugin-details".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/plugin-details.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "plugin-chats".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/plugin-chats.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_package_root_with(
+        state,
+        "plugin-chats-fixture",
+        PLUGIN_CHATS_ROOT,
+        &["plugin-details", "plugin-chats"],
+    );
 }
 
 fn sample_catalog(
@@ -143,30 +123,6 @@ fn entry_route(entry: &str) -> Route {
         page: "luau-plugins".into(),
         params: BTreeMap::from([("entry".into(), entry.into())]),
     }
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let id = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&id).unwrap();
 }
 
 fn all_visible_text(runner: &RuneScreenRunner) -> Vec<String> {

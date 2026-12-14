@@ -12,7 +12,7 @@ use heiko_ui_state::{
 };
 
 use super::{canonical_digest as digest, display_capped as capped};
-use crate::{RuneShellState, screens::format_tokens};
+use crate::{RuneShellState, format::format_tokens};
 
 pub(super) const LIST: &str = "models-page";
 pub(super) const ACCOUNTS: &str = "native/model-accounts";

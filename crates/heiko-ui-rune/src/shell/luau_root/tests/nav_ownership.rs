@@ -1,39 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
-
-use heiko_ui_client::{ApiVersion, ClientContribution, ContributionId};
 use heiko_ui_state::view::RunStatus;
 use rune::{Ime, Key, KeyEvent, Mods};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
-
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
 
 fn seeded_state(width: f32, height: f32) -> RuneShellState {
     let mut state = workspace(width);
@@ -74,16 +43,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
 
     let snapshot = |runner: &mut RuneScreenRunner| -> JourneyStep {
         if is_luau {
-            let keys: BTreeSet<String> = runner
-                .elements()
-                .into_iter()
-                .filter_map(|e| e.key)
-                .collect();
-            assert!(
-                !keys.contains("legacy-root-body"),
-                "Luau root must never mount legacy-root-body on {:?}",
-                runner.state().with_workspace(|ws| ws.route().clone())
-            );
+            assert_no_legacy_body(runner);
         }
         let (route, project, selected_run) =
             runner.state().with_workspace(|ws| {
@@ -191,49 +151,23 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
 #[test]
 fn client_nav_ownership_dual_root_journey_matches_state_focus_and_actions() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
-    let bundled = run_journey(Choice::Bundled, &roots);
     let luau = run_journey(Choice::Installed(installed), &roots);
 
-    assert_eq!(bundled.len(), 5);
-    assert_eq!(bundled[0].route, Route::Active);
-    assert_eq!(bundled[1].project.as_deref(), Some("home"));
-    assert_eq!(bundled[2].route, Route::Run(RunId("hist-run-b".into())));
-    assert_eq!(bundled[3].route, Route::History);
-    assert_eq!(bundled[4].route, Route::Active);
-    assert_eq!(
-        bundled, luau,
-        "native bundled root and installed Luau root must match on every step"
-    );
+    assert_eq!(luau.len(), 5);
+    assert_eq!(luau[0].route, Route::Active);
+    assert_eq!(luau[1].project.as_deref(), Some("home"));
+    assert_eq!(luau[2].route, Route::Run(RunId("hist-run-b".into())));
+    assert_eq!(luau[3].route, Route::History);
+    assert_eq!(luau[4].route, Route::Active);
 }
 
 #[test]
 fn client_nav_ownership_rejects_substituted_history_body() {
     let mut roots = Roots::default();
-    let faulted_id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-history-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            faulted_id.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted root");
+    let faulted_id =
+        register_body_fallback_root(&mut roots, "faulted-history-root");
 
     for (width, height) in [(1280.0, 800.0), (390.0, 844.0)] {
         for route in [Route::History, Route::Active, Route::Runs, Route::More] {

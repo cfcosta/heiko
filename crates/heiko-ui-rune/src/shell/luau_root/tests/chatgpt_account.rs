@@ -9,7 +9,7 @@ use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{pairing::ClientScope, setup::SetupStep};
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::chatgpt_account;
 
 const TOKEN_CANARY: &str = "sk-chatgpt-secret-canary-77410";
@@ -27,27 +27,6 @@ return ui.root { id = "window", render = function(window, nav, body, slots)
 	return chatgpt.render(window.chatgpt_account, window, nav, slots)
 end }
 "#;
-
-fn fixture_root() -> Root {
-    Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("chatgpt-fixture"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "chatgpt-account".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/chatgpt-account.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap()
-}
 
 fn publish_chatgpt(state: &mut RuneShellState, data: Value) {
     let mut catalog =
@@ -99,7 +78,12 @@ fn client_chatgpt_account_three_states_switch_reauth_consent_and_cancel() {
             }),
         );
         state.navigate_workspace(chatgpt_setup_route());
-        state.install_local_root(fixture_root()).unwrap();
+        install_package_root_with(
+            &mut state,
+            "chatgpt-fixture",
+            ROOT,
+            &["chatgpt-account"],
+        );
 
         let mut runner = RuneScreenRunner::new(state, (width, height));
         {
@@ -368,7 +352,12 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
         }),
     );
     state.navigate_workspace(Route::Models);
-    state.install_local_root(fixture_root()).unwrap();
+    install_package_root_with(
+        &mut state,
+        "chatgpt-fixture",
+        ROOT,
+        &["chatgpt-account"],
+    );
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     // 1. Callback URL & token canaries never leak in View or accessibility tree.

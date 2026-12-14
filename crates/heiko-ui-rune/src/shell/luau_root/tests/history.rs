@@ -1,7 +1,7 @@
 use heiko_ui_client::history::Action;
 use heiko_ui_state::view::Item;
 
-use super::*;
+use super::{harness::*, *};
 use crate::{ShellRoute, shell::luau_root::history};
 
 const CANARY: &str = "history-only-native-transcript-canary-329";
@@ -14,8 +14,8 @@ local phone = require("phone-navigation")
 local phone_lists = require("phone-lists")
 local history = require("history")
 
-return ui.root { id = "window", render = function(window, nav, body, children)
-    local main = body
+return ui.root { id = "window", render = function(window, nav, _, children)
+    local main = ui.stack({})
     if window.history then
         main = history.render(window.history, window, nav)
     elseif window.phone_list then
@@ -59,67 +59,18 @@ fn seeded_runs(count: usize) -> Vec<RunView> {
     runs
 }
 
-fn install_history_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), HISTORY_ROOT.into()),
-                (
-                    "history".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/history.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "sidebar".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/sidebar.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "phone-navigation".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/phone-navigation.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "phone-lists".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/phone-lists.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
 fn fixture(width: f32, height: f32, count: usize) -> RuneScreenRunner {
     let mut state = workspace(width);
     state.window_size = (width, height);
     state.apply_host_update(&HostUpdate::History(seeded_runs(count)), 0);
     state.select_workspace_project(&"work".into());
     state.take_workspace_events();
-    install_history_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        HISTORY_ROOT,
+        &["history", "sidebar", "phone-navigation", "phone-lists"],
+    );
     RuneScreenRunner::new(state, (width, height))
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("installed history root");
-    };
-    Arc::clone(live)
 }
 
 fn history_row_button(
@@ -134,17 +85,6 @@ fn history_row_button(
     })
 }
 
-fn assert_no_legacy_body(runner: &RuneScreenRunner) {
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .all(|el| el.exiting
-                || el.key.as_deref() != Some("legacy-root-body")),
-        "History must not fall back to legacy-root-body"
-    );
-}
-
 #[test]
 fn client_history_supports_over_200_rows_and_preserves_exact_selected_run_through_back_and_refresh()
  {
@@ -157,7 +97,7 @@ fn client_history_supports_over_200_rows_and_preserves_exact_selected_run_throug
     assert_no_legacy_body(&runner);
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
-    let live = current(&runner);
+    let live = live_root(&runner);
     {
         let guard = live.lock().unwrap();
         let rendered = guard.rendered.as_ref().unwrap();
@@ -274,7 +214,7 @@ fn client_history_phone_more_to_history_preserves_selected_run_through_back() {
 
     click(&mut runner, "Back");
     assert_eq!(runner.state().route_debug(), "History");
-    let live = current(&runner);
+    let live = live_root(&runner);
     {
         let guard = live.lock().unwrap();
         let view = guard.input.as_ref().unwrap().history.as_ref().unwrap();
@@ -301,7 +241,7 @@ fn client_history_rejects_stale_binding_after_row_replacement_or_project_switch(
     click(&mut runner, "History");
     runner.scroll_to_y(history::SCROLLER, 240.0 * history::ROW_HEIGHT);
 
-    let live = current(&runner);
+    let live = live_root(&runner);
     let handle = {
         let guard = live.lock().unwrap();
         let current = guard.rendered.as_ref().unwrap();
@@ -372,15 +312,13 @@ fn client_history_preserves_legacy_bundled_root_opt_in_boundary() {
     state.apply(ShellAction::Navigate(ShellRoute::History));
     state.take_workspace_events();
 
-    // Without opting into the installed Luau root, legacy bundled history_screen renders.
+    // Without opting into the installed Luau root, the minimal recovery shell renders.
     let runner = RuneScreenRunner::new(state, (1200., 700.));
     assert_eq!(runner.state().route_debug(), "History");
     assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| !el.exiting
-                && el.key.as_deref() == Some("history-run-hist-0")),
-        "legacy bundled root must continue rendering history-run-* rows"
+        runner.elements().iter().any(
+            |el| !el.exiting && el.key.as_deref() == Some("recovery-shell")
+        ),
+        "bundled root without installed Luau root must render recovery-shell"
     );
 }

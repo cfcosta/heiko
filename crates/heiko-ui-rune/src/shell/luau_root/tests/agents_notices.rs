@@ -14,7 +14,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const NOTICES_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -23,7 +23,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.agents_notices then
         return agents_notices.render(window.agents_notices, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -42,28 +42,6 @@ fn inbox_route() -> Route {
         done: false,
         item: None,
     }
-}
-
-fn install_notices_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), NOTICES_ROOT.into()),
-                (
-                    "agents-notices".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agents-notices.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn notice_json(
@@ -115,45 +93,6 @@ fn make_catalog(agents: Vec<Value>) -> Catalog {
     catalog
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing agents notices control {key:?}"))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(needle))
-}
-
-fn type_into(runner: &mut RuneScreenRunner, key: &str, suffix: &str) {
-    runner.click(key).unwrap();
-    for ch in suffix.chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
-    }
-    runner.settle();
-}
-
 fn setup_runner(
     width: f32,
     catalog: Catalog,
@@ -165,16 +104,10 @@ fn setup_runner(
     state.select_workspace_project(&ProjectId::from("home"));
     state.navigate_workspace(route);
     state.take_workspace_events();
-    install_notices_root(&mut state);
+    install_default_root_with(&mut state, NOTICES_ROOT, &["agents-notices"]);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("agents notices root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 

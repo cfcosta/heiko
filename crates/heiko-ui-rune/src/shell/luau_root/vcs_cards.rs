@@ -33,7 +33,7 @@ use heiko_ui_client::{
     },
 };
 use heiko_ui_data::{
-    diff::{ChangeKind as DataChangeKind, FileDiff, parse_files},
+    diff::{FileDiff, parse_files},
     format::counted,
 };
 use heiko_ui_kit_rune::{
@@ -54,11 +54,15 @@ use rune::{El, col, text};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::vcs::{CommitDetails, DiffDetails, LogDetails, StatusDetails},
+    native_diff::file_diff_bounded,
+    plugin_helpers::map_change_kind,
+};
 use crate::state::RuneShellState;
 
-const MAX_DIFF_BYTES: usize = 512 * 1024;
-const MAX_DIFF_LINES: usize = 10_000;
 const MAX_LABEL_BYTES: usize = 240;
 const MAX_DESC_BYTES: usize = 4096;
 
@@ -185,7 +189,7 @@ impl DiffMounts {
         {
             return Some(unavailable_diff("The selected diff is unavailable."));
         }
-        if !diff_bounded(&mounted.diff) {
+        if !file_diff_bounded(&mounted.diff) {
             return Some(unavailable_diff(
                 "The selected diff is too large to show here.",
             ));
@@ -220,29 +224,6 @@ fn unavailable_diff(message: &str) -> El {
     text(message)
         .key("native-vcs-card-diff-unavailable")
         .wrap_anywhere()
-}
-
-fn diff_bounded(diff: &FileDiff) -> bool {
-    if diff.truncated {
-        return false;
-    }
-    let mut lines = 0usize;
-    let mut bytes = 0usize;
-    for hunk in &diff.hunks {
-        lines += 1;
-        bytes = bytes.saturating_add(hunk.header.len().saturating_add(1));
-        for line in &hunk.lines {
-            lines += 1;
-            bytes = bytes.saturating_add(line.text.len().saturating_add(2));
-            if lines > MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
-                return false;
-            }
-        }
-        if lines > MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
-            return false;
-        }
-    }
-    true
 }
 
 #[derive(PartialEq)]
@@ -359,14 +340,6 @@ impl VcsCards {
     }
 }
 
-fn map_change_kind(kind: DataChangeKind) -> ChangeKind {
-    match kind {
-        DataChangeKind::Added => ChangeKind::Added,
-        DataChangeKind::Modified => ChangeKind::Modified,
-        DataChangeKind::Removed => ChangeKind::Removed,
-    }
-}
-
 fn short_change_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
@@ -471,13 +444,13 @@ fn successful_details(data: &CallData) -> Option<&Value> {
     result.details.as_ref()
 }
 
-fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
+fn base_card(card: &ToolCard, kind: VcsCardKind, subject: String) -> VcsCard {
     VcsCard {
         call_id: card.call_id.clone(),
         tool: card.tool.clone(),
         owner: OWNER.into(),
-        kind: VcsCardKind::Fallback,
-        subject: display(&card.summary, MAX_LABEL_BYTES),
+        kind,
+        subject,
         receipt: Vec::new(),
         warning: None,
         files: Vec::new(),
@@ -488,67 +461,19 @@ fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
         more_changes: false,
         author: None,
         parents: Vec::new(),
-        fallback_note: Some(display(&note.into(), MAX_LABEL_BYTES)),
+        fallback_note: None,
     }
 }
 
-#[derive(Deserialize)]
-struct StatusDetails {
-    working_copy: ChangeInfo,
-    #[serde(default)]
-    parents: Vec<ChangeInfo>,
-    changes: Vec<FileChange>,
-    #[serde(default)]
-    conflicts: Vec<String>,
-    #[serde(default)]
-    too_large: Vec<TooLargeDetails>,
-    diff: String,
-    truncated: bool,
-}
-
-#[derive(Deserialize)]
-struct TooLargeDetails {
-    path: String,
-    size: u64,
-    max_size: u64,
-}
-
-#[derive(Deserialize)]
-struct DiffAuthor {
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct DiffDetails {
-    change: ChangeInfo,
-    files: Vec<FileChange>,
-    diff: String,
-    truncated: bool,
-    #[serde(default)]
-    parents: Vec<ChangeInfo>,
-    author: Option<DiffAuthor>,
-}
-
-#[derive(Deserialize)]
-struct LogDetails {
-    changes: Vec<ChangeInfo>,
-    more: bool,
-}
-
-#[derive(Deserialize)]
-struct CommitDetails {
-    committed: ChangeInfo,
-    working_copy: ChangeInfo,
-    parent: Option<ChangeInfo>,
-    files: Vec<FileChange>,
-    diff: String,
-    truncated: bool,
-    #[serde(default)]
-    left_files: Vec<FileChange>,
-    #[serde(default)]
-    left_diff: String,
-    #[serde(default)]
-    left_truncated: bool,
+fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
+    VcsCard {
+        fallback_note: Some(display(&note.into(), MAX_LABEL_BYTES)),
+        ..base_card(
+            card,
+            VcsCardKind::Fallback,
+            display(&card.summary, MAX_LABEL_BYTES),
+        )
+    }
 }
 
 fn build_file_row(
@@ -608,7 +533,12 @@ fn build_file_row(
     VcsFileRow {
         file_id: fid,
         path: file.path.clone(),
-        kind: map_change_kind(file.kind),
+        kind: map_change_kind(
+            file.kind,
+            ChangeKind::Added,
+            ChangeKind::Modified,
+            ChangeKind::Removed,
+        ),
         added: file.added,
         removed: file.removed,
         conflicted,
@@ -635,24 +565,11 @@ fn project_card(
             .or_else(|| card.data.args.get("task"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        return Some(VcsCard {
-            call_id: card.call_id.clone(),
-            tool: card.tool.clone(),
-            owner: OWNER.into(),
-            kind: VcsCardKind::Spawn,
-            subject: display(task, MAX_LABEL_BYTES),
-            receipt: Vec::new(),
-            warning: None,
-            files: Vec::new(),
-            more_files: 0,
-            truncated: false,
-            too_large: Vec::new(),
-            changes: Vec::new(),
-            more_changes: false,
-            author: None,
-            parents: Vec::new(),
-            fallback_note: None,
-        });
+        return Some(base_card(
+            card,
+            VcsCardKind::Spawn,
+            display(task, MAX_LABEL_BYTES),
+        ));
     }
 
     if let Some(result) = card.data.result.as_ref()
@@ -735,11 +652,6 @@ fn project_card(
             let parents =
                 parsed.parents.iter().map(parent_line).collect::<Vec<_>>();
             Some(VcsCard {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                owner: OWNER.into(),
-                kind: VcsCardKind::Status,
-                subject: short_change_id(&parsed.working_copy.change_id),
                 receipt,
                 warning,
                 files: shown_files,
@@ -747,10 +659,12 @@ fn project_card(
                 truncated: parsed.truncated,
                 too_large,
                 changes: vec![to_change_row(&parsed.working_copy, false)],
-                more_changes: false,
-                author: None,
                 parents,
-                fallback_note: None,
+                ..base_card(
+                    card,
+                    VcsCardKind::Status,
+                    short_change_id(&parsed.working_copy.change_id),
+                )
             })
         }
         TOOL_DIFF => {
@@ -782,26 +696,20 @@ fn project_card(
                 .collect();
             let more_files = total_files.saturating_sub(MAX_FILES_PER_CARD);
             Some(VcsCard {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                owner: OWNER.into(),
-                kind: VcsCardKind::Diff,
-                subject: format!(
-                    "{} · {}",
-                    short_change_id(&parsed.change.change_id),
-                    counted(total_files, "file")
-                ),
                 receipt: vec![format!("+{added} −{removed}")],
-                warning: None,
                 files: shown_files,
                 more_files,
                 truncated: parsed.truncated,
-                too_large: Vec::new(),
                 changes: vec![to_change_row(&parsed.change, false)],
-                more_changes: false,
-                author: None,
-                parents: Vec::new(),
-                fallback_note: None,
+                ..base_card(
+                    card,
+                    VcsCardKind::Diff,
+                    format!(
+                        "{} · {}",
+                        short_change_id(&parsed.change.change_id),
+                        counted(total_files, "file")
+                    ),
+                )
             })
         }
         TOOL_SHOW => {
@@ -834,28 +742,24 @@ fn project_card(
             let more_files = total_files.saturating_sub(FILES_PEEK);
             let parents = parsed.parents.iter().map(parent_line).collect();
             Some(VcsCard {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                owner: OWNER.into(),
-                kind: VcsCardKind::Show,
-                subject: format!(
-                    "{} {}",
-                    short_change_id(&parsed.change.change_id),
-                    first_line_of(&parsed.change.description)
-                ),
                 receipt: vec![format!("+{added} −{removed}")],
-                warning: None,
                 files: shown_files,
                 more_files,
                 truncated: parsed.truncated,
-                too_large: Vec::new(),
                 changes: vec![to_change_row(&parsed.change, false)],
-                more_changes: false,
                 author: parsed
                     .author
                     .map(|a| display(&a.name, MAX_LABEL_BYTES)),
                 parents,
-                fallback_note: None,
+                ..base_card(
+                    card,
+                    VcsCardKind::Show,
+                    format!(
+                        "{} {}",
+                        short_change_id(&parsed.change.change_id),
+                        first_line_of(&parsed.change.description)
+                    ),
+                )
             })
         }
         TOOL_LOG => {
@@ -895,22 +799,10 @@ fn project_card(
                 })
                 .collect();
             Some(VcsCard {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                owner: OWNER.into(),
-                kind: VcsCardKind::Log,
-                subject: String::new(),
                 receipt: vec![summary],
-                warning: None,
-                files: Vec::new(),
-                more_files: 0,
-                truncated: false,
-                too_large: Vec::new(),
                 changes,
                 more_changes,
-                author: None,
-                parents: Vec::new(),
-                fallback_note: None,
+                ..base_card(card, VcsCardKind::Log, String::new())
             })
         }
         TOOL_COMMIT => {
@@ -963,22 +855,17 @@ fn project_card(
                 changes.push(to_change_row(parent, false));
             }
             Some(VcsCard {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                owner: OWNER.into(),
-                kind: VcsCardKind::Commit,
-                subject: first_line_of(&parsed.committed.description),
                 receipt: vec![receipt_label],
-                warning: None,
                 files: shown_files,
                 more_files,
                 truncated: parsed.truncated,
-                too_large: Vec::new(),
                 changes,
-                more_changes: false,
-                author: None,
                 parents,
-                fallback_note: None,
+                ..base_card(
+                    card,
+                    VcsCardKind::Commit,
+                    first_line_of(&parsed.committed.description),
+                )
             })
         }
         TOOL_DESCRIBE | TOOL_NEW => {
@@ -1063,22 +950,12 @@ fn project_card(
 
 fn confirm_card(card: &ToolCard, receipt: Vec<String>) -> VcsCard {
     VcsCard {
-        call_id: card.call_id.clone(),
-        tool: card.tool.clone(),
-        owner: OWNER.into(),
-        kind: VcsCardKind::Confirm,
-        subject: display(&card.summary, MAX_LABEL_BYTES),
         receipt,
-        warning: None,
-        files: Vec::new(),
-        more_files: 0,
-        truncated: false,
-        too_large: Vec::new(),
-        changes: Vec::new(),
-        more_changes: false,
-        author: None,
-        parents: Vec::new(),
-        fallback_note: None,
+        ..base_card(
+            card,
+            VcsCardKind::Confirm,
+            display(&card.summary, MAX_LABEL_BYTES),
+        )
     }
 }
 

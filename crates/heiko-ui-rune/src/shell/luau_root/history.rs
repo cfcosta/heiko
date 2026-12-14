@@ -9,7 +9,7 @@ use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use super::{canonical_digest as digest, display_capped as capped};
 use crate::{
     RuneShellState,
-    screens::{format_tokens, status_display_label},
+    format::{format_tokens, status_display_label},
     state::{RunSummary, ShellAction, ShellRoute},
 };
 

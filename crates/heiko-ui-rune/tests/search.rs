@@ -11,7 +11,7 @@ use heiko_ui_state::{
 use rune::Key;
 
 use crate::{
-    common::{DESKTOP, key, route, type_str},
+    common::{DESKTOP, install_default_root, key, route, type_str},
     launch::{catalog, started},
 };
 
@@ -21,27 +21,30 @@ fn palette() -> RuneScreenRunner {
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
     ws.apply(&started("retry-run", "heiko", None), 2);
     ws.navigate(Route::inbox());
-    let mut runner = RuneScreenRunner::new(
-        RuneShellState::from_workspace(ws, DESKTOP.0),
-        DESKTOP,
-    );
+    let mut state = RuneShellState::from_workspace(ws, DESKTOP.0);
+    install_default_root(&mut state);
+    let mut runner = RuneScreenRunner::new(state, DESKTOP);
     runner.state_mut().apply(ShellAction::OpenSearch);
     runner.settle();
     runner
 }
 
-/// The key of the result marked selected, and whether the field still
+/// The label of the result marked selected, and whether the field still
 /// has focus.
 fn active(runner: &RuneScreenRunner) -> (Option<String>, bool) {
     let elements = runner.elements();
     let selected = elements
         .iter()
-        .filter(|el| el.item_selected)
-        .filter_map(|el| el.key.clone())
-        .find(|key| key.starts_with("search-"));
-    let focused = elements
-        .iter()
-        .any(|el| el.key.as_deref() == Some("search-input") && el.focused);
+        .filter(|el| {
+            !el.exiting
+                && el.item_selected
+                && el.role == "button"
+                && el.path.contains("search-results")
+        })
+        .find_map(|el| el.label.clone());
+    let focused = elements.iter().any(|el| {
+        !el.exiting && el.key.as_deref() == Some("search-input") && el.focused
+    });
     (selected, focused)
 }
 
@@ -49,20 +52,17 @@ fn active(runner: &RuneScreenRunner) -> (Option<String>, bool) {
 fn down_then_enter_opens_the_second_result_not_the_first() {
     let mut runner = palette();
     type_str(&mut runner, "run");
-    assert_eq!(
-        active(&runner),
-        (Some("search-route-new-run".to_owned()), true)
-    );
+    assert_eq!(active(&runner), (Some("New run".to_owned()), true));
     runner.send_key(key(Key::Down));
     assert_eq!(
         active(&runner),
-        (Some("search-run-retry-run".to_owned()), true),
+        (Some("retry-run".to_owned()), true),
         "the field keeps focus while the active result moves"
     );
     runner.send_key(key(Key::Down));
     assert_eq!(
         active(&runner).0.as_deref(),
-        Some("search-run-retry-run"),
+        Some("retry-run"),
         "stops at the last"
     );
     runner.send_key(key(Key::Enter));
@@ -79,7 +79,7 @@ fn typing_restarts_at_the_first_and_escape_still_closes() {
     type_str(&mut runner, "run");
     runner.send_key(key(Key::Down));
     runner.send_key(key(Key::Up));
-    assert_eq!(active(&runner).0.as_deref(), Some("search-route-new-run"));
+    assert_eq!(active(&runner).0.as_deref(), Some("New run"));
     runner.send_key(key(Key::Down));
     type_str(&mut runner, "zzz");
     assert_eq!(active(&runner).0, None, "no results, nothing active");
@@ -91,7 +91,7 @@ fn typing_restarts_at_the_first_and_escape_still_closes() {
     }
     assert_eq!(
         active(&runner).0.as_deref(),
-        Some("search-route-new-run"),
+        Some("New run"),
         "an edit starts over"
     );
     runner.send_key(key(Key::Escape));

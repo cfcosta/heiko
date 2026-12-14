@@ -9,7 +9,7 @@ use heiko_ui_state::{
     workspace::{WorkspaceEvent, headless::MerkleOutcome},
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const SCROLLER: &str = "client-list-run-transcript";
 const ROW_HEIGHT: usize = 56;
@@ -18,68 +18,17 @@ const ROOT: &str = r#"
 local ui = require("heiko").ui
 local run_header = require("run-header")
 local transcript_page = require("transcript-page")
-return ui.root { id = "window", render = function(window, nav, body, children)
+return ui.root { id = "window", render = function(window, nav, _, children)
     if window.run_chrome then
+        local page_window = { virtual_lists = window.virtual_lists }
         local run_body = if window.transcript_page and window.run_chrome.available
-            then transcript_page.render(window.transcript_page, window, nav, children)
-            else body
+            then transcript_page.render(window.transcript_page, page_window, nav, children)
+            else ui.stack({})
         return run_header.render(window.run_chrome, window, nav, run_body, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_transcript_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "run-header".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-header.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "transcript-page".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/transcript-page.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed root");
-    };
-    Arc::clone(live)
-}
-
-fn find_button(runner: &RuneScreenRunner, label: &str) -> Option<ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn has_text(runner: &RuneScreenRunner, expected: &str) -> bool {
-    runner
-        .elements()
-        .iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(expected))
-}
 
 fn relative_top(runner: &RuneScreenRunner, label: &str) -> f32 {
     let viewport = runner
@@ -87,13 +36,13 @@ fn relative_top(runner: &RuneScreenRunner, label: &str) -> f32 {
         .into_iter()
         .find(|el| el.key.as_deref() == Some(SCROLLER))
         .expect("transcript scroller");
-    let row = find_button(runner, label)
+    let row = button_by_label(runner, label)
         .unwrap_or_else(|| panic!("missing visible row {label:?}"));
     row.rect[1] - viewport.rect[1]
 }
 
 fn assert_bounded_reads(runner: &RuneScreenRunner, max_reads: usize) {
-    let live = current(runner);
+    let live = live_root(runner);
     let live = live.lock().unwrap();
     let page = live
         .input
@@ -144,23 +93,22 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     }
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(RunId("run-10k".into())));
-    install_transcript_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        ROOT,
+        &["run-header", "transcript-page"],
+    );
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
 
     // Assert active contribution owner.
-    assert!(matches!(
-        &runner.state().window_root,
-        ActiveRoot::Installed { id, .. }
-            if id.package.as_str() == "heiko-default-root"
-                && id.contribution.as_str() == "window"
-    ));
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Initial load follows tail and keeps reads bounded.
     assert_bounded_reads(&runner, MAX_VIRTUAL_ROWS + 4);
     assert!(
-        find_button(&runner, "SYNTH-ITEM-9999").is_some(),
+        button_by_label(&runner, "SYNTH-ITEM-9999").is_some(),
         "initial follow-tail should show final item"
     );
 
@@ -172,17 +120,17 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     // Select item 5001 and record its offset relative to the scroller.
     let target_label = "SYNTH-ITEM-5001";
     let select_btn =
-        find_button(&runner, target_label).expect("middle item visible");
+        button_by_label(&runner, target_label).expect("middle item visible");
     let select_key = select_btn.key.clone().expect("select button key");
     runner.click(&select_key).unwrap();
     let selected_after =
-        find_button(&runner, target_label).expect("selected item visible");
+        button_by_label(&runner, target_label).expect("selected item visible");
     assert!(selected_after.item_selected, "clicked row must be selected");
     let offset_before = relative_top(&runner, target_label);
 
     // Click Fork on the TurnEnd checkpoint at index 5002 -> exact Fork event.
     runner.state_mut().take_workspace_events();
-    let fork_btn = find_button(&runner, "Fork here").expect("fork button");
+    let fork_btn = button_by_label(&runner, "Fork here").expect("fork button");
     let fork_key = fork_btn.key.expect("fork key");
     runner.click(&fork_key).unwrap();
     let events = runner.state_mut().take_workspace_events();
@@ -213,7 +161,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     runner.invalidate();
     runner.settle();
     assert_bounded_reads(&runner, MAX_VIRTUAL_ROWS + 64);
-    let after_prepend = find_button(&runner, target_label)
+    let after_prepend = button_by_label(&runner, target_label)
         .expect("selected item stays visible after prepend");
     assert!(
         after_prepend.item_selected,
@@ -239,7 +187,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     runner.invalidate();
     runner.settle();
     assert_bounded_reads(&runner, MAX_VIRTUAL_ROWS + 4);
-    let after_stream = find_button(&runner, target_label)
+    let after_stream = button_by_label(&runner, target_label)
         .expect("selected item stays visible after streaming at tail");
     assert!(after_stream.item_selected);
     let offset_after_stream = relative_top(&runner, target_label);
@@ -251,7 +199,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     // Resize viewport -> selected item and offset stay unchanged.
     runner.resize(900.0, 640.0);
     assert_bounded_reads(&runner, MAX_VIRTUAL_ROWS + 4);
-    let after_resize = find_button(&runner, target_label)
+    let after_resize = button_by_label(&runner, target_label)
         .expect("selected item stays visible after resize");
     assert!(after_resize.item_selected);
     let offset_after_resize = relative_top(&runner, target_label);
@@ -282,7 +230,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     runner.settle();
 
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let page = &live
             .input
@@ -296,7 +244,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
         assert!(page.missing_count >= 1);
     }
     assert!(has_text(&runner, "Loading message…"));
-    assert!(find_button(&runner, target_label).is_none());
+    assert!(button_by_label(&runner, target_label).is_none());
 
     // Repair the dropped leaf through the real ClassBMerkle replica path:
     // mutate local workspace's item so root_digest differs from host_root,
@@ -370,7 +318,7 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
     runner.settle();
 
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let page = &live
             .input
@@ -384,20 +332,20 @@ fn client_transcript_page_10k_scroll_prepend_stream_resize_replica_repair_and_ac
         assert_eq!(page.missing_count, 0);
     }
     assert!(
-        find_button(&runner, target_label).is_some(),
+        button_by_label(&runner, target_label).is_some(),
         "repaired leaf content is visible again"
     );
 
     // Reachable final item: jump to latest (or scroll to bottom) reaches
     // STREAMED-FINAL-ITEM.
-    let jump_btn =
-        find_button(&runner, "Jump to latest").expect("Jump to latest button");
+    let jump_btn = button_by_label(&runner, "Jump to latest")
+        .expect("Jump to latest button");
     let jump_key = jump_btn.key.expect("jump key");
     runner.click(&jump_key).unwrap();
     runner.scroll_to_y(SCROLLER, (10_026 * ROW_HEIGHT) as f32);
     assert_bounded_reads(&runner, MAX_VIRTUAL_ROWS + 4);
     assert!(
-        find_button(&runner, "STREAMED-FINAL-ITEM").is_some(),
+        button_by_label(&runner, "STREAMED-FINAL-ITEM").is_some(),
         "newly streamed final item must be reachable"
     );
 }
@@ -441,14 +389,18 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
     state.apply_host_update(&HostUpdate::Run(Box::new(run_a)), 1);
     state.apply_host_update(&HostUpdate::Run(Box::new(run_b)), 2);
     state.navigate_workspace(Route::Run(RunId("run-a".into())));
-    install_transcript_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        ROOT,
+        &["run-header", "transcript-page"],
+    );
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
-    assert!(find_button(&runner, "ALPHA-1").is_some());
+    assert!(button_by_label(&runner, "ALPHA-1").is_some());
 
     // Capture a live handle and binding from run-a (index 1).
     let (stale_run_a_handle, stale_run_a_binding) = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();
         let page = &live
@@ -488,10 +440,10 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
     runner.settle();
 
     // No stale text from run-a; run-a's binding and handle are rejected.
-    assert!(find_button(&runner, "ALPHA-1").is_none());
-    assert!(find_button(&runner, "BETA-1").is_some());
+    assert!(button_by_label(&runner, "ALPHA-1").is_none());
+    assert!(button_by_label(&runner, "BETA-1").is_some());
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let mut live = live.lock().unwrap();
         let page = live
             .input
@@ -513,11 +465,11 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
     }
 
     // Select BETA-1 (numeric index 1) and capture its live handle.
-    let beta_1_key = find_button(&runner, "BETA-1").unwrap().key.unwrap();
+    let beta_1_key = button_by_label(&runner, "BETA-1").unwrap().key.unwrap();
     runner.click(&beta_1_key).unwrap();
-    assert!(find_button(&runner, "BETA-1").unwrap().item_selected);
+    assert!(button_by_label(&runner, "BETA-1").unwrap().item_selected);
     let stale_index_handle = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();
         let page = &live
@@ -561,17 +513,17 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
     runner.settle();
 
     assert!(
-        find_button(&runner, "BETA-1").is_none(),
+        button_by_label(&runner, "BETA-1").is_none(),
         "old text at index 1 must not linger"
     );
-    let replaced = find_button(&runner, "BETA-1-REPLACED")
+    let replaced = button_by_label(&runner, "BETA-1-REPLACED")
         .expect("new text at index 1 must render");
     assert!(
         !replaced.item_selected,
         "selection bound to old logical identity must not highlight replaced item at same index"
     );
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         live.lock().unwrap().activate(
             runner.state_mut(),
             stale_index_handle,
@@ -581,7 +533,7 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
     runner.invalidate();
     runner.settle();
     assert!(
-        !find_button(&runner, "BETA-1-REPLACED")
+        !button_by_label(&runner, "BETA-1-REPLACED")
             .unwrap()
             .item_selected,
         "stale click handle for old item at index 1 must be rejected"

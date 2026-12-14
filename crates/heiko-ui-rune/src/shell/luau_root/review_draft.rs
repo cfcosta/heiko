@@ -19,14 +19,17 @@ use heiko_ui_client::{
 };
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_state::{
-    pull_request::{PrState, PullRequest, Revisions},
     route::Route,
     ship::{Pending, ShipIntent, Stage},
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, TextEdit, edit_access, text_input};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    review_status::{collect_pr_repos, format_ship_error, pr_state_label},
+};
 use crate::state::RuneShellState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,69 +109,6 @@ pub(super) struct ReviewDraft {
     pub(super) view: View,
 }
 
-fn pr_state_label(state: &PrState) -> String {
-    match state {
-        PrState::Draft => "Draft".to_owned(),
-        PrState::Creating => "Opening...".to_owned(),
-        PrState::Opened { number, .. } => format!("Open #{number}"),
-        PrState::Merging { number, .. } => format!("Merging #{number}"),
-        PrState::Merged { number, .. } => format!("Merged #{number}"),
-        PrState::Closed { number, .. } => format!("Closed #{number}"),
-        PrState::Failed(msg) => format!("Failed: {}", display(msg, 120)),
-    }
-}
-
-struct RawRepo<'a> {
-    repo: &'a str,
-    name: &'a str,
-    head: &'a str,
-    base: &'a str,
-    drafted_title: &'a str,
-    drafted_body: &'a str,
-    state: &'a PrState,
-    revisions: &'a Revisions,
-}
-
-fn collect_repos(pr: &PullRequest) -> Vec<RawRepo<'_>> {
-    let mut entries = Vec::new();
-    if !pr.repo.is_empty() {
-        entries.push(RawRepo {
-            repo: pr.repo.as_str(),
-            name: if pr.repo_name.is_empty() {
-                pr.repo.as_str()
-            } else {
-                pr.repo_name.as_str()
-            },
-            head: pr.head.as_str(),
-            base: pr.base.as_str(),
-            drafted_title: pr.title.as_str(),
-            drafted_body: pr.body.as_str(),
-            state: &pr.state,
-            revisions: &pr.revisions,
-        });
-    }
-    for sib in &pr.siblings {
-        if entries.len() >= MAX_REPOS {
-            break;
-        }
-        entries.push(RawRepo {
-            repo: sib.repo.as_str(),
-            name: if sib.repo_name.is_empty() {
-                sib.repo.as_str()
-            } else {
-                sib.repo_name.as_str()
-            },
-            head: sib.head.as_str(),
-            base: sib.base.as_str(),
-            drafted_title: sib.title.as_str(),
-            drafted_body: sib.body.as_str(),
-            state: &sib.state,
-            revisions: &sib.revisions,
-        });
-    }
-    entries
-}
-
 /// Renders one native scoped PR title or body `text_input`, keyed by
 /// `(run_id, repo_id)` and synced into `ShipFlows::edit` on every edit so
 /// `CreatePullRequest` sends the exact edited text (including `sibling_edits`).
@@ -240,11 +180,7 @@ impl ReviewDraft {
             workspace.ship.get(&run_id).and_then(|flow| flow.pending),
             Some(Pending::Writing)
         );
-        let error = ship
-            .error
-            .as_deref()
-            .filter(|e| !e.is_empty())
-            .map(|e| display(e, 320));
+        let error = format_ship_error(ship.error.as_deref());
 
         let write_state = if ship.stage == Stage::Writing || pending_write {
             WriteState::Writing {}
@@ -267,7 +203,9 @@ impl ReviewDraft {
             _ => "Write".to_owned(),
         };
 
-        let raw_repos = pr.map(collect_repos).unwrap_or_default();
+        let raw_repos = pr
+            .map(|p| collect_pr_repos(p, MAX_REPOS))
+            .unwrap_or_default();
         let mut repos = Vec::with_capacity(raw_repos.len());
         let mut canonical_repo_revs: BTreeMap<String, String> = BTreeMap::new();
 
@@ -275,10 +213,7 @@ impl ReviewDraft {
             let (title, body) = workspace
                 .pull_request_text(&run_id, entry.repo)
                 .unwrap_or_else(|| {
-                    (
-                        entry.drafted_title.to_owned(),
-                        entry.drafted_body.to_owned(),
-                    )
+                    (entry.title.to_owned(), entry.body.to_owned())
                 });
             let repo_draft_revision = digest((
                 run_str.as_str(),
@@ -286,8 +221,8 @@ impl ReviewDraft {
                 entry.head,
                 entry.base,
                 entry.revisions.revision.as_deref(),
-                entry.drafted_title,
-                entry.drafted_body,
+                entry.title,
+                entry.body,
             ));
             canonical_repo_revs
                 .insert(entry.repo.to_owned(), repo_draft_revision.clone());

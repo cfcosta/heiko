@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const PLUGIN_DETAILS_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -19,37 +19,17 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.plugin_details then
         return plugin_details.render(window.plugin_details, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 fn install_plugin_details_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("plugin-details-fixture"),
-            [
-                ("client".into(), PLUGIN_DETAILS_ROOT.into()),
-                (
-                    "plugin-details".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/plugin-details.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "plugin-chats".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/plugin-chats.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_package_root_with(
+        state,
+        "plugin-details-fixture",
+        PLUGIN_DETAILS_ROOT,
+        &["plugin-details", "plugin-chats"],
+    );
 }
 
 fn catalog_with_luau(overview: Value) -> Catalog {
@@ -87,12 +67,6 @@ fn all_visible_text(runner: &RuneScreenRunner) -> Vec<String> {
         .filter(|el| !el.exiting)
         .flat_map(|el| [el.text, el.label].into_iter().flatten())
         .collect()
-}
-
-fn has_text_containing(runner: &RuneScreenRunner, needle: &str) -> bool {
-    all_visible_text(runner)
-        .iter()
-        .any(|text| text.contains(needle))
 }
 
 #[test]
@@ -176,13 +150,7 @@ fn client_plugin_details_opens_equal_label_package_expands_failing_test_and_appr
         let mut runner = RuneScreenRunner::new(state, (width, height));
         runner.settle();
 
-        let ActiveRoot::Installed {
-            client: Some(live), ..
-        } = &runner.state().window_root
-        else {
-            panic!("expected installed Luau root");
-        };
-        let live = Arc::clone(live);
+        let live = live_root(&runner);
         {
             let guard = live.lock().unwrap();
             let rendered = guard.rendered.as_ref().expect("rendered frame");
@@ -215,11 +183,8 @@ fn client_plugin_details_opens_equal_label_package_expands_failing_test_and_appr
         assert_eq!(pkg.passed_tests, 1);
         assert_eq!(pkg.failed_tests, 1);
         assert!(!pkg.is_verified());
-        assert!(has_text_containing(
-            &runner,
-            "1 passed · 1 failed · unverified"
-        ));
-        assert!(!has_text_containing(
+        assert!(has_text_substr(&runner, "1 passed · 1 failed · unverified"));
+        assert!(!has_text_substr(
             &runner,
             "expected force push to be blocked"
         ));
@@ -230,7 +195,7 @@ fn client_plugin_details_opens_equal_label_package_expands_failing_test_and_appr
             "FAIL · tests/push.luau · push · blocks force push",
         );
         runner.settle();
-        assert!(has_text_containing(
+        assert!(has_text_substr(
             &runner,
             "expected force push to be blocked"
         ));
@@ -242,7 +207,7 @@ fn client_plugin_details_opens_equal_label_package_expands_failing_test_and_appr
 
         click(&mut runner, "Open net-reporter 1.2.0");
         runner.settle();
-        assert!(has_text_containing(
+        assert!(has_text_substr(
             &runner,
             "Its new version wants reaching `api.example`."
         ));
@@ -410,8 +375,8 @@ fn client_plugin_details_rejects_swapped_candidate_unverified_states_and_private
         .state_mut()
         .navigate_workspace(entry_route("empty-suite"));
     runner.settle();
-    assert!(has_text_containing(&runner, "No tests · unverified"));
-    assert!(!has_text_containing(&runner, "· verified"));
+    assert!(has_text_substr(&runner, "No tests · unverified"));
+    assert!(!has_text_substr(&runner, "· verified"));
 
     // Missing entry MUST NEVER present as verified and has no approval slot.
     runner
@@ -435,7 +400,7 @@ fn client_plugin_details_rejects_swapped_candidate_unverified_states_and_private
     );
     assert!(missing_detail.package.is_none());
     assert!(!missing_detail.has_approval_slot);
-    assert!(!has_text_containing(&runner, "· verified"));
+    assert!(!has_text_substr(&runner, "· verified"));
 
     // Private paths & plugin source MUST NOT appear in diagnostics or rendered view.
     let leaky_overview = json!({

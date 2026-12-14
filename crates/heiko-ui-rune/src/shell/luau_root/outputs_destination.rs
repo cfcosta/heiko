@@ -24,41 +24,28 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::Theme,
 };
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::workspace::{WorkspaceEvent, headless::HeadlessWorkspace};
 use rune::El;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    outputs_read::{is_outputs_route, route_project_param},
+    plugin_helpers::{local_ui_get_or_default, local_ui_set},
+};
 use crate::{RuneShellState, state::ShellLayout};
 
 pub(super) const CONFIRM_SLOT: &str =
     heiko_ui_client::outputs_destination::CONFIRM_SLOT;
 
 const PLUGIN: &str = "heiko-outputs";
-const PAGE: &str = "outputs";
-const LUAU_HOST: &str = "heiko-luau-plugins";
 const UI_NAMESPACE: &str = "heiko-outputs-destination";
 const TRACKER_KEY: &str = "tracker";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredPendingConfirm {
-    operation_id: String,
-    project: String,
-    host_id: String,
-    host_label: String,
-    row_key: String,
-    run: String,
-    path: String,
-    version: u32,
-    destination_label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredInFlight {
+struct SaveTarget {
     operation_id: String,
     project: String,
     host_id: String,
@@ -82,9 +69,9 @@ struct StoredOutcome {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Tracker {
     #[serde(default)]
-    pending_confirm: Option<StoredPendingConfirm>,
+    pending_confirm: Option<SaveTarget>,
     #[serde(default)]
-    in_flight: BTreeMap<String, StoredInFlight>,
+    in_flight: BTreeMap<String, SaveTarget>,
     #[serde(default)]
     outcomes: BTreeMap<String, StoredOutcome>,
 }
@@ -99,22 +86,11 @@ fn outcome_key(
 }
 
 fn read_tracker(state: &RuneShellState) -> Tracker {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(TRACKER_KEY))
-        .and_then(|val| serde_json::from_value::<Tracker>(val.clone()).ok())
-        .unwrap_or_default()
+    local_ui_get_or_default(state, UI_NAMESPACE, TRACKER_KEY)
 }
 
 fn write_tracker(state: &mut RuneShellState, tracker: &Tracker) {
-    if let Ok(value) = serde_json::to_value(tracker) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(TRACKER_KEY.to_owned(), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
 #[derive(Clone, Debug)]
@@ -125,32 +101,6 @@ struct RawOutputRow {
     version: u32,
     handed_at: i64,
     saved_label: Option<String>,
-}
-
-fn is_outputs_route(route: &Route) -> bool {
-    match route {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } => {
-            (plugin == PLUGIN && page == PAGE)
-                || (plugin == LUAU_HOST
-                    && params.get("entry").map(String::as_str) == Some(PLUGIN)
-                    && params.get("page").map(String::as_str) == Some(PAGE))
-        }
-        _ => false,
-    }
-}
-
-fn route_project_param(route: &Route) -> Option<&str> {
-    match route {
-        Route::Plugin { params, .. } => params
-            .get("project")
-            .map(String::as_str)
-            .filter(|project| !project.is_empty()),
-        _ => None,
-    }
 }
 
 fn parse_raw_row(
@@ -321,29 +271,13 @@ fn is_uncertain_outcome(message: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ExpectedConfirm {
-    operation_id: String,
-    project: String,
-    host_id: String,
-    host_label: String,
-    row_key: String,
-    run: String,
-    path: String,
-    version: u32,
-    destination_label: String,
-}
-
 #[derive(PartialEq)]
 pub(super) struct OutputsDestination {
     pub(super) view: View,
-    expected_confirm: Option<ExpectedConfirm>,
+    expected_confirm: Option<SaveTarget>,
 }
 
-fn confirm_save_if_current(
-    state: &mut RuneShellState,
-    expected: &ExpectedConfirm,
-) {
+fn confirm_save_if_current(state: &mut RuneShellState, expected: &SaveTarget) {
     let Some(live) = OutputsDestination::capture(state) else {
         return;
     };
@@ -392,20 +326,9 @@ fn confirm_save_if_current(
         return;
     }
 
-    tracker.in_flight.insert(
-        expected.operation_id.clone(),
-        StoredInFlight {
-            operation_id: expected.operation_id.clone(),
-            project: expected.project.clone(),
-            host_id: expected.host_id.clone(),
-            host_label: expected.host_label.clone(),
-            row_key: expected.row_key.clone(),
-            run: expected.run.clone(),
-            path: expected.path.clone(),
-            version: expected.version,
-            destination_label: expected.destination_label.clone(),
-        },
-    );
+    tracker
+        .in_flight
+        .insert(expected.operation_id.clone(), expected.clone());
     write_tracker(state, &tracker);
 
     // Emit exactly ONE version- and host-pinned save action via #307 binding.
@@ -666,18 +589,7 @@ impl OutputsDestination {
                             version: stored.version,
                             destination_label: stored.destination_label.clone(),
                         };
-                        let expected = ExpectedConfirm {
-                            operation_id: stored.operation_id.clone(),
-                            project: stored.project.clone(),
-                            host_id: stored.host_id.clone(),
-                            host_label: stored.host_label.clone(),
-                            row_key: stored.row_key.clone(),
-                            run: stored.run.clone(),
-                            path: stored.path.clone(),
-                            version: stored.version,
-                            destination_label: stored.destination_label.clone(),
-                        };
-                        (Some(view_confirm), Some(expected))
+                        (Some(view_confirm), Some(stored.clone()))
                     }
                     _ => (None, None),
                 }
@@ -772,7 +684,7 @@ impl OutputsDestination {
                 ..
             } => {
                 let mut tracker = read_tracker(state);
-                tracker.pending_confirm = Some(StoredPendingConfirm {
+                tracker.pending_confirm = Some(SaveTarget {
                     operation_id: OperationId::new().to_string(),
                     project: live.view.project.clone(),
                     host_id: host_id.clone(),

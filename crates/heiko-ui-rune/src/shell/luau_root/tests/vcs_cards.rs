@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const VCS_CARDS_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -23,31 +23,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
         end
         return ui.split(ui.text("Run"), content, 240)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_vcs_cards_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), VCS_CARDS_ROOT.into()),
-                (
-                    "vcs-cards".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/vcs-cards.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn change_info(
     change_id: &str,
@@ -149,53 +127,6 @@ fn malformed_vcs_card(call_id: &str) -> ToolCard {
     }
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn find_by_key(runner: &RuneScreenRunner, key: &str) -> Option<ElementInfo> {
-    runner
-        .elements()
-        .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
-}
-
 fn setup_runner(
     width: f32,
     run: RunView,
@@ -204,18 +135,12 @@ fn setup_runner(
     let mut state = workspace(width);
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(run_id));
-    install_vcs_cards_root(&mut state);
+    install_default_root_with(&mut state, VCS_CARDS_ROOT, &["vcs-cards"]);
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::new(state, (width, 844.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("vcs cards root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -250,31 +175,16 @@ fn client_vcs_cards_isolates_duplicate_paths_picks_full_ids_and_survives_reorder
         Item::Tool(Box::new(malformed_vcs_card("call-bad"))),
     ];
 
-    let (mut runner, live) = setup_runner(1200.0, run.clone());
+    let (mut runner, _live) = setup_runner(1200.0, run.clone());
 
     // Active owner is heiko-default-root/window, zero legacy fallback, zero events on render.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(!super::frame_has_key(
-            rendered.frame.plan.root(),
-            "legacy-root-body"
-        ));
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
     assert!(has_text_substr(&runner, "Malformed vcs_diff details."));
 
     // Expand src/lib.rs in call-diff-1 only; call-diff-2 remains collapsed.
     let fid1 = file_id("run-vcs", "call-diff-1", "src/lib.rs");
-    let btn1_key = format!("vcs-file-{fid1}");
-    let btn1_ctrl = client_control_id(&runner, &btn1_key)
-        .expect("missing vcs-file control");
-    runner.click(&btn1_ctrl).unwrap();
+    click_control(&mut runner, &format!("vcs-file-{fid1}"));
     runner.settle();
 
     let events = runner.state_mut().take_workspace_events();
@@ -291,10 +201,7 @@ fn client_vcs_cards_isolates_duplicate_paths_picks_full_ids_and_survives_reorder
     assert!(!has_text_substr(&runner, "call-two-hunk-marker"));
 
     // Pick the second revision sharing the same 8-char prefix (`kmpqrstu`).
-    let change_btn_key = format!("vcs-change-call-log-1-{id_b}");
-    let change_ctrl = client_control_id(&runner, &change_btn_key)
-        .expect("missing vcs-change control");
-    runner.click(&change_ctrl).unwrap();
+    click_control(&mut runner, &format!("vcs-change-call-log-1-{id_b}"));
     runner.settle();
 
     let pick_events = runner.state_mut().take_workspace_events();

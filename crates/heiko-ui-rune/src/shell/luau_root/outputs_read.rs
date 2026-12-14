@@ -56,7 +56,7 @@ pub(super) fn is_outputs_route(route: &Route) -> bool {
     }
 }
 
-fn route_project_param(route: &Route) -> Option<&str> {
+pub(super) fn route_project_param(route: &Route) -> Option<&str> {
     match route {
         Route::Plugin { params, .. } => params
             .get("project")

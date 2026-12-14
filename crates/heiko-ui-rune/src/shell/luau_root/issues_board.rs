@@ -20,6 +20,14 @@ use crate::{RuneShellState, plugins::contributions_by};
 
 pub(super) const MOVES_SLOT: &str = "native/issues-proposed-moves";
 
+fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
+    if primary.is_empty() {
+        fallback.to_owned()
+    } else {
+        display(primary, limit)
+    }
+}
+
 #[derive(PartialEq)]
 pub(super) struct IssuesBoard {
     pub(super) view: View,
@@ -151,11 +159,7 @@ impl IssuesBoard {
         let mut raw_columns: Vec<(String, String, usize)> =
             Vec::with_capacity(book.columns.len() + 1);
         for column in &book.columns {
-            let title = if column.title.is_empty() {
-                column.id.clone()
-            } else {
-                display(&column.title, 80)
-            };
+            let title = label_or(&column.title, &column.id, 80);
             col_titles.insert(column.id.as_str(), title.clone());
             let count =
                 col_counts.get(column.id.as_str()).copied().unwrap_or(0);
@@ -198,11 +202,7 @@ impl IssuesBoard {
             .iter()
             .map(|filter| Filter {
                 id: filter.id.clone(),
-                label: if filter.label.is_empty() {
-                    filter.id.clone()
-                } else {
-                    display(&filter.label, 80)
-                },
+                label: label_or(&filter.label, &filter.id, 80),
                 active: route_filters.contains(&filter.id),
             })
             .collect();
@@ -242,11 +242,7 @@ impl IssuesBoard {
             );
             views.push(ContributedView {
                 id,
-                label: if entry.label.is_empty() {
-                    entry.link.page.clone()
-                } else {
-                    display(&entry.label, 80)
-                },
+                label: label_or(&entry.label, &entry.link.page, 80),
                 selected: matches!(
                     route_view,
                     IssuesView::Page(selected_index) if selected_index == index
@@ -283,11 +279,7 @@ impl IssuesBoard {
                     .get(column.as_str())
                     .cloned()
                     .unwrap_or_else(|| issue.column.clone());
-                let title = if issue.title.is_empty() {
-                    issue.id.clone()
-                } else {
-                    display(&issue.title, 180)
-                };
+                let title = label_or(&issue.title, &issue.id, 180);
                 IssueItem {
                     id: issue.id.clone(),
                     revision: digest((&controls_revision, &issue.id, &column)),
@@ -338,7 +330,7 @@ impl IssuesBoard {
         theme: &heiko_ui_kit_rune::theme::Theme,
     ) -> Option<rune::El> {
         let (plugin, moves) = self.moves.as_ref()?;
-        Some(crate::issues_screen::proposed_moves_view(
+        Some(crate::issue_controls::proposed_moves_view(
             plugin,
             &self.project,
             moves,

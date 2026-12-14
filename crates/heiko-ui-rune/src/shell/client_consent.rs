@@ -623,8 +623,8 @@ mod tests {
                     "client".into(),
                     r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(view, nav, body)
-    return ui.stack({ui.button("Approve this release", nav.back()), body})
+return ui.root { id = "window", render = function(view, nav)
+    return ui.stack({ui.button("Approve this release", nav.back())})
 end }
 "#
                     .into(),

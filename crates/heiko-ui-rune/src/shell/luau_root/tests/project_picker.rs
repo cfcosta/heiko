@@ -1,6 +1,6 @@
 use heiko_ui_client::project_picker::{NAME_EDITOR_SLOT, OVERLAY};
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -72,7 +72,7 @@ fn client_project_picker_suppresses_duplicate_delivery_and_restores_focus_on_can
  {
     let mut state = workspace(390.);
     state.install_local_root(root(ROOT)).unwrap();
-    let mut runner = RuneScreenRunner::new(state, (390., 844.));
+    let mut runner = phone_runner(state);
     let opener = button(&runner, "Add project").key.unwrap();
     assert!(runner.accessibility_action(
         &opener,
@@ -84,19 +84,8 @@ fn client_project_picker_suppresses_duplicate_delivery_and_restores_focus_on_can
         element.key.as_deref() == Some("client-project-create-name")
             && element.focused
     }));
-    for c in "Project note".chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(c.to_string()),
-            mods: Mods::default(),
-        });
-    }
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("installed project picker");
-    };
-    let live = Arc::clone(live);
+    type_text(&mut runner, "Project note");
+    let live = live_root(&runner);
     let handle = {
         let live = live.lock().unwrap();
         let current = live.rendered.as_ref().unwrap();

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::{
@@ -6,7 +6,6 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer::Mode,
     composer_submit::Action as ComposerAction,
     direnv_settings::{
@@ -32,6 +31,7 @@ use super::{
         composer_submit::ComposerSubmit,
         outputs_destination::{OutputsDestination, finish_save},
     },
+    harness::*,
     *,
 };
 use crate::shell::root::{Catalog as Roots, Choice};
@@ -49,62 +49,6 @@ return ui.replace.composer({
     end,
 })
 "#;
-
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
-
-fn verified_bundle(package: &str, source: &str) -> Verified {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
-}
 
 fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     let mut state = workspace(width);
@@ -174,30 +118,9 @@ fn direnv_catalog() -> Catalog {
 #[test]
 fn client_run_ownership_dual_root_inbox_new_run_and_run_reject_legacy_body() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
-    let body_fault = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-run-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            body_fault.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted run root");
+    let installed = register_default_root(&mut roots);
+    let body_fault =
+        register_body_fallback_root(&mut roots, "faulted-run-root");
 
     let routes = [
         Route::Inbox {
@@ -239,16 +162,7 @@ end }
             .expect("mount luau inbox/new-run/run route");
             luau.settle();
 
-            let keys: BTreeSet<String> =
-                luau.elements().into_iter().filter_map(|e| e.key).collect();
-            assert!(
-                keys.contains("luau-window-root"),
-                "{route:?} must mount luau-window-root"
-            );
-            assert!(
-                !keys.contains("legacy-root-body"),
-                "{route:?} must never mount legacy-root-body"
-            );
+            assert_luau_owned(&luau);
             assert_eq!(
                 bundled.state().with_workspace(|ws| ws.route().clone()),
                 luau.state().with_workspace(|ws| ws.route().clone()),
@@ -277,7 +191,7 @@ end }
 fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolation()
  {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
     let mut state = seeded_run_state(1280.0, 800.0, false);
     let custom_owner = ClientContribution {
@@ -319,12 +233,7 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
         runner.state().active_composer_owner(),
         Some(custom_owner.clone())
     );
-    let keys: BTreeSet<String> = runner
-        .elements()
-        .into_iter()
-        .filter_map(|e| e.key)
-        .collect();
-    assert!(!keys.contains("legacy-root-body"));
+    assert_no_legacy_body(&runner);
 
     // Type draft on run-b, resize desktop -> phone -> desktop, and submit once.
     runner.click("composer-input").expect("focus composer");
@@ -416,7 +325,7 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
 fn client_run_ownership_rejects_failed_offline_output_save_and_legacy_direnv_pane()
  {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
     // 1. Offline prior Output: Save is disabled offline and a failed save
     //    completion MUST NEVER mark the output as saved.
@@ -515,21 +424,9 @@ fn client_run_ownership_rejects_failed_offline_output_save_and_legacy_direnv_pan
         .expect("mount direnv settings");
         direnv_runner.settle();
 
-        let keys: BTreeSet<String> = direnv_runner
-            .elements()
-            .into_iter()
-            .filter_map(|e| e.key)
-            .collect();
+        assert_luau_owned(&direnv_runner);
         assert!(
-            keys.contains("luau-window-root"),
-            "{route:?} must mount luau-window-root"
-        );
-        assert!(
-            !keys.contains("legacy-root-body"),
-            "{route:?} must not mount legacy-root-body"
-        );
-        assert!(
-            !keys.contains("plugin-settings-child"),
+            !has_key(&direnv_runner, "plugin-settings-child"),
             "{route:?} must not fall back to legacy plugin-settings-child"
         );
     }

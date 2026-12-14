@@ -5,7 +5,6 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer_slash::{Action, CommandOwner},
 };
 use heiko_ui_client_luau::bundle::Approval;
@@ -27,13 +26,15 @@ use super::{
         PROVIDER_POPOVER_SLOT,
         SlashCursor,
     },
+    harness::*,
     *,
 };
 
 const COMPOSER_SLASH_ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
+return ui.root { id = "window", render = function(_, _, _, children)
+    local composer = children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({})
+    return ui.with_footer(ui.text("Header"), composer)
 end }
 "#;
 
@@ -56,45 +57,9 @@ fn default_composer_identity() -> ClientContribution {
     }
 }
 
-fn verified_bundle(package: &str, source: &str) -> Verified {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
-}
-
 fn install_composer_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [("client".into(), COMPOSER_SLASH_ROOT.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-    let archive = verified_bundle("heiko-default-root", BASELINE_COMPOSER);
+    install_default_root_with(state, COMPOSER_SLASH_ROOT, &[]);
+    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, BASELINE_COMPOSER);
     let pins = BTreeMap::new();
     state
         .mount_client_child_package(
@@ -171,7 +136,7 @@ fn client_composer_slash_unicode_draft_preserved_across_escape_tap_away_and_proj
 
     // Open again and tap outside; Unicode draft stays intact byte-for-byte.
     runner.click("composer-slash-btn").unwrap();
-    runner.click_xy(5.0, 5.0);
+    runner.click_xy(10.0, 10.0);
     assert!(
         !runner
             .elements()

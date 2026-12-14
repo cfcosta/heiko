@@ -20,7 +20,6 @@ use heiko_ui_client::workspace_rail::{
 use heiko_ui_state::{
     project_workspace::{
         ProjectWorkspaceIntent,
-        ProjectWorkspaceRunRow,
         ProjectWorkspaceSurface,
         WorkspaceExtractOutcome,
         WorkspaceMoveFeedback,
@@ -30,11 +29,12 @@ use heiko_ui_state::{
     route::Route,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
-use crate::{
-    RuneShellState,
-    state::{ShellLayout, resolve_workspace_project_id},
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{CapturedWorkspace, capture_workspace_vm, run_title_for},
 };
+use crate::RuneShellState;
 
 pub(super) const SURFACE_SLOT: &str = "native/workspace-surface";
 
@@ -44,39 +44,17 @@ pub(super) struct WorkspaceRail {
     selected_file: Option<(String, String)>,
 }
 
-fn run_title_for(runs: &[ProjectWorkspaceRunRow], run_id: &RunId) -> String {
-    let raw = runs
-        .iter()
-        .find(|row| &row.run == run_id)
-        .map(|row| row.title.as_str())
-        .filter(|title| !title.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    display(raw, 180)
-}
-
 impl WorkspaceRail {
     pub(super) fn capture(
         state: &RuneShellState,
         compact: bool,
     ) -> Option<Self> {
-        let (is_workspace, snapshot_revision) = state.with_workspace(|ws| {
-            let is_workspace = matches!(ws.route(), Route::Workspace);
-            let rev = resolve_workspace_project_id(ws)
-                .and_then(|id| ws.project_workspace(&id))
-                .map(|snap| snap.revision)
-                .unwrap_or(0);
-            (is_workspace, rev)
-        });
-        if !is_workspace {
-            return None;
-        }
-
-        let vm = crate::workspace_screen::view_model_for(state);
-        let project = vm
-            .project
-            .as_ref()
-            .map(|id| id.0.clone())
-            .unwrap_or_default();
+        let CapturedWorkspace {
+            vm,
+            project,
+            snapshot_revision,
+            ..
+        } = capture_workspace_vm(state, None)?;
 
         let surface = match vm.surface {
             ProjectWorkspaceSurface::EmptyNoRepos => Surface::EmptyNoRepos,
@@ -293,18 +271,6 @@ impl WorkspaceRail {
             },
             selected_file: vm.selected_file,
         })
-    }
-
-    pub(super) fn draw_surface(
-        &self,
-        state: &RuneShellState,
-        layout: ShellLayout,
-        theme: &heiko_ui_kit_rune::theme::Theme,
-    ) -> Option<rune::El> {
-        if !self.view.has_surface {
-            return None;
-        }
-        crate::workspace_screen::workspace_surface_body(state, layout, theme)
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {

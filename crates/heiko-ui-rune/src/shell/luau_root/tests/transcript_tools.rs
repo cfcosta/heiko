@@ -19,21 +19,21 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::transcript_tools::FETCH_PREFIX;
 
 const TOOLS_ROOT: &str = r#"
 local ui = require("heiko").ui
 local run_header = require("run-header")
 local transcript_tools = require("transcript-tools")
-return ui.root { id = "window", render = function(window, nav, body, children)
+return ui.root { id = "window", render = function(window, nav, _, children)
     if window.run_chrome then
         local run_body = if window.transcript_tools and window.run_chrome.available
             then transcript_tools.render(window.transcript_tools, nav, children)
-            else body
+            else ui.stack({})
         return run_header.render(window.run_chrome, window, nav, run_body, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -344,49 +344,6 @@ fn install_test_plugins(fixtures: ToolFixtures) {
     *FIXTURES.lock().unwrap() = fixtures;
 }
 
-fn install_tools_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), TOOLS_ROOT.into()),
-                (
-                    "run-header".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-header.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "run-fork".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-fork.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "direnv-contributions".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/direnv-contributions.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "transcript-tools".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/transcript-tools.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
 fn tool_card(
     call_id: &str,
     tool: &str,
@@ -425,14 +382,6 @@ fn find_by_key(runner: &RuneScreenRunner, key: &str) -> Option<ElementInfo> {
         .elements()
         .into_iter()
         .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
 }
 
 #[test]
@@ -477,7 +426,16 @@ fn client_transcript_tools_preserves_plugin_owners_exact_plugin_act_and_duplicat
         vec![Item::Tool(Box::new(card_a)), Item::Tool(Box::new(card_b))];
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(RunId("run-dup".into())));
-    install_tools_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TOOLS_ROOT,
+        &[
+            "run-header",
+            "run-fork",
+            "direnv-contributions",
+            "transcript-tools",
+        ],
+    );
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
@@ -652,7 +610,16 @@ fn client_transcript_tools_isolates_provider_withdrawal_cross_run_late_updates_a
     state.apply_host_update(&HostUpdate::Run(Box::new(run_two)), 2);
     state.navigate_workspace(Route::Run(RunId("run-1".into())));
     state.toggle_card("run-1", "call-live");
-    install_tools_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TOOLS_ROOT,
+        &[
+            "run-header",
+            "run-fork",
+            "direnv-contributions",
+            "transcript-tools",
+        ],
+    );
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
@@ -766,7 +733,16 @@ fn client_transcript_tools_background_commands_mark_and_receipt_parity() {
     ];
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(RunId("run-bg".into())));
-    install_tools_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TOOLS_ROOT,
+        &[
+            "run-header",
+            "run-fork",
+            "direnv-contributions",
+            "transcript-tools",
+        ],
+    );
 
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     for (width, height) in [(1440.0_f32, 900.0_f32), (390.0, 844.0)] {

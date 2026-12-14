@@ -265,7 +265,7 @@ local h = require("heiko")
 return h.ui.root {{
     id = "layout",
     shortcuts = {declaration},
-    render = function(window, nav, body)
+    render = function(window, nav, _, children)
         {content}
     end,
 }}
@@ -403,13 +403,17 @@ return h.ui.button("Select Home", nav.project("home"), "switch-home")
      {
         let mut roots = Catalog::default();
         let src = r#"
-local control = h.ui.button("Open History", nav.go({route="history"}), "history")
-return h.ui.stack({control, body})
+local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
+if children["native/new-run-composer"] ~= nil then
+    table.insert(items, children["native/new-run-composer"])
+end
+return h.ui.stack(items)
 "#;
         let spec = r#"{ { chord = "f8", control = "history" }, { chord = "j", control = "history" } }"#;
         let first = install(&mut roots, "first", spec, src);
         let second = install(&mut roots, "second", spec, src);
-        let hidden = install(&mut roots, "hidden", spec, "return body");
+        let hidden =
+            install(&mut roots, "hidden", spec, "return h.ui.stack({})");
         let disabled = install(
             &mut roots,
             "disabled",
@@ -537,11 +541,36 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
 
     #[test]
     fn client_shortcut_priority_preserves_default_bindings_and_event_counts() {
+        let mut catalog = Catalog::default();
+        let root = install(
+            &mut catalog,
+            "defaults",
+            "{}",
+            r#"
+return h.ui.stack({
+    h.ui.button("Search", nav.sidebar({ kind = "open", row = "btn-search" }), "btn-search"),
+    h.ui.button("New run", nav.go({ route = "new_run" }), "nav-new-run"),
+})
+"#,
+        );
         for cmd in [false, true] {
-            let mut by_key = RuneScreenRunner::sample((1440.0, 900.0));
-            let mut by_click = RuneScreenRunner::sample((1440.0, 900.0));
+            let mut by_key = RuneScreenRunner::with_root(
+                RuneShellState::sample(),
+                (1440.0, 900.0),
+                &catalog,
+                &root,
+            )
+            .unwrap();
+            let mut by_click = RuneScreenRunner::with_root(
+                RuneShellState::sample(),
+                (1440.0, 900.0),
+                &catalog,
+                &root,
+            )
+            .unwrap();
+            let search = live_button(&by_click, "Search");
             by_key.send_key(press('K', cmd));
-            by_click.click("btn-search").unwrap();
+            by_click.click(&search).unwrap();
             assert!(by_key.state().overlay.is_search());
             assert_eq!(
                 by_key.state_mut().take_events(),
@@ -552,8 +581,9 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
             by_key.open(ShellRoute::History);
             by_click.open(ShellRoute::History);
             by_click.send_key(key(Key::Escape));
+            let new_run = live_button(&by_click, "New run");
             by_key.send_key(press('N', cmd));
-            by_click.click("nav-new-run").unwrap();
+            by_click.click(&new_run).unwrap();
             assert_eq!(
                 by_key.state().route_debug(),
                 by_click.state().route_debug()
@@ -583,8 +613,11 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
             "keys",
             r#"{ { chord = "x", control = "history" } }"#,
             r#"
-local control = h.ui.button("Open History", nav.go({route="history"}), "history")
-return h.ui.stack({control, body})
+local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
+if children["native/new-run-composer"] ~= nil then
+    table.insert(items, children["native/new-run-composer"])
+end
+return h.ui.stack(items)
 "#,
         );
         let mut window = RuneScreenRunner::with_root(

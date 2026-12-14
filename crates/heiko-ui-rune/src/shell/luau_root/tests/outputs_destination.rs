@@ -16,7 +16,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::outputs_destination::{
     OutputsDestination,
     finish_save,
@@ -29,7 +29,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.outputs_destination then
         return outputs_destination.render(window.outputs_destination, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -48,7 +48,7 @@ return ui.root { id = "window", render = function(window, nav, body)
             "outputs-btn-synthetic-confirm"
         )
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -56,25 +56,11 @@ const BLOB_SECRET: &str = "blob-secret-never-expose-308";
 const HOST_PATH_SECRET: &str = "/home/alice/private-desk/Downloads";
 
 fn install_outputs_destination_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), OUTPUTS_DEST_ROOT.into()),
-                (
-                    "outputs-destination".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/outputs-destination.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(
+        state,
+        OUTPUTS_DEST_ROOT,
+        &["outputs-destination"],
+    );
 }
 
 fn outputs_route(project: &str) -> Route {
@@ -146,30 +132,6 @@ fn paired_computer(name: &str) -> Computer {
         fingerprint: Fingerprint([8; 32]),
         via: Some("over Tailscale".into()),
     }
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| {
-            panic!("missing outputs destination control {key:?}")
-        })
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
 }
 
 fn button_by_key(
@@ -245,13 +207,7 @@ fn setup_paired_runner(
     install_outputs_destination_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("outputs destination root should be installed")
-    };
-    let live = live.clone();
+    let live = live_root(&runner);
     (runner, live, peer)
 }
 

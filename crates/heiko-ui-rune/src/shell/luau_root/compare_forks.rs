@@ -73,14 +73,18 @@ fn branch_files_summary(files: &[FileStat]) -> String {
 }
 
 fn build_branch_card(
+    state: &RuneShellState,
     role: BranchRole,
     run_id: &RunId,
     run_view: Option<&RunView>,
-    fallback_title: &str,
-    fallback_model: &str,
-    fallback_status: &str,
     diff_summary: String,
 ) -> BranchCard {
+    let summary = state.runs.iter().find(|r| r.id == run_id.0.as_ref());
+    let fallback_title = summary
+        .map(|r| r.title.as_str())
+        .unwrap_or(run_id.0.as_ref());
+    let fallback_model = summary.map(|r| r.model.as_str()).unwrap_or("");
+    let fallback_status = summary.map(|r| r.status.label()).unwrap_or("Ready");
     let title = run_view
         .map(|r| r.title.as_str())
         .filter(|t| !t.is_empty())
@@ -131,19 +135,13 @@ fn live_pair_valid(
         if main != expected_main || fork != expected_fork {
             return false;
         }
-        let main_ok = ws
-            .synced
-            .runs
-            .iter()
-            .find(|r| &r.id == expected_main)
-            .is_some_and(|r| r.ending.is_none());
-        let fork_ok = ws
-            .synced
-            .runs
-            .iter()
-            .find(|r| &r.id == expected_fork)
-            .is_some_and(|r| r.ending.is_none());
-        main_ok && fork_ok
+        let is_active = |id: &RunId| {
+            ws.synced
+                .runs
+                .iter()
+                .any(|r| &r.id == id && r.ending.is_none())
+        };
+        is_active(expected_main) && is_active(expected_fork)
     })
 }
 
@@ -226,24 +224,6 @@ impl CompareForks {
         };
         let has_confirm_slot = pending_drop.is_some();
 
-        let main_summary =
-            state.runs.iter().find(|r| r.id == main_id.0.as_ref());
-        let fork_summary =
-            state.runs.iter().find(|r| r.id == fork_id.0.as_ref());
-
-        let main_title = main_summary
-            .map(|r| r.title.as_str())
-            .unwrap_or(main_id.0.as_ref());
-        let fork_title = fork_summary
-            .map(|r| r.title.as_str())
-            .unwrap_or(fork_id.0.as_ref());
-        let main_model = main_summary.map(|r| r.model.as_str()).unwrap_or("");
-        let fork_model = fork_summary.map(|r| r.model.as_str()).unwrap_or("");
-        let main_status =
-            main_summary.map(|r| r.status.label()).unwrap_or("Ready");
-        let fork_status =
-            fork_summary.map(|r| r.status.label()).unwrap_or("Ready");
-
         let (main_diff, fork_diff, diff_state) = match code_state {
             Some(CodeState::Ready(code)) => {
                 let between = code
@@ -283,21 +263,17 @@ impl CompareForks {
         };
 
         let main_card = build_branch_card(
+            state,
             BranchRole::Main,
             &main_id,
             main_view.as_ref(),
-            main_title,
-            main_model,
-            main_status,
             main_diff,
         );
         let fork_card = build_branch_card(
+            state,
             BranchRole::Fork,
             &fork_id,
             fork_view.as_ref(),
-            fork_title,
-            fork_model,
-            fork_status,
             fork_diff,
         );
 
@@ -395,20 +371,16 @@ impl CompareForks {
             return;
         }
         match &binding.action {
-            Action::KeepMain { .. } => {
+            Action::KeepMain { .. } | Action::KeepFork { .. } => {
                 *pending_confirm.lock().unwrap() = None;
                 if live_pair_valid(state, &live.main_id, &live.fork_id) {
+                    let run = match binding.action {
+                        Action::KeepMain { .. } => live.main_id,
+                        _ => live.fork_id,
+                    };
                     state
                         .pending_workspace_events
-                        .push(WorkspaceEvent::KeepBranch { run: live.main_id });
-                }
-            }
-            Action::KeepFork { .. } => {
-                *pending_confirm.lock().unwrap() = None;
-                if live_pair_valid(state, &live.main_id, &live.fork_id) {
-                    state
-                        .pending_workspace_events
-                        .push(WorkspaceEvent::KeepBranch { run: live.fork_id });
+                        .push(WorkspaceEvent::KeepBranch { run });
                 }
             }
             Action::RequestDropFork { .. } => {

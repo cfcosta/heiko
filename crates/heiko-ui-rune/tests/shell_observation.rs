@@ -9,14 +9,20 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::workspace::WorkspaceEvent;
 
+use crate::common::{click_label, install_default_root};
+
 #[test]
 fn shell_observation_lifetime_is_scoped_to_one_runner() {
-    let mut observed = RuneScreenRunner::sample((1440.0, 900.0));
-    let mut silent = RuneScreenRunner::sample((1440.0, 900.0));
+    let mut observed_state = RuneShellState::sample();
+    install_default_root(&mut observed_state);
+    let mut observed = RuneScreenRunner::new(observed_state, (1440.0, 900.0));
+    let mut silent_state = RuneShellState::sample();
+    install_default_root(&mut silent_state);
+    let mut silent = RuneScreenRunner::new(silent_state, (1440.0, 900.0));
     silent.state_mut().set_event_observation(false);
     for runner in [&mut observed, &mut silent] {
         runner.open(ShellRoute::History);
-        runner.click("btn-search").unwrap();
+        click_label(runner, "Search");
     }
     assert!(silent.state().observed_events().is_empty());
     let actual = observed.state_mut().take_events();

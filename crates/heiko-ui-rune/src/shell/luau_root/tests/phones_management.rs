@@ -2,7 +2,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::PluginValue;
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::phones_management;
 
 const PHONES_ROOT: &str = r#"
@@ -12,7 +12,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.phones_management then
         return phones.render(window.phones_management, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -25,25 +25,7 @@ const FRESH_EXPIRES_MS: i64 = 4_102_444_800_000; // 2100-01-01T00:00:00Z
 const EXPIRED_MS: i64 = 1_000;
 
 fn install_phones_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), PHONES_ROOT.into()),
-                (
-                    "phones-management".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/phones-management.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(state, PHONES_ROOT, &["phones-management"]);
 }
 
 fn sample_code_json(expires: i64) -> serde_json::Value {
@@ -73,27 +55,6 @@ fn device_digest(raw_id: &str) -> String {
 
 fn address_digest(ip: &str) -> String {
     canonical_digest(("phones-address", ip))
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing phones control {key:?}"))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
 }
 
 fn count_key(runner: &RuneScreenRunner, key: &str) -> usize {
@@ -134,13 +95,7 @@ fn setup_phones_runner(
     install_phones_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("phones management root should be installed")
-    };
-    let live = live.clone();
+    let live = live_root(&runner);
     (runner, live)
 }
 

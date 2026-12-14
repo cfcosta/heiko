@@ -34,13 +34,17 @@ use heiko_ui_kit_rune::{
 use heiko_ui_state::{
     route::Route,
     view::{Item, RunView, ToolCard},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, Pixels, SurfaceFit, col, el, text};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::tools::{ToolsArtifactGrant, ToolsPluginState, format_bytes},
+    plugin_helpers::{emit_plugin_act, local_ui_set_raw, local_ui_str},
+};
 use crate::{bridge::resolve_run_repository_names, state::RuneShellState};
 
 const PREVIEW_PREFIX: &str = "preview/";
@@ -54,34 +58,6 @@ const MAX_IMAGE_HEIGHT: u32 = 8192;
 const MAX_IMAGE_ALLOC: u64 = 32 * 1024 * 1024;
 const THUMBNAIL_W: u32 = 320;
 const THUMBNAIL_H: u32 = 200;
-
-/// Mirror of `heiko_tools::artifact_grant::ArtifactMetadata` without coupling
-/// `heiko-ui-rune` directly to the plugin crate.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-struct ToolsArtifactMetadata {
-    id: String,
-    digest: String,
-    size_bytes: u64,
-}
-
-/// Mirror of `heiko_tools::artifact_grant::ArtifactGrant`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-struct ToolsArtifactGrant {
-    artifact: ToolsArtifactMetadata,
-    owner_run_id: String,
-    source: String,
-    #[serde(default)]
-    source_complete: Option<bool>,
-}
-
-/// Mirror of `heiko_tools::ui::State`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
-struct ToolsPluginState {
-    #[serde(default)]
-    grants: BTreeMap<String, ToolsArtifactGrant>,
-    #[serde(default)]
-    error: Option<String>,
-}
 
 #[derive(Clone, PartialEq, Eq)]
 struct DecodedImage {
@@ -157,24 +133,6 @@ fn short_prefix(text: &str, max_chars: usize) -> &str {
     match text.char_indices().nth(max_chars) {
         Some((idx, _)) => &text[..idx],
         None => text,
-    }
-}
-
-fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let kb = bytes as f64 / KB;
-    let mb = kb / KB;
-    if (kb * 10.).round() < 100. {
-        format!("{kb:.1} KB")
-    } else if kb.round() < KB {
-        format!("{kb:.0} KB")
-    } else if (mb * 10.).round() < KB * 10. {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{:.1} GB", mb / KB)
     }
 }
 
@@ -292,7 +250,7 @@ fn artifact_summary(grant: &ToolsArtifactGrant) -> (String, String, String) {
             (title, context)
         }
     };
-    let mut parts = vec![format_size(grant.artifact.size_bytes)];
+    let mut parts = vec![format_bytes(grant.artifact.size_bytes)];
     if !short_digest.is_empty() {
         parts.push(short_digest.clone());
     }
@@ -539,11 +497,7 @@ fn read_selected_artifact(
     state: &RuneShellState,
     run_id: &RunId,
 ) -> Option<String> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&selected_key(run_id)))
-        .and_then(Value::as_str)
+    local_ui_str(state, UI_NAMESPACE, &selected_key(run_id))
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
 }
@@ -553,11 +507,12 @@ fn write_selected_artifact(
     run_id: &RunId,
     artifact_id: &str,
 ) {
-    state
-        .local_plugin_ui
-        .entry(UI_NAMESPACE)
-        .or_default()
-        .insert(selected_key(run_id), Value::String(artifact_id.to_owned()));
+    local_ui_set_raw(
+        state,
+        UI_NAMESPACE,
+        selected_key(run_id),
+        Value::String(artifact_id.to_owned()),
+    );
 }
 
 impl ToolArtifacts {
@@ -793,60 +748,48 @@ impl ToolArtifacts {
                 offset,
                 encoding,
             } => {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: OWNER.to_owned(),
-                        action: json!({
-                            "action": "read",
-                            "run": live.run_id,
-                            "id": artifact_id,
-                            "offset": offset,
-                            "encoding": encoding.as_str(),
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    OWNER,
+                    json!({
+                        "action": "read",
+                        "run": live.run_id,
+                        "id": artifact_id,
+                        "offset": offset,
+                        "encoding": encoding.as_str(),
+                    }),
                 );
             }
             Action::OpenResource { resource_id } => {
                 if let Some(edit) = live.view.edits.iter().find(|edit| {
                     edit.can_open && edit.resource_id == *resource_id
                 }) {
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::PluginAct {
-                            plugin: OWNER.to_owned(),
-                            action: json!({
-                                "action": "open_resource",
-                                "run": live.run_id,
-                                "resource_id": edit.resource_id,
-                                "call_id": edit.call_id,
-                                "root": edit.root_label,
-                                "path": edit.display_path,
-                            }),
-                            asker: None,
-                            setup_scope: None,
-                            request: None,
-                        },
+                    emit_plugin_act(
+                        state,
+                        OWNER,
+                        json!({
+                            "action": "open_resource",
+                            "run": live.run_id,
+                            "resource_id": edit.resource_id,
+                            "call_id": edit.call_id,
+                            "root": edit.root_label,
+                            "path": edit.display_path,
+                        }),
                     );
                 } else if let Some(row) = live.view.artifacts.iter().find(|r| {
                     r.can_open
                         && r.kind != ArtifactKind::Unavailable
                         && r.artifact_id == *resource_id
                 }) {
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::PluginAct {
-                            plugin: OWNER.to_owned(),
-                            action: json!({
-                                "action": "open_resource",
-                                "run": live.run_id,
-                                "resource_id": row.artifact_id,
-                                "artifact_id": row.artifact_id,
-                            }),
-                            asker: None,
-                            setup_scope: None,
-                            request: None,
-                        },
+                    emit_plugin_act(
+                        state,
+                        OWNER,
+                        json!({
+                            "action": "open_resource",
+                            "run": live.run_id,
+                            "resource_id": row.artifact_id,
+                            "artifact_id": row.artifact_id,
+                        }),
                     );
                 }
             }

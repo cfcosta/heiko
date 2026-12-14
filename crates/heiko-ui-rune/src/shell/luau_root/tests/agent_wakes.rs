@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const WAKES_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -19,33 +19,11 @@ return ui.root { id = "window", render = function(window, nav, body, _children)
     if window.agent_wakes then
         return agent_wakes.render(window.agent_wakes, window, nav)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 const SECRET_CANARY: &str = "SUPER_SECRET_WAKES_KEY_363";
-
-fn install_wakes_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), WAKES_ROOT.into()),
-                (
-                    "agent-wakes".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agent-wakes.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn agent_project(project_id: &str, agent_name: &str) -> Project {
     let mut project = Project::new(project_id, agent_name, []);
@@ -144,50 +122,6 @@ fn wakes_full_route(project_id: &str) -> Route {
     }
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing agent wakes control {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(needle))
-}
-
 fn setup_runner(
     width: f32,
     catalog: Catalog,
@@ -207,16 +141,10 @@ fn setup_runner(
     state.select_workspace_project(&ProjectId::from("proj-beta"));
     state.navigate_workspace(route);
     state.take_workspace_events();
-    install_wakes_root(&mut state);
+    install_default_root_with(&mut state, WAKES_ROOT, &["agent-wakes"]);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("agent wakes root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 

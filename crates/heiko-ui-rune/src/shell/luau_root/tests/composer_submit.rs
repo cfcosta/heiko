@@ -5,7 +5,6 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer::Mode,
     composer_submit::{Action, SaveState},
 };
@@ -17,13 +16,13 @@ use heiko_ui_state::{
 };
 use rune::Ime;
 
-use super::{super::composer_submit::ComposerSubmit, *};
+use super::{super::composer_submit::ComposerSubmit, harness::*, *};
 use crate::machines::ComposerPopover;
 
 const COMPOSER_SUBMIT_ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
+return ui.root { id = "window", render = function(_, _, _, children)
+    return children.composer or ui.stack({})
 end }
 "#;
 
@@ -46,45 +45,9 @@ fn default_composer_identity() -> ClientContribution {
     }
 }
 
-fn verified_bundle(package: &str, source: &str) -> Verified {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
-}
-
 fn install_composer_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [("client".into(), COMPOSER_SUBMIT_ROOT.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-    let archive = verified_bundle("heiko-default-root", BASELINE_COMPOSER);
+    install_default_root_with(state, COMPOSER_SUBMIT_ROOT, &[]);
+    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, BASELINE_COMPOSER);
     let pins = BTreeMap::new();
     state
         .mount_client_child_package(

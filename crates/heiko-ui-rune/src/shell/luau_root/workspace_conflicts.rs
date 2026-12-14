@@ -19,14 +19,21 @@ use heiko_ui_state::{
         ConflictResolutionState,
         ManualConflictChoice,
         ProjectWorkspaceIntent,
-        ProjectWorkspaceRunRow,
         ProjectWorkspaceSurface,
     },
-    route::Route,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
-use crate::{RuneShellState, state::resolve_workspace_project_id};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{
+        CapturedWorkspace,
+        capture_workspace_vm,
+        map_provider_model_ref,
+        run_title_for,
+    },
+};
+use crate::RuneShellState;
 
 const MAX_DIFF_PREVIEW_LINES: usize = 24;
 const MAX_DIFF_PREVIEW_CHARS: usize = 1200;
@@ -35,16 +42,6 @@ const MAX_DIFF_PREVIEW_CHARS: usize = 1200;
 pub(super) struct WorkspaceConflicts {
     pub(super) view: View,
     model_choice: ModelChoice,
-}
-
-fn run_title_for(runs: &[ProjectWorkspaceRunRow], run_id: &RunId) -> String {
-    let raw = runs
-        .iter()
-        .find(|row| &row.run == run_id)
-        .map(|row| row.title.as_str())
-        .filter(|title| !title.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    display(raw, 180)
 }
 
 fn bounded_diff_preview(unified: &str) -> Option<String> {
@@ -81,42 +78,26 @@ impl WorkspaceConflicts {
         state: &RuneShellState,
         compact: bool,
     ) -> Option<Self> {
-        let (is_workspace, snapshot_revision) = state.with_workspace(|ws| {
-            let is_workspace = matches!(ws.route(), Route::Workspace);
-            let rev = resolve_workspace_project_id(ws)
-                .and_then(|id| ws.project_workspace(&id))
-                .map(|snap| snap.revision)
-                .unwrap_or(0);
-            (is_workspace, rev)
-        });
-        if !is_workspace {
-            return None;
-        }
+        let CapturedWorkspace {
+            vm,
+            project,
+            snapshot_revision,
+            ..
+        } = capture_workspace_vm(
+            state,
+            Some(ProjectWorkspaceSurface::Conflicts),
+        )?;
 
-        let vm = crate::workspace_screen::view_model_for(state);
-        if vm.surface != ProjectWorkspaceSurface::Conflicts {
-            return None;
-        }
-
-        let project = vm
-            .project
-            .as_ref()
-            .map(|id| id.0.clone())
-            .unwrap_or_default();
         let multi_repo = vm.repo_names.len() > 1;
         let can_open_editor =
             state.supports_client_workspace_terminal() && !compact;
 
         let model_choice = state.active_model_choice();
-        let provider = model_choice
-            .model
-            .split_once('/')
-            .map(|(p, _)| p.to_owned())
-            .unwrap_or_default();
-        let selected_model = ModelRef {
-            provider,
-            model: model_choice.model.clone(),
-        };
+        let selected_model =
+            map_provider_model_ref(&model_choice, |provider, model| ModelRef {
+                provider,
+                model,
+            });
 
         let mut seen_runs = BTreeSet::new();
         let mut colliding_runs = Vec::new();

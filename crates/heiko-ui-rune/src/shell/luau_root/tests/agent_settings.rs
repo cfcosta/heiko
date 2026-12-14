@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const AGENT_SETTINGS_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -19,34 +19,12 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.agent_settings then
         return agent_settings.render(window.agent_settings, window, nav)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 const LONG_MODEL: &str =
     "provider-namespace/very-long-reasoning-model-identifier-2026-preview";
-
-fn install_agent_settings_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), AGENT_SETTINGS_ROOT.into()),
-                (
-                    "agent-settings".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agent-settings.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn settings_route(project: Option<&str>) -> Route {
     let mut params = BTreeMap::new();
@@ -98,50 +76,6 @@ fn make_catalog(
     catalog
 }
 
-fn choice_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing agent settings control {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(needle))
-}
-
 fn setup_runner(
     width: f32,
     project: Option<&str>,
@@ -152,16 +86,14 @@ fn setup_runner(
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
     state.navigate_workspace(settings_route(project));
     state.take_workspace_events();
-    install_agent_settings_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        AGENT_SETTINGS_ROOT,
+        &["agent-settings"],
+    );
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("agent settings root should be installed");
-    };
-    let live = live.clone();
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -231,7 +163,7 @@ fn client_agent_settings_selects_every_offered_choice_and_preserves_neighbors()
                     row.field.as_str(),
                     choice.id
                 );
-                let handle = choice_handle(&live, &control_key);
+                let handle = control_handle(&live, &control_key);
                 live.lock().unwrap().press(runner.state_mut(), handle);
 
                 let events = runner.state_mut().take_workspace_events();
@@ -353,7 +285,7 @@ fn client_agent_settings_selects_every_offered_choice_and_preserves_neighbors()
     );
     let (mut runner, live) =
         setup_runner(1440.0, Some("agent-proj"), project_catalog);
-    let handle = choice_handle(&live, "agent-settings-effort-high");
+    let handle = control_handle(&live, "agent-settings-effort-high");
     live.lock().unwrap().press(runner.state_mut(), handle);
     let events = runner.state_mut().take_workspace_events();
     assert_eq!(events.len(), 1);
@@ -423,7 +355,7 @@ fn client_agent_settings_rejects_unknown_field_unavailable_choice_and_stale_fail
     );
 
     // 3. Stale handle after model list refresh removes the choice emits nothing.
-    let stale_model = choice_handle(&live, "agent-settings-model-gpt-6.2-sol");
+    let stale_model = control_handle(&live, "agent-settings-model-gpt-6.2-sol");
     let refreshed = make_catalog(
         &["gpt-6-luna", "gpt-6.3-nova"],
         "gpt-6-luna",
@@ -473,7 +405,7 @@ fn client_agent_settings_rejects_unknown_field_unavailable_choice_and_stale_fail
     assert!(has_text(&runner, "✓ medium"));
 
     // 5. Scope change invalidates handles captured on the previous scope.
-    let global_effort = choice_handle(&live, "agent-settings-effort-high");
+    let global_effort = control_handle(&live, "agent-settings-effort-high");
     runner
         .state_mut()
         .navigate_workspace(settings_route(Some("agent-proj")));

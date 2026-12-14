@@ -9,7 +9,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const CANARY: &str = "mcp-actions-secret-canary-44102";
 const MCP_ACTIONS_ROOT: &str = r#"
@@ -28,57 +28,7 @@ end }
 "#;
 
 fn install_mcp_actions_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), MCP_ACTIONS_ROOT.into()),
-                (
-                    "mcp-actions".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/mcp-actions.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn resolve_control_key(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let guard = live.lock().unwrap();
-    let rendered = guard.rendered.as_ref()?;
-    let local = rendered
-        .frame
-        .bindings
-        .values()
-        .find(|local| local.key.0 == key)?;
-    let ctrl = guard.registry.control_key(rendered.mount, local)?;
-    Some(heiko_ui_tree_rune::client::control_id(&ctrl))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let resolved = resolve_control_key(runner, key);
-    let target = resolved.as_deref().unwrap_or(key);
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(target))
-}
-
-fn click_key(runner: &mut RuneScreenRunner, key: &str) {
-    let target = resolve_control_key(runner, key).unwrap_or_else(|| key.into());
-    runner.click(&target).unwrap();
+    install_default_root_with(state, MCP_ACTIONS_ROOT, &["mcp-actions"]);
 }
 
 fn mcp_plugin_acts(events: &[WorkspaceEvent]) -> Vec<&Value> {
@@ -218,7 +168,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     assert!(has_key(&runner, "mcp-toggle:git"));
 
     // Arm removal -> 0 PluginAct events, confirmation buttons appear.
-    click_key(&mut runner, "mcp-remove:git");
+    click_control(&mut runner, "mcp-remove:git");
     assert!(
         mcp_plugin_acts(&runner.state_mut().take_workspace_events()).is_empty()
     );
@@ -227,7 +177,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     assert!(has_key(&runner, "mcp-cancel-remove:git"));
 
     // Cancel removal -> 0 PluginAct events, confirmation buttons disappear.
-    click_key(&mut runner, "mcp-cancel-remove:git");
+    click_control(&mut runner, "mcp-cancel-remove:git");
     assert!(
         mcp_plugin_acts(&runner.state_mut().take_workspace_events()).is_empty()
     );
@@ -236,7 +186,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     assert!(has_key(&runner, "mcp-remove:git"));
 
     // Arm on desktop, resize to phone -> pending removal survives resize cleanly.
-    click_key(&mut runner, "mcp-remove:git");
+    click_control(&mut runner, "mcp-remove:git");
     assert!(
         mcp_plugin_acts(&runner.state_mut().take_workspace_events()).is_empty()
     );
@@ -262,7 +212,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
         .expect("armed confirm binds");
 
     // Confirm on phone -> emits exactly 1 Act::Remove with exact 64-char hash.
-    click_key(&mut runner, "mcp-confirm-remove:git");
+    click_control(&mut runner, "mcp-confirm-remove:git");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -281,7 +231,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     );
 
     // Reconnect action targets exact server.
-    click_key(&mut runner, "mcp-connect:git");
+    click_control(&mut runner, "mcp-connect:git");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -290,7 +240,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     assert!(acts[0]["project"].is_null());
 
     // Authorize action delegates to host Act::SignIn (trusted native OAuth flow).
-    click_key(&mut runner, "mcp-authorize:oauth-srv");
+    click_control(&mut runner, "mcp-authorize:oauth-srv");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -298,7 +248,7 @@ fn mcp_actions_desktop_and_phone_remove_cancel_confirm_and_connection_actions()
     assert_eq!(acts[0]["server"], "oauth-srv");
 
     // Toggle enable emits exact Act::Enable.
-    click_key(&mut runner, "mcp-toggle:git");
+    click_control(&mut runner, "mcp-toggle:git");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -366,7 +316,7 @@ fn mcp_actions_rejects_stale_confirm_after_replacement_scope_switch_offline_deni
     assert!(!has_key(&runner, "mcp-confirm-remove:git"));
 
     // 2. Arm removal on `git`, then reorder rows -> stays bound to `git` only.
-    click_key(&mut runner, "mcp-remove:git");
+    click_control(&mut runner, "mcp-remove:git");
     runner.state_mut().take_workspace_events();
     runner.settle();
     let armed_before_reorder = capture(&runner);

@@ -10,7 +10,15 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use crate::common::{PHONE, box_ids, route};
+use crate::common::{
+    PHONE,
+    box_ids,
+    button_by_label,
+    click_label,
+    has_text_substr,
+    install_default_root,
+    route,
+};
 
 fn waiting() -> Vec<Waiting> {
     vec![
@@ -37,6 +45,7 @@ fn phone(route: Route, unsent: Vec<Waiting>) -> RuneScreenRunner {
     });
     state.navigate_workspace(route);
     state.take_workspace_events();
+    install_default_root(&mut state);
     RuneScreenRunner::new(state, PHONE)
 }
 
@@ -79,10 +88,10 @@ fn discard_and_send_now_ask_the_remote() {
 #[test]
 fn the_header_marks_what_waits_and_opens_it() {
     let mut runner = phone(Route::inbox(), waiting());
-    assert!(box_ids(&runner).iter().any(|id| id == "phone-unsent"));
-    runner.click("phone-unsent").expect("header mark");
+    assert!(button_by_label(&runner, "2 unsent").is_some());
+    click_label(&mut runner, "2 unsent");
     assert_eq!(route(&runner), Route::Pair(PairStep::Paired));
 
     let runner = phone(Route::inbox(), Vec::new());
-    assert!(!box_ids(&runner).iter().any(|id| id == "phone-unsent"));
+    assert!(!has_text_substr(&runner, "unsent"));
 }

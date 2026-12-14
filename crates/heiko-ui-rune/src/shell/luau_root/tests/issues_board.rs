@@ -25,7 +25,7 @@ use heiko_ui_state::{
 };
 use serde_json::Value;
 
-use super::*;
+use super::{harness::*, *};
 
 const ISSUES_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -34,7 +34,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.issues_board then
         return issues_board.render(window.issues_board, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -84,28 +84,6 @@ fn install_issues_plugin_and_books(books: BTreeMap<String, IssueBook>) {
         heiko_ui_plugin::Registry::new().with(TestIssuesPlugin)
     });
     *TEST_BOOKS.lock().unwrap() = books;
-}
-
-fn install_issues_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ISSUES_ROOT.into()),
-                (
-                    "issues-board".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/issues-board.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn sample_book() -> IssueBook {
@@ -211,30 +189,6 @@ fn sample_book() -> IssueBook {
     }
 }
 
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_visible_text(runner: &RuneScreenRunner, text: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(text)
-                || el.label.as_deref() == Some(text))
-    })
-}
-
 fn workspace_with_projects() -> HeadlessWorkspace {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([30; 16]));
     ws.apply(
@@ -265,7 +219,7 @@ fn client_issue_board_desktop_and_phone_flow_preserves_route_widths_and_graph_pa
     for (size, is_phone) in [((1280.0, 800.0), false), ((390.0, 844.0), true)] {
         let mut state =
             RuneShellState::from_workspace(workspace_with_projects(), size.0);
-        install_issues_root(&mut state);
+        install_default_root_with(&mut state, ISSUES_ROOT, &["issues-board"]);
         let mut runner = RuneScreenRunner::new(state, size);
         runner.settle();
 
@@ -434,7 +388,7 @@ fn client_issue_board_reorders_columns_withdraws_contribution_and_isolates_proje
 
     let mut state =
         RuneShellState::from_workspace(workspace_with_projects(), 390.0);
-    install_issues_root(&mut state);
+    install_default_root_with(&mut state, ISSUES_ROOT, &["issues-board"]);
     let mut runner = RuneScreenRunner::new(state, (390.0, 844.0));
     runner.settle();
 
@@ -542,7 +496,7 @@ fn client_issue_board_reorders_columns_withdraws_contribution_and_isolates_proje
     runner.state_mut().navigate_workspace(Route::board());
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "No issues in this project."));
+    assert!(has_text(&runner, "No issues in this project."));
     assert!(button_by_label(&runner, "Alpha issue A").is_none());
     assert!(button_by_label(&runner, "Beta issue B").is_none());
 }

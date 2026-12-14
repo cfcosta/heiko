@@ -1,15 +1,8 @@
 //! Native window framing and interaction around the selected content.
 
-use std::cell::Cell;
-
 use heiko_ui_kit_rune::theme::{Theme, radius, size, sp};
 use rune::{ClipboardContent, Cx, El, Tx, col, el, row};
 
-use super::{
-    inspector_drawer_overlay,
-    phone_drawer_overlay,
-    search::search_palette_overlay,
-};
 use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
 pub struct ContentFrame<'a> {
@@ -21,13 +14,9 @@ pub struct ContentFrame<'a> {
     pub(super) mount_client_overlay: &'a dyn Fn(El),
     pub(super) mount_search: &'a dyn Fn(El),
     pub(super) client_overlay_viewport: (f32, f32),
-    body_mounted: &'a Cell<bool>,
 }
 
 pub(super) const CLIENT_OVERLAY_BOUNDARY: &str = "client-overlay-boundary";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BodyAlreadyMounted;
 
 impl ContentFrame<'_> {
     pub(super) fn with_modal_mount<'a>(
@@ -43,46 +32,7 @@ impl ContentFrame<'_> {
             mount_client_overlay: self.mount_client_overlay,
             mount_search: self.mount_search,
             client_overlay_viewport: self.client_overlay_viewport,
-            body_mounted: self.body_mounted,
         }
-    }
-
-    /// Temporary bridge until each route has a client body. Never exported
-    /// as a Luau UI component or placed by an arbitrary client plan.
-    pub(crate) fn mount_legacy_body(
-        &self,
-        state: &RuneShellState,
-    ) -> Result<El, BodyAlreadyMounted> {
-        self.mount_legacy_body_inner(state, true)
-    }
-
-    pub(crate) fn mount_legacy_body_without_run_header(
-        &self,
-        state: &RuneShellState,
-    ) -> Result<El, BodyAlreadyMounted> {
-        self.mount_legacy_body_inner(state, false)
-    }
-
-    fn mount_legacy_body_inner(
-        &self,
-        state: &RuneShellState,
-        include_run_header: bool,
-    ) -> Result<El, BodyAlreadyMounted> {
-        if self.body_mounted.replace(true) {
-            return Err(BodyAlreadyMounted);
-        }
-        Ok(el()
-            .key("legacy-root-body")
-            .w_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .grow(1.0)
-            .child(crate::screens::render_screen_with_options(
-                state,
-                self.layout,
-                self.mount_modal,
-                include_run_header,
-            )))
     }
 }
 
@@ -134,7 +84,6 @@ pub(super) fn render(
             (height - safe_top - safe_bottom).max(0.0),
         )
     };
-    let body_mounted = Cell::new(false);
     let mut base = contents(
         s,
         ContentFrame {
@@ -146,7 +95,6 @@ pub(super) fn render(
             mount_client_overlay: &mount_client_overlay,
             mount_search: &mount_search,
             client_overlay_viewport,
-            body_mounted: &body_mounted,
         },
     );
 
@@ -223,19 +171,10 @@ pub(super) fn render(
             .fill(t.bg)
             .child(base)
             .children(modals.into_inner());
-        if s.overlay.is_phone_drawer() {
-            phone_frame =
-                phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
-        }
-        if s.overlay.is_inspector() {
-            phone_frame = phone_frame
-                .child(inspector_drawer_overlay(s, 390.0, 844.0, layout, &t));
-        }
-        if s.overlay.is_search() {
-            phone_frame =
-                phone_frame.child(client_search.into_inner().unwrap_or_else(
-                    || search_palette_overlay(s, 390.0, 844.0, layout, &t),
-                ));
+        if s.overlay.is_search()
+            && let Some(search) = client_search.into_inner()
+        {
+            phone_frame = phone_frame.child(search);
         }
         let root = col()
             .key("shell-root")
@@ -261,19 +200,10 @@ pub(super) fn render(
         .child(base)
         .children(modals.into_inner());
 
-    if layout.is_phone() && s.overlay.is_phone_drawer() {
-        root = root.child(phone_drawer_overlay(s, width, height, &t));
-    }
-
-    if !layout.allows_inspector() && s.overlay.is_inspector() {
-        root =
-            root.child(inspector_drawer_overlay(s, width, height, layout, &t));
-    }
-
-    if s.overlay.is_search() {
-        root = root.child(client_search.into_inner().unwrap_or_else(|| {
-            search_palette_overlay(s, width, height, layout, &t)
-        }));
+    if s.overlay.is_search()
+        && let Some(search) = client_search.into_inner()
+    {
+        root = root.child(search);
     }
 
     escape(s, root)
@@ -391,6 +321,35 @@ mod tests {
         }
     }
 
+    fn install_default_root(state: &mut RuneShellState) {
+        let src_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default/src");
+        let mut modules = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(&src_dir).expect("read default root src")
+        {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("luau") {
+                let name = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .expect("module stem")
+                    .to_owned();
+                let source = std::fs::read_to_string(&path)
+                    .expect("read default module");
+                modules.insert(name, source);
+            }
+        }
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                heiko_ui_client::PackageId::new("heiko-default-root"),
+                modules,
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
+
     #[test]
     fn client_native_frame_keeps_route_controls_and_paste_routing() {
         let run = heiko_agent::tool::RunId("layout-run".into());
@@ -427,11 +386,7 @@ mod tests {
                 assert_eq!(element(&elements, "shell-root").len(), 1);
                 let key = match route {
                     Route::Setup(_) => "setup-root",
-                    Route::Run(_) => "run-transcript-scroll",
-                    _ if ShellLayout::from_width(width).is_phone() => {
-                        "phone-header"
-                    }
-                    _ => "shell-sidebar",
+                    _ => "recovery-shell",
                 };
                 assert_eq!(element(&elements, key).len(), 1, "{width} {key}");
                 assert!(runner.state_mut().take_workspace_events().is_empty());
@@ -439,6 +394,7 @@ mod tests {
         }
         for (width, preview) in [(390.0, false), (1440.0, true)] {
             let mut runner = RuneScreenRunner::sample((width, 900.0));
+            install_default_root(runner.state_mut());
             runner.state_mut().phone_preview = preview;
             runner.resize(width, 900.0);
             let image = rune::clipboard::ClipboardImage::from_rgba(
@@ -449,22 +405,44 @@ mod tests {
             .unwrap();
             let content =
                 || ClipboardContent::new("").with_image(image.clone());
-            for (action, overlay) in [
-                (ShellAction::TogglePhoneDrawer, "phone-drawer"),
-                (ShellAction::ToggleInspector, "inspector-drawer"),
-                (ShellAction::OpenSearch, "search-palette"),
+            let click_button = |runner: &mut RuneScreenRunner, label: &str| {
+                let key = runner
+                    .elements()
+                    .into_iter()
+                    .find(|el| {
+                        !el.exiting
+                            && el.role == "button"
+                            && el.label.as_deref() == Some(label)
+                    })
+                    .and_then(|el| el.key)
+                    .unwrap_or_else(|| {
+                        panic!("{width} missing button {label:?}")
+                    });
+                runner.click(&key).unwrap();
+            };
+            for (open_label, close_label, overlay) in [
+                ("More", "Close menu", "client-overlay-phone-drawer"),
+                ("Details", "Close", "client-overlay-inspector-drawer"),
             ] {
                 runner.open(ShellRoute::Run("run-1".to_owned()));
-                runner.state_mut().apply(action);
-                runner.invalidate();
-                runner.settle();
+                click_button(&mut runner, open_label);
                 assert_eq!(
                     element(&runner.elements(), overlay).len(),
                     1,
                     "{width} {overlay}"
                 );
-                runner.state_mut().apply(ShellAction::DismissTopOverlay);
+                click_button(&mut runner, close_label);
             }
+            runner.open(ShellRoute::Run("run-1".to_owned()));
+            runner.state_mut().apply(ShellAction::OpenSearch);
+            runner.invalidate();
+            runner.settle();
+            assert_eq!(
+                element(&runner.elements(), "search-palette").len(),
+                1,
+                "{width} search-palette"
+            );
+            runner.state_mut().apply(ShellAction::DismissTopOverlay);
             runner.open(ShellRoute::History);
             runner.paste_content(content());
             assert!(runner.state().composer_images.is_empty());
@@ -677,6 +655,39 @@ return ui.root {{
         );
     }
 
+    fn register_composer_layout(
+        roots: &mut Roots,
+        id: ClientContribution,
+        bottom: bool,
+    ) {
+        let order = if bottom {
+            "{composer, nav}"
+        } else {
+            "{nav, composer}"
+        };
+        let source = format!(
+            r#"
+local ui = require("heiko").ui
+return ui.root {{
+    id = "root",
+    render = function(_, nav, _, children)
+        local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
+        local composer = children.composer or ui.stack({{}})
+        return ui.stack({order})
+    end,
+}}
+"#
+        );
+        roots
+            .register_luau(
+                id,
+                1,
+                [("client".into(), source)].into(),
+                "client".into(),
+            )
+            .unwrap();
+    }
+
     #[test]
     fn client_legacy_body_keeps_editor_and_ime_active_across_layout_changes() {
         let mut workspace =
@@ -699,8 +710,8 @@ return ui.root {{
         let mut roots = Roots::default();
         let above = root("above");
         let below = root("below");
-        register_layout(&mut roots, above.clone(), false);
-        register_layout(&mut roots, below.clone(), true);
+        register_composer_layout(&mut roots, above.clone(), false);
+        register_composer_layout(&mut roots, below.clone(), true);
         let mut runner = RuneScreenRunner::with_root(
             RuneShellState::from_workspace(workspace, 1440.0),
             (1440.0, 900.0),
@@ -769,12 +780,7 @@ return ui.root {{
         runner.invalidate();
         runner.settle();
         assert_eq!(runner.root(), Choice::Installed(below.clone()));
-        assert!(
-            runner
-                .elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some("setup-root"))
-        );
+        let _ = navigation(&runner.elements());
         runner.state_mut().navigate_workspace(Route::inbox());
         runner.invalidate();
         runner.settle();

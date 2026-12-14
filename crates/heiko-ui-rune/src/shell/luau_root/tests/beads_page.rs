@@ -15,7 +15,7 @@ use heiko_ui_state::{
 };
 use rune::TextEdit;
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::beads_page;
 
 const BEADS_ROOT: &str = r#"
@@ -25,7 +25,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.beads_page then
         return beads_page.render(window.beads_page, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -65,52 +65,6 @@ fn workspace_with_projects(active: &str) -> HeadlessWorkspace {
     ws
 }
 
-fn install_beads_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), BEADS_ROOT.into()),
-                (
-                    "beads-page".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/beads-page.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_visible_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
-}
-
 #[test]
 fn client_beads_page_synthetic_project_export_and_import_into_disposable_target()
  {
@@ -119,7 +73,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
         1280.0,
     );
     beads_page::set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
-    install_beads_root(&mut state);
+    install_default_root_with(&mut state, BEADS_ROOT, &["beads-page"]);
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
     runner.settle();
@@ -175,8 +129,8 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
             other => panic!("expected Ready export, got {other:?}"),
         }
     }
-    assert!(has_visible_text(&runner, "Target project: Alpha (alpha)"));
-    assert!(has_visible_text(&runner, "\"id\":\"is-1\""));
+    assert!(has_text_substr(&runner, "Target project: Alpha (alpha)"));
+    assert!(has_text_substr(&runner, "\"id\":\"is-1\""));
 
     // Switch to disposable target project and paste the exported JSONL.
     runner
@@ -193,7 +147,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     runner.invalidate();
     runner.settle();
 
-    assert!(has_visible_text(
+    assert!(has_text_substr(
         &runner,
         "Target project: Disposable (disposable)"
     ));
@@ -202,7 +156,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     runner.state_mut().take_workspace_events();
     click_label(&mut runner, "Import JSONL");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_visible_text(
+    assert!(has_text_substr(
         &runner,
         "Import 2 lines into project disposable?"
     ));
@@ -240,7 +194,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     );
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "line 2 is not an issue"));
+    assert!(has_text_substr(&runner, "line 2 is not an issue"));
     assert_eq!(
         runner
             .state()
@@ -263,7 +217,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     );
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "Imported 2 issues."));
+    assert!(has_text_substr(&runner, "Imported 2 issues."));
     assert_eq!(
         runner
             .state()
@@ -283,7 +237,7 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
         1280.0,
     );
     beads_page::set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
-    install_beads_root(&mut state);
+    install_default_root_with(&mut state, BEADS_ROOT, &["beads-page"]);
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
     runner.settle();
@@ -351,8 +305,8 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
         .navigate_workspace(beads_route("ungranted"));
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "Project access is unavailable."));
-    assert!(!has_visible_text(&runner, "\"id\":\"is-1\""));
+    assert!(has_text_substr(&runner, "Project access is unavailable."));
+    assert!(!has_text_substr(&runner, "\"id\":\"is-1\""));
     assert!(button_by_label(&runner, "Import JSONL").is_none());
 
     // 3. Explicit truncation for oversized export and rejection of oversized import.
@@ -367,8 +321,8 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
     beads_page::set_export_snapshot(runner.state_mut(), "alpha", &oversized);
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "Truncated"));
-    assert!(has_visible_text(&runner, "Export truncated at 512 KiB"));
+    assert!(has_text_substr(&runner, "Truncated"));
+    assert!(has_text_substr(&runner, "Export truncated at 512 KiB"));
 
     // Oversized import is rejected without emitting PluginAct and preserves input.
     if button_by_label(&runner, "Cancel").is_some() {
@@ -384,7 +338,7 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
     runner.state_mut().take_workspace_events();
     click_label(&mut runner, "Import JSONL");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_visible_text(&runner, "512 KiB limit"));
+    assert!(has_text_substr(&runner, "512 KiB limit"));
     assert_eq!(
         runner
             .state()
@@ -415,7 +369,7 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
         assert!(!matches!(view.export, ExportState::Ready { .. }));
         assert_eq!(view.import_phase, ImportPhase::Idle);
     }
-    assert!(has_visible_text(&runner, "Offline"));
+    assert!(has_text_substr(&runner, "Offline"));
     assert!(button_by_label(&runner, "Refresh export").is_none());
     assert!(button_by_label(&runner, "Import JSONL").is_none());
 }

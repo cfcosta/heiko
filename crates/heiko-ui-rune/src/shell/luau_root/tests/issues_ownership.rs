@@ -4,13 +4,7 @@ use std::{
 };
 
 use heiko_crdt::dot::{Hlc, ReplicaId};
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    contract::FieldType,
-    read::FieldValue,
-};
+use heiko_ui_client::{contract::FieldType, read::FieldValue};
 use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_state::{
     class_a::ClassAState,
@@ -18,64 +12,15 @@ use heiko_ui_state::{
     route::IssuesView,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
-
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
 
 #[test]
 fn client_issues_ownership_dual_root_views_and_fault_rejection() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
-    let body_fault = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-issues-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            body_fault.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted issues root");
+    let installed = register_default_root(&mut roots);
+    let body_fault =
+        register_body_fallback_root(&mut roots, "faulted-issues-root");
 
     let routes = [
         Route::Issues {

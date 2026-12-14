@@ -23,7 +23,7 @@ use heiko_ui_plugin::{ENTRY, tree::Node};
 use heiko_ui_state::{
     plugins::Origin,
     route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
@@ -32,12 +32,13 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
+    plugin_helpers::{catalog_plugin_data_raw, emit_plugin_act},
     scoped_plugin::{Mounted, Scope},
 };
 use crate::{
     RuneShellState,
+    plugin_page::{local_plugin_page, plugin_page_width},
     plugins,
-    screens::{local_plugin_page, plugin_page_width},
 };
 
 pub(super) const APPROVAL_SLOT: &str =
@@ -100,12 +101,7 @@ impl PluginDetails {
             return None;
         }
 
-        let managed = workspace
-            .synced
-            .catalog
-            .plugin_data
-            .get(MANAGER)
-            .map(|value| value.json());
+        let managed = catalog_plugin_data_raw(workspace, MANAGER);
         let raw_entries = managed
             .and_then(|data| data.get("plugins"))
             .and_then(Value::as_array);
@@ -256,18 +252,10 @@ impl PluginDetails {
                 if summary.standing == StandingKind::Waiting
                     && let Some(approval_digest) = raw_digest
                 {
-                    let raw_grown = raw
-                        .get("standing")
-                        .and_then(|s| s.get("grown"))
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect::<Vec<_>>();
                     approval = Some(ApprovalTarget {
                         plugin: summary.name.clone(),
                         digest: approval_digest.to_owned(),
-                        grown: raw_grown,
+                        grown: standing_grown(raw.get("standing")),
                         keeps_earlier: summary.keeps_earlier,
                     });
                 }
@@ -514,52 +502,30 @@ impl PluginDetails {
                 let Some(target) = self.packages.get(id) else {
                     return;
                 };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: MANAGER.to_owned(),
-                        action: json!({
-                            "act": "set_enabled",
-                            "plugin": target.name,
-                            "enabled": enabled,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    MANAGER,
+                    json!({
+                        "act": "set_enabled",
+                        "plugin": target.name,
+                        "enabled": enabled,
+                    }),
                 );
             }
-            Action::ForkBuiltIn { id } => {
+            Action::ForkBuiltIn { id } | Action::RevertBuiltIn { id } => {
                 let Some(target) = self.packages.get(id) else {
                     return;
                 };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: MANAGER.to_owned(),
-                        action: json!({
-                            "act": "fork_built_in",
-                            "plugin": target.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
-                );
-            }
-            Action::RevertBuiltIn { id } => {
-                let Some(target) = self.packages.get(id) else {
-                    return;
-                };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: MANAGER.to_owned(),
-                        action: json!({
-                            "act": "revert_built_in",
-                            "plugin": target.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                let act =
+                    if matches!(binding.action, Action::ForkBuiltIn { .. }) {
+                        "fork_built_in"
+                    } else {
+                        "revert_built_in"
+                    };
+                emit_plugin_act(
+                    state,
+                    MANAGER,
+                    json!({ "act": act, "plugin": target.name }),
                 );
             }
             Action::WritePlugin {} => {
@@ -595,77 +561,69 @@ pub(super) fn approve_if_current(
             return false;
         }
         let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-        let Some(entries) = workspace
-            .synced
-            .catalog
-            .plugin_data
-            .get(MANAGER)
-            .and_then(|value| value.json().get("plugins"))
+        let Some(entries) = catalog_plugin_data_raw(workspace, MANAGER)
+            .and_then(|value| value.get("plugins"))
             .and_then(Value::as_array)
         else {
             return false;
         };
         entries.iter().any(|entry| {
-            let name_ok = entry.get("name").and_then(Value::as_str)
-                == Some(expected.plugin.as_str());
+            let name_ok =
+                json_str(entry, "name") == Some(expected.plugin.as_str());
             let id_ok =
                 requested_id.is_none_or(|wanted| entry_id(entry) == wanted);
-            let digest_ok =
-                entry.get("approval_digest").and_then(Value::as_str)
-                    == Some(expected.digest.as_str());
+            let digest_ok = json_str(entry, "approval_digest")
+                == Some(expected.digest.as_str());
             let standing = entry.get("standing");
-            let waiting_ok = standing
-                .and_then(|s| s.get("state"))
-                .and_then(Value::as_str)
-                == Some("waiting");
-            let live_grown: Vec<String> = standing
-                .and_then(|s| s.get("grown"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
+            let waiting_ok =
+                standing.and_then(|s| json_str(s, "state")) == Some("waiting");
             name_ok
                 && id_ok
                 && digest_ok
                 && waiting_ok
-                && live_grown == expected.grown
+                && standing_grown(standing) == expected.grown
         })
     });
     if !matches_live {
         return false;
     }
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: MANAGER.to_owned(),
-            action: json!({
-                "act": "allow",
-                "plugin": expected.plugin,
-                "digest": expected.digest,
-                "grown": expected.grown,
-            }),
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
+    emit_plugin_act(
+        state,
+        MANAGER,
+        json!({
+            "act": "allow",
+            "plugin": expected.plugin,
+            "digest": expected.digest,
+            "grown": expected.grown,
+        }),
+    );
     true
 }
 
+fn json_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn json_bool(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn standing_grown(standing: Option<&Value>) -> Vec<String> {
+    standing
+        .and_then(|s| s.get("grown"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
 fn entry_id(entry: &Value) -> String {
-    let name = entry
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let version = entry
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let approval_digest = entry
-        .get("approval_digest")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    digest((name, version, approval_digest))
+    digest((
+        json_str(entry, "name").unwrap_or_default(),
+        json_str(entry, "version").unwrap_or_default(),
+        json_str(entry, "approval_digest").unwrap_or_default(),
+    ))
 }
 
 fn project_summary(entry: &Value) -> Option<PackageSummary> {
@@ -674,28 +632,18 @@ fn project_summary(entry: &Value) -> Option<PackageSummary> {
         return None;
     }
     let description = sanitize_diagnostic(
-        entry
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
+        json_str(entry, "description").unwrap_or_default(),
         180,
     );
-    let version = entry
-        .get("version")
-        .and_then(Value::as_str)
+    let version = json_str(entry, "version")
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| capped(v, 64));
-    let approval_digest = entry
-        .get("approval_digest")
-        .and_then(Value::as_str)
-        .filter(|d| !d.is_empty());
+    let approval_digest =
+        json_str(entry, "approval_digest").filter(|d| !d.is_empty());
 
     let standing_obj = entry.get("standing");
-    let standing = match standing_obj
-        .and_then(|s| s.get("state"))
-        .and_then(Value::as_str)
-    {
+    let standing = match standing_obj.and_then(|s| json_str(s, "state")) {
         Some("active") => StandingKind::Active,
         Some("waiting") => StandingKind::Waiting,
         Some("failing") => StandingKind::Failing,
@@ -706,31 +654,18 @@ fn project_summary(entry: &Value) -> Option<PackageSummary> {
     let standing_label = standing_label(standing).to_owned();
 
     let grown = if standing == StandingKind::Waiting {
-        standing_obj
-            .and_then(|s| s.get("grown"))
-            .and_then(Value::as_array)
+        standing_grown(standing_obj)
             .into_iter()
-            .flatten()
             .take(MAX_ITEMS)
-            .filter_map(Value::as_str)
-            .map(sanitize_reach_text)
+            .map(|item| sanitize_reach_text(&item))
             .collect()
     } else {
         Vec::new()
     };
 
-    let keeps_earlier = entry
-        .get("keeps_earlier")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let built_in = entry
-        .get("built_in")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let overrides_built_in = entry
-        .get("overrides_built_in")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let keeps_earlier = json_bool(entry, "keeps_earlier");
+    let built_in = json_bool(entry, "built_in");
+    let overrides_built_in = json_bool(entry, "overrides_built_in");
 
     let tests = entry
         .get("tests")
@@ -738,10 +673,7 @@ fn project_summary(entry: &Value) -> Option<PackageSummary> {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let total_tests = tests.len();
-    let passed_tests = tests
-        .iter()
-        .filter(|t| t.get("passed").and_then(Value::as_bool).unwrap_or(false))
-        .count();
+    let passed_tests = tests.iter().filter(|t| json_bool(t, "passed")).count();
     let failed_tests = total_tests.saturating_sub(passed_tests);
 
     let id = entry_id(entry);
@@ -863,64 +795,50 @@ fn reaches_from_json(declaration: &Value, plugin: &str) -> Vec<String> {
     let Some(uses) = declaration.get("uses").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let flag = |k: &str| uses.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let str_list = |k: &str| {
+        uses.get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    };
     let mut out = Vec::new();
-    if let Some(tools) = uses.get("tools").and_then(Value::as_array) {
-        for tool in tools.iter().filter_map(Value::as_str) {
-            out.push(format!("the `{}` tool", capped(tool, 80)));
+    for tool in str_list("tools") {
+        out.push(format!("the `{}` tool", capped(tool, 80)));
+    }
+    for (key, label) in [
+        ("archive", "files of what it cuts"),
+        ("decide", "The decider"),
+        ("infer", "`infer`"),
+        ("store", "a store of its own"),
+        ("transcript", "reading the run's conversation"),
+    ] {
+        if flag(key) {
+            out.push(label.into());
         }
     }
-    if uses
-        .get("archive")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        out.push("files of what it cuts".into());
+    for folder in str_list("files") {
+        out.push(folder_words(folder));
     }
-    if uses.get("decide").and_then(Value::as_bool).unwrap_or(false) {
-        out.push("The decider".into());
-    }
-    if uses.get("infer").and_then(Value::as_bool).unwrap_or(false) {
-        out.push("`infer`".into());
-    }
-    if uses.get("store").and_then(Value::as_bool).unwrap_or(false) {
-        out.push("a store of its own".into());
-    }
-    if uses
-        .get("transcript")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        out.push("reading the run's conversation".into());
-    }
-    if let Some(files) = uses.get("files").and_then(Value::as_array) {
-        for folder in files.iter().filter_map(Value::as_str) {
-            out.push(folder_words(folder));
+    for folder in str_list("writes") {
+        if !is_own_folder(plugin, folder) {
+            out.push(folder_words(folder).replacen("reading", "writing", 1));
         }
     }
-    if let Some(writes) = uses.get("writes").and_then(Value::as_array) {
-        for folder in writes.iter().filter_map(Value::as_str) {
-            if !is_own_folder(plugin, folder) {
-                out.push(
-                    folder_words(folder).replacen("reading", "writing", 1),
-                );
-            }
+    for (key, label) in [
+        ("chats", "waking chats"),
+        ("agents", "reaching autonomous agents"),
+    ] {
+        if flag(key) {
+            out.push(label.into());
         }
     }
-    if uses.get("chats").and_then(Value::as_bool).unwrap_or(false) {
-        out.push("waking chats".into());
+    for host in str_list("network") {
+        out.push(format!("reaching `{}`", capped(host, 120)));
     }
-    if uses.get("agents").and_then(Value::as_bool).unwrap_or(false) {
-        out.push("reaching autonomous agents".into());
-    }
-    if let Some(network) = uses.get("network").and_then(Value::as_array) {
-        for host in network.iter().filter_map(Value::as_str) {
-            out.push(format!("reaching `{}`", capped(host, 120)));
-        }
-    }
-    if let Some(secrets) = uses.get("secrets").and_then(Value::as_array) {
-        for secret in secrets.iter().filter_map(Value::as_str) {
-            out.push(format!("the secret `{}`", capped(secret, 80)));
-        }
+    for secret in str_list("secrets") {
+        out.push(format!("the secret `{}`", capped(secret, 80)));
     }
     out.truncate(MAX_ITEMS);
     out
@@ -994,22 +912,25 @@ fn sanitize_reach_text(raw: &str) -> String {
 }
 
 fn is_private_path(token: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "/home/",
+        "/Users/",
+        "/root/",
+        "/tmp/",
+        "/var/",
+        "/etc/",
+        "/private/",
+        "~/",
+        "file://",
+        "\\\\",
+    ];
     let clean = token.trim_matches(|c: char| {
         matches!(
             c,
             '`' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';' | ':'
         )
     });
-    clean.starts_with("/home/")
-        || clean.starts_with("/Users/")
-        || clean.starts_with("/root/")
-        || clean.starts_with("/tmp/")
-        || clean.starts_with("/var/")
-        || clean.starts_with("/etc/")
-        || clean.starts_with("/private/")
-        || clean.starts_with("~/")
-        || clean.starts_with("file://")
-        || clean.starts_with("\\\\")
+    PREFIXES.iter().any(|prefix| clean.starts_with(prefix))
         || (clean.len() >= 3
             && clean.as_bytes()[0].is_ascii_alphabetic()
             && clean.as_bytes()[1] == b':'
@@ -1017,14 +938,16 @@ fn is_private_path(token: &str) -> bool {
 }
 
 fn looks_like_source_line(line: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "```",
+        "local ",
+        "function ",
+        "return heiko.plugin",
+        "heiko.plugin",
+        "require(",
+    ];
     let trimmed = line.trim_start();
-    trimmed.starts_with("```")
-        || trimmed.starts_with("local ")
-        || trimmed.starts_with("function ")
-        || trimmed.starts_with("return heiko.plugin")
-        || trimmed.starts_with("heiko.plugin")
-        || trimmed.starts_with("require(")
-        || trimmed == "end"
+    trimmed == "end" || PREFIXES.iter().any(|p| trimmed.starts_with(p))
 }
 
 /// Strips embedded plugin source snippets and private host filesystem paths

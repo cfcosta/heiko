@@ -210,7 +210,7 @@ impl ComposerContext {
         let target_run_id = target_run.as_ref().map(|run| run.id.clone());
         let revision = digest((
             mode,
-            route_key(&route),
+            format!("{route:?}"),
             &project_name,
             target_run_id.as_ref().map(|id| id.0.as_ref()),
             &picked_issue,
@@ -299,73 +299,44 @@ impl ComposerContext {
         prompt: &str,
     ) -> AnswerDispatch {
         let live = Self::capture(state, self.mode);
-        match (&self.answer_target, &live.answer_target) {
-            (Some(captured), Some(current)) => {
-                if !self.scope.active(state)
-                    || self.target_run != live.target_run
-                    || captured != current
-                {
-                    return AnswerDispatch::RejectedStale;
-                }
-                let mut args = match current.answer.args.clone() {
-                    serde_json::Value::Object(map) => map,
-                    _ => serde_json::Map::new(),
-                };
-                args.insert(
-                    "text".to_owned(),
-                    serde_json::Value::String(prompt.to_owned()),
-                );
-                let origin = Origin {
-                    run: Some(current.run_id.clone()),
-                    params: Default::default(),
-                };
-                state.clear_composer_draft_in_workspace();
-                dispatch_plugin_action(
-                    state,
-                    current.owner,
-                    &current.answer.action,
-                    &serde_json::Value::Object(args),
-                    &origin,
-                );
-                AnswerDispatch::Dispatched
-            }
-            (Some(_), None) => AnswerDispatch::RejectedStale,
-            (None, Some(current)) => {
-                if self.target_run != live.target_run {
-                    return AnswerDispatch::RejectedStale;
-                }
-                let mut args = match current.answer.args.clone() {
-                    serde_json::Value::Object(map) => map,
-                    _ => serde_json::Map::new(),
-                };
-                args.insert(
-                    "text".to_owned(),
-                    serde_json::Value::String(prompt.to_owned()),
-                );
-                let origin = Origin {
-                    run: Some(current.run_id.clone()),
-                    params: Default::default(),
-                };
-                state.clear_composer_draft_in_workspace();
-                dispatch_plugin_action(
-                    state,
-                    current.owner,
-                    &current.answer.action,
-                    &serde_json::Value::Object(args),
-                    &origin,
-                );
-                AnswerDispatch::Dispatched
-            }
-            (None, None) => {
-                if self.target_run != live.target_run
-                    || !self.scope.active(state)
-                {
-                    AnswerDispatch::RejectedStale
-                } else {
-                    AnswerDispatch::NotAnAnswer
-                }
-            }
+        let Some(current) = live.answer_target else {
+            return if self.answer_target.is_some()
+                || self.target_run != live.target_run
+                || !self.scope.active(state)
+            {
+                AnswerDispatch::RejectedStale
+            } else {
+                AnswerDispatch::NotAnAnswer
+            };
+        };
+        if self.target_run != live.target_run
+            || self.answer_target.as_ref().is_some_and(|captured| {
+                !self.scope.active(state) || captured != &current
+            })
+        {
+            return AnswerDispatch::RejectedStale;
         }
+        let mut args = match current.answer.args.clone() {
+            serde_json::Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        args.insert(
+            "text".to_owned(),
+            serde_json::Value::String(prompt.to_owned()),
+        );
+        let origin = Origin {
+            run: Some(current.run_id.clone()),
+            params: Default::default(),
+        };
+        state.clear_composer_draft_in_workspace();
+        dispatch_plugin_action(
+            state,
+            current.owner,
+            &current.answer.action,
+            &serde_json::Value::Object(args),
+            &origin,
+        );
+        AnswerDispatch::Dispatched
     }
 
     /// Names of all sealed plugin child mounts exposed by this snapshot in
@@ -533,8 +504,4 @@ fn resolve_target_run(
                 .cloned()
         }
     }
-}
-
-fn route_key(route: &Route) -> String {
-    format!("{route:?}")
 }

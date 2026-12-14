@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const PANEL_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -19,35 +19,13 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.agent_panel then
         return agent_panel.render(window.agent_panel, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 const DIAGNOSTIC_CANARY: &str = "PRIVATE_DIAGNOSTIC_CANARY_362";
 const SECRET_CANARY: &str = "PRIVATE_SECRET_CANARY_362";
 const ACTOR_CANARY: &str = "PRIVATE_ACTOR_PTR_362";
-
-fn install_panel_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), PANEL_ROOT.into()),
-                (
-                    "agent-panel".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agent-panel.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn long_event_message() -> String {
     let long_payload = format!(
@@ -157,27 +135,6 @@ fn make_run(id: &str, project: &str, items: Vec<Item>) -> RunView {
     run
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing agent panel control {key:?}"))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
 fn setup_runner(
     width: f32,
     catalog: Catalog,
@@ -193,16 +150,10 @@ fn setup_runner(
     }
     state.navigate_workspace(Route::Run(RunId(active_run.into())));
     state.take_workspace_events();
-    install_panel_root(&mut state);
+    install_default_root_with(&mut state, PANEL_ROOT, &["agent-panel"]);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("agent panel root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 

@@ -27,7 +27,11 @@ use rune::{El, TextEdit, col, edit_access, text_input};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{local_ui_get, local_ui_set, plugin_input_text},
+};
 use crate::{
     RuneShellState,
     plugins::{
@@ -94,11 +98,7 @@ fn read_stored_feedback(
     project: &str,
     issue: &str,
 ) -> Option<StoredFeedback> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&feedback_key(project, issue)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, UI_NAMESPACE, &feedback_key(project, issue))
 }
 
 fn write_stored_feedback(
@@ -107,13 +107,7 @@ fn write_stored_feedback(
     issue: &str,
     stored: &StoredFeedback,
 ) {
-    if let Ok(value) = serde_json::to_value(stored) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(feedback_key(project, issue), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, feedback_key(project, issue), stored);
 }
 
 /// Records the host's completion or rejection for a tracked triage action.
@@ -196,13 +190,12 @@ fn dispatch_triage_action(
                 issue: issue.to_owned(),
                 label: label.clone(),
             };
-            if let Ok(value) = serde_json::to_value(&pending) {
-                state
-                    .local_plugin_ui
-                    .entry(UI_NAMESPACE)
-                    .or_default()
-                    .insert(pending_key(plugin, &request), value);
-            }
+            local_ui_set(
+                state,
+                UI_NAMESPACE,
+                pending_key(plugin, &request),
+                &pending,
+            );
             write_stored_feedback(
                 state,
                 project,
@@ -526,11 +519,12 @@ impl IssueTriage {
                     .map(str::to_owned)
                     .or_else(|| {
                         offered.needs_reason.then(|| {
-                            state
-                                .plugin_inputs
-                                .get(&reason_input_key(project, issue))
-                                .map(|edit| edit.text.trim().to_owned())
-                                .unwrap_or_default()
+                            plugin_input_text(
+                                state,
+                                &reason_input_key(project, issue),
+                            )
+                            .trim()
+                            .to_owned()
                         })
                     })
                     .filter(|text| !text.is_empty());
@@ -554,25 +548,8 @@ impl IssueTriage {
                 issue,
                 move_id,
                 base,
-            } => {
-                let Some(proposal) =
-                    live.resolved_proposals.iter().find(|card| {
-                        card.id == *move_id && card.base_column == *base
-                    })
-                else {
-                    return;
-                };
-                dispatch_triage_action(
-                    state,
-                    live.plugin,
-                    project,
-                    issue,
-                    &proposal.confirm_action,
-                    &proposal.confirm_args,
-                    proposal.confirm_label.clone(),
-                );
             }
-            Action::RefuseProposal {
+            | Action::RefuseProposal {
                 project,
                 issue,
                 move_id,
@@ -585,14 +562,29 @@ impl IssueTriage {
                 else {
                     return;
                 };
+                let (action, args, label) =
+                    if matches!(binding.action, Action::ConfirmProposal { .. })
+                    {
+                        (
+                            &proposal.confirm_action,
+                            &proposal.confirm_args,
+                            &proposal.confirm_label,
+                        )
+                    } else {
+                        (
+                            &proposal.refuse_action,
+                            &proposal.refuse_args,
+                            &proposal.refuse_label,
+                        )
+                    };
                 dispatch_triage_action(
                     state,
                     live.plugin,
                     project,
                     issue,
-                    &proposal.refuse_action,
-                    &proposal.refuse_args,
-                    proposal.refuse_label.clone(),
+                    action,
+                    args,
+                    label.clone(),
                 );
             }
         }

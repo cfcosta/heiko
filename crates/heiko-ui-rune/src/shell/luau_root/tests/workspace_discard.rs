@@ -11,7 +11,7 @@ use heiko_ui_state::{
     route::Route,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const DISCARD_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -20,7 +20,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.workspace_discard then
         return workspace_discard.render(window.workspace_discard, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -38,31 +38,9 @@ return ui.root { id = "window", render = function(window, nav, body)
             "ws-btn-synthetic-confirm"
         )
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_workspace_discard_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), DISCARD_ROOT.into()),
-                (
-                    "workspace-discard".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-discard.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn multi_repo_snapshot(
     project: &str,
@@ -125,62 +103,18 @@ fn multi_repo_dirty_files() -> Vec<ProjectWorkspaceDirtyFile> {
     ]
 }
 
-fn discard_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
-}
-
 fn setup_runner(
     width: f32,
     snap: ProjectWorkspaceSnapshot,
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
-    install_workspace_discard_root(&mut state);
+    install_default_root_with(&mut state, DISCARD_ROOT, &["workspace-discard"]);
     state.navigate_workspace(Route::Workspace);
     state.apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("workspace discard root should be installed");
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -196,36 +130,21 @@ fn client_workspace_discard_offer_cancel_reopen_confirm_multi_repo_and_compact()
         1,
     );
     let expected_scope = snap.discard_scope();
-    let (mut runner, live) = setup_runner(1440.0, snap);
+    let (mut runner, _live) = setup_runner(1440.0, snap);
 
     // Active owner is heiko-default-root/window with zero legacy fallback and zero initial events.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(
-            !super::frame_has_key(
-                rendered.frame.plan.root(),
-                "legacy-root-body"
-            ),
-            "workspace discard route should not fall back to legacy-root-body"
-        );
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // 1. Open discard prompt via Luau Offer action -> zero events, trusted confirm slot mounted.
     click_label(&mut runner, "Discard");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_text(
+    assert!(has_text_substr(
         &runner,
         "Discard 2 files across 2 repositories and 1 saved change?"
     ));
-    assert!(has_text(&runner, "api/src/retry.rs"));
-    assert!(has_text(&runner, "web/src/app.ts"));
+    assert!(has_text_substr(&runner, "api/src/retry.rs"));
+    assert!(has_text_substr(&runner, "web/src/app.ts"));
     assert!(button_by_label(&runner, "Confirm discard").is_some());
 
     // 2. Cancel via Luau Cancel action -> zero events, trusted confirm slot unmounted.
@@ -275,7 +194,7 @@ fn client_workspace_discard_revalidates_on_added_file_or_changed_revision_and_bl
     click_label(&mut runner, "Discard");
     assert!(runner.state_mut().take_workspace_events().is_empty());
     assert!(button_by_label(&runner, "Confirm discard").is_some());
-    let stale_cancel = discard_handle(&live, "ws-btn-cancel-discard");
+    let stale_cancel = control_handle(&live, "ws-btn-cancel-discard");
 
     let mut files_with_added = multi_repo_dirty_files();
     files_with_added.push(ProjectWorkspaceDirtyFile {
@@ -309,7 +228,7 @@ fn client_workspace_discard_revalidates_on_added_file_or_changed_revision_and_bl
     runner.invalidate();
     runner.settle();
     assert!(button_by_label(&runner, "Confirm discard").is_none());
-    assert!(has_text(
+    assert!(has_text_substr(
         &runner,
         "Your changes updated — review the latest changes before discarding."
     ));
@@ -339,7 +258,7 @@ fn client_workspace_discard_revalidates_on_added_file_or_changed_revision_and_bl
     runner.invalidate();
     runner.settle();
     assert!(button_by_label(&runner, "Confirm discard").is_none());
-    assert!(has_text(
+    assert!(has_text_substr(
         &runner,
         "Your changes updated — review the latest changes before discarding."
     ));
@@ -368,15 +287,12 @@ fn client_workspace_discard_revalidates_on_added_file_or_changed_revision_and_bl
 
     // Synthetic Luau confirm action must be rejected by the client contract and emit zero events.
     let mut hostile_state = workspace(1440.0);
-    let hostile_root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("hostile-discard-root"),
-            [("client".into(), SYNTHETIC_CONFIRM_ROOT.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    hostile_state.install_local_root(hostile_root).unwrap();
+    install_package_root_with(
+        &mut hostile_state,
+        "hostile-discard-root",
+        SYNTHETIC_CONFIRM_ROOT,
+        &[],
+    );
     hostile_state.navigate_workspace(Route::Workspace);
     hostile_state.apply_host_update(
         &HostUpdate::ProjectWorkspace(Box::new(multi_repo_snapshot(

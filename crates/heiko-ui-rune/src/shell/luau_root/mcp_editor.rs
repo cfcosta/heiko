@@ -25,16 +25,26 @@ use heiko_ui_client::{
         redact_validation_error,
     },
 };
-use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
+use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_state::{
     route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::{El, TextEdit, edit_access, row, text_input};
+use rune::El;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::canonical_digest as digest;
+use super::{
+    canonical_digest as digest,
+    plugin_helpers::{
+        PluginInputBoxSpec,
+        draw_plugin_input_box,
+        local_ui_get_or_default,
+        local_ui_set,
+        plugin_input_set,
+        plugin_input_text,
+    },
+};
 use crate::{RuneShellState, plugins::plugin_input_key};
 
 pub(super) const NAME_SLOT: &str = CLIENT_NAME_SLOT;
@@ -65,6 +75,29 @@ struct ScopedEditorState {
     pending_save: Option<PendingSave>,
 }
 
+impl ScopedEditorState {
+    fn reset_draft(&mut self, mode: Option<Mode>, initial_digest: String) {
+        self.mode = mode;
+        self.draft_version = self.draft_version.saturating_add(1);
+        self.initial_digest = initial_digest;
+        self.validation = ValidationState::Unchecked;
+        self.validation_error = None;
+        self.request_token = None;
+        if !matches!(self.phase, SavePhase::Saving { .. }) {
+            self.phase = SavePhase::Idle;
+        }
+    }
+
+    fn set_invalid(&mut self, message: String) {
+        self.validation = ValidationState::Invalid {
+            message: message.clone(),
+        };
+        self.validation_error = Some(message);
+        self.phase = SavePhase::Idle;
+        self.request_token = None;
+    }
+}
+
 #[derive(PartialEq)]
 pub(super) struct McpEditor {
     pub(super) view: View,
@@ -92,12 +125,7 @@ fn entry_input_field_key(scope: &Scope) -> String {
 }
 
 fn load_scoped(state: &RuneShellState, scope: &Scope) -> ScopedEditorState {
-    state
-        .local_plugin_ui
-        .get(PLUGIN)
-        .and_then(|map| map.get(&state_key(scope)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
+    local_ui_get_or_default(state, PLUGIN, &state_key(scope))
 }
 
 fn store_scoped(
@@ -105,21 +133,7 @@ fn store_scoped(
     scope: &Scope,
     scoped: &ScopedEditorState,
 ) {
-    if let Ok(value) = serde_json::to_value(scoped) {
-        state
-            .local_plugin_ui
-            .entry(PLUGIN)
-            .or_default()
-            .insert(state_key(scope), value);
-    }
-}
-
-fn draft_text(state: &RuneShellState, field_key: &str) -> String {
-    state
-        .plugin_inputs
-        .get(field_key)
-        .map(|edit| edit.text.clone())
-        .unwrap_or_default()
+    local_ui_set(state, PLUGIN, state_key(scope), scoped);
 }
 
 fn draft_digest(name: &str, entry: &str) -> String {
@@ -132,12 +146,8 @@ fn set_draft_inputs(
     name: String,
     entry: String,
 ) {
-    state
-        .plugin_inputs
-        .insert(name_input_field_key(scope), TextEdit::new(name));
-    state
-        .plugin_inputs
-        .insert(entry_input_field_key(scope), TextEdit::new(entry).secure());
+    plugin_input_set(state, name_input_field_key(scope), name, false);
+    plugin_input_set(state, entry_input_field_key(scope), entry, true);
 }
 
 fn clear_draft_inputs(state: &mut RuneShellState, scope: &Scope) {
@@ -349,38 +359,23 @@ pub(super) fn draw_name_input(
     scope: &Scope,
     theme: &Theme,
 ) -> El {
-    let field_key = name_input_field_key(scope);
-    let fallback = TextEdit::new("");
-    let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
-    let edit_key = field_key.clone();
     let scope_for_change = scope.clone();
-    row()
-        .w_full()
-        .min_w(0.0)
-        .h(size::BUTTON_MEDIUM)
-        .px(sp(3.0))
-        .center_y()
-        .fill(theme.card)
-        .border(size::LINE, theme.border_strong)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(edit_ref, text_style(Type::CONTROL))
-                .key(format!("mcp-editor-name-input-{}", scope.key_suffix()))
-                .label("Server name")
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .color(theme.text)
-                .placeholder("Server name", theme.dim)
-                .on_edit(edit_access(move |s: &mut RuneShellState| {
-                    s.plugin_inputs
-                        .entry(edit_key.clone())
-                        .or_insert_with(|| TextEdit::new(""))
-                }))
-                .on_input_change(move |s: &mut RuneShellState, _tx| {
-                    bump_draft_version(s, &scope_for_change);
-                }),
-        )
+    draw_plugin_input_box(
+        state,
+        theme,
+        PluginInputBoxSpec {
+            field_key: name_input_field_key(scope),
+            dom_key: format!("mcp-editor-name-input-{}", scope.key_suffix()),
+            label: "Server name",
+            placeholder: "Server name",
+            secure: false,
+            single_line: true,
+            min_height: None,
+        },
+        Some(move |s: &mut RuneShellState| {
+            bump_draft_version(s, &scope_for_change);
+        }),
+    )
 }
 
 /// Renders the trusted native server-config `text_input` mounted in
@@ -390,37 +385,43 @@ pub(super) fn draw_entry_input(
     scope: &Scope,
     theme: &Theme,
 ) -> El {
-    let field_key = entry_input_field_key(scope);
-    let fallback = TextEdit::new("").secure();
-    let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
-    let edit_key = field_key.clone();
     let scope_for_change = scope.clone();
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(96.0)
-        .px(sp(3.0))
-        .py(sp(3.0))
-        .fill(theme.card)
-        .border(size::LINE, theme.border_strong)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(edit_ref, text_style(Type::BODY))
-                .key(format!("mcp-editor-entry-input-{}", scope.key_suffix()))
-                .label("Server configuration")
-                .grow(1.0)
-                .min_w(0.0)
-                .color(theme.text)
-                .placeholder("{\"url\": \"https://...\"}", theme.dim)
-                .on_edit(edit_access(move |s: &mut RuneShellState| {
-                    s.plugin_inputs
-                        .entry(edit_key.clone())
-                        .or_insert_with(|| TextEdit::new("").secure())
-                }))
-                .on_input_change(move |s: &mut RuneShellState, _tx| {
-                    bump_draft_version(s, &scope_for_change);
-                }),
-        )
+    draw_plugin_input_box(
+        state,
+        theme,
+        PluginInputBoxSpec {
+            field_key: entry_input_field_key(scope),
+            dom_key: format!("mcp-editor-entry-input-{}", scope.key_suffix()),
+            label: "Server configuration",
+            placeholder: "{\"url\": \"https://...\"}",
+            secure: true,
+            single_line: false,
+            min_height: Some(96.0),
+        },
+        Some(move |s: &mut RuneShellState| {
+            bump_draft_version(s, &scope_for_change);
+        }),
+    )
+}
+
+fn find_pending_save(
+    state: &RuneShellState,
+    request: &str,
+) -> Option<(String, ScopedEditorState)> {
+    state
+        .local_plugin_ui
+        .get(PLUGIN)?
+        .iter()
+        .find_map(|(key, value)| {
+            if !key.starts_with(STATE_PREFIX) {
+                return None;
+            }
+            let scoped =
+                serde_json::from_value::<ScopedEditorState>(value.clone())
+                    .ok()?;
+            (scoped.pending_save.as_ref()?.correlation.request_id == request)
+                .then(|| (key.clone(), scoped))
+        })
 }
 
 /// Records an intermediate transport ACK for an in-flight MCP save.
@@ -434,34 +435,14 @@ pub(crate) fn record_ack(
     if plugin != PLUGIN || request.is_empty() {
         return false;
     }
-    let Some(map) = state.local_plugin_ui.get_mut(PLUGIN) else {
+    let Some((key, mut scoped)) = find_pending_save(state, request) else {
         return false;
     };
-    let mut updated = None;
-    for (key, value) in map.iter() {
-        if !key.starts_with(STATE_PREFIX) {
-            continue;
-        }
-        let Ok(mut scoped) =
-            serde_json::from_value::<ScopedEditorState>(value.clone())
-        else {
-            continue;
-        };
-        if let Some(pending) = scoped.pending_save.as_mut()
-            && pending.correlation.request_id == request
-        {
-            pending.acked = true;
-            updated = Some((key.clone(), scoped));
-            break;
-        }
+    if let Some(pending) = scoped.pending_save.as_mut() {
+        pending.acked = true;
     }
-    if let Some((key, scoped)) = updated
-        && let Ok(value) = serde_json::to_value(scoped)
-    {
-        map.insert(key, value);
-        return true;
-    }
-    false
+    local_ui_set(state, PLUGIN, key, &scoped);
+    true
 }
 
 /// Correlates `HostUpdate::PluginActionFinished` against the exact 4-part key
@@ -476,21 +457,7 @@ pub(crate) fn finish_save(
         return false;
     }
     let window_id = state.with_workspace(|ws| ws.replica().to_string());
-    let matched: Option<(String, ScopedEditorState)> =
-        state.local_plugin_ui.get(PLUGIN).and_then(|map| {
-            map.iter().find_map(|(key, value)| {
-                if !key.starts_with(STATE_PREFIX) {
-                    return None;
-                }
-                let scoped =
-                    serde_json::from_value::<ScopedEditorState>(value.clone())
-                        .ok()?;
-                let pending = scoped.pending_save.as_ref()?;
-                (pending.correlation.request_id == request)
-                    .then(|| (key.clone(), scoped))
-            })
-        });
-    let Some((key, mut scoped)) = matched else {
+    let Some((key, mut scoped)) = find_pending_save(state, request) else {
         return false;
     };
     let Some(pending) = scoped.pending_save.take() else {
@@ -505,21 +472,14 @@ pub(crate) fn finish_save(
             scoped.draft_version,
         );
 
-    match error {
-        Some(err) => {
-            if exact_match {
+    if exact_match {
+        match error {
+            Some(err) => {
                 scoped.phase = SavePhase::Rejected {
                     message: redact_validation_error(err),
                 };
-            } else if matches!(
-                &scoped.phase,
-                SavePhase::Saving { request_id, .. } if request_id == request
-            ) {
-                scoped.phase = SavePhase::Idle;
             }
-        }
-        None => {
-            if exact_match {
+            None => {
                 clear_draft_inputs(state, &scope);
                 scoped.mode = None;
                 scoped.phase = SavePhase::Saved;
@@ -527,24 +487,18 @@ pub(crate) fn finish_save(
                 scoped.validation_error = None;
                 scoped.request_token = None;
                 scoped.initial_digest.clear();
-            } else if matches!(
-                &scoped.phase,
-                SavePhase::Saving { request_id, .. } if request_id == request
-            ) {
-                // User edited during save or cancelled & started a new draft:
-                // keep the newer draft intact and allow saving it.
-                scoped.phase = SavePhase::Idle;
             }
         }
+    } else if matches!(
+        &scoped.phase,
+        SavePhase::Saving { request_id, .. } if request_id == request
+    ) {
+        // User edited during save or cancelled & started a new draft:
+        // keep the newer draft intact and allow saving it.
+        scoped.phase = SavePhase::Idle;
     }
 
-    if let Ok(value) = serde_json::to_value(scoped) {
-        state
-            .local_plugin_ui
-            .entry(PLUGIN)
-            .or_default()
-            .insert(key, value);
-    }
+    local_ui_set(state, PLUGIN, key, &scoped);
     true
 }
 
@@ -573,9 +527,10 @@ impl McpEditor {
         let scoped = load_scoped(state, &scope);
 
         let dirty = if scoped.mode.is_some() {
-            let current_name = draft_text(state, &name_input_field_key(&scope));
+            let current_name =
+                plugin_input_text(state, &name_input_field_key(&scope));
             let current_entry =
-                draft_text(state, &entry_input_field_key(&scope));
+                plugin_input_text(state, &entry_input_field_key(&scope));
             draft_digest(&current_name, &current_entry) != scoped.initial_digest
         } else {
             false
@@ -640,36 +595,25 @@ impl McpEditor {
         match &binding.action {
             Action::OpenAdd { .. } => {
                 let mut scoped = load_scoped(state, &scope);
-                scoped.mode = Some(Mode::Add);
-                scoped.draft_version = scoped.draft_version.saturating_add(1);
-                scoped.initial_digest = draft_digest("", "");
-                scoped.validation = ValidationState::Unchecked;
-                scoped.validation_error = None;
-                scoped.request_token = None;
-                if !matches!(scoped.phase, SavePhase::Saving { .. }) {
-                    scoped.phase = SavePhase::Idle;
-                }
+                scoped.reset_draft(Some(Mode::Add), draft_digest("", ""));
                 set_draft_inputs(state, &scope, String::new(), String::new());
                 store_scoped(state, &scope, &scoped);
             }
             Action::OpenEdit { name, .. } => {
                 let entry = state.with_workspace(|ws| {
-                    let data = scope_plugin_data(state, ws, &scope);
-                    settings_entry_json(data, name)
+                    settings_entry_json(
+                        scope_plugin_data(state, ws, &scope),
+                        name,
+                    )
                 });
                 let Some(entry) = entry else {
                     return;
                 };
                 let mut scoped = load_scoped(state, &scope);
-                scoped.mode = Some(Mode::Edit { name: name.clone() });
-                scoped.draft_version = scoped.draft_version.saturating_add(1);
-                scoped.initial_digest = draft_digest(name, &entry);
-                scoped.validation = ValidationState::Unchecked;
-                scoped.validation_error = None;
-                scoped.request_token = None;
-                if !matches!(scoped.phase, SavePhase::Saving { .. }) {
-                    scoped.phase = SavePhase::Idle;
-                }
+                scoped.reset_draft(
+                    Some(Mode::Edit { name: name.clone() }),
+                    draft_digest(name, &entry),
+                );
                 set_draft_inputs(state, &scope, name.clone(), entry);
                 store_scoped(state, &scope, &scoped);
             }
@@ -686,9 +630,10 @@ impl McpEditor {
                 {
                     return;
                 }
-                let raw_name = draft_text(state, &name_input_field_key(&scope));
+                let raw_name =
+                    plugin_input_text(state, &name_input_field_key(&scope));
                 let raw_entry =
-                    draft_text(state, &entry_input_field_key(&scope));
+                    plugin_input_text(state, &entry_input_field_key(&scope));
                 let user_names = state.with_workspace(|ws| {
                     user_names_from(scope_plugin_data(state, ws, &scope))
                 });
@@ -701,14 +646,7 @@ impl McpEditor {
                         scoped.request_token =
                             Some(uuid::Uuid::new_v4().to_string());
                     }
-                    Err(message) => {
-                        scoped.validation = ValidationState::Invalid {
-                            message: message.clone(),
-                        };
-                        scoped.validation_error = Some(message);
-                        scoped.phase = SavePhase::Idle;
-                        scoped.request_token = None;
-                    }
+                    Err(message) => scoped.set_invalid(message),
                 }
                 store_scoped(state, &scope, &scoped);
             }
@@ -758,15 +696,7 @@ impl McpEditor {
                     pending.abandoned = true;
                 }
                 clear_draft_inputs(state, &scope);
-                scoped.mode = None;
-                scoped.draft_version = scoped.draft_version.saturating_add(1);
-                scoped.initial_digest.clear();
-                scoped.validation = ValidationState::Unchecked;
-                scoped.validation_error = None;
-                scoped.request_token = None;
-                if !matches!(scoped.phase, SavePhase::Saving { .. }) {
-                    scoped.phase = SavePhase::Idle;
-                }
+                scoped.reset_draft(None, String::new());
                 store_scoped(state, &scope, &scoped);
             }
         }
@@ -780,8 +710,8 @@ fn submit_save(
     mode: &Mode,
     scoped: &mut ScopedEditorState,
 ) {
-    let raw_name = draft_text(state, &name_input_field_key(scope));
-    let raw_entry = draft_text(state, &entry_input_field_key(scope));
+    let raw_name = plugin_input_text(state, &name_input_field_key(scope));
+    let raw_entry = plugin_input_text(state, &entry_input_field_key(scope));
     let user_names = state.with_workspace(|ws| {
         user_names_from(scope_plugin_data(state, ws, scope))
     });
@@ -824,13 +754,6 @@ fn submit_save(
                     request: Some(request_id),
                 });
         }
-        Err(message) => {
-            scoped.validation = ValidationState::Invalid {
-                message: message.clone(),
-            };
-            scoped.validation_error = Some(message);
-            scoped.phase = SavePhase::Idle;
-            scoped.request_token = None;
-        }
+        Err(message) => scoped.set_invalid(message),
     }
 }

@@ -13,7 +13,7 @@ use heiko_ui_state::{
     view::RunView,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const EXTRACT_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -22,31 +22,9 @@ return ui.root { id = "window", render = function(window, nav, body, _children)
     if window.workspace_extract then
         return workspace_extract.render(window.workspace_extract, window, nav)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_workspace_extract_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), EXTRACT_ROOT.into()),
-                (
-                    "workspace-extract".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-extract.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn dirty_snapshot(
     project: &str,
@@ -86,52 +64,6 @@ fn default_dirty_files() -> Vec<ProjectWorkspaceDirtyFile> {
     }]
 }
 
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn extract_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
 fn seed_extracted_run(
     runner: &mut RuneScreenRunner,
     project: &str,
@@ -155,19 +87,13 @@ fn setup_runner(
     snap: ProjectWorkspaceSnapshot,
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
-    install_workspace_extract_root(&mut state);
+    install_default_root_with(&mut state, EXTRACT_ROOT, &["workspace-extract"]);
     state.navigate_workspace(Route::Workspace);
     state.apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("workspace extract root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -179,22 +105,7 @@ fn client_workspace_extract_correlates_peer_run_and_preserves_edits_on_failure()
 
     // Pure render emits zero events and owns the workspace without legacy-root-body.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(
-            !super::frame_has_key(
-                rendered.frame.plan.root(),
-                "legacy-root-body"
-            ),
-            "workspace extract slice should not fall back to legacy-root-body"
-        );
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Seed a typed commit title so we can verify failure preserves it and local edits.
     let expected_title = "Clamp server retry-after to policy bounds";
@@ -231,9 +142,7 @@ fn client_workspace_extract_correlates_peer_run_and_preserves_edits_on_failure()
 
     // Pending disables the Start button and shows handoff feedback.
     assert!(!has_control(&live, "ws-btn-start-new-run"));
-    assert!(runner.elements().iter().any(|el| {
-        el.text.as_deref() == Some("Creating run from changes\u{2026}")
-    }));
+    assert!(has_text(&runner, "Creating run from changes\u{2026}"));
 
     // Unrelated peer run must not navigate away or settle the pending extraction.
     seed_extracted_run(
@@ -268,11 +177,7 @@ fn client_workspace_extract_correlates_peer_run_and_preserves_edits_on_failure()
         runner.state().with_workspace(|ws| ws.route().clone()),
         Route::Workspace
     );
-    assert!(runner.elements().iter().any(|el| {
-        el.text
-            .as_deref()
-            .is_some_and(|t| t.contains("workspace locked"))
-    }));
+    assert!(has_text_substr(&runner, "workspace locked"));
     assert!(has_control(&live, "ws-btn-start-new-run"));
     let vm_after_fail = crate::workspace_screen::view_model_for(runner.state());
     assert_eq!(vm_after_fail.commit_title, expected_title);
@@ -348,7 +253,7 @@ fn client_workspace_extract_ignores_stale_project_or_earlier_attempt_and_dedups_
         setup_runner(1440.0, dirty_snapshot("work", 1, default_dirty_files()));
 
     // Capture the Start handle and press it twice -> second press is deduped.
-    let start_handle = extract_handle(&live, "ws-btn-start-new-run");
+    let start_handle = control_handle(&live, "ws-btn-start-new-run");
     live.lock().unwrap().press(runner.state_mut(), start_handle);
     live.lock().unwrap().press(runner.state_mut(), start_handle);
     let events = runner.state_mut().take_workspace_events();

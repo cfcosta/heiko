@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::codemode_card::CodemodeCard;
 
 const CODEMODE_ROOT: &str = r#"
@@ -23,66 +23,16 @@ return ui.root { id = "window", render = function(window, nav, body, children)
             return piece
         end
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 const INERT_SCRIPT: &str =
     "-- INERT_MARKER_DO_NOT_EVAL\nerror(\"must never execute\")\n";
 
-fn install_codemode_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), CODEMODE_ROOT.into()),
-                (
-                    "codemode-card".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/codemode-card.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
 fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
+    super::harness::click_control(runner, key);
     runner.settle();
-}
-
-fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
 }
 
 fn codemode_tool_card(
@@ -141,7 +91,7 @@ fn stored_details_for(call_id: &str) -> Value {
 fn client_codemode_card_live_to_stored_parity_and_offline_reopen() {
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_codemode_root(&mut state);
+    install_default_root_with(&mut state, CODEMODE_ROOT, &["codemode-card"]);
 
     // 1. Live streaming: two nested calls, completed out of order (2 before 1).
     let mut live_data = CallData::default();
@@ -291,7 +241,7 @@ fn client_codemode_card_live_to_stored_parity_and_offline_reopen() {
     // 3. Reopen run offline in a fresh state with only stored fixture data.
     let mut offline = RuneShellState::new_workspace(1280.0);
     offline.window_size = (1280.0, 860.0);
-    install_codemode_root(&mut offline);
+    install_default_root_with(&mut offline, CODEMODE_ROOT, &["codemode-card"]);
     offline.apply_host_update(&HostUpdate::Run(Box::new(run_stored)), 1);
     offline.navigate_workspace(Route::Run(RunId("run-cm".into())));
     let offline_snap = CodemodeCard::capture(&offline).expect("offline snap");
@@ -313,7 +263,7 @@ fn client_codemode_card_rejects_mismatched_calls_stale_updates_malformed_details
  {
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_codemode_root(&mut state);
+    install_default_root_with(&mut state, CODEMODE_ROOT, &["codemode-card"]);
 
     // Card A: contains a valid row, a duplicate row, a mismatched call_id row,
     // and a stale "running" infer update after completion.

@@ -34,56 +34,31 @@ use rune::{El, TextEdit, edit_access, text_input};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::agents::{
+        OverviewData,
+        PLUGIN,
+        StatusData,
+        project_agent_name as agent_of_project,
+        read_overview,
+    },
+    plugin_helpers::{
+        local_ui_get_or_default,
+        local_ui_get_raw,
+        local_ui_remove,
+        local_ui_set,
+        local_ui_set_raw,
+        plugin_input_set,
+    },
+};
 use crate::state::RuneShellState;
 
-const PLUGIN: &str = "heiko-agents";
 const OVERVIEW_PAGE: &str = "agents";
 const NOTICE_UI_NAMESPACE: &str = "heiko-agents-notices";
 const PENDING_REQ_PREFIX: &str = "pending_req:";
 const NOTICE_STATE_PREFIX: &str = "notice_state:";
-
-/// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
-/// Intentionally omits `secrets` so private key material is never projected.
-#[derive(Debug, Default, Deserialize)]
-struct OverviewData {
-    #[serde(default)]
-    agents: Vec<AgentData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentData {
-    name: String,
-    #[serde(default)]
-    status: StatusData,
-    #[serde(default)]
-    chat: Option<String>,
-    #[serde(default)]
-    notices: Vec<NoticeData>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum StatusData {
-    #[default]
-    Waiting,
-    Working,
-    Paused,
-    AtCap,
-    Broken {
-        #[serde(default)]
-        error: String,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-struct NoticeData {
-    id: String,
-    at: i64,
-    text: String,
-    #[serde(default)]
-    choices: Option<Vec<String>>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PendingNotice {
@@ -166,12 +141,11 @@ fn read_notice_local_state(
     agent: &str,
     notice_id: &str,
 ) -> NoticeLocalState {
-    state
-        .local_plugin_ui
-        .get(NOTICE_UI_NAMESPACE)
-        .and_then(|map| map.get(&notice_state_key(agent, notice_id)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
+    local_ui_get_or_default(
+        state,
+        NOTICE_UI_NAMESPACE,
+        &notice_state_key(agent, notice_id),
+    )
 }
 
 fn write_notice_local_state(
@@ -180,13 +154,12 @@ fn write_notice_local_state(
     notice_id: &str,
     local: &NoticeLocalState,
 ) {
-    if let Ok(value) = serde_json::to_value(local) {
-        state
-            .local_plugin_ui
-            .entry(NOTICE_UI_NAMESPACE)
-            .or_default()
-            .insert(notice_state_key(agent, notice_id), value);
-    }
+    local_ui_set(
+        state,
+        NOTICE_UI_NAMESPACE,
+        notice_state_key(agent, notice_id),
+        local,
+    );
 }
 
 fn remove_notice_local_state(
@@ -194,31 +167,11 @@ fn remove_notice_local_state(
     agent: &str,
     notice_id: &str,
 ) {
-    if let Some(map) = state.local_plugin_ui.get_mut(NOTICE_UI_NAMESPACE) {
-        map.remove(&notice_state_key(agent, notice_id));
-    }
-}
-
-fn read_overview(workspace: &HeadlessWorkspace) -> Option<OverviewData> {
-    let raw = workspace.synced.catalog.plugin_data.get(PLUGIN)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn agent_of_project(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| project.id.as_str() == project_id)
-        .and_then(|project| project.plugins.get(PLUGIN))
-        .and_then(|value| value.json().get("agent"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(str::to_owned)
+    local_ui_remove(
+        state,
+        NOTICE_UI_NAMESPACE,
+        &notice_state_key(agent, notice_id),
+    );
 }
 
 fn active_surface_and_filter(
@@ -277,9 +230,7 @@ fn read_draft(
         return edit.text.clone();
     }
     let dkey = draft_key(&input_key);
-    if let Some(local) = state.local_plugin_ui.get(PLUGIN)
-        && let Some(val) = local.get(&dkey)
-    {
+    if let Some(val) = local_ui_get_raw(state, PLUGIN, &dkey) {
         return val.as_str().unwrap_or_default().to_owned();
     }
     workspace
@@ -300,25 +251,15 @@ fn write_draft(
 ) {
     let input_key = answer_input_id(agent, notice_id);
     let dkey = draft_key(&input_key);
-    state
-        .plugin_inputs
-        .insert(input_key, TextEdit::new(text.clone()));
-    state
-        .local_plugin_ui
-        .entry(PLUGIN)
-        .or_default()
-        .insert(dkey, Value::String(text));
+    plugin_input_set(state, input_key, text.clone(), false);
+    local_ui_set_raw(state, PLUGIN, dkey, Value::String(text));
 }
 
 fn clear_draft(state: &mut RuneShellState, agent: &str, notice_id: &str) {
     let input_key = answer_input_id(agent, notice_id);
     let dkey = draft_key(&input_key);
     state.plugin_inputs.remove(&input_key);
-    state
-        .local_plugin_ui
-        .entry(PLUGIN)
-        .or_default()
-        .insert(dkey, Value::Null);
+    local_ui_set_raw(state, PLUGIN, dkey, Value::Null);
 }
 
 fn provider_waiting_count(
@@ -412,10 +353,12 @@ fn draw_answer_field(
         .on_input_change(move |s: &mut RuneShellState, _tx| {
             if let Some(current) = s.plugin_inputs.get(&key_change) {
                 let text = current.text.clone();
-                s.local_plugin_ui
-                    .entry(PLUGIN)
-                    .or_default()
-                    .insert(dkey_change.clone(), Value::String(text));
+                local_ui_set_raw(
+                    s,
+                    PLUGIN,
+                    dkey_change.clone(),
+                    Value::String(text),
+                );
             }
         })
 }
@@ -478,6 +421,45 @@ pub(crate) fn finish_action(
             }
         }
     }
+}
+
+fn dispatch_notice_action(
+    state: &mut RuneShellState,
+    agent: &str,
+    notice_id: &str,
+    submitted_draft: Option<String>,
+    action: Value,
+) {
+    let request = OperationId::new().to_string();
+    let pending = PendingNotice {
+        agent: agent.to_owned(),
+        notice_id: notice_id.to_owned(),
+        submitted_draft,
+    };
+    local_ui_set(
+        state,
+        NOTICE_UI_NAMESPACE,
+        pending_req_key(&request),
+        &pending,
+    );
+    write_notice_local_state(
+        state,
+        agent,
+        notice_id,
+        &NoticeLocalState {
+            pending_request: Some(request.clone()),
+            error: None,
+        },
+    );
+    state
+        .pending_workspace_events
+        .push(WorkspaceEvent::PluginAct {
+            plugin: PLUGIN.to_owned(),
+            action,
+            asker: None,
+            setup_scope: None,
+            request: Some(request),
+        });
 }
 
 #[derive(PartialEq)]
@@ -673,41 +655,17 @@ impl AgentsNotices {
                         (trimmed.to_owned(), Some(row.draft.clone()))
                     }
                 };
-                let request = OperationId::new().to_string();
-                let pending = PendingNotice {
-                    agent: agent.clone(),
-                    notice_id: notice_id.clone(),
-                    submitted_draft,
-                };
-                if let Ok(value) = serde_json::to_value(&pending) {
-                    state
-                        .local_plugin_ui
-                        .entry(NOTICE_UI_NAMESPACE)
-                        .or_default()
-                        .insert(pending_req_key(&request), value);
-                }
-                write_notice_local_state(
+                dispatch_notice_action(
                     state,
                     agent,
                     notice_id,
-                    &NoticeLocalState {
-                        pending_request: Some(request.clone()),
-                        error: None,
-                    },
-                );
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "answer",
-                            "agent": agent,
-                            "notice": notice_id,
-                            "answer": normalized,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(request),
-                    },
+                    submitted_draft,
+                    json!({
+                        "act": "answer",
+                        "agent": agent,
+                        "notice": notice_id,
+                        "answer": normalized,
+                    }),
                 );
             }
             Action::Dismiss { agent, notice_id } => {
@@ -719,43 +677,19 @@ impl AgentsNotices {
                 if row.pending || row.kind != NoticeKind::Note {
                     return;
                 }
-                let request = OperationId::new().to_string();
-                let pending = PendingNotice {
-                    agent: agent.clone(),
-                    notice_id: notice_id.clone(),
-                    submitted_draft: None,
-                };
-                if let Ok(value) = serde_json::to_value(&pending) {
-                    state
-                        .local_plugin_ui
-                        .entry(NOTICE_UI_NAMESPACE)
-                        .or_default()
-                        .insert(pending_req_key(&request), value);
-                }
-                write_notice_local_state(
-                    state,
-                    agent,
-                    notice_id,
-                    &NoticeLocalState {
-                        pending_request: Some(request.clone()),
-                        error: None,
-                    },
-                );
                 // Preserves `heiko-agents`'s `requires_phone_page_binding` contract:
                 // `Dismiss` is only dispatched when bound to the live `(agent, notice_id)`
                 // Note on the active surface and correlated by exact `request` ID.
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "dismiss",
-                            "agent": agent,
-                            "notice": notice_id,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(request),
-                    },
+                dispatch_notice_action(
+                    state,
+                    agent,
+                    notice_id,
+                    None,
+                    json!({
+                        "act": "dismiss",
+                        "agent": agent,
+                        "notice": notice_id,
+                    }),
                 );
             }
         }

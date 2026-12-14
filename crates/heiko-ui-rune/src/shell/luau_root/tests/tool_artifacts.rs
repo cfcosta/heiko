@@ -19,7 +19,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::tool_artifacts::ToolArtifacts;
 
 const TOOL_ARTIFACTS_ROOT: &str = r#"
@@ -29,7 +29,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.tool_artifacts then
         return tool_artifacts.render(window.tool_artifacts, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -51,69 +51,6 @@ const PNG_1X1_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const DIFF_ROOT_A: &str = "@@ -1,2 +1,3 @@\n fn root_a() {\n-    old_a();\n+    new_a();\n+    extra_a();\n }\n";
 const DIFF_ROOT_B: &str =
     "@@ -0,0 +1,2 @@\n+fn root_b() {\n+    created_b();\n+}\n";
-
-fn install_tool_artifacts_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), TOOL_ARTIFACTS_ROOT.into()),
-                (
-                    "tool-artifacts".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/tool-artifacts.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
-}
 
 fn tool_acts(events: &[WorkspaceEvent]) -> Vec<Value> {
     events
@@ -306,7 +243,11 @@ fn client_tool_artifacts_edits_images_unavailable_and_layout_switches() {
     let run_id = RunId("run-artifacts".into());
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_tool_artifacts_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TOOL_ARTIFACTS_ROOT,
+        &["tool-artifacts"],
+    );
 
     state.apply_host_update(
         &HostUpdate::Run(Box::new(make_run_with_edits("run-artifacts"))),
@@ -316,11 +257,10 @@ fn client_tool_artifacts_edits_images_unavailable_and_layout_switches() {
     state.apply_host_update(&HostUpdate::UiState(sample_ui_state(None)), 3);
     state.navigate_workspace(Route::Run(run_id.clone()));
 
-    let mut runner = RuneScreenRunner::new(state, (1280.0, 860.0));
+    let mut runner = desktop_runner(state);
     runner.settle();
 
-    assert!(has_key(&runner, "luau-window-root"));
-    assert!(!has_key(&runner, "legacy-root-body"));
+    assert_luau_owned(&runner);
 
     // Verify captured projection: active owner, distinct resource IDs, compact
     // text, and zero leaked host/store paths or raw image payloads.
@@ -472,7 +412,11 @@ fn client_tool_artifacts_rejects_removed_stale_cross_run_leaks_and_isolates_erro
     let run_id = RunId("run-artifacts".into());
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_tool_artifacts_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TOOL_ARTIFACTS_ROOT,
+        &["tool-artifacts"],
+    );
 
     state.apply_host_update(
         &HostUpdate::Run(Box::new(make_run_with_edits("run-artifacts"))),
@@ -482,7 +426,7 @@ fn client_tool_artifacts_rejects_removed_stale_cross_run_leaks_and_isolates_erro
     state.apply_host_update(&HostUpdate::UiState(sample_ui_state(None)), 3);
     state.navigate_workspace(Route::Run(run_id.clone()));
 
-    let mut runner = RuneScreenRunner::new(state, (1280.0, 860.0));
+    let mut runner = desktop_runner(state);
     runner.settle();
 
     // Focus/select text artifact and capture valid bindings before removal.

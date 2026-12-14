@@ -23,30 +23,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 
-#[derive(Clone)]
-pub(crate) enum PicturePreview {
-    Loading,
-    Ready(rune::Pixels),
-    Unavailable,
-}
-
-fn picture_preview(bytes: &[u8]) -> Option<rune::Pixels> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(440, 300).into_rgba8();
-    Some(rune::Pixels::from_rgba(
-        image.width(),
-        image.height(),
-        image.into_raw(),
-    ))
-}
-
 /// Maximum depth of the navigation back stack.
 pub const MAX_BACK_STACK: usize = 64;
 
@@ -770,9 +746,8 @@ pub struct RuneShellState {
     pub(crate) forks: HashMap<RunId, ForkIntent>,
     pub(crate) issue_edits: HashMap<
         (&'static str, String, String),
-        crate::issues_screen::PendingIssueEdit,
+        crate::issue_controls::PendingIssueEdit,
     >,
-    pub(crate) transcript_pictures: HashMap<String, PicturePreview>,
     /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
@@ -903,8 +878,6 @@ pub struct RuneShellState {
         crate::shell::luau_root::composer_media::DraftMediaStore,
     pub search_input: TextEdit,
     pub(crate) search_revision: u64,
-    /// The search palette's active result (issue #107).
-    pub search_cursor: crate::machines::SearchCursor,
     observation: ShellObservation,
 }
 
@@ -955,7 +928,6 @@ impl RuneShellState {
             pending_open_fork: None,
             forks: HashMap::new(),
             issue_edits: HashMap::new(),
-            transcript_pictures: HashMap::new(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
@@ -1034,7 +1006,6 @@ impl RuneShellState {
                 crate::shell::luau_root::composer_media::DraftMediaStore::default(),
             search_input: TextEdit::default(),
             search_revision: 0,
-            search_cursor: crate::machines::SearchCursor::default(),
             observation: ShellObservation::default(),
         };
         state.sync_from_workspace();
@@ -1230,20 +1201,6 @@ impl RuneShellState {
         {
             crate::shell::repository_folder::finish(self, request, result);
         }
-        if let HostUpdate::Picture { picture, data, .. } = update
-            && let Some(preview) =
-                self.transcript_pictures.get_mut(&picture.key)
-        {
-            *preview = data
-                .as_deref()
-                .and_then(|data| {
-                    (heiko_ui_state::view::Picture::key_for_bytes(data)
-                        == picture.key)
-                        .then(|| picture_preview(data))
-                        .flatten()
-                })
-                .map_or(PicturePreview::Unavailable, PicturePreview::Ready);
-        }
         let (mut events, derived) = {
             let mut ws = self
                 .workspace
@@ -1304,7 +1261,7 @@ impl RuneShellState {
                 request,
                 error.as_deref(),
             );
-            crate::issues_screen::finish_issue_edit(
+            crate::issue_controls::finish_issue_edit(
                 self,
                 plugin,
                 request,
@@ -1600,33 +1557,6 @@ impl RuneShellState {
                 .iter()
                 .any(|r| r.id.0.as_ref() == run_id && r.status.is_live())
         });
-        if let Route::Run(id) = ws.route()
-            && let Some(run) = ws.synced.runs.iter().find(|run| &run.id == id)
-        {
-            for picture in run
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    heiko_ui_state::view::Item::Pictures(pictures) => {
-                        Some(pictures)
-                    }
-                    _ => None,
-                })
-                .flatten()
-            {
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    self.transcript_pictures.entry(picture.key.clone())
-                {
-                    slot.insert(PicturePreview::Loading);
-                    self.pending_workspace_events.push(
-                        WorkspaceEvent::Picture {
-                            run: id.clone(),
-                            picture: picture.clone(),
-                        },
-                    );
-                }
-            }
-        }
         self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
         self.setup_repo_filter
@@ -2383,7 +2313,6 @@ impl RuneShellState {
                     }
                     self.search_input.clear();
                     self.search_revision = self.search_revision.wrapping_add(1);
-                    self.search_cursor.reset();
                     self.observation
                         .record(|| ShellEvent::SearchChanged { open: true });
                 }

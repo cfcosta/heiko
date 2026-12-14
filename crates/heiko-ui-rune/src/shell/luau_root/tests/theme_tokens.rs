@@ -312,7 +312,7 @@ return ui.root { id = "window", render = function(window, _, body)
     if window.viewport.width < 720 then
         return ui.style(body, {tone = "neutral"})
     end
-    return ui.style(ui.stack({ui.text("Valid styling"), body}), {align = "start"})
+    return ui.style(ui.stack({ui.text("Valid styling")}), {align = "start"})
 end }
 "#;
     let mut roots = Roots::default();

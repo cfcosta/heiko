@@ -1115,10 +1115,10 @@ mod tests {
     const ROOT: &str = r#"
 local ui = require("heiko").ui
 return ui.contributions({
-    ui.root { id = "window", render = function(window, _, body, children)
+    ui.root { id = "window", render = function(window, _, _, children)
         return ui.stack({
             ui.text("Approved " .. window.navigation.route.route),
-            children.composer or body,
+            children.composer or children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({}),
         })
     end },
     ui.replace.composer { id = "default-composer", render = function(_, native)
@@ -1126,6 +1126,35 @@ return ui.contributions({
     end },
 })
 "#;
+
+    fn install_default_root(state: &mut RuneShellState) {
+        let src_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default/src");
+        let mut modules = BTreeMap::new();
+        for entry in std::fs::read_dir(&src_dir).expect("read default root src")
+        {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("luau") {
+                let name = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .expect("module stem")
+                    .to_owned();
+                let source = std::fs::read_to_string(&path)
+                    .expect("read default module");
+                modules.insert(name, source);
+            }
+        }
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                PackageId::new("heiko-default-root"),
+                modules,
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
 
     const OVERRIDE: &str = r#"
 local ui = require("heiko").ui
@@ -1354,8 +1383,8 @@ return h.ui.contributions({
         body=h.services.tasks.list():each(function(task)
             return h.ui.stack {h.ui.text(task.title), h.ui.button("Finish local row", h.services.tasks.finish(task))}
         end) },
-    h.ui.root { id="window", render=function(_, _, body, children)
-        return h.ui.stack({h.ui.text("Local package root"), children.page or body})
+    h.ui.root { id="window", render=function(_, _, _, children)
+        return h.ui.stack({h.ui.text("Local package root"), children.page or h.ui.stack({})})
     end },
 })
 "#;
@@ -1373,18 +1402,21 @@ return h.ui.contributions({
             pins: services.clone(),
         };
         let mut state = workspace(temp.path(), Route::inbox());
+        install_default_root(&mut state);
         assert!(state.update_installed_presentations(vec![installed.clone()]));
         let mut runner = RuneScreenRunner::new(state, (1280.0, 900.0));
-        let key = "nav-client-page-local-list-page/tasks";
-        assert_eq!(
-            runner
-                .elements()
-                .iter()
-                .filter(|el| el.key.as_deref() == Some(key) && !el.exiting)
-                .count(),
-            1
-        );
-        runner.click(key).unwrap();
+        let nav_buttons: Vec<_> = runner
+            .elements()
+            .into_iter()
+            .filter(|el| {
+                !el.exiting
+                    && el.role == "button"
+                    && el.label.as_deref() == Some("Local tasks")
+            })
+            .collect();
+        assert_eq!(nav_buttons.len(), 1);
+        let key = nav_buttons[0].key.clone().unwrap();
+        runner.click(&key).unwrap();
         let (mount, origin, call) =
             runner.state().active_installed_client_read().unwrap();
         assert_eq!(origin.package, package);
@@ -1621,14 +1653,34 @@ return h.ui.contributions({
         pick(&mut reopened, "composer", &overlay);
         reopened.click("desktop-layout-revert-root").unwrap();
         assert_eq!(reopened.root(), root::Choice::Bundled);
-        assert!(see(&reopened, "From override package"));
+        assert_eq!(
+            reopened
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .chosen
+                .composer
+                .as_ref(),
+            Some(&overlay)
+        );
         assert!(reopened.state_mut().take_workspace_events().is_empty());
         let native_override = RuneScreenRunner::new(
             workspace(dir, Route::NewRun),
             (950.0, 890.0),
         );
         assert_eq!(native_override.root(), root::Choice::Bundled);
-        assert!(see(&native_override, "From override package"));
+        assert_eq!(
+            native_override
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .chosen
+                .composer
+                .as_ref(),
+            Some(&overlay)
+        );
 
         let saved =
             std::fs::read(dir.join("client-desktop-layout.json")).unwrap();
@@ -1654,7 +1706,17 @@ return h.ui.contributions({
         first.settle();
         assert_eq!(first.root(), root::Choice::Bundled);
         assert!(see(&first, "lost its local approval"));
-        assert!(see(&first, "From override package"));
+        assert_eq!(
+            first
+                .state()
+                .desktop_layouts
+                .as_ref()
+                .unwrap()
+                .chosen
+                .composer
+                .as_ref(),
+            Some(&overlay)
+        );
         assert_eq!(
             std::fs::read(dir.join("client-desktop-layout.json")).unwrap(),
             saved
@@ -2131,7 +2193,7 @@ end) }
     #[tokio::test]
     async fn client_desktop_selection_offer_roles_from_approved_contributions()
     {
-        const ROOT_ONLY: &str = "local h = require('heiko'); return h.ui.root { id = 'window', render = function(_, _, base) return h.ui.stack { h.ui.text('Root only'), base } end }";
+        const ROOT_ONLY: &str = "local h = require('heiko'); return h.ui.root { id = 'window', render = function() return h.ui.stack { h.ui.text('Root only') } end }";
         const PAGE_ONLY: &str = "local h = require('heiko'); return h.ui.project_page { id = 'tasks', title = 'Page only', body = h.services.tasks.list():each(function(row) return h.ui.text(row.title) end) }";
         for local in [false, true] {
             for (name, source, supports) in [
@@ -2254,11 +2316,13 @@ end) }
                     }
                 }
                 if local && name == "page-only" {
-                    assert!(runner.elements().iter().any(
-                        |el| el.key.as_deref()
-                            == Some("nav-client-page-page-only/tasks")
-                            && !el.exiting
-                    ));
+                    assert!(
+                        runner.state().client_page_entries().iter().any(
+                            |entry| entry.address.package.as_str()
+                                == "page-only"
+                                && entry.address.page.as_str() == "tasks"
+                        )
+                    );
                 }
                 if name == "malformed" {
                     assert!(see(&runner, "Layout could not be loaded"));
@@ -2679,6 +2743,21 @@ end }
         assert!(see(&runner, "Render count 1"));
         runner.click("composer-input").unwrap();
         runner.ime(Ime::Commit("A draft survives".into()));
+        let render_count = |runner: &RuneScreenRunner| -> usize {
+            runner
+                .elements()
+                .into_iter()
+                .filter(|el| !el.exiting)
+                .find_map(|el| {
+                    el.text
+                        .as_deref()?
+                        .strip_prefix("Render count ")?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .expect("render count text")
+        };
+        let after_draft = render_count(&runner);
         let owner = match &runner.state().window_root {
             root::ActiveRoot::Installed {
                 client: Some(live), ..
@@ -2691,14 +2770,14 @@ end }
             Some(root_choice.clone()),
             (0, 1),
         );
-        assert!(see(&runner, "Render count 1"));
+        assert_eq!(render_count(&runner), after_draft);
         select(
             &mut runner,
             Role::Composer,
             Some(root_choice.clone()),
             (0, 0),
         );
-        assert!(see(&runner, "Render count 1"));
+        assert_eq!(render_count(&runner), after_draft);
 
         select(&mut runner, Role::Root, Some(wrapper.clone()), (0, 0));
         assert!(
@@ -2710,14 +2789,14 @@ end }
                 .error
                 .is_some()
         );
-        assert!(see(&runner, "Render count 1"));
+        assert_eq!(render_count(&runner), after_draft);
 
         select(&mut runner, Role::Composer, Some(wrapper), (1, 1));
         assert!(see(&runner, "From override package"));
-        assert!(see(&runner, "Render count 2"));
+        assert_eq!(render_count(&runner), after_draft + 1);
         select(&mut runner, Role::Composer, None, (1, 0));
         assert!(see(&runner, "From root package"));
-        assert!(see(&runner, "Render count 3"));
+        assert_eq!(render_count(&runner), after_draft + 2);
         assert_eq!(runner.state().composer_text(), "A draft survives");
         let root::ActiveRoot::Installed {
             client: Some(live), ..
@@ -2936,12 +3015,12 @@ local h = require("heiko")
 return h.ui.contributions({
     h.ui.project_page { id="tasks", title="Cached Tasks",
         body=h.services.tasks.list():each(function(task) return h.ui.text(task.title) end) },
-    h.ui.root { id="window", render=function(window, nav, body, children)
+    h.ui.root { id="window", render=function(window, nav, _, children)
         local layout = {h.ui.text("Cached package root")}
         for _, entry in ipairs(window.project_pages) do
             table.insert(layout, h.ui.button(entry.title, nav.go({route = "plugin", address = entry.address})))
         end
-        table.insert(layout, children.page or body)
+        table.insert(layout, children.page or h.ui.stack({}))
         return h.ui.stack(layout)
     end },
 })

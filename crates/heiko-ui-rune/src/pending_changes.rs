@@ -295,6 +295,32 @@ mod tests {
             .try_click("pending-changes-open")
             .expect("native entry with no client root");
         frame(&mut runtime);
+        let initial = root("initial");
+        catalog
+            .register_luau(
+                initial.clone(),
+                1,
+                [(
+                    "client".into(),
+                    r#"local ui = require("heiko").ui
+return ui.root { id = "root", render = function(_, _, _, children)
+    local controls = children["native/pairing-controls"]
+    if controls then
+        return ui.stack({ ui.text("initial-root"), controls })
+    end
+    return ui.text("initial-root")
+end }"#
+                        .into(),
+                )]
+                .into(),
+                "client".into(),
+            )
+            .unwrap();
+        runtime
+            .state
+            .choose_root(&catalog, &Choice::Installed(initial))
+            .unwrap();
+        frame(&mut runtime);
         runtime.state.take_workspace_events();
         let lookup = action_key(second, ClientAction::Lookup);
         let first_lookup = action_key(first, ClientAction::Lookup);
@@ -352,7 +378,13 @@ mod tests {
                 [(
                     "client".into(),
                     r#"local ui = require("heiko").ui
-return ui.root { id = "root", render = function() return ui.text("replacement-root") end }"#
+return ui.root { id = "root", render = function(_, _, _, children)
+    local controls = children["native/pairing-controls"]
+    if controls then
+        return ui.stack({ ui.text("replacement-root"), controls })
+    end
+    return ui.text("replacement-root")
+end }"#
                         .into(),
                 )]
                 .into(),

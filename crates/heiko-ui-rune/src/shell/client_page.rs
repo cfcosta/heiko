@@ -1633,6 +1633,69 @@ return h.ui.project_page {
         .unwrap()
     }
 
+    fn install_default_root(state: &mut RuneShellState) {
+        let src_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default/src");
+        let mut modules = BTreeMap::new();
+        for entry in std::fs::read_dir(&src_dir).expect("read default root src")
+        {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("luau") {
+                let name = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .expect("module stem")
+                    .to_owned();
+                let source = std::fs::read_to_string(&path)
+                    .expect("read default module");
+                modules.insert(name, source);
+            }
+        }
+        let root = heiko_ui_client_luau::root::Root::load(
+            Program::v1(PackageId::new("heiko-default-root"), modules),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
+
+    fn checklist_buttons(runner: &RuneScreenRunner) -> Vec<String> {
+        let elements = runner.elements();
+        let end = elements
+            .iter()
+            .position(|el| {
+                !el.exiting && el.key.as_deref() == Some("search-palette")
+            })
+            .unwrap_or(elements.len());
+        elements[..end]
+            .iter()
+            .filter(|el| {
+                !el.exiting
+                    && el.role == "button"
+                    && el.label.as_deref() == Some("Checklist")
+            })
+            .filter_map(|el| el.key.clone())
+            .collect()
+    }
+
+    fn search_checklist_buttons(runner: &RuneScreenRunner) -> Vec<String> {
+        let elements = runner.elements();
+        let Some(start) = elements.iter().position(|el| {
+            !el.exiting && el.key.as_deref() == Some("search-palette")
+        }) else {
+            return Vec::new();
+        };
+        elements[start..]
+            .iter()
+            .filter(|el| {
+                !el.exiting
+                    && el.role == "button"
+                    && el.label.as_deref() == Some("Checklist")
+            })
+            .filter_map(|el| el.key.clone())
+            .collect()
+    }
+
     fn workspace() -> RuneShellState {
         let mut state = RuneShellState::new_workspace(1440.0);
         state.apply_host_update(
@@ -1647,6 +1710,7 @@ return h.ui.project_page {
         );
         state.select_workspace_project(&"work".into());
         state.navigate_workspace(Route::inbox());
+        install_default_root(&mut state);
         state.take_workspace_events();
         state
     }
@@ -1884,9 +1948,9 @@ return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish
         assert!(runner.click(&prior).is_err());
         runner.click("client-page-failure-back").unwrap();
         assert_eq!(snapshot(runner.state()).0, Route::inbox());
-        runner
-            .click("nav-client-page-healthy-page/checklist")
-            .unwrap();
+        let sidebar = checklist_buttons(&runner);
+        assert_eq!(sidebar.len(), 2);
+        runner.click(&sidebar[1]).unwrap();
         assert!(
             runner
                 .elements()
@@ -1896,9 +1960,9 @@ return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish
         assert!(failing.capture_press(&record, "finish").is_none());
 
         failing.publish(&read("Fresh task", "m3")).unwrap();
-        runner
-            .click("nav-client-page-failing-page/checklist")
-            .unwrap();
+        let sidebar = checklist_buttons(&runner);
+        assert_eq!(sidebar.len(), 2);
+        runner.click(&sidebar[0]).unwrap();
         let after = failing.control(&record, "finish").unwrap();
         runner.click(&after).unwrap();
         assert_eq!(runner.state_mut().take_client_submissions().len(), 1);
@@ -1914,19 +1978,9 @@ return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish
         state.mount_client_page(b.clone()).unwrap();
         let start = snapshot(&state);
         let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
-        let sidebar_a = "nav-client-page-layout-a/checklist";
-        let sidebar_b = "nav-client-page-layout-b/checklist";
-        for key in [sidebar_a, sidebar_b] {
-            assert_eq!(
-                runner
-                    .elements()
-                    .iter()
-                    .filter(|el| el.key.as_deref() == Some(key))
-                    .count(),
-                1
-            );
-        }
-        runner.click(sidebar_a).unwrap();
+        let sidebar = checklist_buttons(&runner);
+        assert_eq!(sidebar.len(), 2);
+        runner.click(&sidebar[0]).unwrap();
         let visiting_a = snapshot(runner.state());
         assert!(
             matches!(&visiting_a.0, Route::Plugin {plugin, page, params} if
@@ -1935,19 +1989,9 @@ return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish
         assert_eq!(visiting_a.1, [start.1.clone(), vec![start.0]].concat());
 
         search(&mut runner);
-        let hit_a = "search-client-page-layout-a/checklist";
-        let hit_b = "search-client-page-layout-b/checklist";
-        for key in [hit_a, hit_b] {
-            assert_eq!(
-                runner
-                    .elements()
-                    .iter()
-                    .filter(|el| el.key.as_deref() == Some(key))
-                    .count(),
-                1
-            );
-        }
-        runner.click(hit_b).unwrap();
+        let hits = search_checklist_buttons(&runner);
+        assert_eq!(hits.len(), 2);
+        runner.click(&hits[1]).unwrap();
         assert!(
             matches!(snapshot(runner.state()).0, Route::Plugin {plugin, ..} if plugin == "layout-b")
         );
@@ -2048,7 +2092,9 @@ end }
 
         let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
         search(&mut runner);
-        let key = "search-client-page-layout-a/checklist";
+        let hits = search_checklist_buttons(&runner);
+        assert_eq!(hits.len(), 2);
+        let key = hits[0].clone();
         runner.send_key(KeyEvent {
             key: Key::Down,
             mods: Mods::default(),
@@ -2063,7 +2109,7 @@ end }
             runner
                 .elements()
                 .iter()
-                .any(|el| el.key.as_deref() == Some(key))
+                .any(|el| el.key.as_deref() == Some(key.as_str()))
         );
         let before = snapshot(runner.state());
         runner.state_mut().plugins.push(PluginEntry {
@@ -2076,7 +2122,7 @@ end }
         });
         // Rune drops the ineligible row at redraw. The previous capture
         // still has to fail the same gate used by its click callback.
-        assert!(runner.click(key).is_err());
+        assert!(runner.click(&key).is_err());
         assert_eq!(snapshot(runner.state()), before);
         assert_eq!(
             runner.state_mut().open_listed_client_page(captured),

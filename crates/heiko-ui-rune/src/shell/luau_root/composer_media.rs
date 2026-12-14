@@ -18,7 +18,7 @@ use rune::{
 };
 
 use super::{canonical_digest as digest, display_capped};
-use crate::{ComposerImage, RuneShellState, ShellAction};
+use crate::{ComposerImage, RuneShellState};
 
 const MAX_LABEL_LEN: usize = 96;
 
@@ -432,42 +432,6 @@ impl ComposerMedia {
         })
     }
 
-    /// Captures a sanitized view from the legacy flat `state.composer_images`
-    /// vector during incremental integration.
-    pub(super) fn capture_legacy(state: &RuneShellState) -> Option<Self> {
-        let (draft_key, project) = state.with_workspace(|workspace| {
-            Some((
-                workspace.composer_draft_key()?,
-                workspace.active_project_id().map(|id| id.0),
-            ))
-        })?;
-        let attachments: Vec<AttachmentSummary> = state
-            .composer_images
-            .iter()
-            .enumerate()
-            .map(|(index, image)| {
-                summary_from_image(
-                    format!("legacy-{index}"),
-                    image,
-                    index + 1,
-                    None,
-                )
-            })
-            .collect();
-        let revision =
-            digest((&draft_key, project.as_deref(), true, &attachments));
-        Some(Self {
-            view: View {
-                revision,
-                draft_key: draft_key.clone(),
-                supported: true,
-                attachments,
-            },
-            draft_key,
-            project,
-        })
-    }
-
     /// Verifies that `binding` matches this snapshot's revision and that the
     /// active composer still points to the same draft and project.
     pub(super) fn admits(
@@ -496,33 +460,6 @@ impl ComposerMedia {
         match &binding.action {
             Action::Remove { id } => store.remove(&self.draft_key, id),
             Action::Preview { id } => store.toggle_preview(&self.draft_key, id),
-        }
-    }
-
-    /// Applies an admitted legacy removal action to `state.composer_images`.
-    pub(super) fn apply_legacy(
-        &self,
-        state: &mut RuneShellState,
-        binding: &Binding,
-    ) -> bool {
-        if !self.admits(state, binding) {
-            return false;
-        }
-        match &binding.action {
-            Action::Remove { id } => {
-                let Some(index) = id
-                    .strip_prefix("legacy-")
-                    .and_then(|raw| raw.parse::<usize>().ok())
-                else {
-                    return false;
-                };
-                if index >= state.composer_images.len() {
-                    return false;
-                }
-                state.apply(ShellAction::RemoveComposerImage(index));
-                true
-            }
-            Action::Preview { .. } => false,
         }
     }
 }

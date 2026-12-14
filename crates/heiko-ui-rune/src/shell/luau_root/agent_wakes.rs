@@ -29,10 +29,23 @@ use heiko_ui_state::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::agents::{
+        OverviewData,
+        PLUGIN,
+        ScheduledData,
+        TriggerData,
+        TriggerKindData,
+        WhenData,
+        project_agent_name as agent_of_project,
+        read_overview,
+    },
+    plugin_helpers::{local_ui_get, local_ui_remove, local_ui_set},
+};
 use crate::state::RuneShellState;
 
-const PLUGIN: &str = "heiko-agents";
 const OVERVIEW_PAGE: &str = "agents";
 const SECTION_PARAM: &str = "section";
 const WAKES_SECTION: &str = "wakes";
@@ -46,96 +59,6 @@ const PANEL_ROOM: usize = 22;
 
 /// Label character budget on the full wakes page (`heiko-agents` `PAGE_ROOM`).
 const PAGE_ROOM: usize = 96;
-
-/// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
-/// Intentionally omits `secrets` so private key material is never projected.
-#[derive(Debug, Default, Deserialize)]
-struct OverviewData {
-    #[serde(default)]
-    agents: Vec<AgentData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentData {
-    name: String,
-    #[serde(default)]
-    chat: Option<String>,
-    #[serde(default)]
-    triggers: Vec<TriggerData>,
-    #[serde(default)]
-    scheduled: Vec<ScheduledData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TriggerData {
-    name: String,
-    kind: TriggerKindData,
-    #[serde(default)]
-    last: Option<i64>,
-    #[serde(default)]
-    next: Option<i64>,
-    #[serde(default)]
-    error: Option<String>,
-    #[serde(default)]
-    live: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TriggerKindData {
-    Schedule {
-        #[serde(default)]
-        every: Option<String>,
-        #[serde(default)]
-        at: Option<String>,
-        #[serde(default)]
-        days: Vec<String>,
-    },
-    Command {
-        command: String,
-        #[serde(default)]
-        hint: Option<String>,
-    },
-    Poll {
-        source: String,
-        every: String,
-    },
-    Stream {
-        url: String,
-    },
-    Mcp {
-        server: String,
-        uri: String,
-    },
-    Message,
-}
-
-#[derive(Debug, Deserialize)]
-struct ScheduledData {
-    name: String,
-    #[serde(default)]
-    note: String,
-    when: WhenData,
-    next: i64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum WhenData {
-    Once {
-        #[serde(default)]
-        #[allow(dead_code)]
-        at: i64,
-    },
-    Every {
-        every: String,
-    },
-    Daily {
-        at: String,
-        #[serde(default)]
-        days: Vec<String>,
-    },
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ConfirmState {
@@ -168,27 +91,20 @@ fn pending_item_key(agent: &str, name: &str) -> String {
 }
 
 fn read_confirm(state: &RuneShellState, agent: &str) -> Option<ConfirmState> {
-    state
-        .local_plugin_ui
-        .get(WAKES_UI_NAMESPACE)
-        .and_then(|map| map.get(&confirm_key(agent)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, WAKES_UI_NAMESPACE, &confirm_key(agent))
 }
 
 fn write_confirm(state: &mut RuneShellState, confirm: &ConfirmState) {
-    if let Ok(value) = serde_json::to_value(confirm) {
-        state
-            .local_plugin_ui
-            .entry(WAKES_UI_NAMESPACE)
-            .or_default()
-            .insert(confirm_key(&confirm.agent), value);
-    }
+    local_ui_set(
+        state,
+        WAKES_UI_NAMESPACE,
+        confirm_key(&confirm.agent),
+        confirm,
+    );
 }
 
 fn clear_confirm(state: &mut RuneShellState, agent: &str) {
-    if let Some(map) = state.local_plugin_ui.get_mut(WAKES_UI_NAMESPACE) {
-        map.remove(&confirm_key(agent));
-    }
+    local_ui_remove(state, WAKES_UI_NAMESPACE, &confirm_key(agent));
 }
 
 fn read_pending_item(
@@ -196,11 +112,7 @@ fn read_pending_item(
     agent: &str,
     name: &str,
 ) -> Option<PendingItemState> {
-    state
-        .local_plugin_ui
-        .get(WAKES_UI_NAMESPACE)
-        .and_then(|map| map.get(&pending_item_key(agent, name)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, WAKES_UI_NAMESPACE, &pending_item_key(agent, name))
 }
 
 fn write_pending_item(
@@ -209,41 +121,16 @@ fn write_pending_item(
     name: &str,
     pending: &PendingItemState,
 ) {
-    if let Ok(value) = serde_json::to_value(pending) {
-        state
-            .local_plugin_ui
-            .entry(WAKES_UI_NAMESPACE)
-            .or_default()
-            .insert(pending_item_key(agent, name), value);
-    }
+    local_ui_set(
+        state,
+        WAKES_UI_NAMESPACE,
+        pending_item_key(agent, name),
+        pending,
+    );
 }
 
 fn remove_pending_item(state: &mut RuneShellState, agent: &str, name: &str) {
-    if let Some(map) = state.local_plugin_ui.get_mut(WAKES_UI_NAMESPACE) {
-        map.remove(&pending_item_key(agent, name));
-    }
-}
-
-fn read_overview(workspace: &HeadlessWorkspace) -> Option<OverviewData> {
-    let raw = workspace.synced.catalog.plugin_data.get(PLUGIN)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn agent_of_project(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| project.id.as_str() == project_id)
-        .and_then(|project| project.plugins.get(PLUGIN))
-        .and_then(|value| value.json().get("agent"))
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(str::to_owned)
+    local_ui_remove(state, WAKES_UI_NAMESPACE, &pending_item_key(agent, name));
 }
 
 fn find_agent_project(
@@ -390,14 +277,17 @@ fn when_label(when: &WhenData) -> String {
 }
 
 fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
-    let repeats = !matches!(scheduled.when, WhenData::Once { .. });
-    let text = match (repeats, scheduled.note.trim().is_empty()) {
-        (true, true) => when_label(&scheduled.when),
-        (true, false) => {
-            format!("{} · {}", when_label(&scheduled.when), scheduled.note)
+    let repeating_when = scheduled
+        .when
+        .as_ref()
+        .filter(|when| !matches!(when, WhenData::Once { .. }));
+    let text = match (repeating_when, scheduled.note.trim().is_empty()) {
+        (Some(when), true) => when_label(when),
+        (Some(when), false) => {
+            format!("{} · {}", when_label(when), scheduled.note)
         }
-        (false, true) => String::new(),
-        (false, false) => scheduled.note.clone(),
+        (None, true) => String::new(),
+        (None, false) => scheduled.note.clone(),
     };
     (!text.is_empty()).then_some(text)
 }
@@ -512,7 +402,10 @@ impl AgentWakes {
                     continue;
                 }
                 remaining = remaining.saturating_sub(1);
-                let repeats = !matches!(item.when, WhenData::Once { .. });
+                let repeats = item
+                    .when
+                    .as_ref()
+                    .is_some_and(|when| !matches!(when, WhenData::Once { .. }));
                 let next_ms = item.next.saturating_mul(1000);
                 let note = scheduled_note(item).map(|text| display(&text, 240));
                 let pending =
@@ -674,13 +567,12 @@ impl AgentWakes {
                     agent: row.agent.clone(),
                     name: row.name.clone(),
                 };
-                if let Ok(value) = serde_json::to_value(&pending_req) {
-                    state
-                        .local_plugin_ui
-                        .entry(WAKES_UI_NAMESPACE)
-                        .or_default()
-                        .insert(pending_req_key(&request), value);
-                }
+                local_ui_set(
+                    state,
+                    WAKES_UI_NAMESPACE,
+                    pending_req_key(&request),
+                    &pending_req,
+                );
                 write_pending_item(
                     state,
                     &row.agent,

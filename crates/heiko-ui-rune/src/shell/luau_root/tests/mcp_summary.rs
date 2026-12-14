@@ -1,7 +1,7 @@
 use heiko_ui_client::mcp_summary::{Phase, Scope, Status};
 use heiko_ui_plugin::PluginValue;
 
-use super::*;
+use super::{harness::*, *};
 
 const CANARY: &str = "only-in-native-MCP-config-20381";
 const ROOT: &str = r#"
@@ -85,15 +85,7 @@ fn client_mcp_summary_removes_private_data_before_luau_and_accessibility() {
         page: "servers".into(),
         params: [("project".into(), "work".into())].into(),
     });
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("mcp-summary"),
-            [("client".into(), ROOT.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_package_root_with(&mut state, "mcp-summary", ROOT, &[]);
     let mut runner = RuneScreenRunner::new(state, (1440., 900.));
     update(&mut runner, true, "connected");
     let before = snapshot(&runner);

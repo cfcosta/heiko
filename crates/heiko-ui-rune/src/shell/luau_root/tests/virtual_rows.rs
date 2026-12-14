@@ -1,4 +1,4 @@
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -102,16 +102,6 @@ fn read_bytes(runner: &RuneScreenRunner) -> usize {
         .expect("read a real bounded Luau root")
 }
 
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("installed root")
-    };
-    Arc::clone(live)
-}
-
 fn bounded(runner: &RuneScreenRunner) {
     let bytes = read_bytes(runner);
     assert!((1024..LIMIT).contains(&bytes), "{bytes} source bytes");
@@ -166,12 +156,7 @@ fn add_revision(state: &mut RuneShellState, number: usize) {
 }
 
 fn named(runner: &RuneScreenRunner, id: usize) -> Option<ElementInfo> {
-    let label = format!("entry-{id}");
-    runner.elements().into_iter().find(|el| {
-        !el.exiting
-            && el.role == "button"
-            && el.label.as_deref() == Some(label.as_str())
-    })
+    button_by_label(runner, &format!("entry-{id}"))
 }
 
 #[test]
@@ -206,7 +191,7 @@ fn client_virtual_rows_bounds_reads_and_keeps_the_scrolled_semantic_anchor() {
         };
         let top = relative_top(&runner);
         assert!(top < -5.0, "{top}");
-        let live = current(&runner);
+        let live = live_root(&runner);
         let captured = {
             let live = live.lock().unwrap();
             let old = live.rendered.as_ref().unwrap();

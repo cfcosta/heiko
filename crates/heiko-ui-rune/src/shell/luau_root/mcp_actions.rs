@@ -15,13 +15,14 @@ use heiko_ui_client::{
         is_valid_entry_hash,
     },
 };
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::{Value, json};
 
-use super::canonical_digest as digest;
+use super::{
+    canonical_digest as digest,
+    mirrors::mcp::McpServerRow,
+    plugin_helpers::{emit_plugin_act, local_ui_get, local_ui_set},
+};
 use crate::state::RuneShellState;
 
 const PLUGIN: &str = "heiko-mcp";
@@ -49,63 +50,45 @@ fn management_available(state: &RuneShellState) -> bool {
 }
 
 fn row_capabilities(
-    row: &Value,
+    raw: &Value,
     scope: &Scope,
     offline: bool,
 ) -> Option<RowCapabilities> {
-    let name = row["name"]
-        .as_str()
-        .filter(|name| valid_server_name(name))?;
-    let defined = row["defined"].as_str();
-    match defined {
-        Some("repo" | "settings" | "user") | None => {}
-        Some(_) => return None,
+    let row: McpServerRow = serde_json::from_value(raw.clone()).ok()?;
+    if !valid_server_name(&row.name) {
+        return None;
+    }
+    let defined = row.defined.as_deref();
+    if !matches!(defined, Some("repo" | "settings" | "user") | None) {
+        return None;
     }
     let in_project = matches!(scope, Scope::Project { .. });
     let inherited = in_project && defined != Some("repo");
-    let enabled = row["enabled"].as_bool() == Some(true);
-    let state_str = row["state"].as_str();
-    let auth = row.get("auth").filter(|value| !value.is_null());
-    let signed_in = auth
-        .and_then(|value| value.get("signed_in"))
-        .and_then(Value::as_bool)
-        == Some(true);
-
-    let hash = if defined == Some("settings") && !inherited {
-        row.get("entry")
-            .filter(|value| !value.is_null())
-            .map(entry_hash)
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-
-    let off = row["off"].as_str();
+    let hash = (defined == Some("settings") && !inherited)
+        .then(|| row.entry.as_ref().filter(|v| !v.is_null()).map(entry_hash))
+        .flatten()
+        .unwrap_or_default();
+    let off = row.off.as_deref();
     let toggle_locked =
         off == Some("entry") || (in_project && off == Some("everywhere"));
 
-    let can_remove = !offline
-        && defined == Some("settings")
-        && !inherited
-        && is_valid_entry_hash(&hash);
-    let can_toggle = !offline && !toggle_locked;
-    let can_connect = !offline && enabled;
-    let can_authorize = !offline
-        && enabled
-        && state_str == Some("needs-auth")
-        && auth.is_some();
-
     Some(RowCapabilities {
-        server_id: format!("configured/{name}"),
-        name: name.to_owned(),
+        server_id: format!("configured/{}", row.name),
+        name: row.name,
         scope: scope.clone(),
+        can_remove: !offline
+            && defined == Some("settings")
+            && !inherited
+            && is_valid_entry_hash(&hash),
         entry_hash: hash,
-        enabled,
-        signed_in,
-        can_remove,
-        can_toggle,
-        can_connect,
-        can_authorize,
+        enabled: row.enabled,
+        signed_in: row.auth.as_ref().is_some_and(|a| a.signed_in),
+        can_toggle: !offline && !toggle_locked,
+        can_connect: !offline && row.enabled,
+        can_authorize: !offline
+            && row.enabled
+            && row.state.as_deref() == Some("needs-auth")
+            && row.auth.is_some(),
     })
 }
 
@@ -116,11 +99,8 @@ fn read_pending_removal(
 ) -> Option<PendingRemoval> {
     // Pending removal is strictly window-local UI state; never read from
     // shared workspace plugin_ui.
-    let raw = state
-        .local_plugin_ui
-        .get(PLUGIN)
-        .and_then(|values| values.get(&transient_key(scope)))?;
-    let pending: PendingRemoval = serde_json::from_value(raw.clone()).ok()?;
+    let pending: PendingRemoval =
+        local_ui_get(state, PLUGIN, &transient_key(scope))?;
     if pending.scope != *scope || !is_valid_entry_hash(&pending.entry_hash) {
         return None;
     }
@@ -148,13 +128,7 @@ fn set_pending_removal(
     scope: &Scope,
     pending: &PendingRemoval,
 ) {
-    if let Ok(value) = serde_json::to_value(pending) {
-        state
-            .local_plugin_ui
-            .entry(PLUGIN)
-            .or_default()
-            .insert(transient_key(scope), value);
-    }
+    local_ui_set(state, PLUGIN, transient_key(scope), pending);
 }
 
 impl McpActions {
@@ -322,18 +296,14 @@ impl McpActions {
                 if !still_matches {
                     return;
                 }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "remove",
-                            "name": name,
-                            "expected": entry_hash,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "remove",
+                        "name": name,
+                        "expected": entry_hash,
+                    }),
                 );
             }
             Action::Connect {
@@ -346,18 +316,14 @@ impl McpActions {
                 }) else {
                     return;
                 };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "reconnect",
-                            "project": scope.project(),
-                            "server": row.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "reconnect",
+                        "project": scope.project(),
+                        "server": row.name,
+                    }),
                 );
             }
             Action::Authorize {
@@ -370,18 +336,14 @@ impl McpActions {
                 }) else {
                     return;
                 };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "sign_in",
-                            "project": scope.project(),
-                            "server": row.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "sign_in",
+                        "project": scope.project(),
+                        "server": row.name,
+                    }),
                 );
             }
             Action::ToggleEnable {
@@ -398,19 +360,15 @@ impl McpActions {
                 }) else {
                     return;
                 };
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "enable",
-                            "project": scope.project(),
-                            "name": row.name,
-                            "enabled": enabled,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "enable",
+                        "project": scope.project(),
+                        "name": row.name,
+                        "enabled": enabled,
+                    }),
                 );
             }
         }

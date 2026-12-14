@@ -1,7 +1,6 @@
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_client::{
     ApiVersion,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer_model::{Action, Binding, Menu, OpenMenu},
 };
 use heiko_ui_client_luau::bundle::Approval;
@@ -20,7 +19,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::composer_model::ComposerModel;
 
 const BASELINE_COMPOSER: &str =
@@ -28,8 +27,12 @@ const BASELINE_COMPOSER: &str =
 
 const COMPOSER_ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return body
+local new_run = require("new-run")
+return ui.root { id = "window", render = function(window, nav, _, children)
+    if window.new_run then
+        return new_run.render(window.new_run, window, nav, children)
+    end
+    return children["native/run-footer"] or ui.stack({})
 end }
 "#;
 
@@ -37,31 +40,7 @@ fn mount_baseline_composer(state: &mut RuneShellState) {
     let source = format!(
         "local composer = (function()\n{BASELINE_COMPOSER}\nend)()\nreturn composer.contribution"
     );
-    let metadata = Metadata {
-        package: PackageId::new("heiko-default-root"),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    let archive = Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap();
+    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, &source);
     state
         .mount_client_child_package(
             &archive,
@@ -72,18 +51,6 @@ fn mount_baseline_composer(state: &mut RuneShellState) {
             },
         )
         .unwrap();
-}
-
-fn install_composer_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [("client".into(), COMPOSER_ROOT.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn catalog_option(
@@ -152,8 +119,8 @@ fn seeded_runner(
     state.navigate_workspace(Route::NewRun);
     state.take_workspace_events();
     mount_baseline_composer(&mut state);
-    install_composer_root(&mut state);
-    RuneScreenRunner::new(state, (1280.0, 860.0))
+    install_default_root_with(&mut state, COMPOSER_ROOT, &[]);
+    desktop_runner(state)
 }
 
 #[test]
@@ -318,9 +285,7 @@ fn client_composer_model_owner_selection_submit_and_frozen_retry() {
     runner.invalidate();
     runner.settle();
 
-    runner
-        .click(&format!("launch-retry-{request_id}"))
-        .expect("retry button visible");
+    click_control(&mut runner, &format!("launch-retry-{request_id}"));
     let retried = runner.state_mut().take_workspace_events();
     assert!(retried.iter().any(|ev| matches!(
         ev,

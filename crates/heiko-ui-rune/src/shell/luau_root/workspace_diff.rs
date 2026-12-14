@@ -11,70 +11,41 @@ use heiko_ui_client::workspace_diff::{
     FilterRun,
     View,
 };
-use heiko_ui_data::diff::ChangeKind as DataChangeKind;
-use heiko_ui_state::{
-    project_workspace::{
-        CombinedDiffLoadState,
-        ProjectWorkspaceIntent,
-        ProjectWorkspaceRunRow,
-        ProjectWorkspaceSurface,
-    },
-    route::Route,
+use heiko_ui_state::project_workspace::{
+    CombinedDiffLoadState,
+    ProjectWorkspaceIntent,
+    ProjectWorkspaceSurface,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
-use crate::{RuneShellState, state::resolve_workspace_project_id};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{
+        CapturedWorkspace,
+        capture_workspace_vm,
+        map_change_kind,
+        run_title_for,
+    },
+};
+use crate::RuneShellState;
 
 #[derive(PartialEq)]
 pub(super) struct WorkspaceDiff {
     pub(super) view: View,
 }
 
-fn run_title_for(runs: &[ProjectWorkspaceRunRow], run_id: &RunId) -> String {
-    let raw = runs
-        .iter()
-        .find(|row| &row.run == run_id)
-        .map(|row| row.title.as_str())
-        .filter(|title| !title.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    display(raw, 180)
-}
-
-fn map_change_kind(kind: DataChangeKind) -> ChangeKind {
-    match kind {
-        DataChangeKind::Added => ChangeKind::Added,
-        DataChangeKind::Modified => ChangeKind::Modified,
-        DataChangeKind::Removed => ChangeKind::Removed,
-    }
-}
-
 impl WorkspaceDiff {
     pub(super) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (is_workspace, snapshot_revision, diff_keys) = state
-            .with_workspace(|ws| {
-                let is_workspace = matches!(ws.route(), Route::Workspace);
-                let snap = resolve_workspace_project_id(ws)
-                    .and_then(|id| ws.project_workspace(&id));
-                let rev = snap.map(|snap| snap.revision).unwrap_or(0);
-                let keys = snap
-                    .map(|snap| snap.repo_revisions.clone())
-                    .unwrap_or_default();
-                (is_workspace, rev, keys)
-            });
-        if !is_workspace {
-            return None;
-        }
-
-        let vm = crate::workspace_screen::view_model_for(state);
-        if vm.surface != ProjectWorkspaceSurface::CombinedDiff {
-            return None;
-        }
-
-        let project = vm
-            .project
-            .as_ref()
-            .map(|id| id.0.clone())
-            .unwrap_or_default();
+        let CapturedWorkspace {
+            vm,
+            project,
+            snapshot_revision,
+            diff_keys,
+            ..
+        } = capture_workspace_vm(
+            state,
+            Some(ProjectWorkspaceSurface::CombinedDiff),
+        )?;
         let runs: Vec<FilterRun> = vm
             .runs
             .iter()
@@ -101,7 +72,12 @@ impl WorkspaceDiff {
             .visible_combined_files
             .iter()
             .map(|file| {
-                let kind = map_change_kind(file.kind);
+                let kind = map_change_kind(
+                    file.kind,
+                    ChangeKind::Added,
+                    ChangeKind::Modified,
+                    ChangeKind::Removed,
+                );
                 let selected = vm
                     .selected_file
                     .as_ref()

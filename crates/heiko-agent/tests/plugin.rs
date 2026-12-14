@@ -1239,7 +1239,6 @@ fn before_request_picks_each_turns_effort() {
 }
 
 mod side_ask_tests {
-    use crate::common::memory_store;
     use std::{
         sync::{
             Arc,
@@ -1270,6 +1269,7 @@ mod side_ask_tests {
     use tokio_util::sync::CancellationToken;
 
     use super::{Agent, PluginError};
+    use crate::common::memory_store;
 
     enum Admission {
         Allow,

@@ -18,29 +18,29 @@ use heiko_ui_client::inspector::{
     Placement,
     View,
 };
-use heiko_ui_kit_rune::theme::{Theme, Type, sp, text_style};
+use heiko_ui_kit_rune::theme::sp;
 use heiko_ui_plugin::{
     points::{self, AtRun},
     tree::Node,
 };
 use heiko_ui_state::{
-    plugins::Origin,
     route::Route,
     view::{Item, RunStatus as ViewRunStatus},
 };
-use rune::{El, ScrollSpec, col, text};
+use rune::{El, ScrollSpec, col};
 
 use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
+    plugin_helpers::draw_scoped_plugin_node,
     scoped_plugin,
 };
 use crate::{
     RuneShellState,
     ShellAction,
     bridge::resolve_run_repository_names,
-    screens::{format_tokens, status_display_label},
+    format::{format_tokens, status_display_label},
     state::TranscriptItem,
 };
 
@@ -127,63 +127,64 @@ impl Inspector {
                 Vec::new();
             let mut counts: BTreeMap<(&'static str, &'static str), usize> =
                 BTreeMap::new();
+            let mut push_candidate =
+                |prefix: &'static str,
+                 point: ContributionPoint,
+                 owner: &'static str,
+                 title: String,
+                 body: Node| {
+                    if candidates.len() >= MAX_PANELS {
+                        return;
+                    }
+                    let occ = counts.entry((prefix, owner)).or_insert(0);
+                    let id = if *occ == 0 {
+                        format!("{prefix}:{owner}")
+                    } else {
+                        format!("{prefix}:{owner}:{}", *occ)
+                    };
+                    *occ += 1;
+                    candidates.push((
+                        PanelTab {
+                            id,
+                            title,
+                            owner: owner.to_owned(),
+                            point,
+                        },
+                        owner,
+                        body,
+                    ));
+                };
 
             for (owner, node) in crate::plugins::contributions_by(
                 state,
                 points::INSPECTOR,
                 &at_run,
             ) {
-                if candidates.len() >= MAX_PANELS {
-                    break;
-                }
-                let occ = counts.entry(("inspector", owner)).or_insert(0);
-                let id = if *occ == 0 {
-                    format!("inspector:{owner}")
-                } else {
-                    format!("inspector:{owner}:{}", *occ)
-                };
-                *occ += 1;
                 let title = inspector_node_title(&node, owner);
-                candidates.push((
-                    PanelTab {
-                        id,
-                        title,
-                        owner: owner.to_owned(),
-                        point: ContributionPoint::Inspector,
-                    },
+                push_candidate(
+                    "inspector",
+                    ContributionPoint::Inspector,
                     owner,
+                    title,
                     node,
-                ));
+                );
             }
 
             for (owner, pane) in
                 crate::plugins::contributions_by(state, points::PANE, &at_run)
             {
-                if candidates.len() >= MAX_PANELS {
-                    break;
-                }
-                let occ = counts.entry(("pane", owner)).or_insert(0);
-                let id = if *occ == 0 {
-                    format!("pane:{owner}")
-                } else {
-                    format!("pane:{owner}:{}", *occ)
-                };
-                *occ += 1;
                 let title = if pane.title.trim().is_empty() {
                     display_owner(owner)
                 } else {
                     capped(pane.title.trim(), 64)
                 };
-                candidates.push((
-                    PanelTab {
-                        id,
-                        title,
-                        owner: owner.to_owned(),
-                        point: ContributionPoint::Pane,
-                    },
+                push_candidate(
+                    "pane",
+                    ContributionPoint::Pane,
                     owner,
+                    title,
                     pane.body,
-                ));
+                );
             }
 
             let resolved = selected_section
@@ -358,29 +359,18 @@ impl Inspector {
         } else {
             (frame.viewport.0 * 0.88).clamp(220.0, 320.0)
         };
-        let origin = Origin {
-            run: Some(self.run_id.clone()),
-            params: Default::default(),
-        };
-        let body =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::plugins::plugin_tree_scoped(
-                    state,
-                    panel.owner,
-                    &format!("{}{}", mounted.key(), panel.id),
-                    &panel.body,
-                    origin,
-                    width,
-                    Some(frame.mount_modal),
-                    mounted.tree_scope(),
-                )
-            }))
-            .unwrap_or_else(|_| {
-                let t = Theme::heiko();
-                text("This panel could not be displayed.")
-                    .font(text_style(Type::CAPTION))
-                    .color(t.muted)
-            });
+        let body = draw_scoped_plugin_node(
+            state,
+            Some(self.run_id.clone()),
+            Default::default(),
+            panel.owner,
+            &format!("{}{}", mounted.key(), panel.id),
+            &panel.body,
+            width,
+            frame,
+            mounted,
+            "This panel could not be displayed.",
+        );
         Some(
             col()
                 .key(format!("inspector-panel-body-{}", panel.id))

@@ -9,7 +9,7 @@ use heiko_ui_state::{
 };
 use rune::{ElementInfo, Env, Runtime};
 
-use crate::common::{cmd_key, settle_rt};
+use crate::common::{cmd_key, install_default_root, settle_rt};
 
 fn chat(width: f32, paragraphs: &[&str]) -> Runtime<RuneShellState> {
     let mut workspace =
@@ -22,6 +22,7 @@ fn chat(width: f32, paragraphs: &[&str]) -> Runtime<RuneShellState> {
     let viewport = (width, 900.0);
     let mut state = RuneShellState::from_workspace(workspace, width);
     state.window_size = viewport;
+    install_default_root(&mut state);
     let mut runtime = Runtime::new(state, view, viewport, Env::new(true, 1.0));
     heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
     runtime.on_key = Some(handle_key);
@@ -225,9 +226,7 @@ fn live_text_selection_transcript_paragraphs_have_separate_ranges() {
 #[test]
 fn live_text_selection_survives_clipping_and_clears_when_the_chat_unmounts() {
     let expected = "A selected café 🦀";
-    let mut blocks = vec!["Fill the transcript."; 42];
-    blocks.push(expected);
-    let mut runtime = chat(1440.0, &blocks);
+    let mut runtime = chat(1440.0, &[expected]);
     let clipboard = rune::clipboard::memory();
     runtime.use_clipboard(&clipboard);
     let element = paragraph(&runtime, expected);
@@ -241,25 +240,25 @@ fn live_text_selection_survives_clipping_and_clears_when_the_chat_unmounts() {
     runtime.frame(0.0);
     assert_eq!(runtime.selected_text().as_deref(), Some(expected));
 
-    // The live chat scroller clips its paragraphs. They remain mounted and
+    // Clipping the paragraph below a shorter viewport keeps it mounted and
     // copyable even when the viewport hides the selection.
-    assert_eq!(
-        runtime.scroll_at_bottom("run-transcript-scroll"),
-        Some(true)
-    );
-    runtime.update(|_, tx| tx.scroll_to_y("run-transcript-scroll", 0.0));
+    runtime.state.window_size = (1440.0, 20.0);
+    runtime.set_viewport((1440.0, 20.0), 1.0);
+    runtime.invalidate();
     runtime.frame(1.0 / 60.0);
-    assert_eq!(
-        runtime.scroll_at_bottom("run-transcript-scroll"),
-        Some(false)
-    );
     let clipped = paragraph(&runtime, expected);
     assert_eq!(clipped.path, element.path);
-    assert_eq!(clipped.visible[3], 0.0);
+    assert!(
+        clipped.rect[1] >= 20.0,
+        "expected paragraph below the 20px viewport, got rect={:?}",
+        clipped.rect
+    );
     assert_eq!(runtime.selected_text().as_deref(), Some(expected));
     copy(&mut runtime);
     assert_eq!(clipboard.content().unwrap().text(), expected);
 
+    runtime.state.window_size = (1440.0, 900.0);
+    runtime.set_viewport((1440.0, 900.0), 1.0);
     runtime.state.navigate_workspace(Route::History);
     runtime.invalidate();
     runtime.frame(0.0);

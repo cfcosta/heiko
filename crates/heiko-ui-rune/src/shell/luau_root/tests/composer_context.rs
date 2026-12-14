@@ -2,7 +2,6 @@ use std::sync::{LazyLock, Mutex};
 
 use heiko_ui_client::{
     ApiVersion,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer::Mode,
     composer_context::Action as ContextAction,
 };
@@ -31,6 +30,7 @@ use super::{
         ComposerContext,
         REPLACEMENT_SLOT,
     },
+    harness::*,
     *,
 };
 
@@ -234,31 +234,7 @@ fn mount_composer_package(
     contribution: &str,
     source: &str,
 ) -> ClientContribution {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    let archive = Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap();
+    let archive = verified_bundle(package, source);
     state
         .mount_client_child_package(
             &archive,
@@ -512,6 +488,16 @@ fn client_composer_context_goal_band_renders_on_desktop_and_phone_and_retains_ow
         ]
     );
 
+    install_default_root_with(
+        &mut state,
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, _, children)
+    return children["native/run-footer"] or children["native/new-run-composer"] or ui.stack({})
+end }
+"#,
+        &[],
+    );
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
     assert!(
         runner

@@ -43,11 +43,16 @@ use heiko_ui_state::{
     client_workspace::SelectedRun,
     route::Route,
     view::{Item, RunView, ToolCard as StateToolCard},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::mcp::parse_mcp_tool_name,
+    plugin_helpers::emit_plugin_act,
+};
 use crate::RuneShellState;
 
 const NEEDS_AUTH: &str = "needs-auth";
@@ -73,15 +78,6 @@ struct ListedToolMeta {
 pub(super) struct McpContributions {
     pub(super) view: View,
     servers: BTreeMap<String, LiveServerMeta>,
-}
-
-fn parse_mcp_tool_name(tool: &str) -> Option<(&str, &str)> {
-    let rest = tool.strip_prefix("mcp__")?;
-    let (server, tool_name) = rest.split_once("__")?;
-    if !valid_server_name(server) || tool_name.is_empty() {
-        return None;
-    }
-    Some((server, tool_name))
 }
 
 fn summary_with_sign_in(
@@ -118,18 +114,15 @@ fn project_status(raw: &Value) -> Option<StatusLine> {
         return None;
     }
     let started = raw["started"].as_bool().unwrap_or(false);
-    let connected = servers
-        .iter()
-        .filter(|row| row["state"].as_str() == Some("connected"))
-        .count();
-    let needs_sign_in = servers
-        .iter()
-        .filter(|row| row["state"].as_str() == Some(NEEDS_AUTH))
-        .count();
-    let failed = servers
-        .iter()
-        .filter(|row| row["state"].as_str() == Some("failed"))
-        .count();
+    let count_state = |state: &str| {
+        servers
+            .iter()
+            .filter(|row| row["state"].as_str() == Some(state))
+            .count()
+    };
+    let connected = count_state("connected");
+    let needs_sign_in = count_state(NEEDS_AUTH);
+    let failed = count_state("failed");
 
     let tone = if !pending.is_empty() || needs_sign_in > 0 {
         StatusTone::Warn
@@ -254,32 +247,19 @@ fn collect_live_servers(
 }
 
 fn extract_hints(annotations: &Value) -> Vec<HintStamp> {
-    let mut hints = Vec::new();
-    if annotations["readOnlyHint"].as_bool() == Some(true) {
-        hints.push(HintStamp {
-            label: "read-only".to_owned(),
-            tone: HintTone::Good,
-        });
-    }
-    if annotations["destructiveHint"].as_bool() == Some(true) {
-        hints.push(HintStamp {
-            label: "destructive".to_owned(),
-            tone: HintTone::Bad,
-        });
-    }
-    if annotations["idempotentHint"].as_bool() == Some(true) {
-        hints.push(HintStamp {
-            label: "idempotent".to_owned(),
-            tone: HintTone::Neutral,
-        });
-    }
-    if annotations["openWorldHint"].as_bool() == Some(true) {
-        hints.push(HintStamp {
-            label: "open world".to_owned(),
-            tone: HintTone::Neutral,
-        });
-    }
-    hints
+    [
+        ("readOnlyHint", "read-only", HintTone::Good),
+        ("destructiveHint", "destructive", HintTone::Bad),
+        ("idempotentHint", "idempotent", HintTone::Neutral),
+        ("openWorldHint", "open world", HintTone::Neutral),
+    ]
+    .into_iter()
+    .filter(|(key, _, _)| annotations[*key].as_bool() == Some(true))
+    .map(|(_, label, tone)| HintStamp {
+        label: label.to_owned(),
+        tone,
+    })
+    .collect()
 }
 
 fn project_tool_card(
@@ -583,113 +563,61 @@ impl McpContributions {
                 project,
                 server,
                 hash,
-            } => {
-                if offline {
-                    return;
-                }
-                let still_pending = live.view.inbox.iter().any(|item| {
-                    item.project == *project
-                        && item.server == *server
-                        && item.hash == *hash
-                });
-                if !still_pending {
-                    return;
-                }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN_OWNER.to_owned(),
-                        action: json!({
-                            "act": "approve",
-                            "project": project,
-                            "server": server,
-                            "hash": hash,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
-                );
             }
-            Action::DeferPending {
+            | Action::DeferPending {
                 project,
                 server,
                 hash,
             } => {
-                if offline {
-                    return;
-                }
-                let still_pending = live.view.inbox.iter().any(|item| {
-                    item.project == *project
-                        && item.server == *server
-                        && item.hash == *hash
-                });
-                if !still_pending {
-                    return;
-                }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN_OWNER.to_owned(),
-                        action: json!({
-                            "act": "later",
-                            "project": project,
-                            "server": server,
-                            "hash": hash,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
-                );
-            }
-            Action::ReconnectServer { project, server } => {
-                if offline {
-                    return;
-                }
-                let Some(meta) = live.servers.get(server) else {
-                    return;
-                };
-                if !meta.enabled || meta.project != *project {
-                    return;
-                }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN_OWNER.to_owned(),
-                        action: json!({
-                            "act": "reconnect",
-                            "project": project,
-                            "server": server,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
-                );
-            }
-            Action::SignInServer { project, server } => {
-                if offline {
-                    return;
-                }
-                let Some(meta) = live.servers.get(server) else {
-                    return;
-                };
-                if !meta.enabled
-                    || !meta.needs_sign_in
-                    || meta.project != *project
+                if offline
+                    || !live.view.inbox.iter().any(|item| {
+                        item.project == *project
+                            && item.server == *server
+                            && item.hash == *hash
+                    })
                 {
                     return;
                 }
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN_OWNER.to_owned(),
-                        action: json!({
-                            "act": "sign_in",
-                            "project": project,
-                            "server": server,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                let act = if matches!(
+                    binding.action,
+                    Action::ApprovePending { .. }
+                ) {
+                    "approve"
+                } else {
+                    "later"
+                };
+                emit_plugin_act(
+                    state,
+                    PLUGIN_OWNER,
+                    json!({
+                        "act": act,
+                        "project": project,
+                        "server": server,
+                        "hash": hash,
+                    }),
+                );
+            }
+            Action::ReconnectServer { project, server }
+            | Action::SignInServer { project, server } => {
+                let sign_in =
+                    matches!(binding.action, Action::SignInServer { .. });
+                if offline
+                    || !live.servers.get(server).is_some_and(|meta| {
+                        meta.enabled
+                            && meta.project == *project
+                            && (!sign_in || meta.needs_sign_in)
+                    })
+                {
+                    return;
+                }
+                emit_plugin_act(
+                    state,
+                    PLUGIN_OWNER,
+                    json!({
+                        "act": if sign_in { "sign_in" } else { "reconnect" },
+                        "project": project,
+                        "server": server,
+                    }),
                 );
             }
         }

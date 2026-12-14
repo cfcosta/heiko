@@ -17,6 +17,7 @@ use heiko_ui_state::{
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use crate::common::{
+    click_label,
     key_backspace,
     key_char,
     make_catalog,
@@ -472,7 +473,7 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
         .expect("focus inbox preview composer for r-ask-2");
     type_str(&mut runner, "Answer for second");
     runner.state_mut().take_workspace_events();
-    runner.click("composer-submit").expect("send inbox reply");
+    click_label(&mut runner, "Send");
     let send_events = runner.state_mut().take_workspace_events();
     assert!(
         send_events.iter().any(|ev| matches!(

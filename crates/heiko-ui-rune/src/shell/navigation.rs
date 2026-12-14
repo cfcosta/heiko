@@ -389,7 +389,7 @@ mod tests {
                 [(
                     "client".into(),
                     r#"local ui = require("heiko").ui
-return ui.root { id = "root", render = function(_, _, body) return body end }"#
+return ui.root { id = "root", render = function() return ui.stack({}) end }"#
                         .into(),
                 )]
                 .into(),

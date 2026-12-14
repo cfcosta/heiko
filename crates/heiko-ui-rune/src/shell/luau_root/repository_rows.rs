@@ -47,20 +47,13 @@ impl Operations {
 
     pub(crate) fn reconcile(&mut self, catalog: &Catalog, route: &Route) {
         self.rows.retain(|id, operation| {
-            catalog.repo_by_id(id).is_some_and(|repo| {
-                repo.project == operation.scope.owner
-                    && !repo.hidden
-                    && catalog.is_listed_project(&repo.project)
-            })
+            repo_visible(catalog, id, &operation.scope.owner)
         });
         if route != &Route::Repositories
-            || self.picker.as_ref().is_some_and(|(id, owner)| {
-                !catalog.repo_by_id(id).is_some_and(|repo| {
-                    repo.project == *owner
-                        && !repo.hidden
-                        && catalog.is_listed_project(owner)
-                })
-            })
+            || self
+                .picker
+                .as_ref()
+                .is_some_and(|(id, owner)| !repo_visible(catalog, id, owner))
         {
             self.picker = None;
         }
@@ -86,16 +79,18 @@ impl Operations {
         }
     }
 
+    fn state_for(&self, repo: &Repo) -> Option<&OperationState> {
+        self.rows
+            .get(&repo.id)
+            .filter(|op| op.scope.owner == repo.project)
+            .map(|op| &op.state)
+    }
+
     fn pending(&self, catalog: &Catalog, repo: &Repo) -> Option<&'static str> {
-        let local = self.rows.get(&repo.id).and_then(|operation| {
-            if operation.scope.owner == repo.project
-                && let OperationState::Pending(label) = &operation.state
-            {
-                Some(*label)
-            } else {
-                None
-            }
-        });
+        let local = match self.state_for(repo) {
+            Some(OperationState::Pending(label)) => Some(*label),
+            _ => None,
+        };
         local.or_else(|| {
             matches!(&catalog.checkout, CheckoutStatus::Updating(name) if name == &repo.name)
                 .then_some("Updating…")
@@ -103,16 +98,19 @@ impl Operations {
     }
 
     fn error(&self, repo: &Repo) -> Option<String> {
-        self.rows.get(&repo.id).and_then(|operation| {
-            if operation.scope.owner == repo.project
-                && let OperationState::Failed(error) = &operation.state
-            {
-                Some(error.clone())
-            } else {
-                None
-            }
-        })
+        match self.state_for(repo) {
+            Some(OperationState::Failed(error)) => Some(error.clone()),
+            _ => None,
+        }
     }
+}
+
+fn repo_visible(catalog: &Catalog, id: &RepoId, owner: &ProjectId) -> bool {
+    catalog.repo_by_id(id).is_some_and(|repo| {
+        repo.project == *owner
+            && !repo.hidden
+            && catalog.is_listed_project(owner)
+    })
 }
 
 pub(super) fn capture(

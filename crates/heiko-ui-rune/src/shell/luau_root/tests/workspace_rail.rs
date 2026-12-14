@@ -9,7 +9,7 @@ use heiko_ui_state::{
     route::Route,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const RAIL_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -18,66 +18,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.workspace_rail then
         return workspace_rail.render(window.workspace_rail, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_workspace_rail_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), RAIL_ROOT.into()),
-                (
-                    "workspace-rail".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-rail.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-diff".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-diff.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-conflicts".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-conflicts.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-move".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-move.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-extract".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-extract.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-discard".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-discard.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn multi_repo_snapshot(
     project: &str,
@@ -118,52 +61,6 @@ fn multi_repo_snapshot(
     }
 }
 
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn rail_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
 #[derive(Default)]
 struct FakeNativeAdapter {
     terminals: Vec<(String, Option<String>)>,
@@ -197,19 +94,24 @@ fn setup_runner(
     if remote {
         state.use_remote_legacy_pages();
     }
-    install_workspace_rail_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        RAIL_ROOT,
+        &[
+            "workspace-rail",
+            "workspace-diff",
+            "workspace-conflicts",
+            "workspace-move",
+            "workspace-extract",
+            "workspace-discard",
+        ],
+    );
     state.navigate_workspace(Route::Workspace);
     state.apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("workspace rail root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -224,22 +126,7 @@ fn client_workspace_rail_multi_repo_exclude_refresh_and_terminal_adapter() {
 
     // Pure render emits zero commands and owns the workspace without legacy-root-body.
     assert!(adapter.drain(&mut runner).is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(
-            !super::frame_has_key(
-                rendered.frame.plan.root(),
-                "legacy-root-body"
-            ),
-            "workspace route should not fall back to legacy-root-body"
-        );
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Selected project and IDs are present.
     assert_eq!(
@@ -363,8 +250,8 @@ fn client_workspace_rail_rejects_stale_picker_targets_and_isolates_project_notic
     // Open terminal picker and capture handles for both terminal target and editor.
     click_label(&mut runner, "Open terminal");
     assert!(adapter.drain(&mut runner).is_empty());
-    let stale_web = rail_handle(&live, "ws-terminal-repo-web");
-    let stale_editor = rail_handle(&live, "ws-btn-open-editor");
+    let stale_web = control_handle(&live, "ws-terminal-repo-web");
+    let stale_editor = control_handle(&live, "ws-btn-open-editor");
 
     // Reorder targets while the picker is open -> stale handles are rejected.
     runner.state_mut().apply_host_update(
@@ -384,7 +271,7 @@ fn client_workspace_rail_rejects_stale_picker_targets_and_isolates_project_notic
     // Re-settle, capture again, then remove a target -> stale handle is rejected.
     runner.invalidate();
     runner.settle();
-    let stale_removed = rail_handle(&live, "ws-terminal-repo-web");
+    let stale_removed = control_handle(&live, "ws-terminal-repo-web");
     runner.state_mut().apply_host_update(
         &HostUpdate::ProjectWorkspace(Box::new(multi_repo_snapshot(
             "work",

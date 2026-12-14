@@ -1,24 +1,20 @@
 use heiko_agent::event::StopReason;
-use heiko_ui_client::{
-    ApiVersion,
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
-};
 use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_state::{
     pull_request::{PrState, PullRequest},
     view::{Item, Origin, RunStatus},
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
 local run_header = require("run-header")
-return ui.root { id = "window", render = function(window, nav, body, children)
+return ui.root { id = "window", render = function(window, nav, _, children)
     if window.run_chrome then
-        return run_header.render(window.run_chrome, window, nav, body, children)
+        return run_header.render(window.run_chrome, window, nav, ui.stack({}), children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -38,31 +34,7 @@ return ui.contributions({
 "#;
 
 fn mount_status_provider(state: &mut RuneShellState, package: &str) {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(STATUS_PROVIDER.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        STATUS_PROVIDER.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    let archive = Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap();
+    let archive = verified_bundle(package, STATUS_PROVIDER);
     state
         .mount_client_child_package(
             &archive,
@@ -76,25 +48,7 @@ fn mount_status_provider(state: &mut RuneShellState, package: &str) {
 }
 
 fn install_run_header_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "run-header".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-header.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(state, ROOT, &["run-header"]);
 }
 
 fn draft_pr(title: &str, branch: &str) -> Box<PullRequest> {
@@ -156,13 +110,6 @@ fn seeded_state() -> RuneShellState {
     state
 }
 
-fn has_text(runner: &RuneScreenRunner, expected: &str) -> bool {
-    runner
-        .elements()
-        .iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(expected))
-}
-
 fn count_text(runner: &RuneScreenRunner, expected: &str) -> usize {
     runner
         .elements()
@@ -172,12 +119,7 @@ fn count_text(runner: &RuneScreenRunner, expected: &str) -> usize {
 }
 
 fn review_handle(runner: &RuneScreenRunner) -> Handle {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed root");
-    };
+    let live = live_root(runner);
     let live = live.lock().unwrap();
     let current = live.rendered.as_ref().unwrap();
     let control = current
@@ -434,7 +376,7 @@ fn client_run_header_dismisses_alert_and_keeps_legacy_opt_in_boundary() {
     assert!(runner.state().run_alert.is_none());
     assert!(!has_text(&runner, "Message failed"));
 
-    // Legacy native root (opt-in boundary) still renders full native run header.
+    // Without opting into an installed Luau root, the minimal recovery shell renders.
     let mut native = workspace(1280.0);
     let mut run = RunView::new(
         RunId("legacy-run".into()),
@@ -451,6 +393,5 @@ fn client_run_header_dismisses_alert_and_keeps_legacy_opt_in_boundary() {
         native_runner.state().window_root,
         ActiveRoot::Bundled
     ));
-    assert!(has_text(&native_runner, "Legacy title"));
-    assert!(has_text(&native_runner, "Review & ship"));
+    assert!(has_key(&native_runner, "recovery-shell"));
 }

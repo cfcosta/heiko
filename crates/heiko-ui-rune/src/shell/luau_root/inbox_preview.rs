@@ -170,7 +170,7 @@ impl Preview {
                         .position(|answer| &answer.id == id)
                     && let Some(action) = item.actions.get(index)
                 {
-                    crate::screens::apply_inbox_plugin_answer(
+                    crate::inbox_controls::apply_inbox_plugin_answer(
                         state,
                         owner,
                         self.project.as_deref().unwrap_or_default(),
@@ -198,13 +198,15 @@ impl Preview {
         plugin: Option<&scoped_plugin::Mounted>,
     ) -> Option<rune::El> {
         match &self.target {
-            Target::Waiting(item) => Some(crate::screens::inbox_waiting_body(
-                state,
-                item,
-                frame.layout,
-                frame.theme,
-            )),
-            Target::Done(item) => Some(crate::screens::inbox_done_body(
+            Target::Waiting(item) => {
+                Some(crate::inbox_controls::inbox_waiting_body(
+                    state,
+                    item,
+                    frame.layout,
+                    frame.theme,
+                ))
+            }
+            Target::Done(item) => Some(crate::inbox_controls::inbox_done_body(
                 state,
                 item,
                 frame.layout,
@@ -248,7 +250,7 @@ impl Preview {
     pub(super) fn reply_authority(
         &self,
         installation: u64,
-    ) -> Option<crate::screens::ComposerAuthority> {
+    ) -> Option<crate::composer::ComposerAuthority> {
         if !self.view.has_reply {
             return None;
         }

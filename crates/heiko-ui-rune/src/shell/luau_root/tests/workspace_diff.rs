@@ -10,7 +10,7 @@ use heiko_ui_state::{
     route::Route,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const DIFF_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -23,31 +23,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
         end
         return ui.split(ui.text("Rail"), surface, 252)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_workspace_diff_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), DIFF_ROOT.into()),
-                (
-                    "workspace-diff".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-diff.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn diff_key(repo: &str, rev: u64) -> (String, String) {
     (format!("base-{repo}"), format!("merge-{repo}-{rev}"))
@@ -156,50 +134,14 @@ fn setup_runner(
     snap: ProjectWorkspaceSnapshot,
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
-    install_workspace_diff_root(&mut state);
+    install_default_root_with(&mut state, DIFF_ROOT, &["workspace-diff"]);
     state.navigate_workspace(Route::Workspace);
     state.apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 844.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("workspace diff root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
 }
 
 fn region(runner: &RuneScreenRunner, path: &str) -> ElementInfo {
@@ -243,19 +185,7 @@ fn client_workspace_diff_selects_by_repo_and_path_filters_retries_and_rejects_st
 
     // Active owner is heiko-default-root/window, zero legacy fallback, zero events on render.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(!super::frame_has_key(
-            rendered.frame.plan.root(),
-            "legacy-root-body"
-        ));
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Both repos have src/lib.rs; selecting web/src/lib.rs emits exactly 1 load for web.
     click_label(&mut runner, "web/src/lib.rs");
@@ -284,11 +214,10 @@ fn client_workspace_diff_selects_by_repo_and_path_filters_retries_and_rejects_st
     );
     runner.invalidate();
     runner.settle();
-    assert!(runner.elements().iter().any(|el| {
-        el.text
-            .as_deref()
-            .is_some_and(|t| t.contains("Could not load diff: disk timeout"))
-    }));
+    assert!(has_text_substr(
+        &runner,
+        "Could not load diff: disk timeout"
+    ));
 
     click_label(&mut runner, "Retry");
     let retry_events = runner.state_mut().take_workspace_events();
@@ -316,11 +245,10 @@ fn client_workspace_diff_selects_by_repo_and_path_filters_retries_and_rejects_st
     );
     runner.invalidate();
     runner.settle();
-    assert!(runner.elements().iter().any(|el| {
-        el.text.as_deref().is_some_and(|t| {
-            t.contains("Diff preview is unavailable for this file.")
-        })
-    }));
+    assert!(has_text_substr(
+        &runner,
+        "Diff preview is unavailable for this file."
+    ));
 
     // Capture a stale handle for web/src/lib.rs and retry, then filter to api so web is hidden.
     let stale_web_row =

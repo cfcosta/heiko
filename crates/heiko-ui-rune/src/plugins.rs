@@ -334,7 +334,27 @@ fn draw_plugin_tree(
         Rc::new(move |s: &mut RuneShellState, act: Act| {
             if permits.as_ref().is_none_or(|allows| allows(s)) {
                 let before = s.pending_workspace_events.len();
-                handle_plugin_act(s, plugin, &origin, act);
+                match act {
+                    Act::Navigate(link) => {
+                        apply_plugin_request(
+                            s,
+                            plugin,
+                            Request::Navigate(link),
+                        );
+                    }
+                    Act::Ui { key, value } => {
+                        apply_plugin_request(
+                            s,
+                            plugin,
+                            Request::Ui { key, value },
+                        );
+                    }
+                    Act::Plugin { action, args } => {
+                        dispatch_plugin_action(
+                            s, plugin, &action, &args, &origin,
+                        );
+                    }
+                }
                 stamp_setup_actions(s, before, plugin, setup_scope.as_deref());
             }
         })
@@ -509,26 +529,6 @@ pub fn drawn_point<Cx: PointCx>(
             plugin_tree(state, plugin, &id, &node, origin.clone(), width)
         })
         .collect()
-}
-
-/// Dispatches an [`Act`] from a plugin tree into `state`.
-pub fn handle_plugin_act(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    origin: &Origin,
-    act: Act,
-) {
-    match act {
-        Act::Navigate(link) => {
-            apply_plugin_request(state, plugin, Request::Navigate(link));
-        }
-        Act::Ui { key, value } => {
-            apply_plugin_request(state, plugin, Request::Ui { key, value });
-        }
-        Act::Plugin { action, args } => {
-            dispatch_plugin_action(state, plugin, &action, &args, origin);
-        }
-    }
 }
 
 /// Invokes a plugin's `on_action` locally and carries out every [`Request`] it
@@ -1363,6 +1363,21 @@ mod tests {
         } else {
             state.navigate_workspace(plugin_route.clone());
         }
+        let root_source = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, _, children)
+    return children.composer or children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({})
+end }
+"#;
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                heiko_ui_client::PackageId::new("plugin-composer-test-root"),
+                [("client".into(), root_source.into())].into(),
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
         let mut runner = RuneScreenRunner::new(state, viewport);
         if in_chat {
             runner.click("composer-input").unwrap();

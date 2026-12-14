@@ -13,7 +13,7 @@ use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{catalog::Project, pairing::ClientScope, view::RunView};
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 
 const CANARY_ADD: &str = "sk-agent-keys-canary-364-add-never-leak";
 const CANARY_REPLACE: &str = "sk-agent-keys-canary-364-replace-never-leak";
@@ -26,35 +26,13 @@ const AGENT_KEYS_ROOT: &str = r#"
 local ui = require("heiko").ui
 local agent_keys = require("agent-keys")
 
-return ui.root { id = "window", render = function(window, nav, body, children)
+return ui.root { id = "window", render = function(window, nav, _, children)
     if window.agent_keys then
         return agent_keys.render(window.agent_keys, window, nav, children)
     end
-    return body
+    return ui.stack({})
 end }
 "#;
-
-fn install_agent_keys_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), AGENT_KEYS_ROOT.into()),
-                (
-                    "agent-keys".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/agent-keys.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn keys_route(project_id: &str) -> Route {
     let mut params = BTreeMap::new();
@@ -149,38 +127,6 @@ fn publish_agents(
     runner.settle();
 }
 
-fn type_text(runner: &mut RuneScreenRunner, text: &str) {
-    runner.send_key(rune::KeyEvent {
-        key: rune::Key::Text(text.into()),
-        mods: rune::Mods::default(),
-    });
-}
-
-fn click_luau_key(runner: &mut RuneScreenRunner, key: &str) {
-    let target = {
-        let ActiveRoot::Installed {
-            client: Some(live), ..
-        } = &runner.state().window_root
-        else {
-            panic!("expected installed Luau root");
-        };
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().expect("rendered frame");
-        let local = rendered
-            .frame
-            .bindings
-            .values()
-            .find(|local| local.key.0 == key)
-            .unwrap_or_else(|| panic!("missing Luau control {key:?}"));
-        let ctrl = guard
-            .registry
-            .control_key(rendered.mount, local)
-            .expect("control key");
-        heiko_ui_tree_rune::client::control_id(&ctrl)
-    };
-    runner.click(&target).unwrap();
-}
-
 fn capture_view(
     runner: &RuneScreenRunner,
 ) -> Option<heiko_ui_client::agent_keys::View> {
@@ -188,31 +134,14 @@ fn capture_view(
         runner.state(),
         runner.viewport(),
         None,
-        &PackageId::new("heiko-default-root"),
+        &PackageId::new(DEFAULT_ROOT_PACKAGE),
         None,
     );
     input.agent_keys
 }
 
 fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let (input, _) = Input::capture(
-        runner.state(),
-        runner.viewport(),
-        None,
-        &PackageId::new("heiko-default-root"),
-        None,
-    );
-    let props = input.props().to_string();
-    assert!(!props.contains(canary), "canary leaked into Luau props");
-    let a11y = runner.accessibility_json().to_string();
-    assert!(
-        !a11y.contains(canary),
-        "canary leaked into accessibility tree"
-    );
-    assert!(
-        !format!("{:?}", runner.elements()).contains(canary),
-        "canary leaked into rendered elements"
-    );
+    super::harness::assert_canary_absent(runner, canary);
     assert!(
         runner.state().synced_plugin_inputs.is_empty(),
         "agent key input must never enter synced_plugin_inputs"
@@ -222,7 +151,7 @@ fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
 #[test]
 fn client_agent_keys_adds_replaces_cancels_and_removes_through_trusted_slot() {
     let mut state = workspace(1440.0);
-    install_agent_keys_root(&mut state);
+    install_default_root_with(&mut state, AGENT_KEYS_ROOT, &["agent-keys"]);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     publish_agents(
@@ -329,7 +258,7 @@ fn client_agent_keys_adds_replaces_cancels_and_removes_through_trusted_slot() {
 
     // 3. Replace an existing key (github) through the trusted native slot.
     runner.state_mut().take_workspace_events();
-    click_luau_key(&mut runner, "agent-key-set-github");
+    click_control(&mut runner, "agent-key-set-github");
     runner.click("agent-keys-value-input").unwrap();
     type_text(&mut runner, CANARY_REPLACE);
     assert_canary_absent(&runner, CANARY_REPLACE);
@@ -387,7 +316,7 @@ fn client_agent_keys_adds_replaces_cancels_and_removes_through_trusted_slot() {
 
     // 5. Remove key requires confirmation inside the trusted native slot.
     runner.state_mut().take_workspace_events();
-    click_luau_key(&mut runner, "agent-key-remove-github");
+    click_control(&mut runner, "agent-key-remove-github");
     assert!(
         runner.state_mut().take_workspace_events().is_empty(),
         "request_remove must open confirmation before emitting RemoveSecret"
@@ -420,7 +349,7 @@ fn client_agent_keys_rejects_agent_or_host_switch_expired_binding_and_remote_res
  {
     let mut state = workspace(1440.0);
     state.navigate_workspace(keys_route("proj-triage"));
-    install_agent_keys_root(&mut state);
+    install_default_root_with(&mut state, AGENT_KEYS_ROOT, &["agent-keys"]);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     publish_agents(

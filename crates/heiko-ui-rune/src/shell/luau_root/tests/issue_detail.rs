@@ -26,7 +26,7 @@ use heiko_ui_state::{
 };
 use serde_json::Value;
 
-use super::*;
+use super::{harness::*, *};
 
 const ISSUE_DETAIL_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -35,7 +35,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.issue_detail then
         return issue_detail.render(window.issue_detail, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -85,35 +85,6 @@ fn install_plugin_and_books(books: BTreeMap<String, IssueBook>) {
         heiko_ui_plugin::Registry::new().with(TestIssueDetailPlugin)
     });
     *TEST_BOOKS.lock().unwrap() = books;
-}
-
-fn install_issue_detail_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ISSUE_DETAIL_ROOT.into()),
-                (
-                    "issue-detail".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/issue-detail.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "issue-triage".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/issue-triage.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn sample_alpha_book() -> IssueBook {
@@ -204,30 +175,6 @@ fn sample_beta_book() -> IssueBook {
     }
 }
 
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_visible_text(runner: &RuneScreenRunner, text: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(text)
-                || el.label.as_deref() == Some(text))
-    })
-}
-
 fn workspace_with_projects() -> HeadlessWorkspace {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([31; 16]));
     ws.apply(
@@ -291,7 +238,11 @@ fn client_issue_detail_follows_dep_launches_scoped_run_once_and_returns_to_origi
     for size in [(1280.0, 800.0), (390.0, 844.0)] {
         let mut state =
             RuneShellState::from_workspace(workspace_with_projects(), size.0);
-        install_issue_detail_root(&mut state);
+        install_default_root_with(
+            &mut state,
+            ISSUE_DETAIL_ROOT,
+            &["issue-detail", "issue-triage"],
+        );
         let mut runner = RuneScreenRunner::new(state, size);
         runner.settle();
 
@@ -370,7 +321,7 @@ fn client_issue_detail_follows_dep_launches_scoped_run_once_and_returns_to_origi
         assert_eq!(project.as_str(), "alpha");
         assert_eq!(issue, "B");
         assert_eq!(prompt, "Beta issue B");
-        assert!(has_visible_text(&runner, "Starting…"));
+        assert!(has_text(&runner, "Starting…"));
         assert!(button_by_label(&runner, "Start run").is_none());
 
         // Stale StartRun handle while pending is rejected with 0 events.
@@ -392,7 +343,7 @@ fn client_issue_detail_follows_dep_launches_scoped_run_once_and_returns_to_origi
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Agent unavailable"));
+        assert!(has_text(&runner, "Agent unavailable"));
         assert!(button_by_label(&runner, "Retry start").is_some());
 
         click_label(&mut runner, "Retry start");
@@ -438,7 +389,11 @@ fn client_issue_detail_rejects_removed_issue_project_switch_and_late_other_issue
         .expect("new run draft key");
     state.set_composer_text("Keep this composer draft");
     state.navigate_workspace(Route::issue("B"));
-    install_issue_detail_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        ISSUE_DETAIL_ROOT,
+        &["issue-detail", "issue-triage"],
+    );
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
     runner.settle();
 
@@ -476,7 +431,7 @@ fn client_issue_detail_rejects_removed_issue_project_switch_and_late_other_issue
     );
     runner.invalidate();
     runner.settle();
-    assert!(!has_visible_text(&runner, "Late A failure"));
+    assert!(!has_text(&runner, "Late A failure"));
     assert!(button_by_label(&runner, "Start run").is_some());
     assert_eq!(
         runner.state().with_workspace(|ws| {
@@ -495,7 +450,7 @@ fn client_issue_detail_rejects_removed_issue_project_switch_and_late_other_issue
     runner.state_mut().navigate_workspace(Route::issue("B"));
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(&runner, "Beta project issue B"));
+    assert!(has_text(&runner, "Beta project issue B"));
 
     // Activating the stale alpha/B handle on beta/B must be refused with 0 events.
     runner.state_mut().take_workspace_events();
@@ -515,7 +470,7 @@ fn client_issue_detail_rejects_removed_issue_project_switch_and_late_other_issue
     runner.invalidate();
     runner.settle();
     assert!(button_by_label(&runner, "Start run").is_none());
-    assert!(has_visible_text(
+    assert!(has_text(
         &runner,
         "This issue is no longer available in this project."
     ));

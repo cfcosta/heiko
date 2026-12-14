@@ -182,7 +182,7 @@ impl Page {
             .min_h(0.0)
             .scroll(Default::default())
             .children(self.plugin_rows.iter().map(|(owner, item)| {
-                crate::screens::inbox_plugin_row(
+                crate::inbox_controls::inbox_plugin_row(
                     owner,
                     item,
                     &self.project,

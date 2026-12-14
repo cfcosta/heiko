@@ -19,19 +19,32 @@ use heiko_ui_client::{
         View,
     },
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::{Type, sp, text_style},
-};
 use heiko_ui_state::{
     pairing::ClientScope,
     route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, TextEdit, col, edit_access, row, text, text_input};
+use rune::El;
 use serde_json::{Value, json};
 
-use super::{ContentFrame, canonical_digest as digest, display_capped};
+use super::{
+    ContentFrame,
+    canonical_digest as digest,
+    display_capped,
+    plugin_helpers::{
+        catalog_plugin_data_raw,
+        emit_plugin_act,
+        is_desktop_local,
+    },
+    secret_slot::{
+        SecretEntryState,
+        SecretFieldSpec,
+        SecretSlotSpec,
+        draw_secret_entry_slot,
+        take_and_wipe_input,
+        validate_no_whitespace_or_control,
+    },
+};
 use crate::RuneShellState;
 
 pub(super) const SLOT: &str = KEY_SLOT;
@@ -90,63 +103,26 @@ impl EntryScope {
     }
 }
 
-struct KeyEntrySession {
-    scope: EntryScope,
-    ticket: MountId,
-    field_key: String,
-    error: Option<String>,
-}
-
 /// Per-root trusted key-entry state. Never serialized into Luau props, plans,
 /// snapshots, or synced CRDT fields.
 #[derive(Default)]
 pub(super) struct KeyEntryState {
-    session: Option<KeyEntrySession>,
+    inner: SecretEntryState<EntryScope, ()>,
 }
 
 impl KeyEntryState {
-    fn is_active_for(&self, scope: &EntryScope) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| &session.scope == scope)
-    }
-
-    fn matches_ticket(&self, state: &RuneShellState, ticket: MountId) -> bool {
-        self.session.as_ref().is_some_and(|session| {
-            session.ticket == ticket && session.scope.matches(state)
-        })
-    }
-
     pub(super) fn reconcile(&mut self, state: &mut RuneShellState) {
-        let stale_key = self.session.as_ref().and_then(|session| {
-            (!session.scope.matches(state)).then(|| session.field_key.clone())
-        });
-        if let Some(field_key) = stale_key {
-            wipe_key_input(state, &field_key);
-            self.session = None;
-        }
+        self.inner.reconcile(state, EntryScope::matches);
     }
 
     pub(super) fn clear(&mut self, state: &mut RuneShellState) {
-        if let Some(session) = self.session.take() {
-            wipe_key_input(state, &session.field_key);
-        }
+        self.inner.clear(state);
     }
 
     fn open(&mut self, state: &mut RuneShellState, scope: EntryScope) -> bool {
-        self.clear(state);
-        let Ok(ticket) = MountId::allocate() else {
-            return false;
-        };
-        let field_key = format!("{KEY_INPUT_PREFIX}{ticket:?}");
-        wipe_key_input(state, &field_key);
-        self.session = Some(KeyEntrySession {
-            scope,
-            ticket,
-            field_key,
-            error: None,
-        });
-        true
+        self.inner
+            .open(state, scope, (), &[KEY_INPUT_PREFIX])
+            .is_some()
     }
 }
 
@@ -188,6 +164,7 @@ impl Index {
             && entry_state.is_some_and(|slot| {
                 slot.lock()
                     .expect("decide key entry state")
+                    .inner
                     .is_active_for(&scope)
             });
         let revision = digest((
@@ -265,17 +242,10 @@ impl Index {
                     .lock()
                     .expect("decide key entry state")
                     .clear(state);
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN_NAME.into(),
-                        action: json!({
-                            "do": "key",
-                            "key": Value::Null,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN_NAME,
+                    json!({ "do": "key", "key": Value::Null }),
                 );
             }
         }
@@ -292,79 +262,57 @@ pub(super) fn draw(
     }
     let (ticket, field_key, error) = {
         let guard = entry_state.lock().expect("decide key entry state");
-        let session = guard.session.as_ref()?;
+        let session = guard.inner.session()?;
         if !session.scope.matches(state) {
             return None;
         }
         (
             session.ticket,
-            session.field_key.clone(),
+            session.field_keys[0].clone(),
             session.error.clone(),
         )
     };
 
-    let fallback = TextEdit::new("").secure();
-    let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
-    let edit_state = Arc::clone(entry_state);
-    let edit_field_key = field_key.clone();
-    let submit_state = Arc::clone(entry_state);
+    let active_state = Arc::clone(entry_state);
     let save_state = Arc::clone(entry_state);
     let cancel_state = Arc::clone(entry_state);
-    let theme = frame.theme;
 
-    let field = text_input(edit_ref, text_style(Type::BODY))
-        .key("decide-key-input")
-        .label("TypeSafe key")
-        .color(theme.text)
-        .placeholder("TypeSafe key, then Enter", theme.dim)
-        .single_line()
-        .max_len(MAX_KEY_BYTES)
-        .w_full()
-        .min_w(0.)
-        .on_edit(edit_access(move |s: &mut RuneShellState| {
-            let active = edit_state
+    Some(draw_secret_entry_slot(
+        state,
+        frame.theme,
+        SecretSlotSpec {
+            slot_key: "decide-key-entry-slot",
+            caption: None,
+            fields: vec![SecretFieldSpec {
+                field_key,
+                dom_key: "decide-key-input",
+                label: "TypeSafe key",
+                placeholder: "TypeSafe key, then Enter",
+                max_len: MAX_KEY_BYTES,
+                secure: true,
+                submit_on_enter: true,
+            }],
+            error: error.as_deref(),
+            confirm_label: "Save key",
+            confirm_key: "decide-key-save",
+            cancel_key: "decide-key-cancel",
+        },
+        move |s| {
+            active_state
                 .lock()
                 .expect("decide key entry state")
-                .matches_ticket(s, ticket);
-            if !active {
-                wipe_key_input(s, &edit_field_key);
-                return s.client_editors.ignore();
-            }
-            s.plugin_inputs
-                .entry(edit_field_key.clone())
-                .or_insert_with(|| TextEdit::new("").secure())
-        }))
-        .on_submit(move |s: &mut RuneShellState, _| {
-            confirm_key(s, &submit_state, ticket);
-        });
-
-    let actions = row().gap(sp(2.)).children([
-        pieces::btn("Save key", BtnKind::Primary, BtnSize::Small, theme)
-            .key("decide-key-save")
-            .on_press(move |s: &mut RuneShellState| {
-                confirm_key(s, &save_state, ticket);
-            }),
-        pieces::btn("Cancel", BtnKind::Secondary, BtnSize::Small, theme)
-            .key("decide-key-cancel")
-            .on_press(move |s: &mut RuneShellState| {
-                cancel_key(s, &cancel_state, ticket);
-            }),
-    ]);
-
-    let mut body = col()
-        .key("decide-key-entry-slot")
-        .w_full()
-        .min_w(0.)
-        .gap(sp(2.))
-        .child(field);
-    if let Some(message) = error {
-        body = body.child(
-            text(message)
-                .font(text_style(Type::CAPTION))
-                .color(theme.red),
-        );
-    }
-    Some(body.child(actions))
+                .inner
+                .matches_ticket(s, ticket, EntryScope::matches)
+        },
+        move |s| confirm_key(s, &save_state, ticket),
+        move |s| {
+            cancel_state
+                .lock()
+                .expect("decide key entry state")
+                .inner
+                .cancel_ticket(s, ticket);
+        },
+    ))
 }
 
 fn confirm_key(
@@ -374,101 +322,50 @@ fn confirm_key(
 ) {
     let field_key = {
         let mut guard = entry_state.lock().expect("decide key entry state");
-        let Some(session) = guard.session.as_ref() else {
+        let field_key = {
+            let Some(session) = guard.inner.session() else {
+                return;
+            };
+            if session.ticket != ticket {
+                return;
+            }
+            session
+                .scope
+                .matches(state)
+                .then(|| session.field_keys[0].clone())
+        };
+        let Some(field_key) = field_key else {
+            guard.clear(state);
             return;
         };
-        if session.ticket != ticket {
-            return;
-        }
-        let field_key = session.field_key.clone();
-        if !session.scope.matches(state) {
-            guard.session = None;
-            drop(guard);
-            wipe_key_input(state, &field_key);
-            return;
-        }
         field_key
     };
 
-    let submitted = state
-        .plugin_inputs
-        .remove(&field_key)
-        .map(|edit| edit.text.clone())
-        .unwrap_or_default();
+    let submitted = take_and_wipe_input(state, &field_key);
 
-    let Some(valid_key) = validate_key(&submitted) else {
-        let mut guard = entry_state.lock().expect("decide key entry state");
-        if let Some(session) = guard.session.as_mut()
-            && session.ticket == ticket
-        {
-            session.error = Some(INVALID_KEY_ERROR.to_owned());
-        }
+    let Some(valid_key) =
+        validate_no_whitespace_or_control(&submitted, MAX_KEY_BYTES)
+            .map(str::to_owned)
+    else {
+        entry_state
+            .lock()
+            .expect("decide key entry state")
+            .inner
+            .set_error(ticket, INVALID_KEY_ERROR.to_owned());
         return;
     };
 
-    {
-        let mut guard = entry_state.lock().expect("decide key entry state");
-        if guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            guard.session = None;
-        }
-    }
+    let _ = entry_state
+        .lock()
+        .expect("decide key entry state")
+        .inner
+        .take_ticket(ticket);
 
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN_NAME.into(),
-            action: json!({
-                "do": "key",
-                "key": valid_key,
-            }),
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
-}
-
-fn cancel_key(
-    state: &mut RuneShellState,
-    entry_state: &Arc<Mutex<KeyEntryState>>,
-    ticket: MountId,
-) {
-    let field_key = {
-        let mut guard = entry_state.lock().expect("decide key entry state");
-        if !guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            return;
-        }
-        guard.session.take().map(|session| session.field_key)
-    };
-    if let Some(field_key) = field_key {
-        wipe_key_input(state, &field_key);
-    }
-}
-
-fn wipe_key_input(state: &mut RuneShellState, field_key: &str) {
-    if let Some(edit) = state.plugin_inputs.get_mut(field_key) {
-        edit.clear();
-    }
-    state.plugin_inputs.remove(field_key);
-    state.synced_plugin_inputs.remove(field_key);
-}
-
-fn validate_key(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_KEY_BYTES
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    Some(trimmed)
+    emit_plugin_act(
+        state,
+        PLUGIN_NAME,
+        json!({ "do": "key", "key": valid_key }),
+    );
 }
 
 fn placement_for(route: &Route) -> Option<Placement> {
@@ -491,10 +388,7 @@ fn route_params(route: &Route) -> Option<&BTreeMap<String, String>> {
 }
 
 fn can_manage_key(state: &RuneShellState) -> bool {
-    !state.phone_preview
-        && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_page_connection().is_none()
-        && state.client_scope.is_none()
+    is_desktop_local(state, true)
 }
 
 fn status_revision(
@@ -510,29 +404,17 @@ fn status_revision(
 /// Strictly parses `plugin_data["heiko-decide"]`. Missing or malformed payloads
 /// map to `KeyStatus::Unreadable`, never guessing unconfigured or auto-replacing.
 fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
-    let Some(value) = workspace
-        .synced
-        .catalog
-        .plugin_data
-        .get(PLUGIN_NAME)
-        .map(|entry| entry.json())
-    else {
-        return ParsedData {
-            status: KeyStatus::Unreadable,
-            stats_line: None,
-        };
+    let unreadable = ParsedData {
+        status: KeyStatus::Unreadable,
+        stats_line: None,
     };
-    let Some(object) = value.as_object() else {
-        return ParsedData {
-            status: KeyStatus::Unreadable,
-            stats_line: None,
-        };
+    let Some(object) = catalog_plugin_data_raw(workspace, PLUGIN_NAME)
+        .and_then(Value::as_object)
+    else {
+        return unreadable;
     };
     let Some(keyed) = object.get("keyed").and_then(Value::as_bool) else {
-        return ParsedData {
-            status: KeyStatus::Unreadable,
-            stats_line: None,
-        };
+        return unreadable;
     };
     if !keyed {
         return ParsedData {
@@ -545,12 +427,7 @@ fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
         None | Some(Value::Null) => None,
         Some(stats_val) => match format_stats_line(stats_val) {
             Some(line) => Some(line),
-            None => {
-                return ParsedData {
-                    status: KeyStatus::Unreadable,
-                    stats_line: None,
-                };
-            }
+            None => return unreadable,
         },
     };
 

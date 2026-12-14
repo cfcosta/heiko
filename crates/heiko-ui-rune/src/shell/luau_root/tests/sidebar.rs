@@ -1,7 +1,7 @@
 use heiko_ui_client::sidebar::Action;
 use heiko_ui_state::view::Item;
 
-use super::*;
+use super::{harness::*, *};
 
 const CANARY: &str = "sidebar-only-native-transcript-1939";
 const SCROLLER: &str = "client-list-desktop-sidebar";
@@ -33,36 +33,13 @@ fn fixture(count: usize) -> RuneScreenRunner {
         .collect();
     state.apply_host_update(&HostUpdate::History(history), 0);
     state.take_workspace_events();
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("sidebar-fixture"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "sidebar".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/sidebar.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_package_root_with(
+        &mut state,
+        "sidebar-fixture",
+        ROOT,
+        &["sidebar"],
+    );
     RuneScreenRunner::new(state, (720., 600.))
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("installed sidebar root");
-    };
-    Arc::clone(live)
 }
 
 #[test]
@@ -86,7 +63,7 @@ fn client_sidebar_retains_scrolled_row_when_new_run_arrives_above_it() {
                     && element.label.as_deref() == Some(label.as_str())
             })
             .unwrap_or_else(|| {
-                let live = current(runner);
+                let live = live_root(runner);
                 let live = live.lock().unwrap();
                 panic!(
                     "missing {label:?} at {phase}, viewport {:?}",
@@ -130,7 +107,7 @@ fn client_sidebar_retains_scrolled_row_when_new_run_arrives_above_it() {
 fn client_sidebar_rejects_stale_local_actions_and_excludes_transcript_and_unselected_project()
  {
     let mut runner = fixture(5);
-    let live = current(&runner);
+    let live = live_root(&runner);
     let removed = "run-0";
     let capture = |live: &Live| {
         let frame = live.rendered.as_ref().unwrap();

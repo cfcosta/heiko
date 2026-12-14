@@ -21,7 +21,15 @@ use heiko_ui_client::review_status::{
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    ship::{Freshness as ShipFreshness, STEPS, Stage, ValidationKind, short},
+    ship::{
+        Freshness as ShipFreshness,
+        STEPS,
+        ShipIntent,
+        Stage,
+        ValidationKind,
+        short,
+    },
+    view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 
@@ -63,7 +71,7 @@ fn review_label(review: Review) -> &'static str {
     }
 }
 
-fn pr_state_label(state: &PrState) -> String {
+pub(super) fn pr_state_label(state: &PrState) -> String {
     match state {
         PrState::Draft => "Draft".to_owned(),
         PrState::Creating => "Opening...".to_owned(),
@@ -75,6 +83,18 @@ fn pr_state_label(state: &PrState) -> String {
     }
 }
 
+pub(super) fn format_ship_error(error: Option<&str>) -> Option<String> {
+    error.filter(|e| !e.is_empty()).map(|e| display(e, 320))
+}
+
+pub(super) fn head_revision_for(
+    run: Option<&RunView>,
+    repo: &str,
+    name: &str,
+) -> Option<String> {
+    run.and_then(|r| r.heads.get(name).or_else(|| r.heads.get(repo)).cloned())
+}
+
 fn checks_outcome_label(checks: Checks) -> &'static str {
     match checks {
         Checks::Running => "running",
@@ -84,20 +104,25 @@ fn checks_outcome_label(checks: Checks) -> &'static str {
     }
 }
 
-struct RawRepo<'a> {
-    repo: &'a str,
-    name: &'a str,
-    head: &'a str,
-    base: &'a str,
-    state: &'a PrState,
-    revisions: &'a Revisions,
-    commits: &'a [PrCommit],
+pub(super) struct PrRepoEntry<'a> {
+    pub(super) repo: &'a str,
+    pub(super) name: &'a str,
+    pub(super) head: &'a str,
+    pub(super) base: &'a str,
+    pub(super) title: &'a str,
+    pub(super) body: &'a str,
+    pub(super) state: &'a PrState,
+    pub(super) revisions: &'a Revisions,
+    pub(super) commits: &'a [PrCommit],
 }
 
-fn collect_repos(pr: &PullRequest) -> Vec<RawRepo<'_>> {
+pub(super) fn collect_pr_repos(
+    pr: &PullRequest,
+    max_repos: usize,
+) -> Vec<PrRepoEntry<'_>> {
     let mut entries = Vec::new();
-    if !pr.repo.is_empty() {
-        entries.push(RawRepo {
+    if !pr.repo.is_empty() && entries.len() < max_repos {
+        entries.push(PrRepoEntry {
             repo: pr.repo.as_str(),
             name: if pr.repo_name.is_empty() {
                 pr.repo.as_str()
@@ -106,16 +131,18 @@ fn collect_repos(pr: &PullRequest) -> Vec<RawRepo<'_>> {
             },
             head: pr.head.as_str(),
             base: pr.base.as_str(),
+            title: pr.title.as_str(),
+            body: pr.body.as_str(),
             state: &pr.state,
             revisions: &pr.revisions,
             commits: &pr.commits,
         });
     }
     for sib in &pr.siblings {
-        if entries.len() >= MAX_REPOS {
+        if entries.len() >= max_repos {
             break;
         }
-        entries.push(RawRepo {
+        entries.push(PrRepoEntry {
             repo: sib.repo.as_str(),
             name: if sib.repo_name.is_empty() {
                 sib.repo.as_str()
@@ -124,6 +151,8 @@ fn collect_repos(pr: &PullRequest) -> Vec<RawRepo<'_>> {
             },
             head: sib.head.as_str(),
             base: sib.base.as_str(),
+            title: sib.title.as_str(),
+            body: sib.body.as_str(),
             state: &sib.state,
             revisions: &sib.revisions,
             commits: &sib.commits,
@@ -158,7 +187,9 @@ impl ReviewStatus {
             .filter(|s| !s.is_empty())
             .map(|s| display(s, 320));
 
-        let raw_repos = pr.map(collect_repos).unwrap_or_default();
+        let raw_repos = pr
+            .map(|p| collect_pr_repos(p, MAX_REPOS))
+            .unwrap_or_default();
         let requested_repo = selected_repo
             .filter(|(id, _)| *id == &run_id)
             .map(|(_, repo)| repo);
@@ -185,12 +216,7 @@ impl ReviewStatus {
                     }
                 })
             });
-            let head_revision = run.and_then(|r| {
-                r.heads
-                    .get(entry.name)
-                    .or_else(|| r.heads.get(entry.repo))
-                    .cloned()
-            });
+            let head_revision = head_revision_for(run, entry.repo, entry.name);
             if selected {
                 commits = entry
                     .commits
@@ -276,11 +302,7 @@ impl ReviewStatus {
             .take(MAX_REPOS)
             .map(|r| display(r, 120))
             .collect();
-        let error = ship
-            .error
-            .as_deref()
-            .filter(|e| !e.is_empty())
-            .map(|e| display(e, 320));
+        let error = format_ship_error(ship.error.as_deref());
         let has_native_controls = ship.actions.iter().any(|intent| {
             !matches!(
                 intent,
@@ -352,12 +374,7 @@ impl ReviewStatus {
         if !self.view.has_native_controls {
             return None;
         }
-        crate::review_screens::pull_request_mutation_controls(
-            state,
-            &self.run_id,
-            layout,
-            theme,
-        )
+        pull_request_mutation_controls(state, &self.run_id, layout, theme)
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -386,4 +403,98 @@ impl ReviewStatus {
             }
         }
     }
+}
+
+fn button_size(layout: ShellLayout) -> heiko_ui_kit_rune::pieces::BtnSize {
+    if layout.is_phone() {
+        heiko_ui_kit_rune::pieces::BtnSize::Touch
+    } else {
+        heiko_ui_kit_rune::pieces::BtnSize::Medium
+    }
+}
+
+fn action_bar(layout: ShellLayout, buttons: Vec<rune::El>) -> rune::El {
+    use heiko_ui_kit_rune::theme::sp;
+    use rune::{col, row};
+
+    if layout.is_phone() {
+        let mut stack = col().w_full().min_w(0.0).gap(sp(2.0));
+        for btn in buttons {
+            stack = stack.child(btn.w_full());
+        }
+        stack
+    } else {
+        let mut bar = row().w_full().min_w(0.0).gap(sp(2.0)).center_y();
+        for btn in buttons {
+            bar = bar.child(btn);
+        }
+        bar
+    }
+}
+
+fn ship_button(
+    run_id: &RunId,
+    intent: ShipIntent,
+    stage: Stage,
+    primary: bool,
+    sz: heiko_ui_kit_rune::pieces::BtnSize,
+    t: &heiko_ui_kit_rune::theme::Theme,
+) -> rune::El {
+    use heiko_ui_kit_rune::pieces::{self, BtnKind};
+
+    let key = match intent {
+        ShipIntent::Write => "ship-write",
+        ShipIntent::Open => "ship-open",
+        ShipIntent::Merge => "ship-merge",
+    };
+    let kind = if primary {
+        BtnKind::Primary
+    } else {
+        BtnKind::Secondary
+    };
+    let run = run_id.clone();
+    pieces::btn(intent.label(stage), kind, sz, t)
+        .key(key)
+        .focusable(true)
+        .on_press(move |state: &mut RuneShellState| {
+            state.update_workspace(|ws| ((), ws.ship(&run, intent)));
+        })
+}
+
+fn pull_request_mutation_controls(
+    s: &RuneShellState,
+    run_id: &RunId,
+    layout: ShellLayout,
+    t: &heiko_ui_kit_rune::theme::Theme,
+) -> Option<rune::El> {
+    use heiko_ui_kit_rune::theme::sp;
+    use rune::col;
+
+    let view = s.with_workspace(|ws| ws.review_ship(run_id));
+    let sz = button_size(layout);
+    let buttons: Vec<rune::El> = view
+        .actions
+        .iter()
+        .copied()
+        .filter(|intent| {
+            !matches!(intent, ShipIntent::Write | ShipIntent::Merge)
+        })
+        .enumerate()
+        .map(|(n, intent)| {
+            ship_button(run_id, intent, view.stage, n == 0, sz, t)
+        })
+        .collect();
+
+    if buttons.is_empty() {
+        return None;
+    }
+
+    Some(
+        col()
+            .key("review-ship-controls")
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(3.0))
+            .child(action_bar(layout, buttons)),
+    )
 }

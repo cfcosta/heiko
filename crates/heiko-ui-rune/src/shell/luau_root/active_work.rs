@@ -17,7 +17,14 @@ use heiko_ui_state::{
 };
 
 use super::{canonical_digest as digest, display_capped as display};
-use crate::{active_screen, state::RuneShellState};
+use crate::{format::run_state, state::RuneShellState};
+
+fn active_state(s: &RuneShellState, row: &ActiveRun) -> State {
+    s.runs
+        .iter()
+        .find(|run| run.id == row.run.0.as_ref())
+        .map_or(State::Idle, run_state)
+}
 
 #[derive(PartialEq)]
 pub(super) struct ActiveWork {
@@ -82,7 +89,7 @@ impl ActiveWork {
             for item in lane_rows.into_iter().take(remaining) {
                 let cancelling = item.live
                     && state.cancelling_runs.contains(item.run.0.as_ref());
-                let tone = state_tone(active_screen::active_state(state, item));
+                let tone = state_tone(active_state(state, item));
                 let unread_label = (item.unread > 0).then(|| {
                     heiko_ui_data::format::counted(item.unread, "new reply")
                 });
@@ -133,13 +140,17 @@ impl ActiveWork {
     pub(super) fn apply(&self, state: &mut RuneShellState, binding: &Binding) {
         match &binding.action {
             Action::Open { run, .. } => {
-                active_screen::open_active(state, &RunId(run.clone().into()));
+                let run = RunId(run.clone().into());
+                state.update_workspace(|ws| ((), ws.open_active(&run)));
             }
             Action::Stop { run } => {
                 state.stop_run(&RunId(run.clone().into()));
             }
             Action::Close { run } => {
-                active_screen::close_active(state, &RunId(run.clone().into()));
+                let run = RunId(run.clone().into());
+                let now = heiko_ui_state::class_a::now_nanos();
+                state
+                    .update_workspace(|ws| ((), vec![ws.close_run(&run, now)]));
             }
         }
     }

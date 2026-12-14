@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_ui_client::{
     ApiVersion,
@@ -10,40 +10,12 @@ use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
 
 const MANAGEMENT_LEGACY_BODY_REASON: &str =
     "management routes cannot fall back to the legacy body";
 const SECRET_CANARY: &str = "ts-synthetic-canary-406-never-leak";
-
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
 
 fn management_catalog(digest: &str) -> Catalog {
     let mut catalog = Catalog {
@@ -118,26 +90,8 @@ fn seeded_management_state(
     state
 }
 
-fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let (input, _) = Input::capture(
-        runner.state(),
-        runner.viewport(),
-        None,
-        &PackageId::new("heiko-default-root"),
-        None,
-    );
-    assert!(
-        !input.props().to_string().contains(canary),
-        "secret canary leaked into Luau props"
-    );
-    assert!(
-        !runner.accessibility_json().to_string().contains(canary),
-        "secret canary leaked into accessibility tree"
-    );
-    assert!(
-        !format!("{:?}", runner.elements()).contains(canary),
-        "secret canary leaked into rendered elements"
-    );
+fn assert_secret_canary_absent(runner: &RuneScreenRunner, canary: &str) {
+    assert_canary_absent(runner, canary);
     assert!(
         runner.state().synced_plugin_inputs.is_empty(),
         "trusted secret input must never enter synced_plugin_inputs"
@@ -147,30 +101,9 @@ fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
 #[test]
 fn client_management_ownership_dual_root_routes_and_fault_rejection() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
-    let body_fault = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-management-body-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            body_fault.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted management body root");
+    let installed = register_default_root(&mut roots);
+    let body_fault =
+        register_body_fallback_root(&mut roots, "faulted-management-body-root");
 
     // 1. Dual-root parity on ported management routes owned by heiko-default-root
     // without legacy-root-body across desktop and phone.
@@ -227,16 +160,7 @@ end }
             .expect("mount luau management route");
             luau.settle();
 
-            let keys: BTreeSet<String> =
-                luau.elements().into_iter().filter_map(|e| e.key).collect();
-            assert!(
-                keys.contains("luau-window-root"),
-                "{route:?} must mount luau-window-root"
-            );
-            assert!(
-                !keys.contains("legacy-root-body"),
-                "{route:?} must never mount legacy-root-body"
-            );
+            assert_luau_owned(&luau);
             assert_eq!(
                 bundled.state().with_workspace(|ws| ws.route().clone()),
                 luau.state().with_workspace(|ws| ws.route().clone()),
@@ -386,7 +310,7 @@ end }
 fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_boundary()
  {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
     // 1. Negative fault #2: stale action handle captured before a scope/digest
     // refresh is rejected with zero side effects.
@@ -402,13 +326,7 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
     .expect("mount Plugins under heiko-default-root");
     runner.settle();
 
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed Luau root on Route::Plugins");
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     let stale_handle = {
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();
@@ -482,7 +400,7 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
         key: rune::Key::Text(SECRET_CANARY.into()),
         mods: rune::Mods::default(),
     });
-    assert_canary_absent(&key_runner, SECRET_CANARY);
+    assert_secret_canary_absent(&key_runner, SECRET_CANARY);
 
     // Scope change before confirm cancels key entry without emitting PluginAct.
     key_runner.state_mut().navigate_workspace(Route::Plugins);
@@ -496,5 +414,5 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
         )),
         "scope change before confirm must not emit heiko-decide PluginAct: {events:?}"
     );
-    assert_canary_absent(&key_runner, SECRET_CANARY);
+    assert_secret_canary_absent(&key_runner, SECRET_CANARY);
 }

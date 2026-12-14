@@ -137,37 +137,32 @@ impl RunFork {
         if !self.admits(binding) {
             return;
         }
+        let has_failed_fork = |state: &RuneShellState, request: &str| {
+            state
+                .forks
+                .get(self.run_id.0.as_ref())
+                .is_some_and(|intent| {
+                    intent.request == request && intent.error.is_some()
+                })
+        };
         match &binding.action {
             Action::ForkAt { turn, .. } => {
                 state.apply(ShellAction::ForkActiveRunAt(*turn));
             }
-            Action::Retry { request } => {
-                if state.forks.get(self.run_id.0.as_ref()).is_some_and(
-                    |intent| {
-                        intent.request == *request && intent.error.is_some()
-                    },
-                ) {
-                    state.retry_fork(self.run_id.0.as_ref());
-                }
+            Action::Retry { request } if has_failed_fork(state, request) => {
+                state.retry_fork(self.run_id.0.as_ref());
             }
-            Action::EditDraft { request } => {
-                if state.forks.get(self.run_id.0.as_ref()).is_some_and(
-                    |intent| {
-                        intent.request == *request && intent.error.is_some()
-                    },
-                ) {
-                    state.edit_fork(self.run_id.0.as_ref());
-                }
+            Action::EditDraft { request }
+                if has_failed_fork(state, request) =>
+            {
+                state.edit_fork(self.run_id.0.as_ref());
             }
-            Action::Dismiss { request } => {
-                if state.forks.get(self.run_id.0.as_ref()).is_some_and(
-                    |intent| {
-                        intent.request == *request && intent.error.is_some()
-                    },
-                ) {
-                    state.dismiss_fork(self.run_id.0.as_ref());
-                }
+            Action::Dismiss { request } if has_failed_fork(state, request) => {
+                state.dismiss_fork(self.run_id.0.as_ref());
             }
+            Action::Retry { .. }
+            | Action::EditDraft { .. }
+            | Action::Dismiss { .. } => {}
         }
     }
 }

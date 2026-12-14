@@ -309,6 +309,24 @@ mod tests {
         })
     }
 
+    fn install_default_root(state: &mut RuneShellState) {
+        let source = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, _, children)
+    return children["native/client-releases"] or ui.stack({})
+end }
+"#;
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                PackageId::new("heiko-default-root"),
+                [("client".into(), source.into())].into(),
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
+
     #[test]
     fn client_release_controls_expires_reviews_across_inventory_and_route_changes()
      {
@@ -316,6 +334,7 @@ mod tests {
         let prior = build('a', "1.0.0");
         let next = build('b', "2.0.0");
         let mut state = RuneShellState::new_workspace(1360.0);
+        install_default_root(&mut state);
         state
             .configure_desktop_layouts(path.path(), "host".to_owned())
             .unwrap();

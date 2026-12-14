@@ -4,7 +4,7 @@ use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{pairing::ClientScope, setup::SetupStep};
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::google_account;
 
 const ACCESS_TOKEN_CANARY: &str = "ya29.a0secret-google-canary-88123";
@@ -23,27 +23,6 @@ return ui.root { id = "window", render = function(window, nav, body, slots)
 	return google.render(window.google_account, window, nav, slots)
 end }
 "#;
-
-fn fixture_root() -> Root {
-    Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("google-fixture"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "google-account".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/google-account.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap()
-}
 
 fn publish_google(state: &mut RuneShellState, data: Value) {
     let mut catalog =
@@ -96,7 +75,12 @@ fn client_google_account_signin_consent_cancel_and_switch_with_fake_provider() {
             }),
         );
         state.navigate_workspace(google_setup_route());
-        state.install_local_root(fixture_root()).unwrap();
+        install_package_root_with(
+            &mut state,
+            "google-fixture",
+            ROOT,
+            &["google-account"],
+        );
 
         let mut runner = RuneScreenRunner::new(state, (width, height));
         {
@@ -325,7 +309,12 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
         }),
     );
     state.navigate_workspace(google_setup_route());
-    state.install_local_root(fixture_root()).unwrap();
+    install_package_root_with(
+        &mut state,
+        "google-fixture",
+        ROOT,
+        &["google-account"],
+    );
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     // 1. Credential canary redaction across projected View and accessibility tree.

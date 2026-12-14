@@ -18,7 +18,7 @@ use heiko_ui_state::{
 };
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 
 const SECRET_ENVRC_CANARY: &str = "DIRENV_SECRET_CANARY_442=hunter2-never-leak";
 const ENVRC_V1: &str =
@@ -33,31 +33,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.direnv_settings then
         return direnv_settings.render(window.direnv_settings, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_direnv_settings_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), DIRENV_SETTINGS_ROOT.into()),
-                (
-                    "direnv-settings".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/direnv-settings.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn settings_route(project: Option<&str>) -> Route {
     let mut params = BTreeMap::new();
@@ -155,16 +133,15 @@ fn setup_runner(
     }
     state.navigate_workspace(settings_route(scope));
     state.take_workspace_events();
-    install_direnv_settings_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        DIRENV_SETTINGS_ROOT,
+        &["direnv-settings"],
+    );
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("direnv settings root should be installed");
-    };
-    let live = live.clone();
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -172,48 +149,8 @@ fn repo_control_key(project_id: &str, repo_id: &str) -> String {
     format!("direnv-settings-repo-{project_id}-{repo_id}")
 }
 
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    assert_eq!(current.owner.package.as_str(), "heiko-default-root");
-    live.registry
-        .handle(
-            current.mount,
-            &LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing direnv settings control {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(needle))
-}
-
 fn has_native_settings_child(runner: &RuneScreenRunner) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting && el.key.as_deref() == Some("plugin-settings-child")
-    })
+    has_key(runner, "plugin-settings-child")
 }
 
 fn capture_view(runner: &RuneScreenRunner) -> Option<View> {
@@ -221,32 +158,10 @@ fn capture_view(runner: &RuneScreenRunner) -> Option<View> {
         runner.state(),
         runner.viewport(),
         None,
-        &PackageId::new("heiko-default-root"),
+        &PackageId::new(DEFAULT_ROOT_PACKAGE),
         None,
     );
     input.direnv_settings.map(|d| d.view)
-}
-
-fn assert_no_secret_leak(runner: &RuneScreenRunner, canary: &str) {
-    let (input, _) = Input::capture(
-        runner.state(),
-        runner.viewport(),
-        None,
-        &PackageId::new("heiko-default-root"),
-        None,
-    );
-    assert!(
-        !input.props().to_string().contains(canary),
-        "secret .envrc content leaked into Luau props"
-    );
-    assert!(
-        !runner.accessibility_json().to_string().contains(canary),
-        "secret .envrc content leaked into accessibility tree"
-    );
-    assert!(
-        !format!("{:?}", runner.elements()).contains(canary),
-        "secret .envrc content leaked into rendered elements"
-    );
 }
 
 fn take_decide_acts(runner: &mut RuneScreenRunner) -> Vec<(String, bool)> {
@@ -311,7 +226,7 @@ fn client_direnv_settings_owns_pane_distinguishes_similar_names_and_honors_scope
 
     // Client owns the pane; legacy native settings_pane child must not mount.
     assert!(!has_native_settings_child(&runner));
-    assert_no_secret_leak(&runner, SECRET_ENVRC_CANARY);
+    assert_canary_absent(&runner, SECRET_ENVRC_CANARY);
 
     let view = capture_view(&runner).expect("direnv settings view");
     assert_eq!(view.scope_project.as_deref(), Some("proj-alpha"));
@@ -474,7 +389,7 @@ fn client_direnv_settings_model_rejects_stale_changed_file_and_out_of_scope_deci
         make_catalog(&projects_v1, &decisions),
         vec![make_asked_run("run-1", "proj-alpha", "repo-a", ENVRC_V1)],
     );
-    assert_no_secret_leak(&runner, SECRET_ENVRC_CANARY);
+    assert_canary_absent(&runner, SECRET_ENVRC_CANARY);
 
     let mut applied_count = 0usize;
     let mut rejected_count = 0usize;
@@ -496,7 +411,7 @@ fn client_direnv_settings_model_rejects_stale_changed_file_and_out_of_scope_deci
     );
     runner.invalidate();
     runner.settle();
-    assert_no_secret_leak(&runner, SECRET_ENVRC_CANARY);
+    assert_canary_absent(&runner, SECRET_ENVRC_CANARY);
     live.lock().unwrap().activate(
         runner.state_mut(),
         stale_v1_handle,

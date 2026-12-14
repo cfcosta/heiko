@@ -14,52 +14,22 @@ use heiko_ui_client::direnv_settings::{
 };
 use heiko_ui_state::{
     route::{PROJECT_PARAM, Route},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{canonical_digest as digest, display_capped as display};
-use crate::state::RuneShellState;
-
-/// Local mirror of `heiko-direnv`'s `ProjectData` JSON shape (plus optional
-/// non-secret `digests` / `labels` metadata) so `heiko-ui-rune` projects
-/// settings without depending on the plugin crate or exposing `.envrc` text.
-#[derive(Debug, Default, Deserialize)]
-struct DirenvProjectData {
-    #[serde(default)]
-    envrc: Vec<String>,
-    #[serde(default)]
-    direnv: bool,
-    #[serde(default)]
-    digests: BTreeMap<String, String>,
-    #[serde(default)]
-    labels: BTreeMap<String, String>,
-}
-
-/// Local mirror of `heiko-direnv`'s `Settings` JSON shape.
-#[derive(Debug, Default, Deserialize)]
-struct DirenvStoredSettings {
-    #[serde(default)]
-    repos: BTreeMap<String, bool>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvRunState {
-    #[serde(default)]
-    now: Option<DirenvRecord>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum DirenvRecord {
-    Asked {
-        repo: String,
-        envrc: String,
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::direnv::{
+        DirenvProjectData,
+        DirenvRecord,
+        DirenvRunState,
+        DirenvStoredSettings,
     },
-    #[serde(other)]
-    Other,
-}
+    plugin_helpers::{catalog_settings_or_default, emit_plugin_act},
+};
+use crate::state::RuneShellState;
 
 #[derive(PartialEq)]
 pub(super) struct DirenvSettings {
@@ -139,16 +109,6 @@ fn repo_label(
     display(repo_id, 120)
 }
 
-fn parse_stored_settings(raw: Option<&Value>) -> DirenvStoredSettings {
-    match raw {
-        None | Some(Value::Null) => DirenvStoredSettings::default(),
-        Some(value) => {
-            serde_json::from_value::<DirenvStoredSettings>(value.clone())
-                .unwrap_or_default()
-        }
-    }
-}
-
 impl DirenvSettings {
     pub(super) fn capture(
         _state: &RuneShellState,
@@ -172,10 +132,10 @@ impl DirenvSettings {
             .cloned();
 
         let catalog = &workspace.synced.catalog;
-        let stored = parse_stored_settings(
-            catalog
-                .settings_in(PLUGIN_NAME, scope_project.as_deref())
-                .map(|value| value.json()),
+        let stored: DirenvStoredSettings = catalog_settings_or_default(
+            workspace,
+            PLUGIN_NAME,
+            scope_project.as_deref(),
         );
         let asked_digests =
             live_asked_digests(workspace, scope_project.as_deref());
@@ -301,18 +261,14 @@ impl DirenvSettings {
         if row.content_digest != *content_digest || *load != !row.enabled {
             return;
         }
-        state
-            .pending_workspace_events
-            .push(WorkspaceEvent::PluginAct {
-                plugin: PLUGIN_NAME.to_owned(),
-                action: json!({
-                    "act": "decide",
-                    "repo": repo_id,
-                    "load": load,
-                }),
-                asker: None,
-                setup_scope: None,
-                request: None,
-            });
+        emit_plugin_act(
+            state,
+            PLUGIN_NAME,
+            json!({
+                "act": "decide",
+                "repo": repo_id,
+                "load": load,
+            }),
+        );
     }
 }

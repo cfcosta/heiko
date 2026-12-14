@@ -17,7 +17,11 @@ use heiko_ui_plugin::{ENTRY, ProjectId, SCOPE};
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as capped};
+use super::{
+    canonical_digest as digest,
+    display_capped as capped,
+    plugin_helpers::catalog_plugin_data_raw,
+};
 use crate::state::{RuneShellState, ShellAction, ShellRoute};
 
 const MANAGER: &str = "heiko-luau-plugins";
@@ -47,8 +51,7 @@ impl PluginChats {
         }
 
         let catalog = &workspace.synced.catalog;
-        let managed =
-            catalog.plugin_data.get(MANAGER).map(|value| value.json());
+        let managed = catalog_plugin_data_raw(workspace, MANAGER);
         let raw_entries = managed
             .and_then(|data| data.get("plugins"))
             .and_then(Value::as_array);
@@ -266,17 +269,6 @@ impl PluginChats {
 }
 
 fn entry_id(entry: &Value) -> String {
-    let name = entry
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let version = entry
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let approval_digest = entry
-        .get("approval_digest")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    digest((name, version, approval_digest))
+    let field = |k| entry.get(k).and_then(Value::as_str).unwrap_or_default();
+    digest((field("name"), field("version"), field("approval_digest")))
 }

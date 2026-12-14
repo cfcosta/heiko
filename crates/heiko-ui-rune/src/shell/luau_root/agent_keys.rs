@@ -8,7 +8,7 @@
 //! snapshots, or a disconnected outbox.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -30,20 +30,31 @@ use heiko_ui_client::{
     },
     binding::MountId,
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::{Type, sp, text_style},
-};
 use heiko_ui_state::{
     pairing::ClientScope,
     route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, TextEdit, col, edit_access, row, text, text_input};
-use serde::Deserialize;
+use rune::El;
 use serde_json::json;
 
-use super::{ContentFrame, canonical_digest as digest, display_capped};
+use super::{
+    ContentFrame,
+    canonical_digest as digest,
+    display_capped,
+    mirrors::agents::{AgentData, read_overview},
+    plugin_helpers::{emit_plugin_act, is_desktop_local, plugin_input_text},
+    secret_slot::{
+        SecretEntryState,
+        SecretFieldSpec,
+        SecretSlotSpec,
+        draw_secret_entry_slot,
+        take_and_wipe_input,
+        validate_no_control,
+        validate_no_whitespace_or_control,
+        wipe_input,
+    },
+};
 use crate::RuneShellState;
 
 pub(super) const SLOT: &str = SECRET_ENTRY_SLOT;
@@ -60,31 +71,6 @@ const INVALID_VALUE_ERROR: &str =
 const OFFLINE_REASON: &str = "Connect to the host to manage agent keys.";
 const REMOTE_DEVICE_REASON: &str =
     "Manage agent keys on the computer hosting this agent.";
-
-/// Lightweight deserialization of `heiko-agents` catalog `plugin_data`.
-/// Intentionally omits any unexpected secret value fields so private key
-/// material is never retained or projected.
-#[derive(Debug, Default, Deserialize)]
-struct OverviewData {
-    #[serde(default)]
-    agents: Vec<AgentData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentData {
-    name: String,
-    #[serde(default)]
-    chat: Option<String>,
-    #[serde(default)]
-    secrets: Vec<SecretData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SecretData {
-    name: String,
-    #[serde(default)]
-    set: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResolvedAgent {
@@ -145,21 +131,17 @@ impl KeyEntryMode {
     }
 }
 
-struct KeyEntrySession {
-    scope: EntryScope,
-    ticket: MountId,
-    mode: KeyEntryMode,
-    name_field_key: String,
-    value_field_key: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SessionMode {
+    kind: KeyEntryMode,
     phase: EntryPhase,
-    error: Option<String>,
 }
 
 /// Per-root trusted agent-keys entry state. Never serialized into Luau props,
 /// plans, snapshots, synced CRDT fields, or disconnected outbox operations.
 #[derive(Default)]
 pub(super) struct KeyEntryState {
-    session: Option<KeyEntrySession>,
+    inner: SecretEntryState<EntryScope, SessionMode>,
     /// Tracks `(agent, secret_name) -> status_revision` while a mutation is
     /// awaiting host refresh. Cleared automatically when `status_revision`
     /// changes or the agent disappears.
@@ -168,16 +150,14 @@ pub(super) struct KeyEntryState {
 
 impl KeyEntryState {
     fn is_active_for(&self, scope: &EntryScope) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| &session.scope == scope)
+        self.inner.is_active_for(scope)
     }
 
     fn active_entry_for(&self, scope: &EntryScope) -> Option<ActiveEntry> {
-        self.session.as_ref().and_then(|session| {
+        self.inner.session().and_then(|session| {
             (&session.scope == scope).then(|| ActiveEntry {
-                target: session.mode.target_label(),
-                phase: session.phase,
+                target: session.mode.kind.target_label(),
+                phase: session.mode.phase,
             })
         })
     }
@@ -194,25 +174,12 @@ impl KeyEntryState {
     }
 
     fn matches_ticket(&self, state: &RuneShellState, ticket: MountId) -> bool {
-        self.session.as_ref().is_some_and(|session| {
-            session.ticket == ticket && session.scope.matches(state)
-        })
+        self.inner
+            .matches_ticket(state, ticket, EntryScope::matches)
     }
 
     pub(super) fn reconcile(&mut self, state: &mut RuneShellState) {
-        let stale_keys = self.session.as_ref().and_then(|session| {
-            (!session.scope.matches(state)).then(|| {
-                (
-                    session.name_field_key.clone(),
-                    session.value_field_key.clone(),
-                )
-            })
-        });
-        if let Some((name_key, value_key)) = stale_keys {
-            wipe_key_input(state, &name_key);
-            wipe_key_input(state, &value_key);
-            self.session = None;
-        }
+        self.inner.reconcile(state, EntryScope::matches);
         let current_scope =
             state.with_workspace(|ws| EntryScope::capture(state, ws));
         self.pending.retain(|(agent, _), rev| {
@@ -223,36 +190,26 @@ impl KeyEntryState {
     }
 
     pub(super) fn clear(&mut self, state: &mut RuneShellState) {
-        if let Some(session) = self.session.take() {
-            wipe_key_input(state, &session.name_field_key);
-            wipe_key_input(state, &session.value_field_key);
-        }
+        self.inner.clear(state);
     }
 
     fn open(
         &mut self,
         state: &mut RuneShellState,
         scope: EntryScope,
-        mode: KeyEntryMode,
+        kind: KeyEntryMode,
     ) -> bool {
-        self.clear(state);
-        let Ok(ticket) = MountId::allocate() else {
-            return false;
-        };
-        let name_field_key = format!("{NAME_INPUT_PREFIX}{ticket:?}");
-        let value_field_key = format!("{VALUE_INPUT_PREFIX}{ticket:?}");
-        wipe_key_input(state, &name_field_key);
-        wipe_key_input(state, &value_field_key);
-        self.session = Some(KeyEntrySession {
-            scope,
-            ticket,
-            mode,
-            name_field_key,
-            value_field_key,
-            phase: EntryPhase::Editing,
-            error: None,
-        });
-        true
+        self.inner
+            .open(
+                state,
+                scope,
+                SessionMode {
+                    kind,
+                    phase: EntryPhase::Editing,
+                },
+                &[NAME_INPUT_PREFIX, VALUE_INPUT_PREFIX],
+            )
+            .is_some()
     }
 }
 
@@ -448,171 +405,99 @@ pub(super) fn draw(
     }
     let (ticket, mode, name_field_key, value_field_key, error) = {
         let guard = entry_state.lock().expect("agent keys entry state");
-        let session = guard.session.as_ref()?;
+        let session = guard.inner.session()?;
         if !session.scope.matches(state) {
             return None;
         }
         (
             session.ticket,
-            session.mode.clone(),
-            session.name_field_key.clone(),
-            session.value_field_key.clone(),
+            session.mode.kind.clone(),
+            session.field_keys[0].clone(),
+            session.field_keys[1].clone(),
             session.error.clone(),
         )
     };
 
-    let theme = frame.theme;
+    let active_state = Arc::clone(entry_state);
+    let is_active = move |s: &RuneShellState| {
+        active_state
+            .lock()
+            .expect("agent keys entry state")
+            .matches_ticket(s, ticket)
+    };
     let cancel_state = Arc::clone(entry_state);
-
-    let mut body = col()
-        .key("agent-keys-entry-slot")
-        .w_full()
-        .min_w(0.)
-        .gap(sp(2.));
+    let on_cancel = move |s: &mut RuneShellState| {
+        cancel_state
+            .lock()
+            .expect("agent keys entry state")
+            .inner
+            .cancel_ticket(s, ticket);
+    };
 
     match mode {
         KeyEntryMode::Set { fixed_name } => {
-            if let Some(name) = fixed_name {
-                body = body.child(
-                    text(format!("Set key {name}"))
-                        .font(text_style(Type::CAPTION))
-                        .color(theme.dim),
-                );
+            let mut fields = Vec::new();
+            let caption = if let Some(name) = fixed_name {
+                Some(format!("Set key {name}"))
             } else {
-                let name_fallback = TextEdit::new("");
-                let name_edit = state
-                    .plugin_inputs
-                    .get(&name_field_key)
-                    .unwrap_or(&name_fallback);
-                let edit_name_state = Arc::clone(entry_state);
-                let edit_name_key = name_field_key.clone();
-                let name_field = text_input(name_edit, text_style(Type::BODY))
-                    .key("agent-keys-name-input")
-                    .label("Key name")
-                    .color(theme.text)
-                    .placeholder("github", theme.dim)
-                    .single_line()
-                    .max_len(MAX_NAME_BYTES)
-                    .w_full()
-                    .min_w(0.)
-                    .on_edit(edit_access(move |s: &mut RuneShellState| {
-                        let active = edit_name_state
-                            .lock()
-                            .expect("agent keys entry state")
-                            .matches_ticket(s, ticket);
-                        if !active {
-                            wipe_key_input(s, &edit_name_key);
-                            return s.client_editors.ignore();
-                        }
-                        s.plugin_inputs
-                            .entry(edit_name_key.clone())
-                            .or_insert_with(|| TextEdit::new(""))
-                    }));
-                body = body.child(name_field);
-            }
-
-            let value_fallback = TextEdit::new("").secure();
-            let value_edit = state
-                .plugin_inputs
-                .get(&value_field_key)
-                .unwrap_or(&value_fallback);
-            let edit_value_state = Arc::clone(entry_state);
-            let edit_value_key = value_field_key.clone();
-            let submit_state = Arc::clone(entry_state);
-            let save_state = Arc::clone(entry_state);
-
-            let value_field = text_input(value_edit, text_style(Type::BODY))
-                .key("agent-keys-value-input")
-                .label("Secret value")
-                .color(theme.text)
-                .placeholder("Secret value, then Enter", theme.dim)
-                .single_line()
-                .max_len(MAX_VALUE_BYTES)
-                .w_full()
-                .min_w(0.)
-                .on_edit(edit_access(move |s: &mut RuneShellState| {
-                    let active = edit_value_state
-                        .lock()
-                        .expect("agent keys entry state")
-                        .matches_ticket(s, ticket);
-                    if !active {
-                        wipe_key_input(s, &edit_value_key);
-                        return s.client_editors.ignore();
-                    }
-                    s.plugin_inputs
-                        .entry(edit_value_key.clone())
-                        .or_insert_with(|| TextEdit::new("").secure())
-                }))
-                .on_submit(move |s: &mut RuneShellState, _| {
-                    confirm_set(s, &submit_state, ticket);
+                fields.push(SecretFieldSpec {
+                    field_key: name_field_key,
+                    dom_key: "agent-keys-name-input",
+                    label: "Key name",
+                    placeholder: "github",
+                    max_len: MAX_NAME_BYTES,
+                    secure: false,
+                    submit_on_enter: false,
                 });
-
-            body = body.child(value_field);
-            if let Some(message) = error {
-                body = body.child(
-                    text(message)
-                        .font(text_style(Type::CAPTION))
-                        .color(theme.red),
-                );
-            }
-            let actions = row().gap(sp(2.)).children([
-                pieces::btn(
-                    "Save key",
-                    BtnKind::Primary,
-                    BtnSize::Small,
-                    theme,
-                )
-                .key("agent-keys-save")
-                .on_press(move |s: &mut RuneShellState| {
-                    confirm_set(s, &save_state, ticket);
-                }),
-                pieces::btn(
-                    "Cancel",
-                    BtnKind::Secondary,
-                    BtnSize::Small,
-                    theme,
-                )
-                .key("agent-keys-cancel")
-                .on_press(move |s: &mut RuneShellState| {
-                    cancel_entry(s, &cancel_state, ticket);
-                }),
-            ]);
-            body = body.child(actions);
+                None
+            };
+            fields.push(SecretFieldSpec {
+                field_key: value_field_key,
+                dom_key: "agent-keys-value-input",
+                label: "Secret value",
+                placeholder: "Secret value, then Enter",
+                max_len: MAX_VALUE_BYTES,
+                secure: true,
+                submit_on_enter: true,
+            });
+            let save_state = Arc::clone(entry_state);
+            Some(draw_secret_entry_slot(
+                state,
+                frame.theme,
+                SecretSlotSpec {
+                    slot_key: "agent-keys-entry-slot",
+                    caption,
+                    fields,
+                    error: error.as_deref(),
+                    confirm_label: "Save key",
+                    confirm_key: "agent-keys-save",
+                    cancel_key: "agent-keys-cancel",
+                },
+                is_active,
+                move |s| confirm_set(s, &save_state, ticket),
+                on_cancel,
+            ))
         }
         KeyEntryMode::ConfirmRemove { name } => {
             let remove_state = Arc::clone(entry_state);
-            body = body.child(
-                text(format!("Remove key {name}?"))
-                    .font(text_style(Type::CAPTION))
-                    .color(theme.dim),
-            );
-            let actions = row().gap(sp(2.)).children([
-                pieces::btn(
-                    "Confirm remove",
-                    BtnKind::Primary,
-                    BtnSize::Small,
-                    theme,
-                )
-                .key("agent-keys-confirm-remove")
-                .on_press(move |s: &mut RuneShellState| {
-                    confirm_remove(s, &remove_state, ticket);
-                }),
-                pieces::btn(
-                    "Cancel",
-                    BtnKind::Secondary,
-                    BtnSize::Small,
-                    theme,
-                )
-                .key("agent-keys-cancel")
-                .on_press(move |s: &mut RuneShellState| {
-                    cancel_entry(s, &cancel_state, ticket);
-                }),
-            ]);
-            body = body.child(actions);
+            Some(draw_secret_entry_slot(
+                state,
+                frame.theme,
+                SecretSlotSpec {
+                    slot_key: "agent-keys-entry-slot",
+                    caption: Some(format!("Remove key {name}?")),
+                    fields: Vec::new(),
+                    error: None,
+                    confirm_label: "Confirm remove",
+                    confirm_key: "agent-keys-confirm-remove",
+                    cancel_key: "agent-keys-cancel",
+                },
+                is_active,
+                move |s| confirm_remove(s, &remove_state, ticket),
+                on_cancel,
+            ))
         }
     }
-
-    Some(body)
 }
 
 fn confirm_set(
@@ -622,104 +507,92 @@ fn confirm_set(
 ) {
     let (agent, fixed_name, name_field_key, value_field_key, status_revision) = {
         let mut guard = entry_state.lock().expect("agent keys entry state");
-        let Some(session) = guard.session.as_ref() else {
+        let extracted = {
+            let Some(session) = guard.inner.session() else {
+                return;
+            };
+            if session.ticket != ticket {
+                return;
+            }
+            if !session.scope.matches(state) {
+                None
+            } else {
+                let KeyEntryMode::Set { fixed_name } = &session.mode.kind
+                else {
+                    return;
+                };
+                Some((
+                    session.scope.agent.clone(),
+                    fixed_name.clone(),
+                    session.field_keys[0].clone(),
+                    session.field_keys[1].clone(),
+                    session.scope.status_revision.clone(),
+                ))
+            }
+        };
+        let Some(extracted) = extracted else {
+            guard.clear(state);
             return;
         };
-        if session.ticket != ticket {
-            return;
-        }
-        let name_key = session.name_field_key.clone();
-        let value_key = session.value_field_key.clone();
-        if !session.scope.matches(state) {
-            guard.session = None;
-            drop(guard);
-            wipe_key_input(state, &name_key);
-            wipe_key_input(state, &value_key);
-            return;
-        }
-        let KeyEntryMode::Set { fixed_name } = &session.mode else {
-            return;
-        };
-        (
-            session.scope.agent.clone(),
-            fixed_name.clone(),
-            name_key,
-            value_key,
-            session.scope.status_revision.clone(),
-        )
+        extracted
     };
 
-    let raw_value = state
-        .plugin_inputs
-        .remove(&value_field_key)
-        .map(|edit| edit.text.clone())
-        .unwrap_or_default();
-    state.synced_plugin_inputs.remove(&value_field_key);
-
+    let raw_value = take_and_wipe_input(state, &value_field_key);
     let raw_name = match fixed_name {
         Some(name) => name,
-        None => state
-            .plugin_inputs
-            .get(&name_field_key)
-            .map(|edit| edit.text.clone())
-            .unwrap_or_default(),
+        None => plugin_input_text(state, &name_field_key),
     };
 
-    let Some(valid_name) = validate_secret_name(&raw_name) else {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        if let Some(session) = guard.session.as_mut()
-            && session.ticket == ticket
-        {
-            session.phase = EntryPhase::Retry;
-            session.error = Some(INVALID_NAME_ERROR.to_owned());
-        }
+    let Some(valid_name) =
+        validate_no_whitespace_or_control(&raw_name, MAX_NAME_BYTES)
+            .map(str::to_owned)
+    else {
+        set_retry_error(entry_state, ticket, INVALID_NAME_ERROR);
         return;
     };
-    let valid_name = valid_name.to_owned();
 
-    let Some(valid_value) = validate_secret_value(&raw_value) else {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        if let Some(session) = guard.session.as_mut()
-            && session.ticket == ticket
-        {
-            session.phase = EntryPhase::Retry;
-            session.error = Some(INVALID_VALUE_ERROR.to_owned());
-        }
+    let Some(valid_value) =
+        validate_no_control(&raw_value, MAX_VALUE_BYTES).map(str::to_owned)
+    else {
+        set_retry_error(entry_state, ticket, INVALID_VALUE_ERROR);
         return;
     };
-    let valid_value = valid_value.to_owned();
 
-    wipe_key_input(state, &name_field_key);
-    wipe_key_input(state, &value_field_key);
+    wipe_input(state, &name_field_key);
+    wipe_input(state, &value_field_key);
 
     {
         let mut guard = entry_state.lock().expect("agent keys entry state");
-        if guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            guard.session = None;
-        }
+        let _ = guard.inner.take_ticket(ticket);
         guard
             .pending
             .insert((agent.clone(), valid_name.clone()), status_revision);
     }
 
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN_NAME.into(),
-            action: json!({
-                "act": "set_secret",
-                "agent": agent,
-                "name": valid_name,
-                "value": valid_value,
-            }),
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
+    emit_plugin_act(
+        state,
+        PLUGIN_NAME,
+        json!({
+            "act": "set_secret",
+            "agent": agent,
+            "name": valid_name,
+            "value": valid_value,
+        }),
+    );
+}
+
+fn set_retry_error(
+    entry_state: &Arc<Mutex<KeyEntryState>>,
+    ticket: MountId,
+    message: &str,
+) {
+    let mut guard = entry_state.lock().expect("agent keys entry state");
+    if let Some(session) = guard.inner.session_mut()
+        && session.ticket == ticket
+    {
+        session.mode.phase = EntryPhase::Retry;
+        session.error = Some(message.to_owned());
+    }
 }
 
 fn confirm_remove(
@@ -729,35 +602,38 @@ fn confirm_remove(
 ) {
     let (agent, name, name_field_key, value_field_key, status_revision) = {
         let mut guard = entry_state.lock().expect("agent keys entry state");
-        let Some(session) = guard.session.as_ref() else {
+        let extracted = {
+            let Some(session) = guard.inner.session() else {
+                return;
+            };
+            if session.ticket != ticket {
+                return;
+            }
+            if !session.scope.matches(state) {
+                None
+            } else {
+                let KeyEntryMode::ConfirmRemove { name } = &session.mode.kind
+                else {
+                    return;
+                };
+                Some((
+                    session.scope.agent.clone(),
+                    name.clone(),
+                    session.field_keys[0].clone(),
+                    session.field_keys[1].clone(),
+                    session.scope.status_revision.clone(),
+                ))
+            }
+        };
+        let Some(extracted) = extracted else {
+            guard.clear(state);
             return;
         };
-        if session.ticket != ticket {
-            return;
-        }
-        let name_key = session.name_field_key.clone();
-        let value_key = session.value_field_key.clone();
-        if !session.scope.matches(state) {
-            guard.session = None;
-            drop(guard);
-            wipe_key_input(state, &name_key);
-            wipe_key_input(state, &value_key);
-            return;
-        }
-        let KeyEntryMode::ConfirmRemove { name } = &session.mode else {
-            return;
-        };
-        (
-            session.scope.agent.clone(),
-            name.clone(),
-            name_key,
-            value_key,
-            session.scope.status_revision.clone(),
-        )
+        extracted
     };
 
-    wipe_key_input(state, &name_field_key);
-    wipe_key_input(state, &value_field_key);
+    wipe_input(state, &name_field_key);
+    wipe_input(state, &value_field_key);
 
     let still_set = state.with_workspace(|ws| {
         resolve_agent(ws).is_some_and(|resolved| {
@@ -770,98 +646,27 @@ fn confirm_remove(
     });
     if !still_set {
         let mut guard = entry_state.lock().expect("agent keys entry state");
-        if guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            guard.session = None;
-        }
+        let _ = guard.inner.take_ticket(ticket);
         return;
     }
 
     {
         let mut guard = entry_state.lock().expect("agent keys entry state");
-        if guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            guard.session = None;
-        }
+        let _ = guard.inner.take_ticket(ticket);
         guard
             .pending
             .insert((agent.clone(), name.clone()), status_revision);
     }
 
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN_NAME.into(),
-            action: json!({
-                "act": "remove_secret",
-                "agent": agent,
-                "name": name,
-            }),
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
-}
-
-fn cancel_entry(
-    state: &mut RuneShellState,
-    entry_state: &Arc<Mutex<KeyEntryState>>,
-    ticket: MountId,
-) {
-    let keys = {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        if !guard
-            .session
-            .as_ref()
-            .is_some_and(|session| session.ticket == ticket)
-        {
-            return;
-        }
-        guard
-            .session
-            .take()
-            .map(|session| (session.name_field_key, session.value_field_key))
-    };
-    if let Some((name_key, value_key)) = keys {
-        wipe_key_input(state, &name_key);
-        wipe_key_input(state, &value_key);
-    }
-}
-
-fn wipe_key_input(state: &mut RuneShellState, field_key: &str) {
-    if let Some(edit) = state.plugin_inputs.get_mut(field_key) {
-        edit.clear();
-    }
-    state.plugin_inputs.remove(field_key);
-    state.synced_plugin_inputs.remove(field_key);
-}
-
-fn validate_secret_name(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_NAME_BYTES
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    Some(trimmed)
-}
-
-fn validate_secret_value(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_VALUE_BYTES
-        || trimmed.chars().any(char::is_control)
-    {
-        return None;
-    }
-    Some(trimmed)
+    emit_plugin_act(
+        state,
+        PLUGIN_NAME,
+        json!({
+            "act": "remove_secret",
+            "agent": agent,
+            "name": name,
+        }),
+    );
 }
 
 /// Enforces device and host-connection restrictions so disconnected or remote
@@ -870,24 +675,10 @@ fn can_manage_keys(state: &RuneShellState) -> Result<(), &'static str> {
     if state.remote_page_connection() == Some(false) {
         return Err(OFFLINE_REASON);
     }
-    if state.phone_preview
-        || cfg!(any(target_os = "android", target_os = "ios"))
-        || state.remote_page_connection().is_some()
-        || state.client_scope.is_some()
-    {
+    if !is_desktop_local(state, true) {
         return Err(REMOTE_DEVICE_REASON);
     }
     Ok(())
-}
-
-fn read_overview(workspace: &HeadlessWorkspace) -> OverviewData {
-    workspace
-        .synced
-        .catalog
-        .plugin_data
-        .get(PLUGIN_NAME)
-        .and_then(|value| serde_json::from_value(value.json().clone()).ok())
-        .unwrap_or_default()
 }
 
 fn agent_name_for_project(
@@ -908,7 +699,7 @@ fn agent_name_for_project(
 }
 
 fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
-    let overview = read_overview(workspace);
+    let overview = read_overview(workspace).unwrap_or_default();
     match workspace.route() {
         Route::Plugin {
             plugin,
@@ -955,7 +746,7 @@ fn build_resolved(
     project_id: String,
 ) -> ResolvedAgent {
     let mut secrets = Vec::with_capacity(agent.secrets.len().min(MAX_SECRETS));
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for secret in agent.secrets.iter().take(MAX_SECRETS) {
         let name = display_capped(secret.name.trim(), MAX_NAME_BYTES);
         if name.is_empty() || !seen.insert(name.clone()) {

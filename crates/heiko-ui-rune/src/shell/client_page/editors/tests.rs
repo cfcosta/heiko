@@ -205,6 +205,24 @@ fn open_page(page: &Arc<Mounted>, reverse: bool) -> RuneScreenRunner {
     state.mount_client_page(page.clone()).unwrap();
     state.open_client_page(page.address()).unwrap();
     page.publish(&rows(page, reverse, None)).unwrap();
+    let root_source = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, _, body)
+    if window.navigation.route.route == "plugin" then
+        return ui.stack({ body })
+    end
+    return ui.stack({})
+end }
+"#;
+    let root = heiko_ui_client_luau::root::Root::load(
+        Program::v1(
+            PackageId::new("editor-test-root"),
+            [("client".into(), root_source.into())].into(),
+        ),
+        "client".into(),
+    )
+    .unwrap();
+    state.install_local_root(root).unwrap();
     RuneScreenRunner::new(state, (1200.0, 840.0))
 }
 

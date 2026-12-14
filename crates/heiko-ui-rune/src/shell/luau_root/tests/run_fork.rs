@@ -1,6 +1,6 @@
 use heiko_ui_state::{view::Item, workspace::WorkspaceEvent};
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -12,40 +12,12 @@ return ui.root { id = "window", render = function(window, nav, body)
             return ui.stack({ fork_ui })
         end
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 fn install_run_fork_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "run-fork".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-fork.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed root");
-    };
-    Arc::clone(live)
+    install_default_root_with(state, ROOT, &["run-fork"]);
 }
 
 fn seeded_parent_state() -> RuneShellState {
@@ -85,27 +57,6 @@ fn seeded_parent_state() -> RuneShellState {
     install_run_fork_root(&mut state);
     state.take_workspace_events();
     state
-}
-
-fn find_button(runner: &RuneScreenRunner, label: &str) -> Option<ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_button(runner: &mut RuneScreenRunner, label: &str) {
-    let key = find_button(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"))
-        .key
-        .expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, expected: &str) -> bool {
-    runner
-        .elements()
-        .iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(expected))
 }
 
 fn take_fork_events(
@@ -161,14 +112,14 @@ fn client_run_fork_emits_exact_fork_event_follows_idle_child_and_stays_when_typi
                 && id.contribution.as_str() == "window"
     ));
     assert!(has_text(&runner, "Turn 1 ended"));
-    assert!(find_button(&runner, "Fork from turn 1").is_some());
+    assert!(button_by_label(&runner, "Fork from turn 1").is_some());
     assert!(has_text(&runner, "Turn 2 ended"));
-    assert!(find_button(&runner, "Fork from turn 2").is_some());
+    assert!(button_by_label(&runner, "Fork from turn 2").is_some());
 
     // 1. Fork turn 1 with a draft prompt while idle -> follows child on arrival.
     runner.state_mut().set_composer_text("inspect index");
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Fork from turn 1");
+    click_label(&mut runner, "Fork from turn 1");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1, "single Fork command expected: {forks:?}");
     let (run_id, turn, prompt, request) = forks[0].clone();
@@ -178,7 +129,7 @@ fn client_run_fork_emits_exact_fork_event_follows_idle_child_and_stays_when_typi
     let request = request.expect("fork request id");
     assert!(has_text(&runner, "Forking…"));
     assert!(
-        find_button(&runner, "Fork from turn 1").is_none(),
+        button_by_label(&runner, "Fork from turn 1").is_none(),
         "pending fork must disable checkpoint button"
     );
 
@@ -196,7 +147,7 @@ fn client_run_fork_emits_exact_fork_event_follows_idle_child_and_stays_when_typi
     runner.invalidate();
     runner.settle();
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Fork from turn 2");
+    click_label(&mut runner, "Fork from turn 2");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1);
     assert_eq!(forks[0].1, Some(2));
@@ -216,7 +167,7 @@ fn client_run_fork_emits_exact_fork_event_follows_idle_child_and_stays_when_typi
     // 3. Fork turn 1 then navigate away -> child arrival must not steal focus.
     runner.state_mut().set_composer_text("");
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Fork from turn 1");
+    click_label(&mut runner, "Fork from turn 1");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1);
     let req_away = forks[0].3.clone().expect("fork request id");
@@ -240,7 +191,7 @@ fn client_run_fork_retries_edits_draft_and_dismisses_cleanly() {
     // Start fork with prompt, then type a newer parent draft before failure arrives.
     runner.state_mut().set_composer_text("original fork prompt");
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Fork from turn 1");
+    click_label(&mut runner, "Fork from turn 1");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1);
     let first_req = forks[0].3.clone().expect("first request id");
@@ -259,13 +210,13 @@ fn client_run_fork_retries_edits_draft_and_dismisses_cleanly() {
     assert!(has_text(&runner, "Could not fork the run"));
     assert!(has_text(&runner, "offline"));
     assert!(has_text(&runner, "original fork prompt"));
-    assert!(find_button(&runner, "Retry").is_some());
-    assert!(find_button(&runner, "Edit draft").is_some());
-    assert!(find_button(&runner, "Dismiss").is_some());
+    assert!(button_by_label(&runner, "Retry").is_some());
+    assert!(button_by_label(&runner, "Edit draft").is_some());
+    assert!(button_by_label(&runner, "Dismiss").is_some());
 
     // Retry resends original intent with a fresh request ID and keeps newer draft.
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Retry");
+    click_label(&mut runner, "Retry");
     let retries = take_fork_events(&mut runner);
     assert_eq!(retries.len(), 1);
     let (retry_run, retry_turn, retry_prompt, retry_req) = retries[0].clone();
@@ -286,8 +237,8 @@ fn client_run_fork_retries_edits_draft_and_dismisses_cleanly() {
     );
     runner.invalidate();
     runner.settle();
-    assert!(find_button(&runner, "Edit draft").is_some());
-    click_button(&mut runner, "Edit draft");
+    assert!(button_by_label(&runner, "Edit draft").is_some());
+    click_label(&mut runner, "Edit draft");
     assert!(!has_text(&runner, "Could not fork the run"));
     assert_eq!(
         runner.state().composer.text,
@@ -297,7 +248,7 @@ fn client_run_fork_retries_edits_draft_and_dismisses_cleanly() {
     // Empty-prompt failure hides Edit draft and Dismiss clears banner cleanly.
     runner.state_mut().set_composer_text("");
     runner.state_mut().take_workspace_events();
-    click_button(&mut runner, "Fork from turn 2");
+    click_label(&mut runner, "Fork from turn 2");
     let empty_forks = take_fork_events(&mut runner);
     assert_eq!(empty_forks.len(), 1);
     let empty_req = empty_forks[0].3.clone().expect("empty fork request");
@@ -312,13 +263,13 @@ fn client_run_fork_retries_edits_draft_and_dismisses_cleanly() {
     runner.settle();
     assert!(has_text(&runner, "Could not fork the run"));
     assert!(
-        find_button(&runner, "Edit draft").is_none(),
+        button_by_label(&runner, "Edit draft").is_none(),
         "empty prompt failure cannot offer Edit draft"
     );
-    click_button(&mut runner, "Dismiss");
+    click_label(&mut runner, "Dismiss");
     assert!(!has_text(&runner, "Could not fork the run"));
     assert!(
-        find_button(&runner, "Fork from turn 2").is_some(),
+        button_by_label(&runner, "Fork from turn 2").is_some(),
         "dismissing failure restores checkpoint buttons"
     );
 }
@@ -331,7 +282,7 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
 
     // Capture live handle and binding for turn 1 before reordering checkpoints.
     let (stale_fork_handle, stale_fork_binding) = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();
         let view =
@@ -378,7 +329,7 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
     runner.state_mut().take_workspace_events();
 
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let mut live = live.lock().unwrap();
         let run_fork = live.input.as_ref().unwrap().run_fork.as_ref().unwrap();
         assert!(
@@ -393,7 +344,7 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
     );
 
     // Start a real fork on turn 1, fail it, capture retry handle, dismiss, then replay handle.
-    click_button(&mut runner, "Fork from turn 1");
+    click_label(&mut runner, "Fork from turn 1");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1);
     let req_dismissed = forks[0].3.clone().expect("request id");
@@ -408,7 +359,7 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
     runner.settle();
 
     let (stale_retry_handle, stale_retry_binding) = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();
         let view =
@@ -433,10 +384,10 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
         )
     };
 
-    click_button(&mut runner, "Dismiss");
+    click_label(&mut runner, "Dismiss");
     runner.state_mut().take_workspace_events();
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let mut live = live.lock().unwrap();
         let run_fork = live.input.as_ref().unwrap().run_fork.as_ref().unwrap();
         assert!(!run_fork.admits(&stale_retry_binding));
@@ -456,7 +407,7 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
     );
 
     // Out-of-order peer child and peer failure while a new fork is pending.
-    click_button(&mut runner, "Fork from turn 2");
+    click_label(&mut runner, "Fork from turn 2");
     let forks = take_fork_events(&mut runner);
     assert_eq!(forks.len(), 1);
     let req_live = forks[0].3.clone().expect("live request id");

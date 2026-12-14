@@ -1,3 +1,9 @@
+use heiko_ui_client::{
+    ApiVersion,
+    ClientContribution,
+    ContributionId,
+    PackageId,
+};
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -18,7 +24,14 @@ use heiko_ui_state::{
 };
 use serde_json::json;
 
-use crate::common::{DESKTOP, has_text, make_catalog, register_luau_root};
+use crate::common::{
+    DESKTOP,
+    default_root_modules,
+    has_key,
+    has_text,
+    make_catalog,
+    register_luau_root,
+};
 
 fn check_providers(
     registry: &Registry,
@@ -109,13 +122,28 @@ fn client_registry_comparison_checks_provider_and_intent_in_both_root_orders() {
         Registry::new().with(InboxProvider(PROVIDER))
     });
     let mut roots = Roots::default();
+    let default_id = ClientContribution {
+        api: ApiVersion::V1,
+        package: PackageId::new("heiko-default-root"),
+        contribution: ContributionId::new("window"),
+    };
+    roots
+        .register_luau(
+            default_id.clone(),
+            1,
+            default_root_modules().clone(),
+            "client".into(),
+        )
+        .unwrap();
+    let default_root = Choice::Installed(default_id);
     let identity = register_luau_root(
         &mut roots,
         "comparison-root",
         r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(view, nav, body)
-    return ui.stack({ui.text("Comparison Luau root"), body})
+return ui.root { id = "window", render = function(view, nav, body, children)
+    local plugins = children["native/inbox-plugin-rows"] or ui.text("")
+    return ui.stack({ui.text("Comparison Luau root"), plugins})
 end }
 "#,
     );
@@ -123,8 +151,8 @@ end }
     let project = ProjectId::from("heiko");
     let catalog = make_catalog(&[("heiko", "Heiko")]);
     for order in [
-        [Choice::Bundled, luau.clone()],
-        [luau.clone(), Choice::Bundled],
+        [default_root.clone(), luau.clone()],
+        [luau.clone(), default_root.clone()],
     ] {
         let mut results = Vec::new();
         for choice in order {
@@ -160,4 +188,17 @@ end }
         }
         assert_eq!(results[0], results[1]);
     }
+
+    // Choice::Bundled renders the recovery shell without plugin inbox rows.
+    let mut state = RuneShellState::new_workspace(DESKTOP.0);
+    state.apply_host_update(&HostUpdate::catalog(catalog), 1);
+    state.select_workspace_project(&project);
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+    let runner =
+        RuneScreenRunner::with_root(state, DESKTOP, &roots, &Choice::Bundled)
+            .unwrap();
+    assert_eq!(runner.root(), Choice::Bundled);
+    assert!(has_key(&runner, "recovery-shell"));
+    assert!(!has_key(&runner, "inbox-plugin-act-comparison-0"));
 }

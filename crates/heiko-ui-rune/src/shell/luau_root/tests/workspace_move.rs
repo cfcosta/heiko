@@ -14,7 +14,7 @@ use heiko_ui_state::{
     route::Route,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const MOVE_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -23,45 +23,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.workspace_move then
         return workspace_move.render(window.workspace_move, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_workspace_move_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), MOVE_ROOT.into()),
-                (
-                    "workspace-move".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-move.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-extract".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-extract.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "workspace-discard".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/workspace-discard.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn dirty_snapshot(
     project: &str,
@@ -117,58 +81,16 @@ fn default_dirty_files() -> Vec<ProjectWorkspaceDirtyFile> {
     }]
 }
 
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn move_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
 fn setup_runner(
     width: f32,
     snap: ProjectWorkspaceSnapshot,
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
-    install_workspace_move_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        MOVE_ROOT,
+        &["workspace-move", "workspace-extract", "workspace-discard"],
+    );
     state.navigate_workspace(Route::Workspace);
     state.apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     state.dispatch_project_workspace(ProjectWorkspaceIntent::PickTargetRun(
@@ -180,13 +102,7 @@ fn setup_runner(
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("workspace move root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -200,22 +116,7 @@ fn client_workspace_move_emits_exact_move_extract_dependency_and_discard_payload
 
     // Active owner is heiko-default-root/window with zero legacy fallback and zero initial events.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(
-            !super::frame_has_key(
-                rendered.frame.plan.root(),
-                "legacy-root-body"
-            ),
-            "workspace move route should not fall back to legacy-root-body"
-        );
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     assert!(has_control(&live, "ws-pick-target-run-beta"));
     assert!(has_control(&live, "ws-btn-move-to-run"));
@@ -343,7 +244,7 @@ fn client_workspace_move_rejects_dropped_target_stale_discard_and_resize_emits_z
     );
 
     // Capture handle for Move to run-alpha before run-alpha is dropped.
-    let stale_move = move_handle(&live, "ws-btn-move-to-run");
+    let stale_move = control_handle(&live, "ws-btn-move-to-run");
     let remaining_runs = vec![default_runs().pop().unwrap()];
     runner.state_mut().apply_host_update(
         &HostUpdate::ProjectWorkspace(Box::new(dirty_snapshot(

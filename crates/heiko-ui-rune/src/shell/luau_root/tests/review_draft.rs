@@ -21,7 +21,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const REVIEW_DRAFT_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -30,7 +30,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.review_draft then
         return review_draft.render(window.review_draft, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -40,67 +40,7 @@ const REV_AGENT_A: &str = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REV_PLUGINS_A: &str = "9c4d10e2cccccccccccccccccccccccccccccccc";
 
 fn install_review_draft_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), REVIEW_DRAFT_ROOT.into()),
-                (
-                    "review-draft".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-draft.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn type_into(runner: &mut RuneScreenRunner, key: &str, suffix: &str) {
-    runner.click(key).unwrap();
-    for ch in suffix.chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
-    }
-    runner.settle();
+    install_default_root_with(state, REVIEW_DRAFT_ROOT, &["review-draft"]);
 }
 
 fn make_finished_run(id: &str) -> RunView {

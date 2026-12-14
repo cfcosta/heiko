@@ -32,7 +32,18 @@ use heiko_ui_state::{
 };
 use rune::{El, TextEdit, col, edit_access, text_input};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{
+        local_ui_get,
+        local_ui_remove,
+        local_ui_set,
+        local_ui_set_raw,
+        local_ui_str,
+        plugin_input_text,
+    },
+};
 use crate::{RuneShellState, plugins::contributions_by};
 
 pub(super) const INPUT_SLOT: &str = IMPORT_INPUT_SLOT;
@@ -68,21 +79,20 @@ pub(crate) fn set_export_snapshot(
     project: &str,
     jsonl: impl Into<String>,
 ) {
-    let entry = state.local_plugin_ui.entry(UI_NAMESPACE).or_default();
-    entry.insert(
+    local_ui_set_raw(
+        state,
+        UI_NAMESPACE,
         export_ui_key(project),
         serde_json::Value::String(jsonl.into()),
     );
-    entry.remove(&refresh_ui_key(project));
+    local_ui_remove(state, UI_NAMESPACE, &refresh_ui_key(project));
 }
 
 /// Clears any cached host export snapshot for `project`.
 #[allow(dead_code)]
 pub(crate) fn clear_export_snapshot(state: &mut RuneShellState, project: &str) {
-    if let Some(entry) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        entry.remove(&export_ui_key(project));
-        entry.remove(&refresh_ui_key(project));
-    }
+    local_ui_remove(state, UI_NAMESPACE, &export_ui_key(project));
+    local_ui_remove(state, UI_NAMESPACE, &refresh_ui_key(project));
 }
 
 /// Records the host's Beads import outcome for `project`.
@@ -110,11 +120,7 @@ pub(crate) fn record_import_result(
 }
 
 fn read_import_phase(state: &RuneShellState, project: &str) -> ImportPhase {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&phase_ui_key(project)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, UI_NAMESPACE, &phase_ui_key(project))
         .unwrap_or(ImportPhase::Idle)
 }
 
@@ -123,13 +129,7 @@ fn set_import_phase(
     project: &str,
     phase: &ImportPhase,
 ) {
-    if let Ok(value) = serde_json::to_value(phase) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(phase_ui_key(project), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, phase_ui_key(project), phase);
 }
 
 fn extract_code_text(node: &Node) -> Option<&str> {
@@ -147,11 +147,8 @@ fn read_host_export(
     project: &str,
     plugin_export: Option<String>,
 ) -> Option<String> {
-    if let Some(jsonl) = state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&export_ui_key(project)))
-        .and_then(serde_json::Value::as_str)
+    if let Some(jsonl) =
+        local_ui_str(state, UI_NAMESPACE, &export_ui_key(project))
     {
         return Some(jsonl.to_owned());
     }
@@ -476,15 +473,18 @@ impl BeadsPage {
                 if offline || !live_active_matches || project != &self.project {
                     return;
                 }
-                let entry =
-                    state.local_plugin_ui.entry(UI_NAMESPACE).or_default();
                 let key = refresh_ui_key(project);
-                if entry.get(&key).and_then(serde_json::Value::as_str)
+                if local_ui_str(state, UI_NAMESPACE, &key)
                     == Some(revision.as_str())
                 {
                     return;
                 }
-                entry.insert(key, serde_json::Value::String(revision.clone()));
+                local_ui_set_raw(
+                    state,
+                    UI_NAMESPACE,
+                    key,
+                    serde_json::Value::String(revision.clone()),
+                );
                 state.pending_workspace_events.push(
                     WorkspaceEvent::PluginFetch {
                         plugin: LUAU_PLUGINS.to_owned(),
@@ -505,11 +505,7 @@ impl BeadsPage {
                 if offline || !live_active_matches || project != &self.project {
                     return;
                 }
-                let text = state
-                    .plugin_inputs
-                    .get(&import_input_key(project))
-                    .map(|edit| edit.text.as_str())
-                    .unwrap_or("");
+                let text = plugin_input_text(state, &import_input_key(project));
                 let line_count =
                     text.lines().filter(|line| !line.trim().is_empty()).count();
                 if line_count == 0 {
@@ -561,11 +557,7 @@ impl BeadsPage {
                     set_import_phase(state, project, &ImportPhase::Idle);
                     return;
                 }
-                let text = state
-                    .plugin_inputs
-                    .get(&import_input_key(project))
-                    .map(|edit| edit.text.clone())
-                    .unwrap_or_default();
+                let text = plugin_input_text(state, &import_input_key(project));
                 if text.trim().is_empty() || text.len() > MAX_IMPORT_BYTES {
                     set_import_phase(
                         state,

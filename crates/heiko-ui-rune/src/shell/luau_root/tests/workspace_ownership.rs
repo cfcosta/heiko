@@ -1,6 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
-use heiko_ui_client::{ApiVersion, ClientContribution, ContributionId};
 use heiko_ui_state::project_workspace::{
     ConflictResolutionState,
     ProjectWorkspaceConflict,
@@ -9,36 +6,8 @@ use heiko_ui_state::project_workspace::{
     WorkspaceRunStatus,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
-
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
 
 #[derive(Debug, PartialEq, Eq)]
 struct WorkspaceStep {
@@ -109,19 +78,7 @@ fn run_workspace_modes(choice: Choice, roots: &Roots) -> Vec<WorkspaceStep> {
         runner.invalidate();
         runner.settle();
         if is_luau {
-            let keys: BTreeSet<String> = runner
-                .elements()
-                .into_iter()
-                .filter_map(|e| e.key)
-                .collect();
-            assert!(
-                keys.contains("luau-window-root"),
-                "workspace revision {rev} must mount luau-window-root"
-            );
-            assert!(
-                !keys.contains("legacy-root-body"),
-                "workspace revision {rev} must never mount legacy-root-body"
-            );
+            assert_luau_owned(&runner);
         }
         let route = runner.state().with_workspace(|ws| ws.route().clone());
         let events = runner
@@ -143,7 +100,7 @@ fn run_workspace_modes(choice: Choice, roots: &Roots) -> Vec<WorkspaceStep> {
 #[test]
 fn client_workspace_ownership_dual_root_modes_and_failure_schedules_match() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
     let bundled = run_workspace_modes(Choice::Bundled, &roots);
     let luau = run_workspace_modes(Choice::Installed(installed), &roots);
@@ -155,29 +112,8 @@ fn client_workspace_ownership_dual_root_modes_and_failure_schedules_match() {
     );
 
     // Faulted Luau root returning `body` is rejected on Route::Workspace across Desktop and Phone.
-    let body_fault = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-workspace-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            body_fault.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted workspace root");
+    let body_fault =
+        register_body_fallback_root(&mut roots, "faulted-workspace-root");
 
     for (width, height, phone) in [(1280.0, 800.0, false), (390.0, 844.0, true)]
     {

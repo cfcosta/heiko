@@ -12,7 +12,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{route::Route, view::Item, workspace::WorkspaceEvent};
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::inspector::FETCH_PREFIX;
 
 const INSPECTOR_ROOT: &str = r#"
@@ -21,12 +21,12 @@ local run_header = require("run-header")
 local transcript_page = require("transcript-page")
 local inspector = require("inspector")
 local phone_navigation = require("phone-navigation")
-return ui.root { id = "window", render = function(window, nav, body, children)
-    local content = ui.stack({ body })
+return ui.root { id = "window", render = function(window, nav, _, children)
+    local content = ui.stack({})
     if window.run_chrome then
         local run_body = if window.transcript_page and window.run_chrome.available
             then transcript_page.render(window.transcript_page, window, nav, children)
-            else body
+            else ui.stack({})
         local insp = window.inspector
         local details_toggle = if insp and window.phone_navigation == nil
             then inspector.render_toggle(insp, nav)
@@ -210,56 +210,6 @@ fn install_test_plugins(show_inspector: bool, show_pane: bool) {
     };
 }
 
-fn install_inspector_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), INSPECTOR_ROOT.into()),
-                (
-                    "run-header".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-header.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "transcript-page".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/transcript-page.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "inspector".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/inspector.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "phone-navigation".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/phone-navigation.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "sidebar".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/sidebar.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
 fn inspector_state(width: f32) -> RuneShellState {
     let mut state = workspace(width);
     state.window_size = (width, 900.0);
@@ -284,19 +234,19 @@ fn inspector_state(width: f32) -> RuneShellState {
     state.apply_host_update(&HostUpdate::Run(Box::new(run_one)), 0);
     state.apply_host_update(&HostUpdate::Run(Box::new(run_two)), 0);
     state.navigate_workspace(Route::Run(RunId("run-1".into())));
-    install_inspector_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        INSPECTOR_ROOT,
+        &[
+            "run-header",
+            "transcript-page",
+            "inspector",
+            "phone-navigation",
+            "sidebar",
+        ],
+    );
     state.take_workspace_events();
     state
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed root");
-    };
-    Arc::clone(live)
 }
 
 fn find_button(runner: &RuneScreenRunner, label: &str) -> Option<ElementInfo> {
@@ -316,21 +266,13 @@ fn focused_key(runner: &RuneScreenRunner) -> Option<String> {
         .and_then(|el| el.key)
 }
 
-fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
-}
-
 #[test]
 fn client_inspector_desktop_pane_events_plugin_panels_resize_and_drawer_focus_restore()
  {
     install_test_plugins(true, true);
     let mut runner =
         RuneScreenRunner::new(inspector_state(1440.0), (1440.0, 900.0));
-    let live = current(&runner);
+    let live = live_root(&runner);
 
     // 1. Desktop pane starts open on Details; Events collapsed; hidden plugin sections NOT fetched.
     {
@@ -550,7 +492,7 @@ fn client_inspector_two_windows_independent_state() {
     win_b.click(&events_b).unwrap();
 
     {
-        let live_a = current(&win_a);
+        let live_a = live_root(&win_a);
         let guard_a = live_a.lock().unwrap();
         let insp_a =
             guard_a.input.as_ref().unwrap().inspector.as_ref().unwrap();
@@ -562,7 +504,7 @@ fn client_inspector_two_windows_independent_state() {
         assert!(!insp_a.view.events_open);
     }
     {
-        let live_b = current(&win_b);
+        let live_b = live_root(&win_b);
         let guard_b = live_b.lock().unwrap();
         let insp_b =
             guard_b.input.as_ref().unwrap().inspector.as_ref().unwrap();
@@ -588,7 +530,7 @@ fn client_inspector_removed_panel_run_switch_and_broken_panel_recovery() {
     install_test_plugins(true, true);
     let mut runner =
         RuneScreenRunner::new(inspector_state(1440.0), (1440.0, 900.0));
-    let live = current(&runner);
+    let live = live_root(&runner);
 
     // Focus composer before interacting with inspector.
     assert!(runner.accessibility_action(

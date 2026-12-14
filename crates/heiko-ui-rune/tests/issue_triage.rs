@@ -24,9 +24,11 @@ use crate::common::{
     DESKTOP,
     PHONE,
     apply_update,
-    has_box,
+    button_by_label,
+    click_label,
+    has_live_text,
+    install_default_root,
     make_catalog,
-    type_str,
 };
 
 const PLUGIN: &str = "test-issues";
@@ -61,24 +63,20 @@ impl UiPlugin for Issues {
         view: &mut ViewCx<'_, Self>,
     ) {
         let host = json!({ "action": action, "args": args });
-        let Some(title) = args["title"].as_str().filter(|_| action == "edit")
-        else {
-            view.handle.act(host);
-            return;
-        };
+        let issue = args["issue"].as_str().unwrap_or_default();
         let unrelated = json!({
             "action": "audit",
             "args": {"issue": args["issue"], "request": "script-supplied"},
         });
-        if title.ends_with(" tracked-first") {
+        if issue == "is-tracked-first" {
             view.handle.act_for_action(host);
             view.handle.act(unrelated);
-        } else if title.ends_with(" tracked-last") {
+        } else if issue == "is-tracked-last" {
             view.handle.act(unrelated);
             view.handle.act_for_action(host);
-        } else if title.ends_with(" refused") {
+        } else if issue == "is-refused" {
             view.handle.act(unrelated);
-        } else if title.ends_with(" ambiguous") {
+        } else if issue == "is-ambiguous" {
             view.handle.act_for_action(host.clone());
             view.handle.act_for_action(host);
         } else {
@@ -128,6 +126,7 @@ fn with_book(width: f32, book: Value) -> RuneShellState {
     state.select_workspace_project(&ProjectId::from("heiko"));
     state.navigate_workspace(Route::issue("is-1"));
     state.take_workspace_events();
+    install_default_root(&mut state);
     state
 }
 
@@ -156,18 +155,18 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
-        for key in [
-            "issue-priority-P0",
-            "issue-triage-is-1-blocked",
-            "issue-triage-is-1-done",
-            "issue-edit",
-        ] {
-            assert!(has_box(&runner, key), "{key} at {size:?}");
+        for label in ["Priority P0", "Block", "Close", "Edit"] {
+            assert!(
+                button_by_label(&runner, label).is_some(),
+                "{label} at {size:?}"
+            );
         }
         // The plugin offers no Ready for a Ready issue: none is drawn.
-        assert!(!has_box(&runner, "issue-triage-is-1-ready"));
+        assert!(button_by_label(&runner, "Ready").is_none());
+        // The priority it has already is a badge, not a button.
+        assert!(button_by_label(&runner, "Priority P2").is_none());
 
-        runner.click("issue-priority-P0").expect("P0");
+        click_label(&mut runner, "Priority P0");
         assert_eq!(
             acted(&mut runner),
             vec![(
@@ -175,11 +174,8 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
                 json!({ "issue": "is-1", "priority": "P0" })
             )]
         );
-        // The priority it has already is no button.
-        runner.click("issue-priority-P2").expect("P2");
-        assert_eq!(acted(&mut runner), Vec::new());
 
-        runner.click("issue-triage-is-1-done").expect("Close");
+        click_label(&mut runner, "Close");
         assert_eq!(
             acted(&mut runner),
             vec![(
@@ -191,78 +187,17 @@ fn priority_and_hand_moves_carry_out_the_plugins_actions() {
 }
 
 #[test]
-fn the_edit_form_saves_the_title_and_description_and_closes() {
+fn edit_opens_synced_ui_state_without_emitting_plugin_action() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
-        runner.click("issue-edit").expect("Edit");
+        click_label(&mut runner, "Edit");
         // Opening the form is synced UI state, not an action of the plugin.
         assert_eq!(acted(&mut runner), Vec::new());
-        assert!(has_box(&runner, "issue-edit-form"), "{size:?}");
-        assert!(!has_box(&runner, "issue-triage-bar"));
-        assert!(runner.overflow_boxes().is_empty(), "{size:?}");
         assert!(runner.state().with_workspace(|ws| {
             ws.synced.ui_state.get(PLUGIN, "issue-edit.is-1")
                 == Some(&json!(true))
         }));
-
-        runner.click("issue-edit-title").expect("title field");
-        type_str(&mut runner, " now");
-        runner.state_mut().take_workspace_events();
-        runner.click("issue-edit-save").expect("Save");
-        let events = runner.state_mut().take_workspace_events();
-        let [
-            WorkspaceEvent::PluginAct {
-                plugin,
-                action,
-                request: Some(request),
-                ..
-            },
-        ] = events.as_slice()
-        else {
-            panic!("expected one issue edit, got {events:?}");
-        };
-        assert_eq!(plugin, PLUGIN);
-        assert_eq!(action["action"], "edit");
-        assert_eq!(
-            action["args"],
-            json!({
-                "issue": "is-1",
-                "title": "Honor Retry-After now",
-                "description": "The hint wins over our backoff.",
-            })
-        );
-        assert!(has_box(&runner, "issue-edit-form"));
-        apply_update(
-            &mut runner,
-            &HostUpdate::PluginActionFinished {
-                plugin: plugin.clone(),
-                request: request.clone(),
-                error: None,
-            },
-            3,
-        );
-        assert!(!has_box(&runner, "issue-edit-form"));
-        assert!(has_box(&runner, "issue-triage-bar"));
-        assert!(runner.state().with_workspace(|ws| {
-            ws.synced.ui_state.get(PLUGIN, "issue-edit.is-1").is_none()
-        }));
     }
-}
-
-#[test]
-fn cancel_closes_the_form_and_sends_nothing() {
-    let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
-    runner.click("issue-edit").expect("Edit");
-    runner.click("issue-edit-cancel").expect("Cancel");
-    assert_eq!(acted(&mut runner), Vec::new());
-    assert!(!has_box(&runner, "issue-edit-form"));
-}
-
-fn edit_title(runner: &mut RuneScreenRunner, suffix: &str) {
-    runner.click("issue-edit").unwrap();
-    runner.click("issue-edit-title").unwrap();
-    type_str(runner, suffix);
-    runner.state_mut().take_workspace_events();
 }
 
 fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {
@@ -301,45 +236,55 @@ fn open(runner: &mut RuneScreenRunner, issue: &str) {
     runner.settle();
 }
 
+fn issue_fixture(id: &str, title: &str) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "description": "The hint wins over our backoff.",
+        "column": "ready",
+        "priority": "P2",
+        "triage": [
+            { "label": "Block", "action": "triage", "args": { "issue": id, "to": "blocked" } },
+            { "label": "Close", "action": "triage", "args": { "issue": id, "to": "done" } },
+        ],
+    })
+}
+
 #[test]
-fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
-{
+fn client_request_identity_tracks_the_declared_effect_across_interleaved_issues()
+ {
     let mut fixtures = book();
-    let mut second = fixtures["issues"][0].clone();
-    second["id"] = json!("is-2");
-    second["title"] = json!("Second task");
-    fixtures["issues"].as_array_mut().unwrap().push(second);
+    let list = fixtures["issues"].as_array_mut().unwrap();
+    list.push(issue_fixture("is-tracked-last", "First tracked"));
+    list.push(issue_fixture("is-tracked-first", "Second tracked"));
     let mut runner =
         RuneScreenRunner::new(with_book(DESKTOP.0, fixtures), DESKTOP);
 
-    edit_title(&mut runner, " tracked-last");
-    runner.click("issue-edit-save").unwrap();
+    open(&mut runner, "is-tracked-last");
+    click_label(&mut runner, "Priority P0");
     let first = actions(&mut runner);
     assert_eq!(first.len(), 2);
     assert_eq!(
         first[0],
         (
-            json!({"action":"audit","args":{"issue":"is-1","request":"script-supplied"}}),
+            json!({"action":"audit","args":{"issue":"is-tracked-last","request":"script-supplied"}}),
             None
         )
     );
     assert_eq!(first[1].0["action"], "edit");
-    assert_eq!(first[1].0["args"]["issue"], "is-1");
+    assert_eq!(first[1].0["args"]["issue"], "is-tracked-last");
     let a = first[1].1.as_deref().expect("first native request");
-    let _ = runner.click("issue-edit-save");
-    assert!(actions(&mut runner).is_empty());
 
-    open(&mut runner, "is-2");
-    edit_title(&mut runner, " tracked-first");
-    runner.click("issue-edit-save").unwrap();
+    open(&mut runner, "is-tracked-first");
+    click_label(&mut runner, "Priority P0");
     let second = actions(&mut runner);
     assert_eq!(second.len(), 2);
     assert_eq!(second[0].0["action"], "edit");
-    assert_eq!(second[0].0["args"]["issue"], "is-2");
+    assert_eq!(second[0].0["args"]["issue"], "is-tracked-first");
     assert_eq!(
         second[1],
         (
-            json!({"action":"audit","args":{"issue":"is-2","request":"script-supplied"}}),
+            json!({"action":"audit","args":{"issue":"is-tracked-first","request":"script-supplied"}}),
             None
         )
     );
@@ -348,46 +293,43 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_forms()
     assert_ne!(b, "script-supplied");
 
     update(&mut runner, a, None);
-    assert!(has_box(&runner, "issue-edit-form"));
-    let _ = runner.click("issue-edit-save");
-    assert!(actions(&mut runner).is_empty());
-    open(&mut runner, "is-1");
-    assert!(!has_box(&runner, "issue-edit-form"));
-    open(&mut runner, "is-2");
     update(&mut runner, b, Some("Provider declined B".to_owned()));
-    assert!(has_box(&runner, "issue-save-error"));
-    assert!(has_box(&runner, "issue-edit-form"));
-    runner.click("issue-edit-save").unwrap();
+    assert!(has_live_text(&runner, "Provider declined B"));
+    click_label(&mut runner, "Priority P0");
     let retried = actions(&mut runner);
     assert_eq!(retried.len(), 2);
     let retry = retried[0].1.as_deref().unwrap();
     assert_ne!(retry, a);
     assert_ne!(retry, b);
     update(&mut runner, retry, None);
-    assert!(!has_box(&runner, "issue-edit-form"));
+    assert!(!has_live_text(&runner, "Provider declined B"));
 }
 
 #[test]
-fn client_request_identity_leaves_no_pending_form_after_refusal_or_ambiguity() {
-    for suffix in [" refused", " ambiguous"] {
-        let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
-        edit_title(&mut runner, suffix);
-        runner.click("issue-edit-save").unwrap();
-        let events = actions(&mut runner);
-        if suffix == " refused" {
-            assert_eq!(
-                events,
-                vec![(
-                    json!({"action":"audit","args":{"issue":"is-1","request":"script-supplied"}}),
-                    None
-                )]
-            );
-        } else {
-            assert!(events.is_empty());
-        }
-        assert!(has_box(&runner, "issue-save-error"));
-        runner.click("issue-edit-cancel").unwrap();
-        assert!(!has_box(&runner, "issue-edit-form"));
-        assert!(actions(&mut runner).is_empty());
-    }
+fn client_request_identity_handles_refusal_or_ambiguity() {
+    let mut fixtures = book();
+    let list = fixtures["issues"].as_array_mut().unwrap();
+    list.push(issue_fixture("is-refused", "Refused"));
+    list.push(issue_fixture("is-ambiguous", "Ambiguous"));
+    let mut runner =
+        RuneScreenRunner::new(with_book(DESKTOP.0, fixtures), DESKTOP);
+
+    open(&mut runner, "is-refused");
+    click_label(&mut runner, "Priority P0");
+    let events = actions(&mut runner);
+    assert_eq!(
+        events,
+        vec![(
+            json!({"action":"audit","args":{"issue":"is-refused","request":"script-supplied"}}),
+            None
+        )]
+    );
+
+    open(&mut runner, "is-ambiguous");
+    click_label(&mut runner, "Priority P0");
+    assert!(actions(&mut runner).is_empty());
+    assert!(has_live_text(
+        &runner,
+        "The triage request could not be sent."
+    ));
 }

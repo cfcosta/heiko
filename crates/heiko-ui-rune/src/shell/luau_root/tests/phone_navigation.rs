@@ -1,7 +1,7 @@
 use heiko_ui_client::sidebar::Action;
 use rune::{Env, Runtime};
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -35,28 +35,12 @@ fn state() -> RuneShellState {
         )),
         0,
     );
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("phone-navigation-fixture"),
-            [
-                ("client".into(), ROOT.into()),
-                (
-                    "phone-navigation".into(),
-                    include_str!("../../../../../../client/default/src/phone-navigation.luau").into(),
-                ),
-                (
-                    "phone-lists".into(),
-                    include_str!("../../../../../../client/default/src/phone-lists.luau").into(),
-                ),
-                (
-                    "sidebar".into(),
-                    include_str!("../../../../../../client/default/src/sidebar.luau").into(),
-                ),
-            ].into(),
-        ),
-        "client".into(),
-    ).unwrap();
-    state.install_local_root(root).unwrap();
+    install_package_root_with(
+        &mut state,
+        "phone-navigation-fixture",
+        ROOT,
+        &["phone-navigation", "phone-lists", "sidebar"],
+    );
     state.take_workspace_events();
     state
 }
@@ -64,7 +48,7 @@ fn state() -> RuneShellState {
 #[test]
 fn client_phone_navigation_retires_removed_drawer_rows_and_restores_the_exact_opener()
  {
-    let mut runner = RuneScreenRunner::new(state(), (390., 844.));
+    let mut runner = phone_runner(state());
     let menu = button(&runner, "Menu").key.unwrap();
     let inbox_tab = button(&runner, "Inbox").key.unwrap();
     let inbox_selected = |runner: &RuneScreenRunner| {
@@ -86,13 +70,7 @@ fn client_phone_navigation_retires_removed_drawer_rows_and_restores_the_exact_op
     runner.click(&menu).unwrap();
     assert!(button(&runner, "More").item_selected);
     assert!(!inbox_selected(&runner));
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("installed compact root");
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     let handle = {
         let live = live.lock().unwrap();
         let current = live.rendered.as_ref().unwrap();
@@ -191,7 +169,7 @@ fn client_phone_navigation_header_dispatches_the_existing_local_and_run_actions(
         pairing::{PairStep, PairingUpdate, Waiting},
         view::RunStatus,
     };
-    let mut runner = RuneScreenRunner::new(state(), (390., 844.));
+    let mut runner = phone_runner(state());
     let back = |runner: &mut RuneScreenRunner| {
         runner.state_mut().apply(ShellAction::GoBack);
         runner.invalidate();

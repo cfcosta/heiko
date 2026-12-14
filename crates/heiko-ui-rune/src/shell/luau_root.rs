@@ -77,14 +77,18 @@ mod issues_board;
 mod mcp_actions;
 mod mcp_contributions;
 pub(crate) mod mcp_editor;
+mod mirrors;
+mod oauth_adapter;
 mod openrouter_account;
 pub(crate) mod outputs_destination;
 mod outputs_read;
 mod phones_management;
 mod plan_screen;
+mod plugin_helpers;
 mod review_draft;
 mod review_merge;
 mod review_open;
+mod secret_slot;
 mod workspace_conflicts;
 mod workspace_diff;
 mod workspace_discard;
@@ -92,6 +96,7 @@ mod workspace_extract;
 mod workspace_move;
 mod workspace_rail;
 
+#[cfg(test)]
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
     use heiko_ui_client::plan::Node;
     match node {
@@ -262,8 +267,8 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .chain(&live.plugin_details_settings)
             .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
-            || live.transcript_text_mounts.accepts(state, plugin, key)
-            || live.transcript_tools_mounts.accepts(state, plugin, key)
+            || live.mounts.transcript_text.accepts(state, plugin, key)
+            || live.mounts.transcript_tools.accepts(state, plugin, key)
     })
 }
 
@@ -296,16 +301,8 @@ pub(super) fn suspend_overlays(state: &RuneShellState) {
     {
         let mut live = live.lock().expect("client root");
         live.suspend_overlays();
-        live.setup_provider = None;
-        live.inbox_preview_plugin = None;
-        live.agents_needs_you = None;
-        live.plugin_details_settings = None;
-        live.inspector_panel = None;
-        live.transcript_text_mounts.clear();
-        live.transcript_tools_mounts.clear();
-        live.tool_output_mounts.clear();
-        live.tool_artifacts_mounts.clear();
-        live.vcs_card_mounts.clear();
+        live.clear_ephemeral_plugins();
+        live.mounts.clear_ephemeral();
     }
 }
 
@@ -424,49 +421,82 @@ pub(super) fn prepare_release(
         .native_diff
         .as_ref()
         .and_then(|view| native_diff::Mounted::select(view, None));
-    let mut native_mounts = NativeMounts::default();
-    let mut review_draft_mounts = review_draft::DraftMounts::default();
-    let mut agents_notices_mounts = agents_notices::AnswerMounts::default();
-    let mut transcript_text_mounts = transcript_text::SlotMounts::new();
-    let mut transcript_tools_mounts = transcript_tools::Mounts::default();
-    let mut tool_output_mounts = tool_output::Mounts::default();
-    let mut tool_artifacts_mounts = tool_artifacts::Mounts::default();
-    let mut vcs_card_mounts = vcs_cards::DiffMounts::default();
-    let mut vcs_landed_mounts = vcs_landed::LandedDiffMounts::default();
+    let mut mounts = SliceMounts::default();
     let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
-        &input.mounts(
-            native.as_ref(),
-            &mut native_mounts,
-            &mut review_draft_mounts,
-            &mut agents_notices_mounts,
-            &mut transcript_text_mounts,
-            &mut transcript_tools_mounts,
-            &mut tool_output_mounts,
-            &mut tool_artifacts_mounts,
-            &mut vcs_card_mounts,
-            &mut vcs_landed_mounts,
-        ),
+        &input.mounts(native.as_ref(), &mut mounts),
     )
     .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.native_diff = native;
-    live.native_mounts = native_mounts;
-    live.review_draft_mounts = review_draft_mounts;
-    live.agents_notices_mounts = agents_notices_mounts;
-    live.transcript_text_mounts = transcript_text_mounts;
-    live.transcript_tools_mounts = transcript_tools_mounts;
-    live.tool_output_mounts = tool_output_mounts;
-    live.tool_artifacts_mounts = tool_artifacts_mounts;
-    live.vcs_card_mounts = vcs_card_mounts;
-    live.vcs_landed_mounts = vcs_landed_mounts;
+    live.mounts = mounts;
     live.install(&input, frame)?;
     live.input = Some(input);
     live.reconcile_native_plugins(state);
     Ok((identity, live.into_prepared()))
+}
+
+struct SliceMounts {
+    native: NativeMounts,
+    review_draft: review_draft::DraftMounts,
+    agents_notices: agents_notices::AnswerMounts,
+    transcript_text: transcript_text::SlotMounts,
+    transcript_tools: transcript_tools::Mounts,
+    tool_output: tool_output::Mounts,
+    tool_artifacts: tool_artifacts::Mounts,
+    vcs_cards: vcs_cards::DiffMounts,
+    vcs_landed: vcs_landed::LandedDiffMounts,
+}
+
+impl Default for SliceMounts {
+    fn default() -> Self {
+        Self {
+            native: NativeMounts::default(),
+            review_draft: review_draft::DraftMounts::default(),
+            agents_notices: agents_notices::AnswerMounts::default(),
+            transcript_text: transcript_text::SlotMounts::new(),
+            transcript_tools: transcript_tools::Mounts::default(),
+            tool_output: tool_output::Mounts::default(),
+            tool_artifacts: tool_artifacts::Mounts::default(),
+            vcs_cards: vcs_cards::DiffMounts::default(),
+            vcs_landed: vcs_landed::LandedDiffMounts::default(),
+        }
+    }
+}
+
+impl SliceMounts {
+    fn clear_ephemeral(&mut self) {
+        self.transcript_text.clear();
+        self.transcript_tools.clear();
+        self.tool_output.clear();
+        self.tool_artifacts.clear();
+        self.vcs_cards.clear();
+    }
+}
+
+#[inline]
+fn discard<T>(_: T) {}
+
+struct CaptureContext<'a> {
+    transcript_follow_tail: bool,
+    transcript_selected: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
+    inspector_drawer_open: bool,
+    inspector_selected: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
+    review_selected_repo: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
+    history_selected: Option<(Option<&'a str>, &'a str)>,
+    approved_plans: &'a BTreeSet<(heiko_agent::tool::RunId, String)>,
+    workspace_extract: &'a workspace_extract::Tracker,
+    compare_drop_confirm: &'a compare_forks::PendingDropConfirm,
+    openrouter_signin: &'a Arc<Mutex<openrouter_account::Tracker>>,
+    google_signin: &'a Arc<Mutex<google_account::Tracker>>,
+    chatgpt_signin: &'a Arc<Mutex<chatgpt_account::Tracker>>,
+    decide_key_entry: Option<&'a Arc<Mutex<decide_settings::KeyEntryState>>>,
+    agent_keys_entry: Option<&'a Arc<Mutex<agent_keys::KeyEntryState>>>,
+    outputs_read_state: Option<&'a outputs_read::OutputsReadState>,
+    expanded_plugin_tests: &'a BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -603,6 +633,54 @@ struct Input {
     fields: Option<Context>,
 }
 
+macro_rules! capture_slices {
+    ($state:expr, $compact:expr;
+        state: [$($sf:ident = $st:ty),* $(,)?],
+        compact: [$($cf:ident = $ct:ty),* $(,)?],
+        ws: [$($wf:ident = $wt:ty),* $(,)?],
+        selected_run: [$($rf:ident = $rt:ty),* $(,)?],
+        oauth: [$($of:ident = ($ot:ty, $otr:expr, $ol:literal)),* $(,)?],
+    ) => {
+        $(let $sf = <$st>::capture($state);)*
+        $(let $cf = <$ct>::capture($state, $compact);)*
+        $(let $wf = $state.with_workspace(|ws| <$wt>::capture($state, ws));)*
+        $(let $rf = $state.with_workspace(|ws| {
+            let selected = ws.selected_client_run();
+            <$rt>::capture($state, ws, &selected)
+        });)*
+        $(let $of = {
+            let mut tracker = $otr.lock().expect($ol);
+            let first = <$ot>::capture($state, &tracker);
+            tracker.sync_without_clearing(first.as_ref());
+            <$ot>::capture($state, &tracker)
+        };)*
+    };
+}
+
+macro_rules! mount_if {
+    ($mount:ident, $self:expr;
+        some: [$($sf:ident => $ss:expr),* $(,)?],
+        view_flag: [$($vf:ident.$vflag:ident => $vs:expr),* $(,)?],
+        pred: [$($pf:ident => $pp:expr => $ps:expr),* $(,)?],
+    ) => {
+        $(if $self.$sf.is_some() { $mount($ss); })*
+        $(if $self.$vf.as_ref().is_some_and(|v| v.view.$vflag) { $mount($vs); })*
+        $(if $self.$pf.as_ref().is_some_and($pp) { $mount($ps); })*
+    };
+}
+
+macro_rules! insert_props {
+    ($props:expr, $self:expr;
+        view: [$($vf:ident),* $(,)?],
+        direct: [$($df:ident),* $(,)?],
+        field: [$($mf:ident => $sub:ident),* $(,)?],
+    ) => {
+        $(insert_prop($props, stringify!($vf), $self.$vf.as_ref().map(|v| &v.view));)*
+        $(insert_prop($props, stringify!($df), $self.$df.as_ref());)*
+        $(insert_prop($props, stringify!($mf), $self.$mf.as_ref().map(|v| &v.$sub));)*
+    };
+}
+
 impl Input {
     fn capture(
         state: &RuneShellState,
@@ -622,22 +700,7 @@ impl Input {
             &state.public_children,
             None,
             navigation_viewports,
-            true,
             None,
-            false,
-            None,
-            None,
-            None,
-            &BTreeSet::new(),
-            &workspace_extract::Tracker::default(),
-            &compare_forks::PendingDropConfirm::default(),
-            &Arc::new(Mutex::new(openrouter_account::Tracker::default())),
-            &Arc::new(Mutex::new(google_account::Tracker::default())),
-            &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
-            None,
-            None,
-            None,
-            &BTreeSet::new(),
         )
     }
 
@@ -662,22 +725,7 @@ impl Input {
             children,
             staged_pages,
             navigation_viewports,
-            true,
             None,
-            false,
-            None,
-            None,
-            None,
-            &BTreeSet::new(),
-            &workspace_extract::Tracker::default(),
-            &compare_forks::PendingDropConfirm::default(),
-            &Arc::new(Mutex::new(openrouter_account::Tracker::default())),
-            &Arc::new(Mutex::new(google_account::Tracker::default())),
-            &Arc::new(Mutex::new(chatgpt_account::Tracker::default())),
-            None,
-            None,
-            None,
-            &BTreeSet::new(),
         )
     }
 
@@ -693,31 +741,44 @@ impl Input {
             Option<&str>,
             &BTreeMap<NodeKey, VirtualViewport>,
         )>,
-        transcript_follow_tail: bool,
-        transcript_selected: Option<(&heiko_agent::tool::RunId, &str)>,
-        inspector_drawer_open: bool,
-        inspector_selected: Option<(&heiko_agent::tool::RunId, &str)>,
-        review_selected_repo: Option<(&heiko_agent::tool::RunId, &str)>,
-        history_selected: Option<(Option<&str>, &str)>,
-        approved_plans: &BTreeSet<(heiko_agent::tool::RunId, String)>,
-        workspace_extract_tracker: &workspace_extract::Tracker,
-        compare_drop_confirm: &compare_forks::PendingDropConfirm,
-        openrouter_signin: &Arc<Mutex<openrouter_account::Tracker>>,
-        google_signin: &Arc<Mutex<google_account::Tracker>>,
-        chatgpt_signin: &Arc<Mutex<chatgpt_account::Tracker>>,
-        decide_key_entry: Option<&Arc<Mutex<decide_settings::KeyEntryState>>>,
-        agent_keys_entry: Option<&Arc<Mutex<agent_keys::KeyEntryState>>>,
-        outputs_read_state: Option<&outputs_read::OutputsReadState>,
-        expanded_plugin_tests: &BTreeSet<String>,
+        ctx: Option<CaptureContext<'_>>,
     ) -> (Self, Option<StatusInput>) {
-        let effective_viewport = if state.phone_preview {
+        let empty_plans = BTreeSet::new();
+        let empty_tests = BTreeSet::new();
+        let default_extract = workspace_extract::Tracker::default();
+        let default_confirm = compare_forks::PendingDropConfirm::default();
+        let default_openrouter =
+            Arc::new(Mutex::new(openrouter_account::Tracker::default()));
+        let default_google =
+            Arc::new(Mutex::new(google_account::Tracker::default()));
+        let default_chatgpt =
+            Arc::new(Mutex::new(chatgpt_account::Tracker::default()));
+        let ctx = ctx.unwrap_or(CaptureContext {
+            transcript_follow_tail: true,
+            transcript_selected: None,
+            inspector_drawer_open: false,
+            inspector_selected: None,
+            review_selected_repo: None,
+            history_selected: None,
+            approved_plans: &empty_plans,
+            workspace_extract: &default_extract,
+            compare_drop_confirm: &default_confirm,
+            openrouter_signin: &default_openrouter,
+            google_signin: &default_google,
+            chatgpt_signin: &default_chatgpt,
+            decide_key_entry: None,
+            agent_keys_entry: None,
+            outputs_read_state: None,
+            expanded_plugin_tests: &empty_tests,
+        });
+        let viewport = if state.phone_preview {
             (390.0, 844.0)
         } else {
             viewport
         };
-        let allows_inspector =
-            crate::ShellLayout::from_width(effective_viewport.0)
-                .allows_inspector();
+        let layout = crate::ShellLayout::from_width(viewport.0);
+        let allows_inspector = layout.allows_inspector();
+        let compact = layout.is_phone();
         let transcript_viewport =
             navigation_viewports.and_then(|(_, viewports)| {
                 viewports.get(&NodeKey(transcript_page::LIST.to_owned()))
@@ -779,7 +840,8 @@ impl Input {
                 .header(state.remote_page_connection().unwrap_or(true));
             let run_chrome =
                 run_header::RunHeader::capture(state, workspace, &selected_run);
-            let selected_item_for_run = transcript_selected
+            let selected_item_for_run = ctx
+                .transcript_selected
                 .filter(|(run_id, _)| {
                     selected_run.run().is_some_and(|run| &run.id == *run_id)
                 })
@@ -789,7 +851,7 @@ impl Input {
                 workspace,
                 &selected_run,
                 transcript_viewport,
-                transcript_follow_tail,
+                ctx.transcript_follow_tail,
                 selected_item_for_run,
             );
             let selected_run_id = selected_run.run().map(|run| run.id.clone());
@@ -829,7 +891,7 @@ impl Input {
                 native_diff::Projection::capture(state, workspace);
             let review_status = review_status::ReviewStatus::capture(
                 workspace,
-                review_selected_repo,
+                ctx.review_selected_repo,
                 native_diff.is_some(),
             );
             let review_draft = review_draft::ReviewDraft::capture(workspace);
@@ -864,12 +926,6 @@ impl Input {
                 status_input,
             )
         });
-        let viewport = if state.phone_preview {
-            (390.0, 844.0)
-        } else {
-            viewport
-        };
-        let compact = crate::ShellLayout::from_width(viewport.0).is_phone();
         let project = navigation.project.as_deref();
         let viewport_for = |key: &str| {
             navigation_viewports
@@ -878,142 +934,99 @@ impl Input {
                     viewports.get(&NodeKey(key.to_owned()))
                 })
         };
+        capture_slices!(state, compact;
+            state: [
+                issues_board = issues_board::IssuesBoard,
+                beads_page = beads_page::BeadsPage,
+                issue_detail = issue_detail::IssueDetail,
+                issue_triage = issue_triage::IssueTriage,
+                workspace_diff = workspace_diff::WorkspaceDiff,
+                workspace_discard = workspace_discard::WorkspaceDiscard,
+                new_run = new_run::NewRun,
+                transcript_text = transcript_text::TranscriptText,
+                transcript_tools = transcript_tools::TranscriptTools,
+                outputs_destination = outputs_destination::OutputsDestination,
+                direnv_contributions = direnv_contributions::DirenvContributions,
+                agents_notices = agents_notices::AgentsNotices,
+                agent_panel = agent_panel::AgentPanel,
+                agent_wakes = agent_wakes::AgentWakes,
+                tool_output = tool_output::ToolOutput,
+                vcs_cards = vcs_cards::VcsCards,
+                codemode_card = codemode_card::CodemodeCard,
+                codemode_decisions = codemode_decisions::CodemodeDecisions,
+            ],
+            compact: [
+                inbox_preview = inbox_preview::Preview,
+                workspace_rail = workspace_rail::WorkspaceRail,
+                workspace_conflicts = workspace_conflicts::WorkspaceConflicts,
+                workspace_move = workspace_move::WorkspaceMove,
+                composer_submit = composer_submit::ComposerSubmit,
+            ],
+            ws: [
+                phones_management = phones_management::PhonesManagement,
+                direnv_settings = direnv_settings::DirenvSettings,
+                mcp_editor = mcp_editor::McpEditor,
+                mcp_actions = mcp_actions::McpActions,
+                agents_overview = agents_overview::AgentsOverview,
+                agents_needs_you = agents_overview::NeedsYou,
+                agent_settings = agent_settings::AgentSettings,
+                tool_artifacts = tool_artifacts::ToolArtifacts,
+                vcs_landed = vcs_landed::VcsLanded,
+            ],
+            selected_run: [
+                run_steer = run_steer::RunSteer,
+                run_fork = run_fork::RunFork,
+                mcp_contributions = mcp_contributions::McpContributions,
+            ],
+            oauth: [
+                openrouter_account = (openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
+                google_account = (google_account::Index, ctx.google_signin, "google signin tracker"),
+                chatgpt_account = (chatgpt_account::Index, ctx.chatgpt_signin, "chatgpt signin tracker"),
+            ],
+        );
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
-        let inbox_preview = inbox_preview::Preview::capture(state, compact);
-        let issues_board = issues_board::IssuesBoard::capture(state);
-        let beads_page = beads_page::BeadsPage::capture(state);
-        let issue_detail = issue_detail::IssueDetail::capture(state);
-        let issue_triage = issue_triage::IssueTriage::capture(state);
         let plan_screen =
-            plan_screen::PlanScreen::capture(state, approved_plans);
-        let workspace_rail =
-            workspace_rail::WorkspaceRail::capture(state, compact);
-        let workspace_diff = workspace_diff::WorkspaceDiff::capture(state);
-        let workspace_conflicts =
-            workspace_conflicts::WorkspaceConflicts::capture(state, compact);
-        let workspace_move =
-            workspace_move::WorkspaceMove::capture(state, compact);
+            plan_screen::PlanScreen::capture(state, ctx.approved_plans);
         let workspace_extract = workspace_extract::WorkspaceExtract::capture(
             state,
-            workspace_extract_tracker,
+            ctx.workspace_extract,
         );
-        let workspace_discard =
-            workspace_discard::WorkspaceDiscard::capture(state);
-        let compare_forks =
-            compare_forks::CompareForks::capture(state, compare_drop_confirm);
-        let phones_management = state.with_workspace(|workspace| {
-            phones_management::PhonesManagement::capture(state, workspace)
-        });
-        let openrouter_account = {
-            let mut tracker =
-                openrouter_signin.lock().expect("openrouter signin tracker");
-            let first = openrouter_account::Index::capture(state, &tracker);
-            tracker.sync_without_clearing(first.as_ref());
-            openrouter_account::Index::capture(state, &tracker)
-        };
-        let google_account = {
-            let mut tracker =
-                google_signin.lock().expect("google signin tracker");
-            let first = google_account::Index::capture(state, &tracker);
-            tracker.sync_without_clearing(first.as_ref());
-            google_account::Index::capture(state, &tracker)
-        };
-        let chatgpt_account = {
-            let mut tracker =
-                chatgpt_signin.lock().expect("chatgpt signin tracker");
-            let first = chatgpt_account::Index::capture(state, &tracker);
-            tracker.sync_without_clearing(first.as_ref());
-            chatgpt_account::Index::capture(state, &tracker)
-        };
-        let decide_settings = state.with_workspace(|workspace| {
-            decide_settings::Index::capture(state, workspace, decide_key_entry)
+        let compare_forks = compare_forks::CompareForks::capture(
+            state,
+            ctx.compare_drop_confirm,
+        );
+        let decide_settings = state.with_workspace(|ws| {
+            decide_settings::Index::capture(state, ws, ctx.decide_key_entry)
                 .map(|index| index.view())
         });
-        let composer_submit =
-            composer_submit::ComposerSubmit::capture(state, compact);
-        let new_run = new_run::NewRun::capture(state);
-        let run_steer = state.with_workspace(|workspace| {
-            let selected = workspace.selected_client_run();
-            run_steer::RunSteer::capture(state, workspace, &selected)
-        });
-        let transcript_text = transcript_text::TranscriptText::capture(state);
-        let transcript_tools =
-            transcript_tools::TranscriptTools::capture(state);
-        let run_fork = state.with_workspace(|workspace| {
-            let selected = workspace.selected_client_run();
-            run_fork::RunFork::capture(state, workspace, &selected)
-        });
-        let outputs_read = state.with_workspace(|workspace| {
+        let outputs_read = state.with_workspace(|ws| {
             outputs_read::OutputsRead::capture(
                 state,
-                workspace,
-                outputs_read_state,
+                ws,
+                ctx.outputs_read_state,
             )
         });
-        let outputs_destination =
-            outputs_destination::OutputsDestination::capture(state);
-        let direnv_contributions =
-            direnv_contributions::DirenvContributions::capture(state);
-        let direnv_settings = state.with_workspace(|workspace| {
-            direnv_settings::DirenvSettings::capture(state, workspace)
-        });
-        let mcp_editor = state.with_workspace(|workspace| {
-            mcp_editor::McpEditor::capture(state, workspace)
-        });
-        let mcp_actions = state.with_workspace(|workspace| {
-            mcp_actions::McpActions::capture(state, workspace)
-        });
-        let agents_overview = state.with_workspace(|workspace| {
-            agents_overview::AgentsOverview::capture(state, workspace)
-        });
-        let agents_needs_you = state.with_workspace(|workspace| {
-            agents_overview::NeedsYou::capture(state, workspace)
-        });
-        let agents_notices = agents_notices::AgentsNotices::capture(state);
-        let agent_panel = agent_panel::AgentPanel::capture(state);
-        let agent_wakes = agent_wakes::AgentWakes::capture(state);
-        let agent_keys = state.with_workspace(|workspace| {
-            agent_keys::Index::capture(state, workspace, agent_keys_entry)
+        let agent_keys = state.with_workspace(|ws| {
+            agent_keys::Index::capture(state, ws, ctx.agent_keys_entry)
                 .map(|index| index.view())
         });
-        let agent_settings = state.with_workspace(|workspace| {
-            agent_settings::AgentSettings::capture(state, workspace)
-        });
-        let plugin_details = state.with_workspace(|workspace| {
+        let plugin_details = state.with_workspace(|ws| {
             plugin_details::PluginDetails::capture(
                 state,
-                workspace,
-                expanded_plugin_tests,
+                ws,
+                ctx.expanded_plugin_tests,
             )
         });
         let plugin_chats =
             state.with_workspace(plugin_chats::PluginChats::capture);
-        let mcp_contributions = state.with_workspace(|workspace| {
-            let selected_run = workspace.selected_client_run();
-            mcp_contributions::McpContributions::capture(
-                state,
-                workspace,
-                &selected_run,
-            )
-        });
-        let tool_output = tool_output::ToolOutput::capture(state);
-        let tool_artifacts = state.with_workspace(|workspace| {
-            tool_artifacts::ToolArtifacts::capture(state, workspace)
-        });
-        let vcs_cards = vcs_cards::VcsCards::capture(state);
-        let vcs_landed = state.with_workspace(|workspace| {
-            vcs_landed::VcsLanded::capture(state, workspace)
-        });
-        let codemode_card = codemode_card::CodemodeCard::capture(state);
-        let codemode_decisions =
-            codemode_decisions::CodemodeDecisions::capture(state);
-        let selected_inspector_section = inspector_selected
+        let selected_inspector_section = ctx
+            .inspector_selected
             .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
             .map(|(_, section)| section);
         let inspector = inspector::Inspector::capture(
             state,
             allows_inspector,
-            inspector_drawer_open,
+            ctx.inspector_drawer_open,
             selected_inspector_section,
         );
         let key = if compact {
@@ -1040,84 +1053,85 @@ impl Input {
         } else {
             (Some(rows), None)
         };
-        let plugin_directory = state.with_workspace(|workspace| {
-            plugin_directory::Index::capture(state, workspace)
+        let plugin_directory = state.with_workspace(|ws| {
+            plugin_directory::Index::capture(state, ws)
                 .map(|index| index.view(viewport_for(plugin_directory::KEY)))
         });
         let plugin_directory_releases = plugin_directory.is_some()
             && !compact
             && state.desktop_layouts.is_some();
-        let settings = if direnv_settings.is_none()
+        let settings = (direnv_settings.is_none()
             && agent_settings.is_none()
-            && plugin_details.is_none()
-        {
+            && plugin_details.is_none())
+        .then(|| {
             settings::Page::capture(
                 state,
                 &route,
                 project,
                 &project_pages,
                 &public_slots,
-                crate::ShellLayout::from_width(viewport.0),
+                layout,
             )
-        } else {
-            None
-        };
-        let repository_add = state.with_workspace(|workspace| {
+        })
+        .flatten();
+        let repository_add = state.with_workspace(|ws| {
             repository_add::Entry::capture(
                 state,
-                workspace,
+                ws,
                 viewport_for(repository_add::PROGRESS),
             )
             .map(|entry| entry.into_view())
         });
-        let repository_rows = state.with_workspace(|workspace| {
+        let repository_rows = state.with_workspace(|ws| {
             repository_rows::capture(
                 state,
-                workspace,
+                ws,
                 viewport_for(repository_rows::LIST),
                 viewport_for(repository_rows::PROJECTS),
             )
         });
-        let selected_history_run = history_selected
+        let selected_history_run = ctx
+            .history_selected
             .filter(|(proj, _)| *proj == project)
             .map(|(_, run)| run);
-        let history = state.with_workspace(|workspace| {
+        let history = state.with_workspace(|ws| {
             history::capture(
                 state,
-                workspace,
+                ws,
                 viewport_for(history::LIST),
                 selected_history_run,
             )
         });
         let model_accounts =
             models_page::Accounts::capture(state, &route, project);
-        let models_page = state.with_workspace(|workspace| {
-            models_page::Index::capture(workspace, model_accounts.is_some())
-                .map(|index| {
+        let models_page = state.with_workspace(|ws| {
+            models_page::Index::capture(ws, model_accounts.is_some()).map(
+                |index| {
                     index.view(
                         viewport_for(models_page::LIST),
                         state.models_page_error,
                     )
-                })
+                },
+            )
         });
         let setup = setup::Snapshot::capture(state, &route, project);
-        let setup_ready = if matches!(
+        let setup_ready = matches!(
             route,
             heiko_ui_state::route::Route::Setup(
                 heiko_ui_state::setup::SetupStep::Ready
             )
-        ) {
+        )
+        .then(|| {
             let model = state.active_model_choice();
-            state.with_workspace(|workspace| {
-                setup_ready::Snapshot::capture(state, workspace, &model).map(
+            state.with_workspace(|ws| {
+                setup_ready::Snapshot::capture(state, ws, &model).map(
                     |snapshot| snapshot.view(viewport_for(setup_ready::LIST)),
                 )
             })
-        } else {
-            None
-        };
-        let setup_repos = state.with_workspace(|workspace| {
-            setup_repos::Index::capture(state, workspace)
+        })
+        .flatten();
+        let setup_repos = state.with_workspace(|ws| {
+            setup_repos::Index::capture(state, ws)
                 .map(|index| index.view(viewport_for(setup_repos::KEY)))
         });
         (
@@ -1198,13 +1212,15 @@ impl Input {
                 setup,
                 setup_repos,
                 setup_ready,
-                search: search::Snapshot::capture(state, if compact {
-                    crate::ShellLayout::Phone
-                } else {
-                    crate::ShellLayout::from_width(viewport.0)
-                }),
-                phone_navigation: compact.then(|| phone_navigation::capture(state)),
-                project_picker: state.project_picker_view(mounting.map_or(0, |(_, installation)| installation)),
+                search: search::Snapshot::capture(
+                    state,
+                    if compact { crate::ShellLayout::Phone } else { layout },
+                ),
+                phone_navigation: compact
+                    .then(|| phone_navigation::capture(state)),
+                project_picker: state.project_picker_view(
+                    mounting.map_or(0, |(_, installation)| installation),
+                ),
                 agent_form: state.agent_form_view(selected),
                 issue_form: state.issue_form_view(selected),
                 secret_entry: mounting.and_then(|(id, installation)| {
@@ -1225,15 +1241,7 @@ impl Input {
     fn mounts(
         &self,
         native: Option<&native_diff::Mounted>,
-        native_mounts: &mut NativeMounts,
-        review_draft_mounts: &mut review_draft::DraftMounts,
-        agents_notices_mounts: &mut agents_notices::AnswerMounts,
-        transcript_text_mounts: &mut transcript_text::SlotMounts,
-        transcript_tools_mounts: &mut transcript_tools::Mounts,
-        tool_output_mounts: &mut tool_output::Mounts,
-        tool_artifacts_mounts: &mut tool_artifacts::Mounts,
-        vcs_card_mounts: &mut vcs_cards::DiffMounts,
-        vcs_landed_mounts: &mut vcs_landed::LandedDiffMounts,
+        slot_mounts: &mut SliceMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = self.legacy_slots.clone();
         mounts.extend(
@@ -1245,8 +1253,9 @@ impl Input {
             mounts.insert(native_diff::SLOT.into(), native.id);
         }
         let mut mount = |slot: &'static str| {
-            mounts.insert(slot.into(), native_mounts.mount_for(slot));
+            mounts.insert(slot.into(), slot_mounts.native.mount_for(slot));
         };
+        mount(project_picker::SLOT);
         if self.sidebar.is_some() {
             mount(sidebar::BRAND);
             mount(sidebar::PICKER);
@@ -1254,36 +1263,11 @@ impl Input {
         if self.plugin_directory_releases {
             mount(plugin_directory::RELEASES);
         }
-        mount(project_picker::SLOT);
-        if self
-            .settings
-            .as_ref()
-            .is_some_and(settings::Page::native_child)
-        {
-            mount(settings::SLOT);
-        }
-        if self
-            .setup
-            .as_ref()
-            .is_some_and(setup::Snapshot::has_provider)
-        {
-            mount(setup::SLOT);
-        }
         if let Some(view) = &self.setup_repos {
             mount(setup_repos::FILTER);
             if view.show_project_name {
                 mount(setup_repos::NAME);
             }
-        }
-        if self.setup_ready.is_some() {
-            mount(setup_ready::TASK);
-        }
-        if self
-            .pair_flow
-            .as_ref()
-            .is_some_and(|flow| flow.has_native_controls)
-        {
-            mount(pair_flow::CONTROLS);
         }
         if let Some(preview) = &self.inbox_preview {
             mount(inbox_preview::BODY);
@@ -1291,53 +1275,12 @@ impl Input {
                 mount(inbox_preview::REPLY);
             }
         }
-        if self
-            .inbox
-            .as_ref()
-            .is_some_and(|page| page.view.has_plugin_rows)
-        {
-            mount(inbox_list::PLUGIN_ROWS);
-        }
-        if self
-            .issues_board
-            .as_ref()
-            .is_some_and(|board| board.view.has_moves)
-        {
-            mount(issues_board::MOVES_SLOT);
-        }
-        if self
-            .beads_page
-            .as_ref()
-            .is_some_and(|bp| bp.view.can_import && !bp.view.offline)
-        {
-            mount(beads_page::INPUT_SLOT);
-        }
         if self.issue_triage.is_none()
             && self.issue_detail.as_ref().is_some_and(|detail| {
                 detail.view.has_triage || detail.view.has_moves
             })
         {
             mount(issue_detail::TRIAGE_SLOT);
-        }
-        if self
-            .issue_triage
-            .as_ref()
-            .is_some_and(|triage| triage.view.has_reason_slot)
-        {
-            mount(issue_triage::REASON_SLOT);
-        }
-        if self
-            .plan_screen
-            .as_ref()
-            .is_some_and(|plan| plan.view.has_plugin_steps)
-        {
-            mount(plan_screen::STEPS_SLOT);
-        }
-        if self.repository_rows.is_some() {
-            mount(repository_rows::ADD);
-        }
-        if self.model_accounts.is_some() {
-            mount(models_page::ACCOUNTS);
         }
         if self.transcript_page.is_some()
             && self
@@ -1348,100 +1291,6 @@ impl Input {
             mount(transcript_page::FOOTER);
         }
         if self
-            .new_run
-            .as_ref()
-            .is_some_and(|new_run| new_run.view.has_composer_slot)
-        {
-            mount(new_run::COMPOSER_SLOT);
-        }
-        if self
-            .inspector
-            .as_ref()
-            .is_some_and(|inspector| inspector.view.has_panel_body)
-        {
-            mount(inspector::PANEL_SLOT);
-        }
-        if self
-            .workspace_rail
-            .as_ref()
-            .is_some_and(|rail| rail.view.has_surface)
-        {
-            mount(workspace_rail::SURFACE_SLOT);
-        }
-        if self.workspace_move.is_some() {
-            mount(workspace_move::COMMIT_TITLE_SLOT);
-        }
-        if self
-            .workspace_discard
-            .as_ref()
-            .is_some_and(|discard| discard.view.has_confirm_slot)
-        {
-            mount(workspace_discard::CONFIRM_SLOT);
-        }
-        if self
-            .review_status
-            .as_ref()
-            .is_some_and(|review| review.view.has_native_controls)
-        {
-            mount(review_status::CONTROLS_SLOT);
-        }
-        if self
-            .compare_forks
-            .as_ref()
-            .is_some_and(|c| c.view.has_confirm_slot)
-        {
-            mount(compare_forks::CONFIRM_SLOT);
-        }
-        if self
-            .phones_management
-            .as_ref()
-            .is_some_and(|p| p.view.has_pairing_slot)
-        {
-            mount(phones_management::PAIRING_SLOT);
-        }
-        if self
-            .openrouter_account
-            .as_ref()
-            .is_some_and(|a| a.view.has_signin_slot)
-        {
-            mount(openrouter_account::SIGNIN_SLOT);
-        }
-        if self
-            .google_account
-            .as_ref()
-            .is_some_and(|a| a.view.has_signin_slot)
-        {
-            mount(google_account::SIGNIN_SLOT);
-        }
-        if self
-            .chatgpt_account
-            .as_ref()
-            .is_some_and(|a| a.view.has_signin_slot)
-        {
-            mount(chatgpt_account::SIGNIN_SLOT);
-        }
-        if self
-            .decide_settings
-            .as_ref()
-            .is_some_and(|d| d.has_key_slot)
-        {
-            mount(decide_settings::SLOT);
-        }
-        if self
-            .outputs_destination
-            .as_ref()
-            .is_some_and(|od| od.view.has_confirm_slot)
-        {
-            mount(outputs_destination::CONFIRM_SLOT);
-        }
-        if self
-            .direnv_contributions
-            .as_ref()
-            .is_some_and(|d| d.view.has_review_slot)
-        {
-            mount(direnv_contributions::REVIEW_SLOT);
-        }
-        if self
             .mcp_editor
             .as_ref()
             .is_some_and(|editor| editor.view.mode.is_some())
@@ -1449,55 +1298,70 @@ impl Input {
             mount(mcp_editor::NAME_SLOT);
             mount(mcp_editor::ENTRY_SLOT_NAME);
         }
-        if self.agents_needs_you.is_some() {
-            mount(agents_overview::SLOT);
-        }
-        if self
-            .agent_keys
-            .as_ref()
-            .is_some_and(|keys| keys.has_entry_slot)
-        {
-            mount(agent_keys::SLOT);
-        }
-        if self
-            .plugin_details
-            .as_ref()
-            .is_some_and(plugin_details::PluginDetails::has_approval_slot)
-        {
-            mount(plugin_details::APPROVAL_SLOT);
-        }
-        if self
-            .plugin_details
-            .as_ref()
-            .is_some_and(plugin_details::PluginDetails::has_settings_slot)
-        {
-            mount(plugin_details::SETTINGS_SLOT);
-        }
-        if self
-            .codemode_decisions
-            .as_ref()
-            .is_some_and(|cm| cm.view.has_review_slot)
-        {
-            mount(codemode_decisions::PROMOTION_REVIEW_SLOT);
-        }
+        mount_if!(mount, self;
+            some: [
+                setup_ready => setup_ready::TASK,
+                repository_rows => repository_rows::ADD,
+                model_accounts => models_page::ACCOUNTS,
+                workspace_move => workspace_move::COMMIT_TITLE_SLOT,
+                agents_needs_you => agents_overview::SLOT,
+            ],
+            view_flag: [
+                inbox.has_plugin_rows => inbox_list::PLUGIN_ROWS,
+                issues_board.has_moves => issues_board::MOVES_SLOT,
+                issue_triage.has_reason_slot => issue_triage::REASON_SLOT,
+                plan_screen.has_plugin_steps => plan_screen::STEPS_SLOT,
+                new_run.has_composer_slot => new_run::COMPOSER_SLOT,
+                inspector.has_panel_body => inspector::PANEL_SLOT,
+                workspace_discard.has_confirm_slot => workspace_discard::CONFIRM_SLOT,
+                review_status.has_native_controls => review_status::CONTROLS_SLOT,
+                compare_forks.has_confirm_slot => compare_forks::CONFIRM_SLOT,
+                phones_management.has_pairing_slot => phones_management::PAIRING_SLOT,
+                openrouter_account.has_signin_slot => openrouter_account::SIGNIN_SLOT,
+                google_account.has_signin_slot => google_account::SIGNIN_SLOT,
+                chatgpt_account.has_signin_slot => chatgpt_account::SIGNIN_SLOT,
+                outputs_destination.has_confirm_slot => outputs_destination::CONFIRM_SLOT,
+                direnv_contributions.has_review_slot => direnv_contributions::REVIEW_SLOT,
+                codemode_decisions.has_review_slot => codemode_decisions::PROMOTION_REVIEW_SLOT,
+            ],
+            pred: [
+                settings => settings::Page::native_child => settings::SLOT,
+                setup => setup::Snapshot::has_provider => setup::SLOT,
+                pair_flow => |flow| flow.has_native_controls => pair_flow::CONTROLS,
+                beads_page => |bp| bp.view.can_import && !bp.view.offline => beads_page::INPUT_SLOT,
+                decide_settings => |d| d.has_key_slot => decide_settings::SLOT,
+                agent_keys => |k| k.has_entry_slot => agent_keys::SLOT,
+                plugin_details => plugin_details::PluginDetails::has_approval_slot => plugin_details::APPROVAL_SLOT,
+                plugin_details => plugin_details::PluginDetails::has_settings_slot => plugin_details::SETTINGS_SLOT,
+            ],
+        );
         if let Some(draft) = &self.review_draft {
-            mounts.extend(draft.mounts(review_draft_mounts));
+            mounts.extend(draft.mounts(&mut slot_mounts.review_draft));
         }
         if let Some(notices) = &self.agents_notices {
-            mounts.extend(notices.mounts(agents_notices_mounts));
+            mounts.extend(notices.mounts(&mut slot_mounts.agents_notices));
         }
         mounts.extend(
-            transcript_text_mounts.sync_mounts(self.transcript_text.as_ref()),
+            slot_mounts
+                .transcript_text
+                .sync_mounts(self.transcript_text.as_ref()),
         );
-        transcript_tools_mounts.sync_slots(self.transcript_tools.as_ref());
-        mounts.extend(transcript_tools_mounts.slot_mounts());
-        tool_output_mounts.sync_slots(self.tool_output.as_ref());
-        mounts.extend(tool_output_mounts.slot_mounts());
-        tool_artifacts_mounts.sync_slots(self.tool_artifacts.as_ref());
-        mounts.extend(tool_artifacts_mounts.slot_mounts());
-        mounts.extend(vcs_card_mounts.mounts_for(self.vcs_cards.as_ref()));
+        slot_mounts
+            .transcript_tools
+            .sync_slots(self.transcript_tools.as_ref());
+        mounts.extend(slot_mounts.transcript_tools.slot_mounts());
+        slot_mounts
+            .tool_output
+            .sync_slots(self.tool_output.as_ref());
+        mounts.extend(slot_mounts.tool_output.slot_mounts());
+        slot_mounts
+            .tool_artifacts
+            .sync_slots(self.tool_artifacts.as_ref());
+        mounts.extend(slot_mounts.tool_artifacts.slot_mounts());
+        mounts
+            .extend(slot_mounts.vcs_cards.mounts_for(self.vcs_cards.as_ref()));
         if let Some(landed) = &self.vcs_landed {
-            mounts.extend(landed.mounts(vcs_landed_mounts));
+            mounts.extend(landed.mounts(&mut slot_mounts.vcs_landed));
         }
         mounts
     }
@@ -1511,318 +1375,35 @@ impl Input {
             "slots": self.public_slots,
             "viewport": { "width": width, "height": height },
         });
-        insert_prop(&mut props, "issues_graph", self.issues_graph.as_ref());
-        insert_prop(
-            &mut props,
-            "issues_board",
-            self.issues_board.as_ref().map(|b| &b.view),
+        insert_props!(&mut props, self;
+            view: [
+                issues_board, beads_page, issue_detail, issue_triage,
+                plan_screen, inspector, workspace_rail, workspace_diff,
+                workspace_conflicts, workspace_move, workspace_extract,
+                workspace_discard, review_status, review_draft, review_merge,
+                review_open, compare_forks, phones_management,
+                openrouter_account, google_account, chatgpt_account,
+                composer_submit, new_run, run_steer, transcript_text,
+                transcript_tools, run_fork, outputs_read, outputs_destination,
+                direnv_contributions, direnv_settings, mcp_editor, mcp_actions,
+                agents_overview, agents_notices, agent_panel, agent_wakes,
+                agent_settings, plugin_details, plugin_chats,
+                mcp_contributions, tool_output, tool_artifacts, vcs_cards,
+                vcs_landed, codemode_card, codemode_decisions, active_work,
+                search, inbox, inbox_preview, setup, settings,
+            ],
+            direct: [
+                issues_graph, run_header, decide_settings, agent_keys, history,
+                workspace_repositories, workspace_terminal, mcp_summary,
+                phone_list, repository_add, repository_rows, models_page,
+                pair_flow, setup_ready, setup_repos, plugin_directory,
+                phone_drawer, phone_navigation, sidebar, agent_form, issue_form,
+            ],
+            field: [
+                run_chrome => chrome,
+                transcript_page => page,
+            ],
         );
-        insert_prop(
-            &mut props,
-            "beads_page",
-            self.beads_page.as_ref().map(|b| &b.view),
-        );
-        insert_prop(
-            &mut props,
-            "issue_detail",
-            self.issue_detail.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "issue_triage",
-            self.issue_triage.as_ref().map(|t| &t.view),
-        );
-        insert_prop(
-            &mut props,
-            "plan_screen",
-            self.plan_screen.as_ref().map(|p| &p.view),
-        );
-        insert_prop(&mut props, "run_header", self.run_header.as_ref());
-        insert_prop(
-            &mut props,
-            "run_chrome",
-            self.run_chrome.as_ref().map(|c| &c.chrome),
-        );
-        insert_prop(
-            &mut props,
-            "transcript_page",
-            self.transcript_page.as_ref().map(|t| &t.page),
-        );
-        insert_prop(
-            &mut props,
-            "inspector",
-            self.inspector.as_ref().map(|i| &i.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_rail",
-            self.workspace_rail.as_ref().map(|r| &r.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_diff",
-            self.workspace_diff.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_conflicts",
-            self.workspace_conflicts.as_ref().map(|c| &c.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_move",
-            self.workspace_move.as_ref().map(|m| &m.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_extract",
-            self.workspace_extract.as_ref().map(|e| &e.view),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_discard",
-            self.workspace_discard.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "review_status",
-            self.review_status.as_ref().map(|r| &r.view),
-        );
-        insert_prop(
-            &mut props,
-            "review_draft",
-            self.review_draft.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "review_merge",
-            self.review_merge.as_ref().map(|m| &m.view),
-        );
-        insert_prop(
-            &mut props,
-            "review_open",
-            self.review_open.as_ref().map(|o| &o.view),
-        );
-        insert_prop(
-            &mut props,
-            "compare_forks",
-            self.compare_forks.as_ref().map(|c| &c.view),
-        );
-        insert_prop(
-            &mut props,
-            "phones_management",
-            self.phones_management.as_ref().map(|p| &p.view),
-        );
-        insert_prop(
-            &mut props,
-            "openrouter_account",
-            self.openrouter_account.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "google_account",
-            self.google_account.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "chatgpt_account",
-            self.chatgpt_account.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "decide_settings",
-            self.decide_settings.as_ref(),
-        );
-        insert_prop(
-            &mut props,
-            "composer_submit",
-            self.composer_submit.as_ref().map(|c| &c.view),
-        );
-        insert_prop(
-            &mut props,
-            "new_run",
-            self.new_run.as_ref().map(|n| &n.view),
-        );
-        insert_prop(
-            &mut props,
-            "run_steer",
-            self.run_steer.as_ref().map(|r| &r.view),
-        );
-        insert_prop(
-            &mut props,
-            "transcript_text",
-            self.transcript_text.as_ref().map(|t| &t.view),
-        );
-        insert_prop(
-            &mut props,
-            "transcript_tools",
-            self.transcript_tools.as_ref().map(|t| &t.view),
-        );
-        insert_prop(
-            &mut props,
-            "run_fork",
-            self.run_fork.as_ref().map(|f| &f.view),
-        );
-        insert_prop(
-            &mut props,
-            "outputs_read",
-            self.outputs_read.as_ref().map(|o| &o.view),
-        );
-        insert_prop(
-            &mut props,
-            "outputs_destination",
-            self.outputs_destination.as_ref().map(|o| &o.view),
-        );
-        insert_prop(
-            &mut props,
-            "direnv_contributions",
-            self.direnv_contributions.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "direnv_settings",
-            self.direnv_settings.as_ref().map(|d| &d.view),
-        );
-        insert_prop(
-            &mut props,
-            "mcp_editor",
-            self.mcp_editor.as_ref().map(|m| &m.view),
-        );
-        insert_prop(
-            &mut props,
-            "mcp_actions",
-            self.mcp_actions.as_ref().map(|m| &m.view),
-        );
-        insert_prop(
-            &mut props,
-            "agents_overview",
-            self.agents_overview.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "agents_notices",
-            self.agents_notices.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "agent_panel",
-            self.agent_panel.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "agent_wakes",
-            self.agent_wakes.as_ref().map(|a| &a.view),
-        );
-        insert_prop(&mut props, "agent_keys", self.agent_keys.as_ref());
-        insert_prop(
-            &mut props,
-            "agent_settings",
-            self.agent_settings.as_ref().map(|a| &a.view),
-        );
-        insert_prop(
-            &mut props,
-            "plugin_details",
-            self.plugin_details.as_ref().map(|p| &p.view),
-        );
-        insert_prop(
-            &mut props,
-            "plugin_chats",
-            self.plugin_chats.as_ref().map(|p| &p.view),
-        );
-        insert_prop(
-            &mut props,
-            "mcp_contributions",
-            self.mcp_contributions.as_ref().map(|m| &m.view),
-        );
-        insert_prop(
-            &mut props,
-            "tool_output",
-            self.tool_output.as_ref().map(|t| &t.view),
-        );
-        insert_prop(
-            &mut props,
-            "tool_artifacts",
-            self.tool_artifacts.as_ref().map(|t| &t.view),
-        );
-        insert_prop(
-            &mut props,
-            "vcs_cards",
-            self.vcs_cards.as_ref().map(|v| &v.view),
-        );
-        insert_prop(
-            &mut props,
-            "vcs_landed",
-            self.vcs_landed.as_ref().map(|v| &v.view),
-        );
-        insert_prop(
-            &mut props,
-            "codemode_card",
-            self.codemode_card.as_ref().map(|c| &c.view),
-        );
-        insert_prop(
-            &mut props,
-            "codemode_decisions",
-            self.codemode_decisions.as_ref().map(|c| &c.view),
-        );
-        insert_prop(
-            &mut props,
-            "active_work",
-            self.active_work.as_ref().map(|a| &a.view),
-        );
-        insert_prop(&mut props, "history", self.history.as_ref());
-        insert_prop(
-            &mut props,
-            "workspace_repositories",
-            self.workspace_repositories.as_ref(),
-        );
-        insert_prop(
-            &mut props,
-            "workspace_terminal",
-            self.workspace_terminal.as_ref(),
-        );
-        insert_prop(&mut props, "mcp_summary", self.mcp_summary.as_ref());
-        insert_prop(&mut props, "phone_list", self.phone_list.as_ref());
-        insert_prop(
-            &mut props,
-            "search",
-            self.search.as_ref().map(|s| &s.view),
-        );
-        insert_prop(&mut props, "repository_add", self.repository_add.as_ref());
-        insert_prop(
-            &mut props,
-            "repository_rows",
-            self.repository_rows.as_ref(),
-        );
-        insert_prop(&mut props, "inbox", self.inbox.as_ref().map(|i| &i.view));
-        insert_prop(
-            &mut props,
-            "inbox_preview",
-            self.inbox_preview.as_ref().map(|p| &p.view),
-        );
-        insert_prop(&mut props, "models_page", self.models_page.as_ref());
-        insert_prop(&mut props, "pair_flow", self.pair_flow.as_ref());
-        insert_prop(&mut props, "setup_ready", self.setup_ready.as_ref());
-        insert_prop(&mut props, "setup_repos", self.setup_repos.as_ref());
-        insert_prop(&mut props, "setup", self.setup.as_ref().map(|s| &s.view));
-        insert_prop(
-            &mut props,
-            "settings",
-            self.settings.as_ref().map(|s| &s.view),
-        );
-        insert_prop(
-            &mut props,
-            "plugin_directory",
-            self.plugin_directory.as_ref(),
-        );
-        insert_prop(&mut props, "phone_drawer", self.phone_drawer.as_ref());
-        insert_prop(
-            &mut props,
-            "phone_navigation",
-            self.phone_navigation.as_ref(),
-        );
-        insert_prop(&mut props, "sidebar", self.sidebar.as_ref());
-        insert_prop(&mut props, "agent_form", self.agent_form.as_ref());
-        insert_prop(&mut props, "issue_form", self.issue_form.as_ref());
         if self.native_diff.is_some() {
             props["native_diff"] =
                 serde_json::json!({ "slot": native_diff::SLOT });
@@ -1835,20 +1416,30 @@ impl Input {
     }
 }
 
+macro_rules! reconcile_slot {
+    ($self:expr, $state:expr, $slot:expr, $target:ident, $active:expr, $matches:expr, $mount:expr) => {{
+        let slot_active = $self.has_native_slot($slot);
+        match if slot_active { $active } else { None } {
+            Some(item)
+                if $self
+                    .$target
+                    .as_ref()
+                    .is_none_or(|m| !($matches)(item, m)) =>
+            {
+                $self.$target = ($mount)(item, $state, $self.installation);
+            }
+            None => $self.$target = None,
+            Some(_) => {}
+        }
+    }};
+}
+
 pub(crate) struct Live {
     root: Root,
     installation: u64,
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
-    native_mounts: NativeMounts,
-    review_draft_mounts: review_draft::DraftMounts,
-    agents_notices_mounts: agents_notices::AnswerMounts,
-    transcript_text_mounts: transcript_text::SlotMounts,
-    transcript_tools_mounts: transcript_tools::Mounts,
-    tool_output_mounts: tool_output::Mounts,
-    tool_artifacts_mounts: tool_artifacts::Mounts,
-    vcs_card_mounts: vcs_cards::DiffMounts,
-    vcs_landed_mounts: vcs_landed::LandedDiffMounts,
+    mounts: SliceMounts,
     outputs_read_state: outputs_read::OutputsReadState,
     approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     expanded_plugin_tests: BTreeSet<String>,
@@ -1909,15 +1500,7 @@ impl Live {
             installation,
             input: None,
             native_diff: None,
-            native_mounts: NativeMounts::default(),
-            review_draft_mounts: review_draft::DraftMounts::default(),
-            agents_notices_mounts: agents_notices::AnswerMounts::default(),
-            transcript_text_mounts: transcript_text::SlotMounts::new(),
-            transcript_tools_mounts: transcript_tools::Mounts::default(),
-            tool_output_mounts: tool_output::Mounts::default(),
-            tool_artifacts_mounts: tool_artifacts::Mounts::default(),
-            vcs_card_mounts: vcs_cards::DiffMounts::default(),
-            vcs_landed_mounts: vcs_landed::LandedDiffMounts::default(),
+            mounts: SliceMounts::default(),
             outputs_read_state: outputs_read::OutputsReadState::default(),
             approved_plans: BTreeSet::new(),
             expanded_plugin_tests: BTreeSet::new(),
@@ -2008,7 +1591,8 @@ impl Live {
                 current
                     .viewports
                     .remove(&NodeKey(transcript_page::LIST.to_owned()));
-                if current_run.as_deref()
+                let run_ref = current_run.as_deref();
+                if run_ref
                     != current
                         .transcript_selected
                         .as_ref()
@@ -2016,7 +1600,7 @@ impl Live {
                 {
                     current.transcript_selected = None;
                 }
-                if current_run.as_deref()
+                if run_ref
                     != current
                         .inspector_selected
                         .as_ref()
@@ -2025,7 +1609,7 @@ impl Live {
                     current.inspector_selected = None;
                     current.inspector_panel = None;
                 }
-                if current_run.as_deref()
+                if run_ref
                     != current
                         .review_selected_repo
                         .as_ref()
@@ -2034,24 +1618,38 @@ impl Live {
                     current.review_selected_repo = None;
                 }
             }
-            let selected_item = current
-                .transcript_selected
-                .as_ref()
-                .map(|(run, item)| (run, item.as_str()));
-            let inspector_drawer_open =
-                current.overlays.contains(inspector::DRAWER);
-            let selected_inspector = current
-                .inspector_selected
-                .as_ref()
-                .map(|(run, section)| (run, section.as_str()));
-            let selected_review_repo = current
-                .review_selected_repo
-                .as_ref()
-                .map(|(run, repo)| (run, repo.as_str()));
-            let selected_history = current
-                .history_selected
-                .as_ref()
-                .map(|(proj, run)| (proj.as_deref(), run.as_str()));
+            let ctx = CaptureContext {
+                transcript_follow_tail: follow_tail,
+                transcript_selected: current
+                    .transcript_selected
+                    .as_ref()
+                    .map(|(run, item)| (run, item.as_str())),
+                inspector_drawer_open: current
+                    .overlays
+                    .contains(inspector::DRAWER),
+                inspector_selected: current
+                    .inspector_selected
+                    .as_ref()
+                    .map(|(run, section)| (run, section.as_str())),
+                review_selected_repo: current
+                    .review_selected_repo
+                    .as_ref()
+                    .map(|(run, repo)| (run, repo.as_str())),
+                history_selected: current
+                    .history_selected
+                    .as_ref()
+                    .map(|(proj, run)| (proj.as_deref(), run.as_str())),
+                approved_plans: &current.approved_plans,
+                workspace_extract: &current.workspace_extract,
+                compare_drop_confirm: &current.compare_drop_confirm,
+                openrouter_signin: &current.openrouter_signin,
+                google_signin: &current.google_signin,
+                chatgpt_signin: &current.chatgpt_signin,
+                decide_key_entry: Some(&current.decide_key_entry),
+                agent_keys_entry: Some(&current.agent_keys_entry),
+                outputs_read_state: Some(&current.outputs_read_state),
+                expanded_plugin_tests: &current.expanded_plugin_tests,
+            };
             let (input, status_input) = Input::capture_with_transcript(
                 state,
                 frame.viewport,
@@ -2062,22 +1660,7 @@ impl Live {
                 current.input.as_ref().map(|input| {
                     (input.navigation.project.as_deref(), &current.viewports)
                 }),
-                follow_tail,
-                selected_item,
-                inspector_drawer_open,
-                selected_inspector,
-                selected_review_repo,
-                selected_history,
-                &current.approved_plans,
-                &current.workspace_extract,
-                &current.compare_drop_confirm,
-                &current.openrouter_signin,
-                &current.google_signin,
-                &current.chatgpt_signin,
-                Some(&current.decide_key_entry),
-                Some(&current.agent_keys_entry),
-                Some(&current.outputs_read_state),
-                &current.expanded_plugin_tests,
+                Some(ctx),
             );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live, status_input.as_ref())
@@ -2156,18 +1739,18 @@ impl Live {
         }
     }
 
-    fn expire_frame(&mut self) {
-        self.settings = None;
+    fn clear_ephemeral_plugins(&mut self) {
         self.setup_provider = None;
         self.inbox_preview_plugin = None;
         self.agents_needs_you = None;
         self.plugin_details_settings = None;
         self.inspector_panel = None;
-        self.transcript_text_mounts.clear();
-        self.transcript_tools_mounts.clear();
-        self.tool_output_mounts.clear();
-        self.tool_artifacts_mounts.clear();
-        self.vcs_card_mounts.clear();
+    }
+
+    fn expire_frame(&mut self) {
+        self.settings = None;
+        self.clear_ephemeral_plugins();
+        self.mounts.clear_ephemeral();
         self.model_accounts.clear();
         self.status_cache.clear();
         self.native_diff = None;
@@ -2178,19 +1761,26 @@ impl Live {
         self.fields.clear();
     }
 
+    fn has_native_slot(&self, slot: &'static str) -> bool {
+        self.rendered.as_ref().is_some_and(|rendered| {
+            self.mounts.native.contains_any(&rendered.frame, &[slot])
+        })
+    }
+
     fn reconcile_native_plugins(&mut self, state: &RuneShellState) {
-        self.reconcile_settings(state);
-        let accounts = self
-            .input
-            .as_ref()
-            .and_then(|input| input.model_accounts.as_ref())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[models_page::ACCOUNTS])
-                })
-            });
-        if let Some(accounts) = accounts {
+        reconcile_slot!(
+            self,
+            state,
+            settings::SLOT,
+            settings,
+            self.input.as_ref().and_then(|i| i.settings.as_ref()),
+            |page: &settings::Page, m| page.matches(m),
+            |page: &settings::Page, s, inst| page.mount(s, inst)
+        );
+        if self.has_native_slot(models_page::ACCOUNTS)
+            && let Some(accounts) =
+                self.input.as_ref().and_then(|i| i.model_accounts.as_ref())
+        {
             accounts.reconcile(
                 state,
                 self.installation,
@@ -2199,148 +1789,102 @@ impl Live {
         } else {
             self.model_accounts.clear();
         }
-        let active = self
-            .input
-            .as_ref()
-            .and_then(|input| input.setup.as_ref())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[setup::SLOT])
-                })
-            });
-        match active {
-            Some(setup)
-                if self
-                    .setup_provider
-                    .as_ref()
-                    .is_none_or(|mounted| !setup.matches(mounted)) =>
-            {
-                self.setup_provider = setup.mount(state, self.installation);
-            }
-            None => self.setup_provider = None,
-            Some(_) => {}
-        }
-        let preview_plugin = self
-            .input
-            .as_ref()
-            .and_then(|input| input.inbox_preview.as_ref())
-            .and_then(|preview| preview.plugin())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[inbox_preview::BODY])
-                })
-            });
-        match preview_plugin {
-            Some((owner, scope))
-                if self
-                    .inbox_preview_plugin
-                    .as_ref()
-                    .is_none_or(|mounted| !mounted.matches(scope, owner)) =>
-            {
-                self.inbox_preview_plugin = scoped_plugin::Mounted::new(
-                    state,
+        reconcile_slot!(
+            self,
+            state,
+            setup::SLOT,
+            setup_provider,
+            self.input.as_ref().and_then(|i| i.setup.as_ref()),
+            |setup: &setup::Snapshot, m| setup.matches(m),
+            |setup: &setup::Snapshot, s, inst| setup.mount(s, inst)
+        );
+        reconcile_slot!(
+            self,
+            state,
+            inbox_preview::BODY,
+            inbox_preview_plugin,
+            self.input
+                .as_ref()
+                .and_then(|i| i.inbox_preview.as_ref())
+                .and_then(|p| p.plugin()),
+            |(owner, scope): (&'static str, &scoped_plugin::Scope),
+             m: &scoped_plugin::Mounted| m.matches(scope, owner),
+            |(owner, scope): (&'static str, &scoped_plugin::Scope), s, inst| {
+                scoped_plugin::Mounted::new(
+                    s,
                     scope.clone(),
                     owner,
-                    self.installation,
+                    inst,
                     inbox_preview::FETCH_PREFIX,
-                );
+                )
             }
-            None => self.inbox_preview_plugin = None,
-            Some(_) => {}
-        }
-        let needs_you = self
-            .input
-            .as_ref()
-            .and_then(|input| input.agents_needs_you.as_ref())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[agents_overview::SLOT])
+        );
+        reconcile_slot!(
+            self,
+            state,
+            agents_overview::SLOT,
+            agents_needs_you,
+            self.input
+                .as_ref()
+                .and_then(|i| i.agents_needs_you.as_ref()),
+            |n: &agents_overview::NeedsYou, m| n.matches(m),
+            |n: &agents_overview::NeedsYou, s, inst| n.mount(s, inst)
+        );
+        reconcile_slot!(
+            self,
+            state,
+            plugin_details::SETTINGS_SLOT,
+            plugin_details_settings,
+            self.input
+                .as_ref()
+                .and_then(|i| i.plugin_details.as_ref())
+                .filter(|d| d.has_settings_slot()),
+            |d: &plugin_details::PluginDetails, m| d.matches_settings(m),
+            |d: &plugin_details::PluginDetails, s, inst| d
+                .mount_settings(s, inst)
+        );
+        reconcile_slot!(
+            self,
+            state,
+            inspector::PANEL_SLOT,
+            inspector_panel,
+            self.input
+                .as_ref()
+                .and_then(|i| i.inspector.as_ref())
+                .filter(|insp| {
+                    insp.view.open
+                        && (insp.view.placement
+                            == heiko_ui_client::inspector::Placement::Pane
+                            || self.overlays.contains(inspector::DRAWER))
                 })
-            });
-        match needs_you {
-            Some(needs_you)
-                if self
-                    .agents_needs_you
-                    .as_ref()
-                    .is_none_or(|mounted| !needs_you.matches(mounted)) =>
-            {
-                self.agents_needs_you =
-                    needs_you.mount(state, self.installation);
-            }
-            None => self.agents_needs_you = None,
-            Some(_) => {}
-        }
-        let plugin_details_settings = self
-            .input
-            .as_ref()
-            .and_then(|input| input.plugin_details.as_ref())
-            .filter(|details| details.has_settings_slot())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts.contains_any(
-                        &rendered.frame,
-                        &[plugin_details::SETTINGS_SLOT],
-                    )
-                })
-            });
-        match plugin_details_settings {
-            Some(details)
-                if self.plugin_details_settings.as_ref().is_none_or(
-                    |mounted| !details.matches_settings(mounted),
-                ) =>
-            {
-                self.plugin_details_settings =
-                    details.mount_settings(state, self.installation);
-            }
-            None => self.plugin_details_settings = None,
-            Some(_) => {}
-        }
-        let inspector_spec = self
-            .input
-            .as_ref()
-            .and_then(|input| input.inspector.as_ref())
-            .filter(|inspector| {
-                inspector.view.open
-                    && (inspector.view.placement
-                        == heiko_ui_client::inspector::Placement::Pane
-                        || self.overlays.contains(inspector::DRAWER))
-            })
-            .and_then(|inspector| inspector.panel_mount_spec())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[inspector::PANEL_SLOT])
-                })
-            });
-        match inspector_spec {
-            Some((panel_id, owner, scope))
-                if self.inspector_panel.as_ref().is_none_or(
-                    |(mounted_id, mounted)| {
-                        mounted_id != panel_id || !mounted.matches(scope, owner)
-                    },
-                ) =>
-            {
-                self.inspector_panel = scoped_plugin::Mounted::new(
-                    state,
+                .and_then(|insp| insp.panel_mount_spec()),
+            |(id, owner, scope),
+             (mid, m): &(String, scoped_plugin::Mounted)| {
+                mid == id && m.matches(scope, owner)
+            },
+            |(id, owner, scope): (
+                &str,
+                &'static str,
+                &scoped_plugin::Scope
+            ),
+             s,
+             inst| {
+                scoped_plugin::Mounted::new(
+                    s,
                     scope.clone(),
                     owner,
-                    self.installation,
+                    inst,
                     inspector::FETCH_PREFIX,
                 )
-                .map(|mounted| (panel_id.to_owned(), mounted));
+                .map(|m| (id.to_owned(), m))
             }
-            None => self.inspector_panel = None,
-            Some(_) => {}
-        }
+        );
         let rendered_mounts: BTreeSet<MountId> = self
             .rendered
             .as_ref()
             .map(|rendered| rendered.frame.children.values().copied().collect())
             .unwrap_or_default();
-        self.transcript_text_mounts.reconcile_plugins(
+        self.mounts.transcript_text.reconcile_plugins(
             state,
             self.installation,
             self.input.as_ref().and_then(|i| i.transcript_text.as_ref()),
@@ -2354,35 +1898,10 @@ impl Live {
             tools.reconcile(
                 state,
                 self.installation,
-                &mut self.transcript_tools_mounts,
+                &mut self.mounts.transcript_tools,
             );
         } else {
-            self.transcript_tools_mounts.clear();
-        }
-    }
-
-    fn reconcile_settings(&mut self, state: &RuneShellState) {
-        let active = self
-            .input
-            .as_ref()
-            .and_then(|input| input.settings.as_ref())
-            .filter(|_| {
-                self.rendered.as_ref().is_some_and(|rendered| {
-                    self.native_mounts
-                        .contains_any(&rendered.frame, &[settings::SLOT])
-                })
-            });
-        match active {
-            Some(page)
-                if self
-                    .settings
-                    .as_ref()
-                    .is_none_or(|mounted| !page.matches(mounted)) =>
-            {
-                self.settings = page.mount(state, self.installation);
-            }
-            None => self.settings = None,
-            Some(_) => {}
+            self.mounts.transcript_tools.clear();
         }
     }
 
@@ -2412,18 +1931,7 @@ impl Live {
             props["phone_navigation"]["drawer_open"] =
                 serde_json::Value::Bool(self.overlays.contains(DRAWER));
         }
-        let mounts = input.mounts(
-            self.native_diff.as_ref(),
-            &mut self.native_mounts,
-            &mut self.review_draft_mounts,
-            &mut self.agents_notices_mounts,
-            &mut self.transcript_text_mounts,
-            &mut self.transcript_tools_mounts,
-            &mut self.tool_output_mounts,
-            &mut self.tool_artifacts_mounts,
-            &mut self.vcs_card_mounts,
-            &mut self.vcs_landed_mounts,
-        );
+        let mounts = input.mounts(self.native_diff.as_ref(), &mut self.mounts);
         let frame = self
             .root
             .render_window(
@@ -2551,7 +2059,7 @@ impl Live {
                 ),
             ];
             for (slots, message) in owned_by_legacy {
-                if self.native_mounts.contains_any(&frame, slots) {
+                if self.mounts.native.contains_any(&frame, slots) {
                     return Err(format!(
                         "{} · {message}",
                         self.root.validation_summary()
@@ -2567,7 +2075,8 @@ impl Live {
                 ));
             }
             if self
-                .transcript_text_mounts
+                .mounts
+                .transcript_text
                 .mount_ids()
                 .any(|id| frame.children.values().any(|mount| *mount == id))
             {
@@ -2597,7 +2106,8 @@ impl Live {
         }
         if input.pair_flow.is_some()
             && !self
-                .native_mounts
+                .mounts
+                .native
                 .contains_any(&frame, &[pair_flow::CONTROLS])
             && !frame
                 .targets
@@ -2956,25 +2466,41 @@ impl Live {
                     {
                         return None;
                     }
-                    let owns_run_header = self
-                        .input
-                        .as_ref()
-                        .is_some_and(|input| input.run_chrome.is_some())
-                        && frame_has_key(
-                            current.frame.plan.root(),
-                            run_header::HEADER_KEY,
-                        );
-                    if owns_run_header {
-                        child_frame
-                            .mount_legacy_body_without_run_header(state)
-                            .ok()
-                    } else {
-                        child_frame.mount_legacy_body(state).ok()
-                    }
+                    state
+                        .with_workspace(|ws| match ws.route() {
+                            heiko_ui_state::route::Route::Plugin {
+                                plugin,
+                                page,
+                                params,
+                            } => Some((
+                                plugin.clone(),
+                                page.clone(),
+                                params.clone(),
+                            )),
+                            _ => None,
+                        })
+                        .map(|(plugin, page, params)| {
+                            crate::plugin_page::render_plugin_page(
+                                state,
+                                &plugin,
+                                &page,
+                                &params,
+                                &child_frame,
+                            )
+                        })
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
-                    if let Some(slot) = self.native_mounts.slot_of(*mount) {
+                    let input = self.input.as_ref();
+                    if let Some(slot) = self.mounts.native.slot_of(*mount) {
+                        macro_rules! draw_input_slot {
+                            ($($pat:path => $field:ident . $method:ident ($($arg:expr),* $(,)?)),* $(,)?) => {
+                                match slot {
+                                    $($pat => input?.$field.as_ref()?.$method($($arg),*),)*
+                                    _ => None,
+                                }
+                            };
+                        }
                         return match slot {
                             project_picker::SLOT => {
                                 let live = Arc::downgrade(&controller);
@@ -3027,18 +2553,16 @@ impl Live {
                                 })
                             }
                             repository_rows::ADD => {
-                                Some(crate::repos_plugins_screens::repository_add_actions(
-                                    state, frame.layout, frame.theme,
+                                Some(repository_add::repository_add_actions(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
                                 ))
                             }
                             transcript_page::FOOTER => {
-                                let run_id = &self
-                                    .input
-                                    .as_ref()?
-                                    .transcript_page
-                                    .as_ref()?
-                                    .run_id;
-                                crate::screens::workspace_run_footer(
+                                let run_id =
+                                    &input?.transcript_page.as_ref()?.run_id;
+                                crate::composer::workspace_run_footer(
                                     state,
                                     run_id,
                                     frame.layout,
@@ -3046,80 +2570,20 @@ impl Live {
                                 )
                             }
                             inspector::PANEL_SLOT => {
-                                let inspector =
-                                    self.input.as_ref()?.inspector.as_ref()?;
                                 let (_, mounted) =
                                     self.inspector_panel.as_ref()?;
-                                inspector.draw_panel(
+                                input?.inspector.as_ref()?.draw_panel(
                                     state,
                                     &child_frame,
                                     mounted,
                                 )
                             }
-                            workspace_rail::SURFACE_SLOT => self
-                                .input
-                                .as_ref()?
-                                .workspace_rail
-                                .as_ref()?
-                                .draw_surface(state, frame.layout, frame.theme),
-                            workspace_move::COMMIT_TITLE_SLOT => Some(
-                                workspace_move::draw_commit_title(
+                            workspace_move::COMMIT_TITLE_SLOT => {
+                                Some(workspace_move::draw_commit_title(
                                     state,
                                     frame.theme,
-                                ),
-                            ),
-                            workspace_discard::CONFIRM_SLOT => self
-                                .input
-                                .as_ref()?
-                                .workspace_discard
-                                .as_ref()?
-                                .draw_confirm_slot(frame.layout, frame.theme),
-                            compare_forks::CONFIRM_SLOT => self
-                                .input
-                                .as_ref()?
-                                .compare_forks
-                                .as_ref()?
-                                .draw_confirm_slot(
-                                    frame.layout,
-                                    frame.theme,
-                                    &self.compare_drop_confirm,
-                                ),
-                            phones_management::PAIRING_SLOT => self
-                                .input
-                                .as_ref()?
-                                .phones_management
-                                .as_ref()?
-                                .draw(state, &child_frame),
-                            openrouter_account::SIGNIN_SLOT => self
-                                .input
-                                .as_ref()?
-                                .openrouter_account
-                                .as_ref()?
-                                .draw(
-                                    state,
-                                    &child_frame,
-                                    &self.openrouter_signin,
-                                ),
-                            google_account::SIGNIN_SLOT => self
-                                .input
-                                .as_ref()?
-                                .google_account
-                                .as_ref()?
-                                .draw(
-                                    state,
-                                    &child_frame,
-                                    &self.google_signin,
-                                ),
-                            chatgpt_account::SIGNIN_SLOT => self
-                                .input
-                                .as_ref()?
-                                .chatgpt_account
-                                .as_ref()?
-                                .draw(
-                                    state,
-                                    &child_frame,
-                                    &self.chatgpt_signin,
-                                ),
+                                ))
+                            }
                             decide_settings::SLOT => decide_settings::draw(
                                 state,
                                 &child_frame,
@@ -3130,139 +2594,39 @@ impl Live {
                                 &child_frame,
                                 &self.agent_keys_entry,
                             ),
-                            mcp_editor::NAME_SLOT => self
-                                .input
-                                .as_ref()?
-                                .mcp_editor
-                                .as_ref()
-                                .map(|editor| {
+                            mcp_editor::NAME_SLOT => {
+                                input?.mcp_editor.as_ref().map(|editor| {
                                     mcp_editor::draw_name_input(
                                         state,
                                         editor.scope(),
                                         frame.theme,
                                     )
-                                }),
-                            mcp_editor::ENTRY_SLOT_NAME => self
-                                .input
-                                .as_ref()?
-                                .mcp_editor
-                                .as_ref()
-                                .map(|editor| {
+                                })
+                            }
+                            mcp_editor::ENTRY_SLOT_NAME => {
+                                input?.mcp_editor.as_ref().map(|editor| {
                                     mcp_editor::draw_entry_input(
                                         state,
                                         editor.scope(),
                                         frame.theme,
                                     )
-                                }),
-                            agents_overview::SLOT => self
-                                .input
-                                .as_ref()?
-                                .agents_needs_you
-                                .as_ref()?
-                                .draw(
-                                    state,
-                                    &child_frame,
-                                    self.agents_needs_you.as_ref(),
-                                ),
-                            plugin_details::APPROVAL_SLOT => self
-                                .input
-                                .as_ref()?
-                                .plugin_details
-                                .as_ref()?
-                                .draw_approval(&child_frame),
-                            plugin_details::SETTINGS_SLOT => self
-                                .input
-                                .as_ref()?
-                                .plugin_details
-                                .as_ref()?
-                                .draw_settings(
-                                    state,
-                                    &child_frame,
-                                    self.plugin_details_settings.as_ref(),
-                                ),
-                            outputs_destination::CONFIRM_SLOT => self
-                                .input
-                                .as_ref()?
-                                .outputs_destination
-                                .as_ref()?
-                                .draw_confirm_slot(frame.layout, frame.theme),
-                            direnv_contributions::REVIEW_SLOT => self
-                                .input
-                                .as_ref()?
-                                .direnv_contributions
-                                .as_ref()?
-                                .draw_review(frame.theme),
-                            new_run::COMPOSER_SLOT => self
-                                .input
-                                .as_ref()?
-                                .new_run
-                                .as_ref()?
-                                .draw_composer(
-                                    state,
-                                    frame.layout,
-                                    frame.theme,
-                                    self.installation,
-                                ),
-                            review_status::CONTROLS_SLOT => self
-                                .input
-                                .as_ref()?
-                                .review_status
-                                .as_ref()?
-                                .draw_controls(
-                                    state,
-                                    frame.layout,
-                                    frame.theme,
-                                ),
-                            issue_detail::TRIAGE_SLOT => self
-                                .input
-                                .as_ref()?
-                                .issue_detail
-                                .as_ref()?
-                                .draw_triage(frame.theme),
-                            issue_triage::REASON_SLOT => self
-                                .input
-                                .as_ref()?
-                                .issue_triage
-                                .as_ref()?
-                                .draw_reason_input(state, frame.theme),
-                            beads_page::INPUT_SLOT => self
-                                .input
-                                .as_ref()?
-                                .beads_page
-                                .as_ref()
-                                .map(|bp| {
+                                })
+                            }
+                            beads_page::INPUT_SLOT => {
+                                input?.beads_page.as_ref().map(|bp| {
                                     beads_page::draw_import_input(
                                         state,
                                         &bp.view.project,
                                         frame.theme,
                                     )
-                                }),
-                            plan_screen::STEPS_SLOT => self
-                                .input
-                                .as_ref()?
-                                .plan_screen
-                                .as_ref()?
-                                .draw_steps(state, frame.layout),
-                            inbox_preview::BODY => self
-                                .input
-                                .as_ref()?
-                                .inbox_preview
-                                .as_ref()?
-                                .draw_body(
-                                    state,
-                                    &child_frame,
-                                    self.inbox_preview_plugin.as_ref(),
-                                ),
+                                })
+                            }
                             inbox_preview::REPLY => {
-                                let preview = self
-                                    .input
-                                    .as_ref()?
-                                    .inbox_preview
-                                    .as_ref()?;
-                                let permits =
-                                    preview.reply_authority(self.installation)?;
+                                let preview = input?.inbox_preview.as_ref()?;
+                                let permits = preview
+                                    .reply_authority(self.installation)?;
                                 let revision = preview.view.revision.clone();
-                                let submit: crate::screens::ComposerSubmit =
+                                let submit: crate::composer::ComposerSubmit =
                                     Rc::new(move |state| {
                                         let binding =
                                             heiko_ui_client::inbox_preview::Binding {
@@ -3279,7 +2643,7 @@ impl Live {
                                             live.apply(state, &binding);
                                         }
                                     });
-                                Some(crate::screens::draw_inbox_reply(
+                                Some(crate::composer::draw_inbox_reply(
                                     state,
                                     frame.layout,
                                     frame.theme,
@@ -3288,27 +2652,16 @@ impl Live {
                                 ))
                             }
                             inbox_list::PLUGIN_ROWS => {
-                                self.input.as_ref()?.inbox.as_ref().map(
-                                    |page| {
-                                        page.draw_plugins(
-                                            self.installation,
-                                            frame.theme,
-                                        )
-                                    },
-                                )
+                                input?.inbox.as_ref().map(|page| {
+                                    page.draw_plugins(
+                                        self.installation,
+                                        frame.theme,
+                                    )
+                                })
                             }
-                            issues_board::MOVES_SLOT => self
-                                .input
-                                .as_ref()?
-                                .issues_board
-                                .as_ref()?
-                                .draw_moves(frame.theme),
                             models_page::ACCOUNTS => {
-                                let accounts = self
-                                    .input
-                                    .as_ref()?
-                                    .model_accounts
-                                    .as_ref()?;
+                                let accounts =
+                                    input?.model_accounts.as_ref()?;
                                 Some(accounts.draw(
                                     state,
                                     &child_frame,
@@ -3321,7 +2674,7 @@ impl Live {
                             setup_ready::TASK => {
                                 let window = Arc::downgrade(&controller);
                                 let owner = current.mount;
-                                Some(crate::setup_screen::first_task_field(
+                                Some(crate::setup_controls::first_task_field(
                                     state,
                                     frame.layout.is_phone(),
                                     frame.theme,
@@ -3339,135 +2692,124 @@ impl Live {
                                 ))
                             }
                             setup_repos::NAME => {
-                                Some(crate::setup_screen::setup_project_name(
+                                Some(crate::setup_controls::setup_project_name(
                                     state,
                                     frame.theme,
                                 ))
                             }
                             setup_repos::FILTER => {
-                                Some(crate::setup_screen::setup_repo_filter(
+                                Some(crate::setup_controls::setup_repo_filter(
                                     state,
                                     frame.theme,
                                 ))
                             }
-                            setup::SLOT => {
-                                let setup =
-                                    self.input.as_ref()?.setup.as_ref()?;
-                                setup.draw(
-                                    state,
-                                    &child_frame,
-                                    self.setup_provider.as_ref()?,
-                                )
-                            }
-                            settings::SLOT => {
-                                let page =
-                                    self.input.as_ref()?.settings.as_ref()?;
-                                page.draw(
-                                    state,
-                                    &child_frame,
-                                    self.settings.as_ref(),
-                                )
-                            }
-                            codemode_decisions::PROMOTION_REVIEW_SLOT => self
-                                .input
-                                .as_ref()?
-                                .codemode_decisions
-                                .as_ref()?
-                                .draw_review(frame.theme),
-                            _ => None,
+                            setup::SLOT => input?.setup.as_ref()?.draw(
+                                state,
+                                &child_frame,
+                                self.setup_provider.as_ref()?,
+                            ),
+                            _ => draw_input_slot!(
+                                workspace_discard::CONFIRM_SLOT => workspace_discard.draw_confirm_slot(frame.layout, frame.theme),
+                                compare_forks::CONFIRM_SLOT => compare_forks.draw_confirm_slot(frame.layout, frame.theme, &self.compare_drop_confirm),
+                                phones_management::PAIRING_SLOT => phones_management.draw(state, &child_frame),
+                                openrouter_account::SIGNIN_SLOT => openrouter_account.draw(state, &child_frame, &self.openrouter_signin),
+                                google_account::SIGNIN_SLOT => google_account.draw(state, &child_frame, &self.google_signin),
+                                chatgpt_account::SIGNIN_SLOT => chatgpt_account.draw(state, &child_frame, &self.chatgpt_signin),
+                                agents_overview::SLOT => agents_needs_you.draw(state, &child_frame, self.agents_needs_you.as_ref()),
+                                plugin_details::APPROVAL_SLOT => plugin_details.draw_approval(&child_frame),
+                                plugin_details::SETTINGS_SLOT => plugin_details.draw_settings(state, &child_frame, self.plugin_details_settings.as_ref()),
+                                outputs_destination::CONFIRM_SLOT => outputs_destination.draw_confirm_slot(frame.layout, frame.theme),
+                                direnv_contributions::REVIEW_SLOT => direnv_contributions.draw_review(frame.theme),
+                                new_run::COMPOSER_SLOT => new_run.draw_composer(state, frame.layout, frame.theme, self.installation),
+                                review_status::CONTROLS_SLOT => review_status.draw_controls(state, frame.layout, frame.theme),
+                                issue_detail::TRIAGE_SLOT => issue_detail.draw_triage(frame.theme),
+                                issue_triage::REASON_SLOT => issue_triage.draw_reason_input(state, frame.theme),
+                                plan_screen::STEPS_SLOT => plan_screen.draw_steps(state, frame.layout),
+                                inbox_preview::BODY => inbox_preview.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
+                                issues_board::MOVES_SLOT => issues_board.draw_moves(frame.theme),
+                                settings::SLOT => settings.draw(state, &child_frame, self.settings.as_ref()),
+                                codemode_decisions::PROMOTION_REVIEW_SLOT => codemode_decisions.draw_review(frame.theme),
+                            ),
                         };
                     }
-                    if let Some(draft) = self
-                        .input
-                        .as_ref()
+                    if let Some(el) = input
                         .and_then(|i| i.review_draft.as_ref())
-                        && let Some(el) = self.review_draft_mounts.draw_mount(
-                            *mount,
-                            draft,
-                            state,
-                            frame.theme,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(notices) = self
-                        .input
-                        .as_ref()
-                        .and_then(|i| i.agents_notices.as_ref())
-                        && let Some(el) = self.agents_notices_mounts.draw_mount(
-                            *mount,
-                            notices,
-                            state,
-                            frame.theme,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(slot) =
-                        self.transcript_text_mounts.slot_name(*mount)
-                        && let Some(text) = self
-                            .input
-                            .as_ref()
-                            .and_then(|i| i.transcript_text.as_ref())
-                        && let Some(el) = text.draw_slot(
-                            slot,
-                            state,
-                            &child_frame,
-                            self.installation,
-                            &self.transcript_text_mounts,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(tools) = self
-                        .input
-                        .as_ref()
-                        .and_then(|i| i.transcript_tools.as_ref())
-                        && let Some(el) = tools.draw_mount(
-                            state,
-                            &child_frame,
-                            &self.transcript_tools_mounts,
-                            *mount,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(output) =
-                        self.input.as_ref().and_then(|i| i.tool_output.as_ref())
-                        && let Some(el) = output.draw_mount(
-                            &child_frame,
-                            &self.tool_output_mounts,
-                            *mount,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(artifacts) = self
-                        .input
-                        .as_ref()
-                        .and_then(|i| i.tool_artifacts.as_ref())
-                        && let Some(el) = artifacts
-                            .draw_mount(*mount, &self.tool_artifacts_mounts)
-                    {
-                        return Some(el);
-                    }
-                    if let Some(vcs) =
-                        self.input.as_ref().and_then(|i| i.vcs_cards.as_ref())
-                        && let Some(el) = self.vcs_card_mounts.draw_mount(
-                            *mount,
-                            vcs,
-                            frame.theme,
-                        )
-                    {
-                        return Some(el);
-                    }
-                    if let Some(landed) =
-                        self.input.as_ref().and_then(|i| i.vcs_landed.as_ref())
-                        && let Some(el) = self.vcs_landed_mounts.draw_mount(
-                            *mount,
-                            landed,
-                            frame.theme,
-                        )
+                        .and_then(|d| {
+                            self.mounts.review_draft.draw_mount(
+                                *mount,
+                                d,
+                                state,
+                                frame.theme,
+                            )
+                        })
+                        .or_else(|| {
+                            input
+                                .and_then(|i| i.agents_notices.as_ref())
+                                .and_then(|n| {
+                                    self.mounts.agents_notices.draw_mount(
+                                        *mount,
+                                        n,
+                                        state,
+                                        frame.theme,
+                                    )
+                                })
+                        })
+                        .or_else(|| {
+                            let slot = self
+                                .mounts
+                                .transcript_text
+                                .slot_name(*mount)?;
+                            input?.transcript_text.as_ref()?.draw_slot(
+                                slot,
+                                state,
+                                &child_frame,
+                                self.installation,
+                                &self.mounts.transcript_text,
+                            )
+                        })
+                        .or_else(|| {
+                            input?.transcript_tools.as_ref()?.draw_mount(
+                                state,
+                                &child_frame,
+                                &self.mounts.transcript_tools,
+                                *mount,
+                            )
+                        })
+                        .or_else(|| {
+                            input?.tool_output.as_ref()?.draw_mount(
+                                &child_frame,
+                                &self.mounts.tool_output,
+                                *mount,
+                            )
+                        })
+                        .or_else(|| {
+                            input?
+                                .tool_artifacts
+                                .as_ref()?
+                                .draw_mount(*mount, &self.mounts.tool_artifacts)
+                        })
+                        .or_else(|| {
+                            input.and_then(|i| i.vcs_cards.as_ref()).and_then(
+                                |v| {
+                                    self.mounts.vcs_cards.draw_mount(
+                                        *mount,
+                                        v,
+                                        frame.theme,
+                                    )
+                                },
+                            )
+                        })
+                        .or_else(|| {
+                            input.and_then(|i| i.vcs_landed.as_ref()).and_then(
+                                |l| {
+                                    self.mounts.vcs_landed.draw_mount(
+                                        *mount,
+                                        l,
+                                        frame.theme,
+                                    )
+                                },
+                            )
+                        })
                     {
                         return Some(el);
                     }
@@ -4070,20 +3412,137 @@ impl Live {
         };
         let effect = effect.clone();
         let owner = current.owner.clone();
-        match &effect {
-            Effect::RunHeader(binding) => {
-                let header = state.with_workspace(|workspace| {
-                    let selected = workspace.selected_client_run();
-                    run_header::RunHeader::capture(state, workspace, &selected)
-                });
-                if let Some(header) = header
-                    && header.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    header.apply(state, binding);
+        macro_rules! dispatch_slice_effects {
+            (
+                state: [$($sv:ident => $st:ty),* $(,)?],
+                compact: [$($cv:ident => $ct:ty),* $(,)?],
+                phone_layout: [$($pv:ident => $pt:ty),* $(,)?],
+                ws: [$($wv:ident => $wt:ty),* $(,)?],
+                ws_only: [$($wov:ident => $wot:ty),* $(,)?],
+                selected_run: [$($rv:ident => $rt:ty),* $(,)?],
+                oauth: [$($ov:ident => ($ot:ty, $of:ident, $ol:literal)),* $(,)?],
+                key_entry: [$($kv:ident => ($kt:ty, $kf:ident)),* $(,)?],
+            ) => {
+                match &effect {
+                    $(Effect::$sv(b) => {
+                        let host = <$st>::capture(state);
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$cv(b) => {
+                        let host = <$ct>::capture(state, state.is_compact());
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$pv(b) => {
+                        let host = <$pt>::capture(state, phone_layout(state));
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$wv(b) => {
+                        let host = state.with_workspace(|ws| <$wt>::capture(state, ws));
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$wov(b) => {
+                        let host = state.with_workspace(<$wot>::capture);
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$rv(b) => {
+                        let host = state.with_workspace(|ws| {
+                            let selected = ws.selected_client_run();
+                            <$rt>::capture(state, ws, &selected)
+                        });
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
+                        return;
+                    })*
+                    $(Effect::$ov(b) => {
+                        let index = {
+                            let tracker = self.$of.lock().expect($ol);
+                            <$ot>::capture(state, &tracker)
+                        };
+                        let admitted = index.as_ref().is_some_and(|a| a.admits(state, b));
+                        self.activate_slice(&owner, &event, &effect, index, |_| admitted, |live, a| {
+                            let mut tracker = live.$of.lock().expect($ol);
+                            a.apply(state, &mut tracker, b);
+                        });
+                        return;
+                    })*
+                    $(Effect::$kv(b) => {
+                        let index = state.with_workspace(|ws| <$kt>::capture(state, ws, Some(&self.$kf)));
+                        self.activate_slice(&owner, &event, &effect, index, |h| h.admits(b), |live, h| h.apply(state, b, &live.$kf));
+                        return;
+                    })*
+                    _ => {}
                 }
-                return;
-            }
+            };
+        }
+        dispatch_slice_effects!(
+            state: [
+                IssuesBoard => issues_board::IssuesBoard,
+                IssueDetail => issue_detail::IssueDetail,
+                WorkspaceDiff => workspace_diff::WorkspaceDiff,
+                WorkspaceDiscard => workspace_discard::WorkspaceDiscard,
+                IssueTriage => issue_triage::IssueTriage,
+                BeadsPage => beads_page::BeadsPage,
+                NewRun => new_run::NewRun,
+                TranscriptText => transcript_text::TranscriptText,
+                TranscriptTools => transcript_tools::TranscriptTools,
+                OutputsDestination => outputs_destination::OutputsDestination,
+                DirenvContributions => direnv_contributions::DirenvContributions,
+                AgentsNotices => agents_notices::AgentsNotices,
+                AgentPanel => agent_panel::AgentPanel,
+                AgentWakes => agent_wakes::AgentWakes,
+                ToolOutput => tool_output::ToolOutput,
+                VcsCards => vcs_cards::VcsCards,
+                CodemodeCard => codemode_card::CodemodeCard,
+                CodemodeDecisions => codemode_decisions::CodemodeDecisions,
+            ],
+            compact: [
+                WorkspaceRail => workspace_rail::WorkspaceRail,
+                WorkspaceConflicts => workspace_conflicts::WorkspaceConflicts,
+                WorkspaceMove => workspace_move::WorkspaceMove,
+                InboxPreview => inbox_preview::Preview,
+            ],
+            phone_layout: [
+                ComposerSubmit => composer_submit::ComposerSubmit,
+            ],
+            ws: [
+                PhonesManagement => phones_management::PhonesManagement,
+                DirenvSettings => direnv_settings::DirenvSettings,
+                McpEditor => mcp_editor::McpEditor,
+                McpActions => mcp_actions::McpActions,
+                AgentsOverview => agents_overview::AgentsOverview,
+                AgentSettings => agent_settings::AgentSettings,
+                ToolArtifacts => tool_artifacts::ToolArtifacts,
+                VcsLanded => vcs_landed::VcsLanded,
+                ActiveWork => active_work::ActiveWork,
+                SetupRepos => setup_repos::Index,
+            ],
+            ws_only: [
+                ReviewDraft => review_draft::ReviewDraft,
+                ReviewMerge => review_merge::ReviewMerge,
+                ReviewOpen => review_open::ReviewOpen,
+                PluginChats => plugin_chats::PluginChats,
+            ],
+            selected_run: [
+                RunHeader => run_header::RunHeader,
+                RunSteer => run_steer::RunSteer,
+                RunFork => run_fork::RunFork,
+                McpContributions => mcp_contributions::McpContributions,
+            ],
+            oauth: [
+                OpenRouterAccount => (openrouter_account::Index, openrouter_signin, "openrouter signin tracker"),
+                GoogleAccount => (google_account::Index, google_signin, "google signin tracker"),
+                ChatGptAccount => (chatgpt_account::Index, chatgpt_signin, "chatgpt signin tracker"),
+            ],
+            key_entry: [
+                DecideSettings => (decide_settings::Index, decide_key_entry),
+                AgentKeys => (agent_keys::Index, agent_keys_entry),
+            ],
+        );
+        match &effect {
             Effect::TranscriptPage(binding) => {
                 let follow_tail = self
                     .transcript_scroll
@@ -4134,30 +3593,6 @@ impl Live {
                 }
                 return;
             }
-            Effect::IssuesBoard(binding) => {
-                let board = issues_board::IssuesBoard::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    board,
-                    |b| b.admits(binding),
-                    |_, b| b.apply(state, binding),
-                );
-                return;
-            }
-            Effect::IssueDetail(binding) => {
-                let detail = issue_detail::IssueDetail::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    detail,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
             Effect::PlanScreen(binding) => {
                 let plan = plan_screen::PlanScreen::capture(
                     state,
@@ -4170,64 +3605,6 @@ impl Live {
                     plan,
                     |p| p.admits(binding),
                     |live, p| p.apply(state, binding, &mut live.approved_plans),
-                );
-                return;
-            }
-            Effect::WorkspaceRail(binding) => {
-                let rail = workspace_rail::WorkspaceRail::capture(
-                    state,
-                    state.is_compact(),
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    rail,
-                    |r| r.admits(binding),
-                    |_, r| r.apply(state, binding),
-                );
-                return;
-            }
-            Effect::WorkspaceDiff(binding) => {
-                let diff = workspace_diff::WorkspaceDiff::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    diff,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::WorkspaceConflicts(binding) => {
-                let conflicts =
-                    workspace_conflicts::WorkspaceConflicts::capture(
-                        state,
-                        state.is_compact(),
-                    );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    conflicts,
-                    |c| c.admits(binding),
-                    |_, c| c.apply(state, binding),
-                );
-                return;
-            }
-            Effect::WorkspaceMove(binding) => {
-                let move_slice = workspace_move::WorkspaceMove::capture(
-                    state,
-                    state.is_compact(),
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    move_slice,
-                    |m| m.admits(binding),
-                    |_, m| m.apply(state, binding),
                 );
                 return;
             }
@@ -4245,43 +3622,6 @@ impl Live {
                     |live, e| {
                         e.apply(state, binding, &mut live.workspace_extract)
                     },
-                );
-                return;
-            }
-            Effect::WorkspaceDiscard(binding) => {
-                let discard =
-                    workspace_discard::WorkspaceDiscard::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    discard,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::IssueTriage(binding) => {
-                let triage = issue_triage::IssueTriage::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    triage,
-                    |t| t.admits(binding),
-                    |_, t| t.apply(state, binding),
-                );
-                return;
-            }
-            Effect::BeadsPage(binding) => {
-                let page = beads_page::BeadsPage::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    page,
-                    |p| p.admits(binding),
-                    |_, p| p.apply(state, binding),
                 );
                 return;
             }
@@ -4312,45 +3652,6 @@ impl Live {
                 );
                 return;
             }
-            Effect::ReviewDraft(binding) => {
-                let draft =
-                    state.with_workspace(review_draft::ReviewDraft::capture);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    draft,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::ReviewMerge(binding) => {
-                let merge =
-                    state.with_workspace(review_merge::ReviewMerge::capture);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    merge,
-                    |m| m.admits(binding),
-                    |_, m| m.apply(state, binding),
-                );
-                return;
-            }
-            Effect::ReviewOpen(binding) => {
-                let open =
-                    state.with_workspace(review_open::ReviewOpen::capture);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    open,
-                    |o| o.admits(binding),
-                    |_, o| o.apply(state, binding),
-                );
-                return;
-            }
             Effect::CompareForks(binding) => {
                 let compare = compare_forks::CompareForks::capture(
                     state,
@@ -4365,203 +3666,6 @@ impl Live {
                     |live, c| {
                         c.apply(state, binding, &live.compare_drop_confirm)
                     },
-                );
-                return;
-            }
-            Effect::PhonesManagement(binding) => {
-                let phones = state.with_workspace(|workspace| {
-                    phones_management::PhonesManagement::capture(
-                        state, workspace,
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    phones,
-                    |p| p.admits(binding),
-                    |_, p| p.apply(state, binding),
-                );
-                return;
-            }
-            Effect::OpenRouterAccount(binding) => {
-                let index = {
-                    let tracker = self
-                        .openrouter_signin
-                        .lock()
-                        .expect("openrouter signin tracker");
-                    openrouter_account::Index::capture(state, &tracker)
-                };
-                let admitted =
-                    index.as_ref().is_some_and(|a| a.admits(state, binding));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    index,
-                    |_| admitted,
-                    |live, a| {
-                        let mut tracker = live
-                            .openrouter_signin
-                            .lock()
-                            .expect("openrouter signin tracker");
-                        a.apply(state, &mut tracker, binding);
-                    },
-                );
-                return;
-            }
-            Effect::GoogleAccount(binding) => {
-                let index = {
-                    let tracker = self
-                        .google_signin
-                        .lock()
-                        .expect("google signin tracker");
-                    google_account::Index::capture(state, &tracker)
-                };
-                let admitted =
-                    index.as_ref().is_some_and(|a| a.admits(state, binding));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    index,
-                    |_| admitted,
-                    |live, a| {
-                        let mut tracker = live
-                            .google_signin
-                            .lock()
-                            .expect("google signin tracker");
-                        a.apply(state, &mut tracker, binding);
-                    },
-                );
-                return;
-            }
-            Effect::ChatGptAccount(binding) => {
-                let index = {
-                    let tracker = self
-                        .chatgpt_signin
-                        .lock()
-                        .expect("chatgpt signin tracker");
-                    chatgpt_account::Index::capture(state, &tracker)
-                };
-                let admitted =
-                    index.as_ref().is_some_and(|a| a.admits(state, binding));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    index,
-                    |_| admitted,
-                    |live, a| {
-                        let mut tracker = live
-                            .chatgpt_signin
-                            .lock()
-                            .expect("chatgpt signin tracker");
-                        a.apply(state, &mut tracker, binding);
-                    },
-                );
-                return;
-            }
-            Effect::DecideSettings(binding) => {
-                let index = state.with_workspace(|workspace| {
-                    decide_settings::Index::capture(
-                        state,
-                        workspace,
-                        Some(&self.decide_key_entry),
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    index,
-                    |d| d.admits(binding),
-                    |live, d| d.apply(state, binding, &live.decide_key_entry),
-                );
-                return;
-            }
-            Effect::ComposerSubmit(binding) => {
-                let submit = composer_submit::ComposerSubmit::capture(
-                    state,
-                    phone_layout(state),
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    submit,
-                    |s| s.admits(binding),
-                    |_, s| {
-                        let _ = s.apply(state, binding);
-                    },
-                );
-                return;
-            }
-            Effect::NewRun(binding) => {
-                let nr = new_run::NewRun::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    nr,
-                    |n| n.admits(binding),
-                    |_, n| n.apply(state, binding),
-                );
-                return;
-            }
-            Effect::RunSteer(binding) => {
-                let steer = state.with_workspace(|workspace| {
-                    let selected = workspace.selected_client_run();
-                    run_steer::RunSteer::capture(state, workspace, &selected)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    steer,
-                    |s| s.admits(binding),
-                    |_, s| s.apply(state, binding),
-                );
-                return;
-            }
-            Effect::TranscriptText(binding) => {
-                let text = transcript_text::TranscriptText::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    text,
-                    |t| t.admits(binding),
-                    |_, t| {
-                        let _ = t.apply(state, binding);
-                    },
-                );
-                return;
-            }
-            Effect::TranscriptTools(binding) => {
-                let tools = transcript_tools::TranscriptTools::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    tools,
-                    |t| t.admits(binding),
-                    |_, t| t.apply(state, binding),
-                );
-                return;
-            }
-            Effect::RunFork(binding) => {
-                let fork = state.with_workspace(|workspace| {
-                    let selected = workspace.selected_client_run();
-                    run_fork::RunFork::capture(state, workspace, &selected)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    fork,
-                    |f| f.admits(binding),
-                    |_, f| f.apply(state, binding),
                 );
                 return;
             }
@@ -4580,162 +3684,12 @@ impl Live {
                     outputs,
                     |o| o.admits(binding),
                     |live, o| {
-                        let _ = o.apply(
+                        discard(o.apply(
                             state,
                             binding,
                             &mut live.outputs_read_state,
-                        );
+                        ));
                     },
-                );
-                return;
-            }
-            Effect::OutputsDestination(binding) => {
-                let dest =
-                    outputs_destination::OutputsDestination::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    dest,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::DirenvContributions(binding) => {
-                let dc =
-                    direnv_contributions::DirenvContributions::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    dc,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::DirenvSettings(binding) => {
-                let ds = state.with_workspace(|workspace| {
-                    direnv_settings::DirenvSettings::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    ds,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
-            Effect::McpEditor(binding) => {
-                let editor = state.with_workspace(|workspace| {
-                    mcp_editor::McpEditor::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    editor,
-                    |e| e.admits(binding),
-                    |_, e| e.apply(state, binding),
-                );
-                return;
-            }
-            Effect::McpActions(binding) => {
-                let actions = state.with_workspace(|workspace| {
-                    mcp_actions::McpActions::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    actions,
-                    |a| a.admits(binding),
-                    |_, a| a.apply(state, binding),
-                );
-                return;
-            }
-            Effect::AgentsOverview(binding) => {
-                let overview = state.with_workspace(|workspace| {
-                    agents_overview::AgentsOverview::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    overview,
-                    |o| o.admits(binding),
-                    |_, o| o.apply(state, binding),
-                );
-                return;
-            }
-            Effect::AgentsNotices(binding) => {
-                let notices = agents_notices::AgentsNotices::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    notices,
-                    |n| n.admits(binding),
-                    |_, n| n.apply(state, binding),
-                );
-                return;
-            }
-            Effect::AgentPanel(binding) => {
-                let panel = agent_panel::AgentPanel::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    panel,
-                    |p| p.admits(binding),
-                    |_, p| p.apply(state, binding),
-                );
-                return;
-            }
-            Effect::AgentWakes(binding) => {
-                let wakes = agent_wakes::AgentWakes::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    wakes,
-                    |w| w.admits(binding),
-                    |_, w| w.apply(state, binding),
-                );
-                return;
-            }
-            Effect::AgentKeys(binding) => {
-                let index = state.with_workspace(|workspace| {
-                    agent_keys::Index::capture(
-                        state,
-                        workspace,
-                        Some(&self.agent_keys_entry),
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    index,
-                    |k| k.admits(binding),
-                    |live, k| k.apply(state, binding, &live.agent_keys_entry),
-                );
-                return;
-            }
-            Effect::AgentSettings(binding) => {
-                let settings = state.with_workspace(|workspace| {
-                    agent_settings::AgentSettings::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    settings,
-                    |s| s.admits(binding),
-                    |_, s| s.apply(state, binding),
                 );
                 return;
             }
@@ -4765,133 +3719,10 @@ impl Live {
                 );
                 return;
             }
-            Effect::PluginChats(binding) => {
-                let chats =
-                    state.with_workspace(plugin_chats::PluginChats::capture);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    chats,
-                    |c| c.admits(binding),
-                    |_, c| c.apply(state, binding),
-                );
-                return;
-            }
-            Effect::McpContributions(binding) => {
-                let mcp = state.with_workspace(|workspace| {
-                    let selected_run = workspace.selected_client_run();
-                    mcp_contributions::McpContributions::capture(
-                        state,
-                        workspace,
-                        &selected_run,
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    mcp,
-                    |m| m.admits(binding),
-                    |_, m| m.apply(state, binding),
-                );
-                return;
-            }
-            Effect::ToolOutput(binding) => {
-                let output = tool_output::ToolOutput::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    output,
-                    |o| o.admits(binding),
-                    |_, o| o.apply(state, binding),
-                );
-                return;
-            }
-            Effect::ToolArtifacts(binding) => {
-                let artifacts = state.with_workspace(|workspace| {
-                    tool_artifacts::ToolArtifacts::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    artifacts,
-                    |a| a.admits(binding),
-                    |_, a| a.apply(state, binding),
-                );
-                return;
-            }
-            Effect::VcsCards(binding) => {
-                let vcs = vcs_cards::VcsCards::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    vcs,
-                    |v| v.admits(binding),
-                    |_, v| v.apply(state, binding),
-                );
-                return;
-            }
-            Effect::VcsLanded(binding) => {
-                let landed = state.with_workspace(|workspace| {
-                    vcs_landed::VcsLanded::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    landed,
-                    |v| v.admits(binding),
-                    |_, v| v.apply(state, binding),
-                );
-                return;
-            }
-            Effect::CodemodeCard(binding) => {
-                let card = codemode_card::CodemodeCard::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    card,
-                    |c| c.admits(binding),
-                    |_, c| c.apply(state, binding),
-                );
-                return;
-            }
-            Effect::CodemodeDecisions(binding) => {
-                let decisions =
-                    codemode_decisions::CodemodeDecisions::capture(state);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    decisions,
-                    |d| d.admits(binding),
-                    |_, d| d.apply(state, binding),
-                );
-                return;
-            }
             Effect::ComposerMedia(_)
             | Effect::ComposerModel(_)
             | Effect::ComposerSlash(_)
             | Effect::ComposerContext(_) => {
-                return;
-            }
-            Effect::ActiveWork(binding) => {
-                let active = state.with_workspace(|workspace| {
-                    active_work::ActiveWork::capture(state, workspace)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    active,
-                    |a| a.admits(binding),
-                    |_, a| a.apply(state, binding),
-                );
                 return;
             }
             Effect::History(binding) => {
@@ -5067,35 +3898,28 @@ impl Live {
                     state.is_compact(),
                     |key| self.viewports.get(&NodeKey(key.to_owned())),
                 );
-                if let Some(inbox) = inbox
-                    && inbox.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    inbox.apply(state, binding);
-                }
-                return;
-            }
-            Effect::InboxPreview(binding) => {
-                let preview =
-                    inbox_preview::Preview::capture(state, state.is_compact());
-                if let Some(preview) = preview
-                    && preview.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    preview.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    inbox,
+                    |i| i.admits(binding),
+                    |_, i| i.apply(state, binding),
+                );
                 return;
             }
             Effect::ModelsPage(binding) => {
                 let active = state.with_workspace(|workspace| {
                     models_page::Index::capture(workspace, false)
                 });
-                if let Some(index) = active
-                    && index.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    index.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    active,
+                    |i| i.admits(binding),
+                    |_, i| i.apply(state, binding),
+                );
                 return;
             }
             Effect::PairFlow(binding) => {
@@ -5112,24 +3936,14 @@ impl Live {
                 let active = state.with_workspace(|workspace| {
                     setup_ready::Snapshot::capture(state, workspace, &model)
                 });
-                if let Some(snapshot) = active
-                    && snapshot.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    snapshot.apply(state, binding);
-                }
-                return;
-            }
-            Effect::SetupRepos(binding) => {
-                let active = state.with_workspace(|workspace| {
-                    setup_repos::Index::capture(state, workspace)
-                });
-                if let Some(index) = active
-                    && index.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    index.apply(state, binding);
-                }
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    active,
+                    |s| s.admits(binding),
+                    |_, s| s.apply(state, binding),
+                );
                 return;
             }
             Effect::Setup(binding) => {
@@ -5241,26 +4055,20 @@ impl Live {
     }
 
     fn sync_account_trackers(&self, state: &mut RuneShellState) {
-        {
-            let mut tracker = self
-                .openrouter_signin
-                .lock()
-                .expect("openrouter signin tracker");
-            let index = openrouter_account::Index::capture(state, &tracker);
-            tracker.sync(state, index.as_ref());
+        macro_rules! sync_oauth {
+            ($($field:ident => ($index:ty, $label:literal)),* $(,)?) => {
+                $({
+                    let mut tracker = self.$field.lock().expect($label);
+                    let index = <$index>::capture(state, &tracker);
+                    tracker.sync(state, index.as_ref());
+                })*
+            };
         }
-        {
-            let mut tracker =
-                self.google_signin.lock().expect("google signin tracker");
-            let index = google_account::Index::capture(state, &tracker);
-            tracker.sync(state, index.as_ref());
-        }
-        {
-            let mut tracker =
-                self.chatgpt_signin.lock().expect("chatgpt signin tracker");
-            let index = chatgpt_account::Index::capture(state, &tracker);
-            tracker.sync(state, index.as_ref());
-        }
+        sync_oauth!(
+            openrouter_signin => (openrouter_account::Index, "openrouter signin tracker"),
+            google_signin => (google_account::Index, "google signin tracker"),
+            chatgpt_signin => (chatgpt_account::Index, "chatgpt signin tracker"),
+        );
         self.decide_key_entry
             .lock()
             .expect("decide key entry state")
@@ -5591,11 +4399,11 @@ mod tests {
         }
     }
 
-    fn package(roots: &mut Roots, name: &str, api: u32, order: &str) {
+    fn package(roots: &mut Roots, name: &str, api: u32, layout: &str) {
         let source = format!(
             r#"
 local ui = require("heiko").ui
-return ui.root {{ id = "window", render = function(view, nav, body)
+return ui.root {{ id = "window", render = function(view, nav, body, children)
     assert(view.viewport.width >= 390 and view.viewport.height > 0)
     local controls = {{ ui.button("Layout back", nav.back()) }}
     for _, project in ipairs(view.navigation.projects) do
@@ -5605,7 +4413,8 @@ return ui.root {{ id = "window", render = function(view, nav, body)
         table.insert(controls, ui.button(run.title, nav.run(run.id)))
     end
     local bar = ui.row(controls)
-    return ui.stack({{{order}}})
+    local content = children["native/run-footer"] or ui.stack({{}})
+    return {layout}
 end }}
 "#
         );
@@ -5845,7 +4654,7 @@ end }
     fn client_activation_lifetime_repeats_native_clicks_on_one_root_mount() {
         for width in [390.0, 1440.0] {
             let mut roots = Roots::default();
-            package(&mut roots, "activation-lifetime", 1, "bar");
+            package(&mut roots, "activation-lifetime", 1, "ui.stack({ bar })");
             let mut runner = RuneScreenRunner::with_root(
                 workspace(width),
                 (width, 900.0),
@@ -6046,8 +4855,8 @@ end }
     #[test]
     fn client_first_root_real_navigation_at_every_breakpoint() {
         let mut roots = Roots::default();
-        package(&mut roots, "above", 1, "bar, body");
-        package(&mut roots, "below", 1, "body, bar");
+        package(&mut roots, "above", 1, "ui.with_header(bar, content)");
+        package(&mut roots, "below", 1, "ui.with_footer(content, bar)");
         for width in [390.0, 719.0, 720.0, 960.0, 1099.0, 1100.0, 1440.0] {
             let mut results = Vec::new();
             for (first, second) in [("above", "below"), ("below", "above")] {
@@ -6098,10 +4907,10 @@ end }
     fn client_first_root_rejects_invalid_candidates_and_keeps_native_edit_focus()
      {
         let mut roots = Roots::default();
-        package(&mut roots, "above", 1, "bar, body");
-        package(&mut roots, "below", 1, "body, bar");
-        package(&mut roots, "wrong-api", 2, "bar, body");
-        package(&mut roots, "duplicate", 1, "bar, body, body");
+        package(&mut roots, "above", 1, "ui.with_header(bar, content)");
+        package(&mut roots, "below", 1, "ui.with_footer(content, bar)");
+        package(&mut roots, "wrong-api", 2, "ui.with_header(bar, content)");
+        package(&mut roots, "duplicate", 1, "ui.stack({ bar, body, body })");
         let viewport = (1440.0, 900.0);
         let mut runner = RuneScreenRunner::with_root(
             workspace(viewport.0),
@@ -6191,7 +5000,7 @@ end }
         state.take_workspace_events();
 
         let mut next = Roots::default();
-        package(&mut next, "next", 1, "bar, body");
+        package(&mut next, "next", 1, "ui.with_header(bar, content)");
         state.choose_root(&next, &choice("next")).unwrap();
         old.press(&mut state, captured);
         assert_eq!(route(&state), Route::inbox());
@@ -6610,6 +5419,7 @@ end}
     mod direnv_contributions;
     mod direnv_settings;
     mod google_account;
+    mod harness;
     mod history;
     mod inspector;
     mod issue_detail;

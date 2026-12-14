@@ -7,10 +7,18 @@ use heiko_ui_client::{
     plugin_directory::{Action, Binding, Item, Row, View},
 };
 use heiko_ui_plugin::title::TitlePolicyChoice;
-use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use heiko_ui_state::{
+    plugins::registry,
+    route::Route,
+    workspace::headless::HeadlessWorkspace,
+};
 
-use super::canonical_digest as digest;
+use super::{
+    canonical_digest as digest,
+    plugin_helpers::catalog_plugin_data_raw,
+};
 use crate::{
+    PluginEntry,
     RuneShellState,
     ShellAction,
     bridge::{
@@ -19,8 +27,29 @@ use crate::{
         luau_title_policy,
         plugin_roles,
     },
-    repos_plugins_screens::plugin_directory_route,
 };
+
+fn plugin_directory_route(plugin: &PluginEntry) -> Option<Route> {
+    if plugin.is_luau {
+        Some(Route::Plugin {
+            plugin: "heiko-luau-plugins".to_owned(),
+            page: "luau-plugins".to_owned(),
+            params: BTreeMap::from([(
+                heiko_ui_plugin::ENTRY.to_owned(),
+                plugin.name.clone(),
+            )]),
+        })
+    } else {
+        registry()
+            .get(&plugin.name)
+            .and_then(|entry| entry.pages().first().map(|page| page.name))
+            .map(|page| Route::Plugin {
+                plugin: plugin.name.clone(),
+                page: page.to_owned(),
+                params: Default::default(),
+            })
+    }
+}
 
 pub(super) const KEY: &str = "plugin-directory";
 pub(super) const RELEASES: &str = "native/client-releases";
@@ -47,8 +76,7 @@ impl Index {
             return None;
         }
         let catalog = &workspace.synced.catalog;
-        let managed =
-            catalog.plugin_data.get(MANAGER).map(|value| value.json());
+        let managed = catalog_plugin_data_raw(workspace, MANAGER);
         let builds = managed
             .and_then(|data| data.get("plugins")?.as_array())
             .into_iter()
@@ -59,16 +87,16 @@ impl Index {
                     (
                         entry
                             .get("version")
-                            .and_then(|version| version.as_str()),
+                            .and_then(serde_json::Value::as_str),
                         entry
                             .get("approval_digest")
-                            .and_then(|digest| digest.as_str()),
+                            .and_then(serde_json::Value::as_str),
                         entry
                             .get("built_in")
-                            .and_then(|built_in| built_in.as_bool()),
+                            .and_then(serde_json::Value::as_bool),
                         entry
                             .get("overrides_built_in")
-                            .and_then(|override_| override_.as_bool()),
+                            .and_then(serde_json::Value::as_bool),
                     ),
                 ))
             })

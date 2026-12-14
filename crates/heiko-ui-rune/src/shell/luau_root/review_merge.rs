@@ -10,70 +10,22 @@ use heiko_ui_client::review_merge::{
     View,
 };
 use heiko_ui_state::{
-    pull_request::{PullRequest, Revisions},
+    pull_request::PullRequest,
     route::Route,
     ship::{ShipIntent, Stage},
-    view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    review_status::{collect_pr_repos, format_ship_error, head_revision_for},
+};
 use crate::state::RuneShellState;
 
 #[derive(PartialEq)]
 pub(super) struct ReviewMerge {
     pub(super) run_id: RunId,
     pub(super) view: View,
-}
-
-fn repo_revision(
-    repo: &str,
-    repo_name: &str,
-    revisions: &Revisions,
-    run: Option<&RunView>,
-) -> RepoRevision {
-    let name = if repo_name.is_empty() {
-        repo
-    } else {
-        repo_name
-    };
-    let head_revision = run
-        .and_then(|r| r.heads.get(name).or_else(|| r.heads.get(repo)).cloned());
-    RepoRevision {
-        repo: repo.to_owned(),
-        head_revision,
-        pr_revision: revisions.revision.clone(),
-        pushed_revision: revisions.pushed.clone(),
-        checks_on: revisions.checks_on.clone(),
-    }
-}
-
-fn collect_revisions(
-    pr: &PullRequest,
-    run: Option<&RunView>,
-) -> Vec<RepoRevision> {
-    let mut entries = Vec::new();
-    if !pr.repo.is_empty() {
-        entries.push(repo_revision(
-            &pr.repo,
-            &pr.repo_name,
-            &pr.revisions,
-            run,
-        ));
-    }
-    for sib in &pr.siblings {
-        if entries.len() >= MAX_REPOS {
-            break;
-        }
-        entries.push(repo_revision(
-            &sib.repo,
-            &sib.repo_name,
-            &sib.revisions,
-            run,
-        ));
-    }
-    entries.sort();
-    entries
 }
 
 impl ReviewMerge {
@@ -86,19 +38,30 @@ impl ReviewMerge {
         let pr = workspace.synced.pull_requests.get(&run_id);
         let ship = workspace.review_ship(&run_id);
 
-        let revisions =
-            pr.map(|p| collect_revisions(p, run)).unwrap_or_default();
+        let mut revisions: Vec<RepoRevision> = pr
+            .map(|p| {
+                collect_pr_repos(p, MAX_REPOS)
+                    .into_iter()
+                    .map(|entry| RepoRevision {
+                        repo: entry.repo.to_owned(),
+                        head_revision: head_revision_for(
+                            run, entry.repo, entry.name,
+                        ),
+                        pr_revision: entry.revisions.revision.clone(),
+                        pushed_revision: entry.revisions.pushed.clone(),
+                        checks_on: entry.revisions.checks_on.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        revisions.sort();
         let all_validated = !revisions.is_empty()
             && revisions.iter().all(RepoRevision::is_validated_current);
         let host_allows_merge = ship.stage == Stage::Ready
             && ship.actions.contains(&ShipIntent::Merge)
             && all_validated;
         let pr_open = pr.is_some_and(PullRequest::is_open);
-        let run_error = ship
-            .error
-            .as_deref()
-            .filter(|e| !e.is_empty())
-            .map(|e| display(e, 320));
+        let run_error = format_ship_error(ship.error.as_deref());
 
         let (state, can_merge, can_retry, label, error, outcome) =
             if ship.stage == Stage::Merged {

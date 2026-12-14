@@ -17,7 +17,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::state::DesktopAction;
 
 const REVIEW_ROOT: &str = r#"
@@ -27,7 +27,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.review_status then
         return review_status.render(window.review_status, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -36,72 +36,16 @@ const REV_AGENT_B: &str = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const REV_PLUGINS_A: &str = "9c4d10e2cccccccccccccccccccccccccccccccc";
 
 fn install_review_status_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), REVIEW_ROOT.into()),
-                (
-                    "review-status".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-status.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "review-draft".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-draft.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "review-merge".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-merge.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "review-open".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-open.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
+    install_default_root_with(
+        state,
+        REVIEW_ROOT,
+        &[
+            "review-status",
+            "review-draft",
+            "review-merge",
+            "review-open",
+        ],
+    );
 }
 
 fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
@@ -109,28 +53,8 @@ fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
         "ship-write" => "review-draft-write",
         other => other,
     };
-    let client_key = client_control_id(runner, luau_key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
+    super::harness::has_key(runner, key)
+        || (luau_key != key && super::harness::has_key(runner, luau_key))
 }
 
 fn make_run(id: &str, status: RunStatus) -> RunView {

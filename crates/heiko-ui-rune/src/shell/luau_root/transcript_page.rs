@@ -122,6 +122,23 @@ pub(super) fn logical_item_id(run_id: &RunId, item: &Item) -> String {
     format!("item:{}", &hex[..16])
 }
 
+pub(super) fn unique_item_id(
+    base: String,
+    seen: &mut BTreeSet<String>,
+) -> String {
+    if seen.insert(base.clone()) {
+        return base;
+    }
+    let mut suffix = 1usize;
+    loop {
+        let candidate = format!("{base}:dup{suffix}");
+        if seen.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn pending_item_id(run_id: &RunId, index: usize) -> String {
     format!("pending:{}:{index}", run_id.0)
 }
@@ -360,18 +377,7 @@ impl TranscriptPage {
                     )
                 }
             };
-            let id = if seen_ids.insert(base_id.clone()) {
-                base_id
-            } else {
-                let mut suffix = 1usize;
-                loop {
-                    let candidate = format!("{base_id}:dup{suffix}");
-                    if seen_ids.insert(candidate.clone()) {
-                        break candidate;
-                    }
-                    suffix += 1;
-                }
-            };
+            let id = unique_item_id(base_id, &mut seen_ids);
             let is_pending = matches!(kind, RowKind::Pending { .. });
             let row_selected =
                 !is_pending && selected_item == Some(id.as_str());

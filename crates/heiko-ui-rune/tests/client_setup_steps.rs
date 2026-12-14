@@ -281,9 +281,21 @@ end }
     assert_ne!(route(&runner), setup(FIRST));
 
     runner.state_mut().navigate_workspace(setup(SECOND));
-    runner
-        .choose_root(&roots, &Choice::Installed(legacy))
-        .unwrap();
+    assert!(
+        runner
+            .choose_root(&roots, &Choice::Installed(legacy))
+            .is_err(),
+        "setup route must reject a Luau root that falls back to legacy body"
+    );
+    assert_eq!(runner.root(), choice);
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .all(|el| el.exiting || el.text.as_deref() != Some("Outer chrome"))
+    );
+
+    runner.choose_root(&roots, &Choice::Bundled).unwrap();
     let elements = runner.elements();
     assert!(
         elements

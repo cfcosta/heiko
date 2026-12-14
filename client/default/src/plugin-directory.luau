@@ -68,7 +68,7 @@ local function render(directory: heiko.PluginDirectory, viewport: heiko.VirtualV
 		end,
 	}
 	local content = ui.with_header(ui.row(heading), ui.virtual_list(source, viewport))
-	return if releases then ui.split(content, releases, 620) else content
+	return if releases then ui.split(content, releases, 480) else content
 end
 
 return table.freeze({render = render})

@@ -11,7 +11,7 @@ use heiko_ui_state::{
 };
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 
 const PLAN_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -22,72 +22,13 @@ return ui.root {
         if window.plan_screen then
             return plan_screen.render(window.plan_screen, window, nav, children)
         end
-        return ui.stack({ body })
+        return ui.stack({})
     end,
 }
 "#;
 
 fn install_plan_screen_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), PLAN_ROOT.into()),
-                (
-                    "plan-screen".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/plan-screen.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
+    install_default_root_with(state, PLAN_ROOT, &["plan-screen"]);
 }
 
 fn make_plan_run(id: &str, title: &str, step_text: &str) -> RunView {

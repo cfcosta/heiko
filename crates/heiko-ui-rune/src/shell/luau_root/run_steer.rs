@@ -177,7 +177,8 @@ impl RunSteer {
                 }
                 state.stop_run(&self.run_id);
             }
-            Action::RecoverSteer { run, steer_id, .. } => {
+            Action::RecoverSteer { run, steer_id, .. }
+            | Action::DismissSteer { run, steer_id, .. } => {
                 if run.as_str() != self.run_id.0.as_ref() {
                     return;
                 }
@@ -190,24 +191,12 @@ impl RunSteer {
                                     | SteeringDelivery::Failed
                             )
                     });
-                if recoverable {
+                if !recoverable {
+                    return;
+                }
+                if matches!(binding.action, Action::RecoverSteer { .. }) {
                     state.recover_pending_steer(run, *steer_id);
-                }
-            }
-            Action::DismissSteer { run, steer_id, .. } => {
-                if run.as_str() != self.run_id.0.as_ref() {
-                    return;
-                }
-                let recoverable =
-                    state.pending_steers_for(run).iter().any(|entry| {
-                        entry.id == *steer_id
-                            && matches!(
-                                entry.delivery,
-                                SteeringDelivery::Cancelled
-                                    | SteeringDelivery::Failed
-                            )
-                    });
-                if recoverable {
+                } else {
                     state.dismiss_pending_steer(run, *steer_id);
                 }
             }

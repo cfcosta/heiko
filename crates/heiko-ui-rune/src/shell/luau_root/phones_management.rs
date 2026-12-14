@@ -21,10 +21,7 @@ use heiko_ui_client::phones_management::{
     View,
 };
 use heiko_ui_data::theme::Palette;
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use heiko_ui_tree_rune::{Act, ButtonSize, Draw, KeyValue, Kind, Node, Tone};
 use rune::{El, col, el};
 use serde::Deserialize;
@@ -34,6 +31,7 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as display,
+    plugin_helpers::{catalog_plugin_data, emit_plugin_act, is_desktop_local},
 };
 use crate::state::RuneShellState;
 
@@ -115,9 +113,7 @@ pub(super) struct PhonesManagement {
 }
 
 pub(super) fn is_computer_local(state: &RuneShellState) -> bool {
-    state.client_scope.is_none()
-        && state.remote_page_connection().is_none()
-        && !cfg!(any(target_os = "android", target_os = "ios"))
+    is_desktop_local(state, false)
 }
 
 fn current_time_ms() -> i64 {
@@ -131,18 +127,6 @@ fn when(stamp: &str) -> String {
     stamp
         .get(..16)
         .map_or_else(|| stamp.to_owned(), |minute| minute.replace('T', " "))
-}
-
-fn queue_phones_act(state: &mut RuneShellState, action: serde_json::Value) {
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN.to_owned(),
-            action,
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
 }
 
 impl PhonesManagement {
@@ -165,13 +149,8 @@ impl PhonesManagement {
             return None;
         }
 
-        let raw: RawPhonesData = workspace
-            .synced
-            .catalog
-            .plugin_data
-            .get(PLUGIN)
-            .and_then(|value| serde_json::from_value(value.json().clone()).ok())
-            .unwrap_or_default();
+        let raw: RawPhonesData =
+            catalog_plugin_data(workspace, PLUGIN).unwrap_or_default();
 
         let chosen = raw
             .listening
@@ -289,23 +268,26 @@ impl PhonesManagement {
         }
         match &binding.action {
             Action::SetAllowed { allowed } => {
-                queue_phones_act(
+                emit_plugin_act(
                     state,
+                    PLUGIN,
                     json!({ "act": "allow", "allow": allowed }),
                 );
             }
             Action::ListenOn { id } => {
                 if let Some(ip) = live.address_ips.get(id) {
-                    queue_phones_act(
+                    emit_plugin_act(
                         state,
+                        PLUGIN,
                         json!({ "act": "listen-on", "ip": ip }),
                     );
                 }
             }
             Action::Revoke { id } => {
                 if let Some(device_id) = live.paired_ids.get(id) {
-                    queue_phones_act(
+                    emit_plugin_act(
                         state,
+                        PLUGIN,
                         json!({ "act": "revoke", "id": device_id }),
                     );
                 }
@@ -342,7 +324,7 @@ impl PhonesManagement {
             if let Act::Plugin { action, .. } = act
                 && action == SHOW_CODE_ACTION
             {
-                queue_phones_act(s, json!({ "act": "show-code" }));
+                emit_plugin_act(s, PLUGIN, json!({ "act": "show-code" }));
             }
         });
 

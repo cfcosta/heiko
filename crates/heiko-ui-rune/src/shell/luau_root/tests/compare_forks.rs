@@ -17,7 +17,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const COMPARE_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -28,7 +28,7 @@ return ui.root {
         if window.compare_forks then
             return compare_forks.render(window.compare_forks, window, nav, children)
         end
-        return ui.stack({ body })
+        return ui.stack({})
     end,
 }
 "#;
@@ -40,7 +40,7 @@ return ui.root {
     render = function(window, nav, body, children)
         local view = window.compare_forks
         if not view then
-            return ui.stack({ body })
+            return ui.stack({})
         end
         -- Intentionally render Fork card before Main card to verify presentation
         -- order never swaps run IDs on any decision.
@@ -118,7 +118,7 @@ return ui.root {
     render = function(window, nav, body)
         local view = window.compare_forks
         if not view then
-            return ui.stack({ body })
+            return ui.stack({})
         end
         return ui.stack({
             ui.button(
@@ -163,7 +163,7 @@ return ui.root {
     render = function(window, nav, body)
         local view = window.compare_forks
         if not view then
-            return ui.stack({ body })
+            return ui.stack({})
         end
         return ui.button(
             "Synthetic drop confirm",
@@ -178,44 +178,6 @@ return ui.root {
     end,
 }
 "#;
-
-fn install_compare_forks_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), COMPARE_ROOT.into()),
-                (
-                    "compare-forks".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/compare-forks.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn install_inline_root(
-    state: &mut RuneShellState,
-    package: &str,
-    source: &str,
-) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new(package),
-            [("client".into(), source.into())].into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn identical_run(id: &str) -> RunView {
     let mut run = RunView::new(
@@ -266,36 +228,6 @@ fn sample_branch_code() -> BranchCode {
     }
 }
 
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn compare_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
 fn setup_compare_runner(
     width: f32,
     main_id: &str,
@@ -303,7 +235,7 @@ fn setup_compare_runner(
     extra_fork: Option<&str>,
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
-    install_compare_forks_root(&mut state);
+    install_default_root_with(&mut state, COMPARE_ROOT, &["compare-forks"]);
     state.apply_host_update(
         &HostUpdate::Run(Box::new(identical_run(main_id))),
         0,
@@ -335,13 +267,7 @@ fn setup_compare_runner(
 
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("compare forks root should be installed");
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -437,7 +363,12 @@ fn client_compare_forks_identical_text_decisions_confirm_drop_and_back_across_wi
 #[test]
 fn client_compare_forks_reordered_cards_preserve_exact_run_ids() {
     let mut state = workspace(1440.0);
-    install_inline_root(&mut state, "reordered-compare", REORDERED_CARDS_ROOT);
+    install_package_root_with(
+        &mut state,
+        "reordered-compare",
+        REORDERED_CARDS_ROOT,
+        &[],
+    );
     state.apply_host_update(
         &HostUpdate::Run(Box::new(identical_run("run-main"))),
         0,
@@ -484,10 +415,11 @@ fn client_compare_forks_rejects_swapped_ids_synthetic_confirm_and_stale_pair_cha
  {
     // 1. Swap-ID mutation must fail to bind despite identical visible text.
     let mut swapped_state = workspace(1440.0);
-    install_inline_root(
+    install_package_root_with(
         &mut swapped_state,
         "swapped-compare",
         SWAPPED_IDS_ROOT,
+        &[],
     );
     swapped_state.apply_host_update(
         &HostUpdate::Run(Box::new(identical_run("run-main"))),
@@ -517,10 +449,11 @@ fn client_compare_forks_rejects_swapped_ids_synthetic_confirm_and_stale_pair_cha
 
     // 2. Synthetic confirm payload must fail to bind and emit zero events.
     let mut hostile_state = workspace(1440.0);
-    install_inline_root(
+    install_package_root_with(
         &mut hostile_state,
         "hostile-compare",
         SYNTHETIC_CONFIRM_ROOT,
+        &[],
     );
     hostile_state.apply_host_update(
         &HostUpdate::Run(Box::new(identical_run("run-main"))),
@@ -555,7 +488,7 @@ fn client_compare_forks_rejects_swapped_ids_synthetic_confirm_and_stale_pair_cha
         "run-fork",
         Some("run-fork-2"),
     );
-    let stale_keep_fork = compare_handle(&live, "compare-keep-fork");
+    let stale_keep_fork = control_handle(&live, "compare-keep-fork");
     click_label(&mut runner, "Drop fork");
     assert!(button_by_label(&runner, "Confirm drop fork").is_some());
 

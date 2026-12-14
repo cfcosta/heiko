@@ -23,7 +23,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const ISSUE_TRIAGE_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -32,7 +32,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.issue_triage then
         return issue_triage.render(window.issue_triage, window, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -82,28 +82,6 @@ fn install_plugin_and_books(books: BTreeMap<String, IssueBook>) {
         heiko_ui_plugin::Registry::new().with(TestIssueTriagePlugin)
     });
     *TEST_BOOKS.lock().unwrap() = books;
-}
-
-fn install_issue_triage_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ISSUE_TRIAGE_ROOT.into()),
-                (
-                    "issue-triage".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/issue-triage.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 fn triage_offers(issue: &str, column: &str) -> Vec<MoveAnswer> {
@@ -274,30 +252,6 @@ fn workspace_at(issue: &str) -> HeadlessWorkspace {
     ws
 }
 
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<rune::ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_visible_text(runner: &RuneScreenRunner, text: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(text)
-                || el.label.as_deref() == Some(text))
-    })
-}
-
 fn take_single_plugin_act(runner: &mut RuneScreenRunner) -> (Value, String) {
     let events = runner.state_mut().take_workspace_events();
     let [
@@ -356,7 +310,11 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
 
         let mut state =
             RuneShellState::from_workspace(workspace_at("B"), size.0);
-        install_issue_triage_root(&mut state);
+        install_default_root_with(
+            &mut state,
+            ISSUE_TRIAGE_ROOT,
+            &["issue-triage"],
+        );
         let mut runner = RuneScreenRunner::new(state, size);
         runner.settle();
 
@@ -406,7 +364,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Move to In review applied."));
+        assert!(has_text(&runner, "Move to In review applied."));
         assert!(button_by_label(&runner, "Move to In review").is_none());
 
         // 2. Refuse proposal mv-refuse (removes proposal, keeps column in_review).
@@ -428,7 +386,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Keep open applied."));
+        assert!(has_text(&runner, "Keep open applied."));
         assert!(button_by_label(&runner, "Keep open").is_none());
         // Unrelated proposal on A stays intact in the project book.
         assert_eq!(TEST_BOOKS.lock().unwrap()["alpha"].moves.len(), 1);
@@ -453,7 +411,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Back to Ready applied."));
+        assert!(has_text(&runner, "Back to Ready applied."));
 
         // 4. Manual move to Blocked with reason from native slot.
         let reason_key =
@@ -489,7 +447,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Block applied."));
+        assert!(has_text(&runner, "Block applied."));
         assert!(!runner.state().plugin_inputs.contains_key(&reason_key));
 
         // 5. Manual move to Done.
@@ -511,7 +469,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Close applied."));
+        assert!(has_text(&runner, "Close applied."));
 
         // 6. Manual return to Ready (Reopen).
         runner.state_mut().take_workspace_events();
@@ -532,7 +490,7 @@ fn client_issue_triage_manual_moves_and_proposal_decisions_desktop_and_phone() {
         );
         runner.invalidate();
         runner.settle();
-        assert!(has_visible_text(&runner, "Reopen applied."));
+        assert!(has_text(&runner, "Reopen applied."));
 
         let guard = live.lock().unwrap();
         let view = &guard
@@ -560,7 +518,7 @@ fn client_issue_triage_rejects_replaced_proposal_and_stale_other_issue_success()
     )]));
 
     let mut state = RuneShellState::from_workspace(workspace_at("B"), 1280.0);
-    install_issue_triage_root(&mut state);
+    install_default_root_with(&mut state, ISSUE_TRIAGE_ROOT, &["issue-triage"]);
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
     runner.settle();
 
@@ -647,10 +605,7 @@ fn client_issue_triage_rejects_replaced_proposal_and_stale_other_issue_success()
     );
     runner.invalidate();
     runner.settle();
-    assert!(has_visible_text(
-        &runner,
-        "Provider rejected block transition"
-    ));
+    assert!(has_text(&runner, "Provider rejected block transition"));
     // Reason buffer is preserved on failure so the person can retry.
     assert_eq!(
         runner
@@ -673,12 +628,9 @@ fn client_issue_triage_rejects_replaced_proposal_and_stale_other_issue_success()
     runner.invalidate();
     runner.settle();
 
-    assert!(has_visible_text(
-        &runner,
-        "Provider rejected block transition"
-    ));
-    assert!(!has_visible_text(&runner, "Close applied."));
-    assert!(!has_visible_text(&runner, "Block applied."));
+    assert!(has_text(&runner, "Provider rejected block transition"));
+    assert!(!has_text(&runner, "Close applied."));
+    assert!(!has_text(&runner, "Block applied."));
     // Unrelated proposal on A stays intact in the project book.
     assert!(
         TEST_BOOKS.lock().unwrap()["alpha"]

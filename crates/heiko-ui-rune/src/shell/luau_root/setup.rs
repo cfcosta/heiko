@@ -19,7 +19,7 @@ use super::{
 use crate::{
     RuneShellState,
     plugins::plugin_setup_steps,
-    setup_screen::{provider_name, scoped_provider_body},
+    setup_controls::{provider_name, scoped_provider_body},
 };
 
 pub(super) const SLOT: &str = "native/setup-provider";

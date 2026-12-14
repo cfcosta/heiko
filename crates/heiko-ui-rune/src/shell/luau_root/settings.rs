@@ -23,8 +23,12 @@ use super::{
 use crate::{
     RuneShellState,
     ShellLayout,
+    plugin_page::{
+        local_plugin_page,
+        plugin_page_width,
+        remote_plugin_page_body,
+    },
     plugins,
-    screens::{local_plugin_page, plugin_page_width, remote_plugin_page_body},
 };
 
 pub(super) const SLOT: &str = "native/plugin-settings";

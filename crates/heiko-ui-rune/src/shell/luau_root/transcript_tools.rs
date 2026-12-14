@@ -49,7 +49,6 @@ use heiko_ui_plugin::{
     tree::{Node, Tone as TreeTone},
 };
 use heiko_ui_state::{
-    plugins::Origin,
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
@@ -59,13 +58,11 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
+    plugin_helpers::draw_scoped_plugin_node,
     scoped_plugin,
-    transcript_page::logical_item_id,
+    transcript_page::{logical_item_id, unique_item_id},
 };
-use crate::{
-    RuneShellState,
-    plugins::{contributions_by, plugin_tree_scoped},
-};
+use crate::{RuneShellState, plugins::contributions_by};
 
 pub(super) const FETCH_PREFIX: &str = "heiko-transcript-tools/";
 
@@ -227,7 +224,7 @@ impl TranscriptTools {
                 continue;
             }
             let base_id = logical_item_id(&run.id, item);
-            let id = unique_id(base_id, &mut seen_ids);
+            let id = unique_item_id(base_id, &mut seen_ids);
             let row = project_tool_row(state, &run, card, id, &mut slots);
             rows.push(row);
         }
@@ -309,57 +306,20 @@ impl TranscriptTools {
                 tool,
                 mark_text,
                 kind,
-            } => {
-                let lead_glyph = match parse_mark_state(mark_text) {
-                    Some(st) => pieces::status_icon(st, &t),
-                    None => {
-                        pieces::feed_icon(pieces::tool_icon(tool, *kind), &t)
-                    }
-                };
-                Some(
-                    row()
-                        .key(format!("mark-{call_id}"))
-                        .role("mark")
-                        .label(mark_text.clone())
-                        .center_y()
-                        .shrink_by(0.0)
-                        .child(lead_glyph),
-                )
-            }
+            } => Some(draw_mark_slot(call_id, tool, mark_text, *kind, &t)),
             ToolSlot::Receipt {
                 call_id,
                 text: receipt_text,
                 has_body,
                 always_open,
                 expanded,
-            } => {
-                let mut r = row()
-                    .key(format!("receipt-{call_id}"))
-                    .role("receipt")
-                    .label(receipt_text.clone())
-                    .center_y()
-                    .gap(sp(1.5))
-                    .shrink()
-                    .min_w(0.0);
-                if !receipt_text.is_empty() {
-                    r = r.child(
-                        text(receipt_text)
-                            .font(text_style(Type::CAPTION))
-                            .color(t.dim)
-                            .shrink()
-                            .min_w(0.0)
-                            .truncate(),
-                    );
-                }
-                if *has_body && !*always_open {
-                    r = r.child(icon(
-                        if *expanded { Icon::Down } else { Icon::Chevron },
-                        IconSize::SMALL,
-                        t.dim,
-                    ));
-                }
-                Some(r)
-            }
+            } => Some(draw_receipt_slot(
+                call_id,
+                receipt_text,
+                *has_body && !*always_open,
+                *expanded,
+                &t,
+            )),
             ToolSlot::StepBody {
                 call_id,
                 card,
@@ -404,7 +364,7 @@ impl TranscriptTools {
                 node,
             } => {
                 let mounted = mounts.plugins.get(slot_name)?;
-                Some(draw_scoped_plugin_node(
+                Some(draw_card_plugin_node(
                     state,
                     &self.run_id,
                     owner,
@@ -413,7 +373,6 @@ impl TranscriptTools {
                     thread_w,
                     frame,
                     mounted,
-                    &t,
                 ))
             }
             ToolSlot::CardBadge {
@@ -423,7 +382,7 @@ impl TranscriptTools {
                 node,
             } => {
                 let mounted = mounts.plugins.get(slot_name)?;
-                Some(draw_scoped_plugin_node(
+                Some(draw_card_plugin_node(
                     state,
                     &self.run_id,
                     owner,
@@ -435,7 +394,6 @@ impl TranscriptTools {
                     thread_w,
                     frame,
                     mounted,
-                    &t,
                 ))
             }
             ToolSlot::CardBody {
@@ -445,7 +403,7 @@ impl TranscriptTools {
                 node,
             } => {
                 let mounted = mounts.plugins.get(slot_name)?;
-                Some(draw_scoped_plugin_node(
+                Some(draw_card_plugin_node(
                     state,
                     &self.run_id,
                     owner,
@@ -457,7 +415,6 @@ impl TranscriptTools {
                     thread_w,
                     frame,
                     mounted,
-                    &t,
                 ))
             }
             ToolSlot::CardStat {
@@ -785,18 +742,59 @@ fn fallback_summary(card: &ToolCard) -> Option<FallbackSummary> {
     )
 }
 
-fn unique_id(base: String, seen: &mut BTreeSet<String>) -> String {
-    if seen.insert(base.clone()) {
-        return base;
+pub(super) fn draw_mark_slot(
+    call_id: &str,
+    tool: &str,
+    mark_text: &str,
+    kind: Option<ToolKind>,
+    t: &Theme,
+) -> El {
+    let lead_glyph = match parse_mark_state(mark_text) {
+        Some(st) => pieces::status_icon(st, t),
+        None => pieces::feed_icon(pieces::tool_icon(tool, kind), t),
+    };
+    row()
+        .key(format!("mark-{call_id}"))
+        .role("mark")
+        .label(mark_text.to_owned())
+        .center_y()
+        .shrink_by(0.0)
+        .child(lead_glyph)
+}
+
+pub(super) fn draw_receipt_slot(
+    call_id: &str,
+    receipt_text: &str,
+    show_chevron: bool,
+    expanded: bool,
+    t: &Theme,
+) -> El {
+    let mut r = row()
+        .key(format!("receipt-{call_id}"))
+        .role("receipt")
+        .label(receipt_text.to_owned())
+        .center_y()
+        .gap(sp(1.5))
+        .shrink()
+        .min_w(0.0);
+    if !receipt_text.is_empty() {
+        r = r.child(
+            text(receipt_text)
+                .font(text_style(Type::CAPTION))
+                .color(t.dim)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        );
     }
-    let mut suffix = 1usize;
-    loop {
-        let candidate = format!("{base}:dup{suffix}");
-        if seen.insert(candidate.clone()) {
-            return candidate;
-        }
-        suffix += 1;
+    if show_chevron {
+        r = r.child(icon(
+            if expanded { Icon::Down } else { Icon::Chevron },
+            IconSize::SMALL,
+            t.dim,
+        ));
     }
+    r
 }
 
 fn parse_mark_state(mark: &str) -> Option<State> {
@@ -833,7 +831,7 @@ fn tone_color(tone: TreeTone, t: &Theme) -> rune::Color {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_scoped_plugin_node(
+fn draw_card_plugin_node(
     state: &RuneShellState,
     run_id: &RunId,
     owner: &'static str,
@@ -842,29 +840,31 @@ fn draw_scoped_plugin_node(
     width: f32,
     frame: &ContentFrame<'_>,
     mounted: &scoped_plugin::Mounted,
-    t: &Theme,
 ) -> El {
-    let origin = Origin {
-        run: Some(run_id.clone()),
-        params: Default::default(),
-    };
-    catch_unwind(AssertUnwindSafe(|| {
-        plugin_tree_scoped(
-            state,
-            owner,
-            id,
-            node,
-            origin,
-            width,
-            Some(frame.mount_modal),
-            mounted.tree_scope(),
-        )
-    }))
-    .unwrap_or_else(|_| {
-        text("This card section could not be displayed.")
-            .font(text_style(Type::CAPTION))
-            .color(t.muted)
-    })
+    draw_scoped_plugin_node(
+        state,
+        Some(run_id.clone()),
+        BTreeMap::new(),
+        owner,
+        id,
+        node,
+        width,
+        frame,
+        mounted,
+        "This card section could not be displayed.",
+    )
+}
+
+fn well_box(child: El, t: &Theme) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.0))
+        .py(sp(2.0))
+        .fill(t.well)
+        .border(size::LINE, t.border)
+        .radius(radius::CONTROL)
+        .child(child)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -932,15 +932,7 @@ fn render_step_body_scoped(
                         .color(t.dim),
                 );
             }
-            col()
-                .w_full()
-                .min_w(0.0)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .fill(t.well)
-                .border(size::LINE, t.border)
-                .radius(radius::CONTROL)
-                .child(list)
+            well_box(list, t)
         }
         Body::Record { pairs } => {
             let mut list = col().w_full().min_w(0.0).gap(sp(1.0));
@@ -970,15 +962,7 @@ fn render_step_body_scoped(
                         ),
                 );
             }
-            col()
-                .w_full()
-                .min_w(0.0)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .fill(t.well)
-                .border(size::LINE, t.border)
-                .radius(radius::CONTROL)
-                .child(list)
+            well_box(list, t)
         }
         Body::Matches { lines } => {
             let mut list = col().w_full().min_w(0.0).gap(sp(0.75));
@@ -1000,15 +984,7 @@ fn render_step_body_scoped(
                         )),
                 );
             }
-            col()
-                .w_full()
-                .min_w(0.0)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .fill(t.well)
-                .border(size::LINE, t.border)
-                .radius(radius::CONTROL)
-                .child(list)
+            well_box(list, t)
         }
         Body::Names { names, .. } => row()
             .w_full()
@@ -1058,7 +1034,7 @@ fn render_step_body_scoped(
             stack
         }
         Body::Tree { node, .. } => match (owner, mounted) {
-            (Some(plugin), Some(mounted)) => draw_scoped_plugin_node(
+            (Some(plugin), Some(mounted)) => draw_card_plugin_node(
                 state,
                 run_id,
                 plugin,
@@ -1071,7 +1047,6 @@ fn render_step_body_scoped(
                 body_w,
                 frame,
                 mounted,
-                t,
             ),
             _ => text("This card body is unavailable.")
                 .font(text_style(Type::CAPTION))

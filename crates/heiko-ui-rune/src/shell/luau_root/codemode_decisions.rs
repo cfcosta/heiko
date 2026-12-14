@@ -48,7 +48,26 @@ use rune::{El, col, row, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::codemode::{
+        CodemodeDefinition,
+        CodemodeModuleTest,
+        CodemodePromotionDecision,
+        CodemodePromotionRecord,
+        CodemodePromotionRequest,
+        CodemodeState,
+    },
+    plugin_helpers::{
+        local_ui_get,
+        local_ui_get_or_default,
+        local_ui_remove,
+        local_ui_set,
+        local_ui_set_raw,
+        local_ui_str,
+    },
+};
 use crate::state::RuneShellState;
 
 pub(super) const PROMOTION_REVIEW_SLOT: &str =
@@ -61,92 +80,6 @@ const ACTIVE_REVIEW_KEY: &str = "active_promotion_review";
 const DECIDED_PREFIX: &str = "decided:";
 const LAST_ERROR_KEY: &str = "last_error";
 const TRACKER_KEY: &str = "in_flight_actions";
-
-/// Mirror of `heiko_codemode::modules::Definition` for reading folded plugin
-/// state without coupling `heiko-ui-rune` directly to the plugin crate.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeDefinition {
-    name: String,
-    version: String,
-    source: String,
-    signatures: Value,
-    dependencies: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeTestReport {
-    passed: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeModuleTest {
-    result: CodemodeTestReport,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeLibrary {
-    versions: BTreeMap<String, CodemodeDefinition>,
-    selected: BTreeMap<String, String>,
-    tests: BTreeMap<String, Vec<CodemodeModuleTest>>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeRepositoryPin {
-    owner: String,
-    selected: BTreeMap<String, String>,
-    versions: BTreeMap<String, CodemodeDefinition>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodePromotionRequest {
-    id: String,
-    owner: String,
-    repository_scope: String,
-    repository_key: String,
-    root: CodemodeDefinition,
-    versions: BTreeMap<String, CodemodeDefinition>,
-    tests: Vec<Value>,
-    digest: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CodemodePromotionDecision {
-    Approved,
-    Declined,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-struct CodemodePromotionTerminal {
-    request_id: String,
-    owner: String,
-    digest: String,
-    decision: Option<CodemodePromotionDecision>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum CodemodePromotionRecord {
-    Requested(Box<CodemodePromotionRequest>),
-    Decided(CodemodePromotionTerminal),
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct CodemodeState {
-    store: BTreeMap<String, Value>,
-    writes: usize,
-    modules: CodemodeLibrary,
-    repository_pins: BTreeMap<String, CodemodeRepositoryPin>,
-    promotions: Vec<CodemodePromotionRecord>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ActivePromotionReview {
@@ -245,30 +178,18 @@ fn decided_key(run_id: &str, request_id: &str) -> String {
 }
 
 fn read_active_review(state: &RuneShellState) -> Option<ActivePromotionReview> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(ACTIVE_REVIEW_KEY))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY)
 }
 
 fn write_active_review(
     state: &mut RuneShellState,
     review: &ActivePromotionReview,
 ) {
-    if let Ok(value) = serde_json::to_value(review) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(ACTIVE_REVIEW_KEY.to_owned(), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY, review);
 }
 
 fn clear_active_review(state: &mut RuneShellState) {
-    if let Some(map) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        map.remove(ACTIVE_REVIEW_KEY);
-    }
+    local_ui_remove(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY);
 }
 
 fn read_decided(
@@ -276,11 +197,7 @@ fn read_decided(
     run_id: &str,
     request_id: &str,
 ) -> Option<DecidedPromotion> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&decided_key(run_id, request_id)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    local_ui_get(state, UI_NAMESPACE, &decided_key(run_id, request_id))
 }
 
 fn write_decided(
@@ -289,27 +206,15 @@ fn write_decided(
     request_id: &str,
     record: &DecidedPromotion,
 ) {
-    if let Ok(value) = serde_json::to_value(record) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(decided_key(run_id, request_id), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, decided_key(run_id, request_id), record);
 }
 
 fn clear_decided(state: &mut RuneShellState, run_id: &str, request_id: &str) {
-    if let Some(map) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        map.remove(&decided_key(run_id, request_id));
-    }
+    local_ui_remove(state, UI_NAMESPACE, &decided_key(run_id, request_id));
 }
 
 fn read_last_error(state: &RuneShellState) -> Option<String> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(LAST_ERROR_KEY))
-        .and_then(Value::as_str)
+    local_ui_str(state, UI_NAMESPACE, LAST_ERROR_KEY)
         .filter(|msg| !msg.trim().is_empty())
         .map(|msg| display(msg.trim(), 320))
 }
@@ -317,37 +222,25 @@ fn read_last_error(state: &RuneShellState) -> Option<String> {
 fn write_last_error(state: &mut RuneShellState, message: &str) {
     let text = display(message.trim(), 320);
     if !text.is_empty() {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(LAST_ERROR_KEY.to_owned(), Value::String(text));
+        local_ui_set_raw(
+            state,
+            UI_NAMESPACE,
+            LAST_ERROR_KEY,
+            Value::String(text),
+        );
     }
 }
 
 fn clear_last_error(state: &mut RuneShellState) {
-    if let Some(map) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        map.remove(LAST_ERROR_KEY);
-    }
+    local_ui_remove(state, UI_NAMESPACE, LAST_ERROR_KEY);
 }
 
 fn read_tracker(state: &RuneShellState) -> ActionTracker {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(TRACKER_KEY))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
+    local_ui_get_or_default(state, UI_NAMESPACE, TRACKER_KEY)
 }
 
 fn write_tracker(state: &mut RuneShellState, tracker: &ActionTracker) {
-    if let Ok(value) = serde_json::to_value(tracker) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(TRACKER_KEY.to_owned(), value);
-    }
+    local_ui_set(state, UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
 /// Preserves provider ordering of promotion requests owned by `run_id`,
@@ -452,6 +345,28 @@ fn build_review_target(
     }
 }
 
+fn module_row(
+    run_id: &str,
+    def: &CodemodeDefinition,
+    selected: bool,
+    tests: &[CodemodeModuleTest],
+    scope: ModuleScope,
+) -> ModuleVersionRow {
+    let short = short_version(&def.version);
+    ModuleVersionRow {
+        run_id: run_id.to_owned(),
+        library: def.name.clone(),
+        version: def.version.clone(),
+        label: format!("{}@{short}", def.name),
+        short_version: short,
+        selected,
+        source_digest: module_source_digest(def),
+        passed_tests: tests.iter().filter(|t| t.result.passed).count(),
+        total_tests: tests.len(),
+        scope,
+    }
+}
+
 fn collect_modules(run_id: &str, cm: &CodemodeState) -> Vec<ModuleVersionRow> {
     let mut rows = Vec::new();
 
@@ -466,19 +381,7 @@ fn collect_modules(run_id: &str, cm: &CodemodeState) -> Vec<ModuleVersionRow> {
             if let Some(def) = pin.versions.get(version)
                 && def.name == *name
             {
-                let short = short_version(&def.version);
-                rows.push(ModuleVersionRow {
-                    run_id: run_id.to_owned(),
-                    library: def.name.clone(),
-                    version: def.version.clone(),
-                    label: format!("{}@{short}", def.name),
-                    short_version: short,
-                    selected: true,
-                    source_digest: module_source_digest(def),
-                    passed_tests: 0,
-                    total_tests: 0,
-                    scope: ModuleScope::Pin,
-                });
+                rows.push(module_row(run_id, def, true, &[], ModuleScope::Pin));
             }
         }
         for def in pin.versions.values() {
@@ -492,19 +395,7 @@ fn collect_modules(run_id: &str, cm: &CodemodeState) -> Vec<ModuleVersionRow> {
             {
                 continue;
             }
-            let short = short_version(&def.version);
-            rows.push(ModuleVersionRow {
-                run_id: run_id.to_owned(),
-                library: def.name.clone(),
-                version: def.version.clone(),
-                label: format!("{}@{short}", def.name),
-                short_version: short,
-                selected: false,
-                source_digest: module_source_digest(def),
-                passed_tests: 0,
-                total_tests: 0,
-                scope: ModuleScope::Pin,
-            });
+            rows.push(module_row(run_id, def, false, &[], ModuleScope::Pin));
         }
     }
 
@@ -523,20 +414,7 @@ fn collect_modules(run_id: &str, cm: &CodemodeState) -> Vec<ModuleVersionRow> {
                 .get(&def.version)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            let passed = tests.iter().filter(|t| t.result.passed).count();
-            let short = short_version(&def.version);
-            rows.push(ModuleVersionRow {
-                run_id: run_id.to_owned(),
-                library: def.name.clone(),
-                version: def.version.clone(),
-                label: format!("{}@{short}", def.name),
-                short_version: short,
-                selected: true,
-                source_digest: module_source_digest(def),
-                passed_tests: passed,
-                total_tests: tests.len(),
-                scope: ModuleScope::Run,
-            });
+            rows.push(module_row(run_id, def, true, tests, ModuleScope::Run));
         }
         for def in cm.modules.versions.values() {
             if rows.len() >= MAX_MODULE_ROWS {
@@ -551,20 +429,7 @@ fn collect_modules(run_id: &str, cm: &CodemodeState) -> Vec<ModuleVersionRow> {
                 .get(&def.version)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            let passed = tests.iter().filter(|t| t.result.passed).count();
-            let short = short_version(&def.version);
-            rows.push(ModuleVersionRow {
-                run_id: run_id.to_owned(),
-                library: def.name.clone(),
-                version: def.version.clone(),
-                label: format!("{}@{short}", def.name),
-                short_version: short,
-                selected: false,
-                source_digest: module_source_digest(def),
-                passed_tests: passed,
-                total_tests: tests.len(),
-                scope: ModuleScope::Run,
-            });
+            rows.push(module_row(run_id, def, false, tests, ModuleScope::Run));
         }
     }
 

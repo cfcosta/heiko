@@ -42,11 +42,7 @@ use heiko_ui_data::{
     format::{counted, grouped},
     theme::ToolKind,
 };
-use heiko_ui_kit_rune::{
-    assets::{Icon, State, icon},
-    pieces,
-    theme::{IconSize, Theme, Type, sp, text_style},
-};
+use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
     CallData,
     Later,
@@ -58,14 +54,16 @@ use heiko_ui_state::{
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
-use rune::{El, row, text};
-use serde::Deserialize;
+use rune::El;
 use serde_json::Value;
 
 use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
+    mirrors::tools::{DirListingFallback, format_bytes},
+    plugin_helpers::{local_ui_get_raw, local_ui_set_raw},
+    transcript_tools::{draw_mark_slot, draw_receipt_slot},
 };
 use crate::{RuneShellState, plugins::contributions_by};
 
@@ -140,10 +138,7 @@ fn page_key(run_id: &str, call_id: &str) -> String {
 }
 
 fn read_page(state: &RuneShellState, run_id: &str, call_id: &str) -> usize {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&page_key(run_id, call_id)))
+    local_ui_get_raw(state, UI_NAMESPACE, &page_key(run_id, call_id))
         .and_then(Value::as_u64)
         .map(|n| n as usize)
         .unwrap_or(0)
@@ -155,11 +150,12 @@ fn write_page(
     call_id: &str,
     page: usize,
 ) {
-    state
-        .local_plugin_ui
-        .entry(UI_NAMESPACE)
-        .or_default()
-        .insert(page_key(run_id, call_id), Value::from(page as u64));
+    local_ui_set_raw(
+        state,
+        UI_NAMESPACE,
+        page_key(run_id, call_id),
+        Value::from(page as u64),
+    );
 }
 
 impl ToolOutput {
@@ -249,66 +245,20 @@ impl ToolOutput {
                 tool,
                 mark_text,
                 kind,
-            } => {
-                let lead_glyph = match parse_mark_state(mark_text) {
-                    Some(st) => pieces::status_icon(st, &t),
-                    None => {
-                        pieces::feed_icon(pieces::tool_icon(tool, *kind), &t)
-                    }
-                };
-                Some(
-                    row()
-                        .key(format!("mark-{call_id}"))
-                        .role("mark")
-                        .label(mark_text.clone())
-                        .center_y()
-                        .shrink_by(0.0)
-                        .child(lead_glyph),
-                )
-            }
+            } => Some(draw_mark_slot(call_id, tool, mark_text, *kind, &t)),
             OutputSlot::Receipt {
                 call_id,
                 text: receipt_text,
                 has_body,
                 expanded,
-            } => {
-                let mut r = row()
-                    .key(format!("receipt-{call_id}"))
-                    .role("receipt")
-                    .label(receipt_text.clone())
-                    .center_y()
-                    .gap(sp(1.5))
-                    .shrink()
-                    .min_w(0.0);
-                if !receipt_text.is_empty() {
-                    r = r.child(
-                        text(receipt_text)
-                            .font(text_style(Type::CAPTION))
-                            .color(t.dim)
-                            .shrink()
-                            .min_w(0.0)
-                            .truncate(),
-                    );
-                }
-                if *has_body {
-                    r = r.child(icon(
-                        if *expanded { Icon::Down } else { Icon::Chevron },
-                        IconSize::SMALL,
-                        t.dim,
-                    ));
-                }
-                Some(r)
-            }
+            } => Some(draw_receipt_slot(
+                call_id,
+                receipt_text,
+                *has_body,
+                *expanded,
+                &t,
+            )),
         }
-    }
-}
-
-fn parse_mark_state(mark: &str) -> Option<State> {
-    match mark {
-        "working" => Some(State::Working),
-        "failing" => Some(State::Failing),
-        "asks" => Some(State::Asks),
-        _ => None,
     }
 }
 
@@ -937,24 +887,6 @@ fn took(ms: u64) -> String {
     }
 }
 
-fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let kb = bytes as f64 / KB;
-    let mb = kb / KB;
-    if (kb * 10.0).round() < 100.0 {
-        format!("{kb:.1} KB")
-    } else if kb.round() < KB {
-        format!("{kb:.0} KB")
-    } else if (mb * 10.0).round() < KB * 10.0 {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{:.1} GB", mb / KB)
-    }
-}
-
 fn fallback_output_lines(data: &CallData) -> Vec<String> {
     let text = match &data.result {
         Some(result) => result.text.as_str(),
@@ -1129,58 +1061,6 @@ fn fallback_read_step(data: &CallData, base: Step) -> Step {
         receipt: vec![receipt],
         body,
         ..base
-    }
-}
-
-#[derive(Deserialize)]
-struct DirEntryFallback {
-    name: String,
-    kind: String,
-    #[serde(default)]
-    size: Option<u64>,
-    #[serde(default)]
-    ignored: bool,
-}
-
-#[derive(Deserialize)]
-struct DirListingFallback {
-    entries: Vec<DirEntryFallback>,
-    truncated: bool,
-}
-
-impl DirListingFallback {
-    fn parse(details: &Value) -> Option<Self> {
-        let parsed: Self = serde_json::from_value(details.clone()).ok()?;
-        let (mut dirs, files): (Vec<_>, Vec<_>) =
-            parsed.entries.into_iter().partition(|e| e.kind == "dir");
-        dirs.extend(files);
-        Some(Self {
-            entries: dirs,
-            truncated: parsed.truncated,
-        })
-    }
-
-    fn summary(&self) -> String {
-        let dirs = self.entries.iter().filter(|e| e.kind == "dir").count();
-        let files = self.entries.iter().filter(|e| e.kind != "dir").count();
-        let bytes: u64 = self
-            .entries
-            .iter()
-            .filter(|e| e.kind != "dir" && !e.ignored)
-            .filter_map(|e| e.size)
-            .sum();
-        let mut parts = Vec::new();
-        if dirs > 0 {
-            parts.push(counted(dirs, "folder"));
-        }
-        if files > 0 {
-            parts.push(counted(files, "file"));
-            parts.push(format_bytes(bytes));
-        }
-        if parts.is_empty() {
-            return "empty".into();
-        }
-        parts.join(" · ")
     }
 }
 

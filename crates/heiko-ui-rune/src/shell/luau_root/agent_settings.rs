@@ -14,49 +14,25 @@ use heiko_ui_state::{
     route::{PROJECT_PARAM, Route},
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::agents::StoredSettings,
+    plugin_helpers::{catalog_plugin_data_raw, catalog_settings_in},
+};
 use crate::state::RuneShellState;
 
-pub(super) const PLUGIN: &str = "heiko-agents";
+pub(super) const PLUGIN: &str = super::mirrors::agents::PLUGIN;
 const PAGE: &str = "settings";
 
 const DEFAULT_EFFORT: &str = "low";
-const DEFAULT_DAILY_CAP: u64 = 1_000_000;
-const DEFAULT_WINDOW_SECS: u64 = 30;
 
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
 const WINDOWS: [(u64, &str); 4] =
     [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "5 min")];
-
-/// Local mirror of `heiko-agents::Settings` JSON shape so `heiko-ui-rune`
-/// reads and merges settings without depending on the plugin crate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-struct StoredSettings {
-    model: Option<String>,
-    effort: Option<String>,
-    daily_cap: u64,
-    window_secs: u64,
-    extra_today: u64,
-    extra_day: Option<String>,
-}
-
-impl Default for StoredSettings {
-    fn default() -> Self {
-        Self {
-            model: None,
-            effort: None,
-            daily_cap: DEFAULT_DAILY_CAP,
-            window_secs: DEFAULT_WINDOW_SECS,
-            extra_today: 0,
-            extra_day: None,
-        }
-    }
-}
 
 #[derive(PartialEq)]
 pub(super) struct AgentSettings {
@@ -135,28 +111,14 @@ impl AgentSettings {
             .filter(|project| !project.is_empty())
             .cloned();
 
-        let catalog = &workspace.synced.catalog;
-        let raw_settings = catalog
-            .settings_in(PLUGIN, scope_project.as_deref())
-            .map(|value| value.json().clone());
-        let (stored, error) = match &raw_settings {
-            None | Some(Value::Null) => (StoredSettings::default(), None),
-            Some(value) => {
-                match serde_json::from_value::<StoredSettings>(value.clone()) {
-                    Ok(parsed) => (parsed, None),
-                    Err(_) => (
-                        StoredSettings::default(),
-                        Some(
-                            "Stored agent settings could not be read; showing defaults."
-                                .to_owned(),
-                        ),
-                    ),
-                }
-            }
-        };
+        let (stored, raw_settings, error) = catalog_settings_in::<StoredSettings>(
+            workspace,
+            PLUGIN,
+            scope_project.as_deref(),
+            "Stored agent settings could not be read; showing defaults.",
+        );
 
-        let overview =
-            catalog.plugin_data.get(PLUGIN).map(|value| value.json());
+        let overview = catalog_plugin_data_raw(workspace, PLUGIN);
         let (models, default_model) = overview_models(overview);
         let picked_model = stored.model.clone().unwrap_or(default_model);
         let picked_effort = stored.effort.as_deref().unwrap_or(DEFAULT_EFFORT);

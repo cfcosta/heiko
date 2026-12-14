@@ -1,6 +1,6 @@
 use heiko_ui_state::project_workspace::ProjectWorkspaceSnapshot;
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -64,28 +64,8 @@ fn prepared(
         &choice("workspace-terminal"),
     )
     .unwrap();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("the terminal root is installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live, roots)
-}
-
-fn handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
 }
 
 #[derive(Default)]
@@ -182,19 +162,19 @@ fn client_terminal_launch_expires_after_scope_changes_and_refuses_forged_paths()
         prepared(1440.0, &["api", "web"], false);
     let mut launcher = Launcher::default();
     click(&mut runner, "Open terminal");
-    let stale = handle(&live, "repo:web");
+    let stale = control_handle(&live, "repo:web");
     refresh(runner.state_mut(), 2, &["api", "tools"]);
     live.lock().unwrap().press(runner.state_mut(), stale);
     launcher.apply(&mut runner, None, false);
     runner.invalidate();
     runner.settle();
 
-    let phone = handle(&live, "root");
+    let phone = control_handle(&live, "root");
     runner.state_mut().apply(ShellAction::Resize(390.0));
     live.lock().unwrap().press(runner.state_mut(), phone);
     launcher.apply(&mut runner, None, false);
     runner.resize(1440.0, 900.);
-    let other_project = handle(&live, "root");
+    let other_project = control_handle(&live, "root");
     runner.state_mut().select_workspace_project(&"home".into());
     runner.state_mut().take_workspace_events();
     live.lock()

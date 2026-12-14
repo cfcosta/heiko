@@ -31,7 +31,7 @@ use rune::{El, col, el, text};
 use serde::Serialize;
 
 use super::{ContentFrame, client_page::PageEntry, root::ActiveRoot};
-use crate::{RuneShellState, ShellLayout, screens::ComposerAuthority};
+use crate::{RuneShellState, ShellLayout, composer::ComposerAuthority};
 
 #[derive(Clone)]
 struct Package {
@@ -737,7 +737,7 @@ impl RuneShellState {
         }
 
         if slot.point == Point::Composer && slot.owner == native_composer() {
-            return crate::screens::draw_scoped_composer(
+            return crate::composer::draw_scoped_composer(
                 self,
                 frame.layout,
                 frame.theme,
@@ -796,7 +796,7 @@ impl RuneShellState {
                     mode,
                     frame.viewport.0,
                     || {
-                        crate::screens::draw_scoped_composer(
+                        crate::composer::draw_scoped_composer(
                             self,
                             frame.layout,
                             frame.theme,
@@ -1858,12 +1858,15 @@ return ui.replace.composer {
         use rune::Ime;
 
         let mut catalog = root::Catalog::default();
-        let baseline_root =
-            root(&mut catalog, "heiko-default-root", "return body");
+        let baseline_root = root(
+            &mut catalog,
+            "heiko-default-root",
+            "return children.composer or ui.stack({})",
+        );
         let wrapped_root = root(
             &mut catalog,
             "wrapped-layout",
-            "return ui.stack({ ui.text('Wrapped host'), body })",
+            "return ui.stack({ ui.text('Wrapped host'), children.composer or ui.stack({}) })",
         );
 
         let mut desktop_state = composer_field_state();
@@ -2003,8 +2006,11 @@ return ui.replace.composer {
         use rune::Ime;
 
         let mut catalog = root::Catalog::default();
-        let baseline_root =
-            root(&mut catalog, "heiko-default-root", "return body");
+        let baseline_root = root(
+            &mut catalog,
+            "heiko-default-root",
+            "return children.composer or ui.stack({})",
+        );
 
         let mut state = composer_field_state();
         let run_a2 = RunView::new(
@@ -2110,7 +2116,11 @@ return ui.replace.composer {
     #[test]
     fn client_composer_field_modes_cover_new_run_existing_run_and_preview() {
         let mut catalog = root::Catalog::default();
-        let host = root(&mut catalog, "wrapped-layout", "return body");
+        let host = root(
+            &mut catalog,
+            "wrapped-layout",
+            "return children.composer or ui.stack({})",
+        );
 
         let mut state = composer_field_state();
         let mut waiting = RunView::new(

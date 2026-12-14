@@ -75,7 +75,7 @@ impl Snapshot {
         let clone_revision =
             digest(clones.iter().map(|clone| &clone.id).collect::<Vec<_>>());
         let waiting = workspace.first_run_wait().map(|wait| {
-            capped(&crate::setup_screen::first_run_wait_text(wait), 220)
+            capped(&crate::setup_controls::first_run_wait_text(wait), 220)
         });
         let model_label = if workspace.synced.catalog.models.access.signed_in
             && !model.model.is_empty()
@@ -127,7 +127,7 @@ impl Snapshot {
 
     pub(super) fn apply(self, state: &mut RuneShellState, binding: &Binding) {
         match &binding.action {
-            Action::Start {} => crate::setup_screen::submit_first_run(state),
+            Action::Start {} => crate::setup_controls::submit_first_run(state),
             Action::Skip {} => {
                 state.update_workspace(|ws| ((), ws.finish_setup()))
             }

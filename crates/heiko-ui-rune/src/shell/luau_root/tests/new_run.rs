@@ -9,7 +9,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::state::ShellAction;
 
 const NEW_RUN_ROOT: &str = r#"
@@ -21,72 +21,13 @@ return ui.root {
         if window.new_run then
             return new_run.render(window.new_run, window, nav, children)
         end
-        return ui.stack({ body })
+        return ui.stack({})
     end,
 }
 "#;
 
 fn install_new_run_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), NEW_RUN_ROOT.into()),
-                (
-                    "new-run".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/new-run.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
+    install_default_root_with(state, NEW_RUN_ROOT, &["new-run"]);
 }
 
 fn seed_two_projects(state: &mut RuneShellState, offer_plan: bool) {

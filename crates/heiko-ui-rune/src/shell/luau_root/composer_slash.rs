@@ -19,15 +19,16 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     plugins::{Origin, intern, registry},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, Key, KeyEvent, Mods};
+use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
 
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    scoped_plugin::{Mounted, Scope},
+    plugin_helpers::emit_plugin_act,
+    scoped_plugin::Scope,
 };
 use crate::{
     machines::ComposerPopover,
@@ -543,29 +544,21 @@ impl ComposerSlash {
                     return false;
                 }
                 if *has_popover {
-                    let _ = state.dismiss_slash_suggestions();
-                    cursor.clear_dismissed();
-                    cursor.active_index = None;
+                    reset_slash_ui(state, cursor);
                     state.set_composer_text(format!("{name} "));
                     return true;
                 }
                 if state.remote_page_connection().is_some() {
-                    let _ = state.dismiss_slash_suggestions();
-                    cursor.clear_dismissed();
-                    cursor.active_index = None;
+                    reset_slash_ui(state, cursor);
                     state.clear_composer_draft_in_workspace();
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::PluginAct {
-                            plugin: plugin.clone(),
-                            action: json!({
-                                "command": raw_name,
-                                "args": "",
-                                "project": self.project,
-                            }),
-                            asker: None,
-                            setup_scope: None,
-                            request: None,
-                        },
+                    emit_plugin_act(
+                        state,
+                        plugin.clone(),
+                        json!({
+                            "command": raw_name,
+                            "args": "",
+                            "project": self.project,
+                        }),
                     );
                     return true;
                 }
@@ -594,9 +587,7 @@ impl ComposerSlash {
                 if !handled {
                     return false;
                 }
-                let _ = state.dismiss_slash_suggestions();
-                cursor.clear_dismissed();
-                cursor.active_index = None;
+                reset_slash_ui(state, cursor);
                 state.clear_composer_draft_in_workspace();
                 for (who, req) in requests {
                     plugins::apply_plugin_request(state, who, req);
@@ -650,28 +641,10 @@ impl ComposerSlash {
             _ => false,
         }
     }
+}
 
-    /// Renders the sealed provider-owned popover subtree under its original
-    /// plugin owner.
-    pub(super) fn draw_provider_popover(
-        &self,
-        state: &RuneShellState,
-        mounted: &Mounted,
-        width: f32,
-    ) -> Option<El> {
-        let popover = self.provider_popover.as_ref()?;
-        if !mounted.matches(&popover.scope, popover.provider) {
-            return None;
-        }
-        Some(plugins::plugin_tree_scoped(
-            state,
-            popover.provider,
-            &format!("composer-slash-popover-{}", popover.command),
-            &popover.tree,
-            popover.origin.clone(),
-            width,
-            None,
-            mounted.tree_scope(),
-        ))
-    }
+fn reset_slash_ui(state: &mut RuneShellState, cursor: &mut SlashCursor) {
+    let _ = state.dismiss_slash_suggestions();
+    cursor.clear_dismissed();
+    cursor.active_index = None;
 }

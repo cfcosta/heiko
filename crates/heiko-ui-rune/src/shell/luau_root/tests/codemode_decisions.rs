@@ -16,7 +16,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::{
     ShellAction,
     shell::luau_root::codemode_decisions::{
@@ -42,7 +42,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if #items > 0 then
         return ui.stack(items)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -65,69 +65,6 @@ const SOURCE_A2_REPLACED: &str =
     "return { secret_marker = 'REPLACED_CANDIDATE_SOURCE' }";
 const SOURCE_B1: &str = "return { secret_marker = 'INERT_SOURCE_B1' }";
 const SOURCE_PIN: &str = "return { pinned = true }";
-
-fn install_codemode_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), CODEMODE_ROOT.into()),
-                (
-                    "codemode-decisions".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/codemode-decisions.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
-}
 
 fn codemode_acts(events: &[WorkspaceEvent]) -> Vec<(Value, Option<String>)> {
     events
@@ -295,7 +232,11 @@ fn client_codemode_decisions_selects_version_declines_and_approves_via_trusted_r
  {
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_codemode_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        CODEMODE_ROOT,
+        &["codemode-decisions"],
+    );
 
     state.apply_host_update(&HostUpdate::catalog(make_catalog()), 1);
     state.apply(ShellAction::SelectProject("proj-a".into()));
@@ -496,7 +437,11 @@ fn client_codemode_decisions_rejects_replaced_candidate_withdrawn_grant_cross_ru
  {
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_codemode_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        CODEMODE_ROOT,
+        &["codemode-decisions"],
+    );
 
     state.apply_host_update(&HostUpdate::catalog(make_catalog()), 1);
     state.apply(ShellAction::SelectProject("proj-a".into()));

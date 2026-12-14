@@ -10,7 +10,7 @@ use heiko_ui_client::decide_settings::{
 use heiko_ui_plugin::PluginValue;
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 
 const SYNTHETIC_KEY: &str = "ts-synthetic-canary-370-never-leak";
 const INVALID_KEY: &str = "bad key with spaces 370";
@@ -27,28 +27,6 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     return body
 end }
 "#;
-
-fn install_decide_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), DECIDE_ROOT.into()),
-                (
-                    "decide-settings".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/decide-settings.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn publish_decide_data(
     runner: &mut RuneScreenRunner,
@@ -86,24 +64,7 @@ fn capture_view(
 }
 
 fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let (input, _) = Input::capture(
-        runner.state(),
-        runner.viewport(),
-        None,
-        &PackageId::new("heiko-default-root"),
-        None,
-    );
-    let props = input.props().to_string();
-    assert!(!props.contains(canary), "canary leaked into Luau props");
-    let a11y = runner.accessibility_json().to_string();
-    assert!(
-        !a11y.contains(canary),
-        "canary leaked into accessibility tree"
-    );
-    assert!(
-        !format!("{:?}", runner.elements()).contains(canary),
-        "canary leaked into rendered elements"
-    );
+    super::harness::assert_canary_absent(runner, canary);
     assert!(
         runner.state().synced_plugin_inputs.is_empty(),
         "decide key input must never enter synced_plugin_inputs"
@@ -115,7 +76,7 @@ fn client_decide_settings_navigates_saves_observes_and_forgets_from_models_and_d
  {
     let mut state = workspace(1440.0);
     state.navigate_workspace(Route::Models);
-    install_decide_root(&mut state);
+    install_default_root_with(&mut state, DECIDE_ROOT, &["decide-settings"]);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
 
     publish_decide_data(&mut runner, Some(json!({ "keyed": false })));
@@ -300,7 +261,7 @@ fn client_decide_settings_rejects_scope_change_stale_success_invalid_and_unreada
  {
     let mut state = workspace(1440.0);
     state.navigate_workspace(Route::Models);
-    install_decide_root(&mut state);
+    install_default_root_with(&mut state, DECIDE_ROOT, &["decide-settings"]);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     publish_decide_data(&mut runner, Some(json!({ "keyed": false })));
 

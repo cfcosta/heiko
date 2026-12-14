@@ -207,6 +207,30 @@ mod tests {
         })
     }
 
+    fn install_plugin_body_root(state: &mut RuneShellState) {
+        let source = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, _, body)
+    if window.navigation.route.route == "plugin" then
+        if window.phone_navigation then
+            return ui.with_header(ui.text(window.phone_navigation.title), body)
+        end
+        return ui.stack({ body })
+    end
+    return ui.stack({})
+end }
+"#;
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                heiko_ui_client::PackageId::new("legacy-page-test-root"),
+                [("client".into(), source.into())].into(),
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
+
     #[test]
     fn client_legacy_page_cache_renders_exact_keys_and_reconciles_subscriptions()
      {
@@ -232,6 +256,7 @@ mod tests {
         let mut state = RuneShellState::new_workspace(390.);
         state.use_remote_legacy_pages();
         state.set_legacy_page_connection(true);
+        install_plugin_body_root(&mut state);
         let mut runner = RuneScreenRunner::new(state, (390., 810.));
         open(&mut runner, route("red"));
         assert!(visible(&runner, "Waiting for the page from your computer."));
@@ -325,6 +350,7 @@ mod tests {
                 ),
             )
         });
+        install_plugin_body_root(&mut state);
         let mut restored = RuneScreenRunner::new(state, (390., 810.));
         open(&mut restored, route("blue"));
         assert!(visible(&restored, "Blue items"));

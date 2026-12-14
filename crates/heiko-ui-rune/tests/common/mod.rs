@@ -1,6 +1,11 @@
 #![allow(dead_code)]
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::dot::ReplicaId;
@@ -10,6 +15,7 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
 };
+use heiko_ui_client_luau::{Program, root::Root};
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_rune::{
     RuneScreenRunner,
@@ -103,6 +109,85 @@ pub fn has_text(runner: &RuneScreenRunner, text: &str) -> bool {
         .any(|el| el.text.as_deref() == Some(text))
 }
 
+pub fn has_live_text(runner: &RuneScreenRunner, needle: &str) -> bool {
+    runner.elements().iter().any(|el| {
+        !el.exiting
+            && (el.text.as_deref() == Some(needle)
+                || el.label.as_deref() == Some(needle))
+    })
+}
+
+pub fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
+    runner.elements().iter().any(|el| {
+        !el.exiting
+            && (el.text.as_deref().is_some_and(|text| text.contains(needle))
+                || el
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.contains(needle)))
+    })
+}
+
+pub fn button_by_label(
+    runner: &RuneScreenRunner,
+    label: &str,
+) -> Option<rune::ElementInfo> {
+    runner.elements().into_iter().find(|el| {
+        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
+    })
+}
+
+pub fn click_label(runner: &mut RuneScreenRunner, label: &str) {
+    let el = button_by_label(runner, label)
+        .unwrap_or_else(|| panic!("missing button {label:?}"));
+    let key = el.key.expect("button key");
+    runner.click(&key).unwrap();
+}
+
+pub fn default_root_modules() -> &'static BTreeMap<String, String> {
+    static MODULES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default/src");
+        let mut modules = BTreeMap::new();
+        for entry in fs::read_dir(&dir)
+            .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()))
+        {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("luau") {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .expect("utf-8 module name")
+                .to_owned();
+            let source = fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            modules.insert(stem, source);
+        }
+        assert!(
+            modules.contains_key("client"),
+            "client/default/src must contain client.luau"
+        );
+        modules
+    })
+}
+
+pub fn install_default_root(state: &mut RuneShellState) {
+    let root = Root::load(
+        Program::v1(
+            PackageId::new("heiko-default-root"),
+            default_root_modules().clone(),
+        ),
+        "client".into(),
+    )
+    .expect("load bundled client/default Luau root");
+    state
+        .install_local_root(root)
+        .expect("install bundled client/default Luau root");
+}
+
 pub fn apply_update(
     runner: &mut RuneScreenRunner,
     update: &HostUpdate,
@@ -168,6 +253,7 @@ pub fn make_workspace_runner(
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
     state.navigate_workspace(route);
     state.take_workspace_events();
+    install_default_root(&mut state);
     RuneScreenRunner::new(state, viewport)
 }
 
@@ -184,6 +270,7 @@ pub fn make_runner(
     }
     state.navigate_workspace(route);
     state.take_workspace_events();
+    install_default_root(&mut state);
     RuneScreenRunner::new(state, viewport)
 }
 
@@ -209,7 +296,9 @@ pub fn make_run_state(width: f32, run: RunView) -> RuneShellState {
 }
 
 pub fn make_run_runner(viewport: (f32, f32), run: RunView) -> RuneScreenRunner {
-    RuneScreenRunner::new(make_run_state(viewport.0, run), viewport)
+    let mut state = make_run_state(viewport.0, run);
+    install_default_root(&mut state);
+    RuneScreenRunner::new(state, viewport)
 }
 
 pub fn assert_no_overflow(runner: &RuneScreenRunner, label: &str) {

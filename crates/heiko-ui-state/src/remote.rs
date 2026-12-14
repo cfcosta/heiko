@@ -62,12 +62,7 @@ mod tests {
         time::Duration,
     };
 
-    use heiko_remote::{
-        Credentials,
-        DotContext,
-        Fingerprint,
-        outbox::Outbox,
-    };
+    use heiko_remote::{Credentials, DotContext, Fingerprint, outbox::Outbox};
 
     use super::{driver::OutboxWriter, *};
     use crate::{

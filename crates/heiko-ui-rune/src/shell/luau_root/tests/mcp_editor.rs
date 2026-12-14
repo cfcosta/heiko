@@ -7,7 +7,7 @@ use heiko_ui_state::{
 };
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::mcp_editor::{McpEditor, finish_save, record_ack};
 
 const SECRET_CANARY: &str = "super-secret-canary-token-77319";
@@ -19,30 +19,12 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.mcp_editor then
         return mcp_editor.render(window.mcp_editor, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 fn install_mcp_editor_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), MCP_EDITOR_ROOT.into()),
-                (
-                    "mcp-editor".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/mcp-editor.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(state, MCP_EDITOR_ROOT, &["mcp-editor"]);
 }
 
 fn seed_mcp_catalog(runner: &mut RuneScreenRunner, project: &str) {
@@ -116,29 +98,6 @@ fn snapshot_props(runner: &RuneScreenRunner) -> String {
     .to_string()
 }
 
-fn resolve_control_key(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let guard = live.lock().unwrap();
-    let rendered = guard.rendered.as_ref()?;
-    let local = rendered
-        .frame
-        .bindings
-        .values()
-        .find(|local| local.key.0 == key)?;
-    let ctrl = guard.registry.control_key(rendered.mount, local)?;
-    Some(heiko_ui_tree_rune::client::control_id(&ctrl))
-}
-
-fn click_key(runner: &mut RuneScreenRunner, key: &str) {
-    let target = resolve_control_key(runner, key).unwrap_or_else(|| key.into());
-    runner.click(&target).unwrap();
-}
-
 fn set_native_text(runner: &mut RuneScreenRunner, key: &str, value: &str) {
     runner.click(key).unwrap();
     // Clear any existing content (including masked/secure fields) and type the new value.
@@ -195,9 +154,9 @@ fn client_mcp_save_two_windows_same_name_edit_during_save_reversed_replies_and_r
     assert_ne!(cap_a.view.window_id, cap_b.view.window_id);
 
     // Open Add in both windows for the same server name `temp`.
-    click_key(&mut win_a, "mcp-editor-open-add");
+    click_control(&mut win_a, "mcp-editor-open-add");
     win_a.settle();
-    click_key(&mut win_b, "mcp-editor-open-add");
+    click_control(&mut win_b, "mcp-editor-open-add");
     win_b.settle();
 
     set_native_text(&mut win_a, "mcp-editor-name-input-project.work", "temp");
@@ -214,12 +173,12 @@ fn client_mcp_save_two_windows_same_name_edit_during_save_reversed_replies_and_r
     );
 
     // Confirm and submit in window A.
-    click_key(&mut win_a, "mcp-editor-save");
+    click_control(&mut win_a, "mcp-editor-save");
     win_a.settle();
     assert_eq!(capture(&win_a).view.phase, SavePhase::Confirming);
     assert!(plugin_acts(&win_a.state_mut().take_workspace_events()).is_empty());
 
-    click_key(&mut win_a, "mcp-editor-confirm-save");
+    click_control(&mut win_a, "mcp-editor-confirm-save");
     let events_a = win_a.state_mut().take_workspace_events();
     let acts_a = plugin_acts(&events_a);
     assert_eq!(acts_a.len(), 1);
@@ -250,7 +209,7 @@ fn client_mcp_save_two_windows_same_name_edit_during_save_reversed_replies_and_r
     );
 
     // Retry in window A -> emits req_a2 with a fresh request_id.
-    click_key(&mut win_a, "mcp-editor-retry-save");
+    click_control(&mut win_a, "mcp-editor-retry-save");
     let retry_events = win_a.state_mut().take_workspace_events();
     let retry_acts = plugin_acts(&retry_events);
     assert_eq!(retry_acts.len(), 1);
@@ -283,9 +242,9 @@ fn client_mcp_save_two_windows_same_name_edit_during_save_reversed_replies_and_r
     assert_eq!(after_edit_save.view.phase, SavePhase::Idle);
 
     // Meanwhile window B submits cleanly and settles on exact match.
-    click_key(&mut win_b, "mcp-editor-save");
+    click_control(&mut win_b, "mcp-editor-save");
     win_b.settle();
-    click_key(&mut win_b, "mcp-editor-confirm-save");
+    click_control(&mut win_b, "mcp-editor-confirm-save");
     let events_b = win_b.state_mut().take_workspace_events();
     let acts_b = plugin_acts(&events_b);
     assert_eq!(acts_b.len(), 1);
@@ -307,7 +266,7 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
 
     // 1. Open Edit on `git` (which has SECRET_CANARY in its entry) and assert
     // zero secrets ever leak into View JSON or accessibility tree.
-    click_key(&mut runner, "mcp-editor-open-edit-git");
+    click_control(&mut runner, "mcp-editor-open-edit-git");
     runner.settle();
     assert!(!snapshot_props(&runner).contains(SECRET_CANARY));
     assert!(
@@ -327,7 +286,7 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
         "mcp-editor-entry-input-project.work",
         &malformed,
     );
-    click_key(&mut runner, "mcp-editor-save");
+    click_control(&mut runner, "mcp-editor-save");
     runner.settle();
     assert!(
         plugin_acts(&runner.state_mut().take_workspace_events()).is_empty()
@@ -350,9 +309,9 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
         "mcp-editor-entry-input-project.work",
         r#"{"url":"https://example.invalid/mcp"}"#,
     );
-    click_key(&mut runner, "mcp-editor-save");
+    click_control(&mut runner, "mcp-editor-save");
     runner.settle();
-    click_key(&mut runner, "mcp-editor-confirm-save");
+    click_control(&mut runner, "mcp-editor-confirm-save");
     let events = runner.state_mut().take_workspace_events();
     let acts = plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -382,7 +341,7 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
     runner.settle();
     assert_eq!(capture(&runner).view.scope, Scope::Global);
 
-    click_key(&mut runner, "mcp-editor-open-add");
+    click_control(&mut runner, "mcp-editor-open-add");
     runner.settle();
     set_native_text(&mut runner, "mcp-editor-name-input-global", "global-srv");
     set_native_text(

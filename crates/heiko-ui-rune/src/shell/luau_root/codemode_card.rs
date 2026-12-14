@@ -7,7 +7,7 @@
 //! absent results to [`SourceKind::Malformed`] without inferring success, and
 //! keeps script text strictly inert.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::codemode_card::{
@@ -35,10 +35,14 @@ use heiko_ui_state::{
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
-use serde::Deserialize;
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::codemode::StoreWritesMirror,
+    plugin_helpers::{local_ui_bool, local_ui_set_raw},
+};
 use crate::state::RuneShellState;
 
 const TOOL_NAME: &str = "codemode";
@@ -69,21 +73,17 @@ fn scoped_ui_key(run_id: &str, key: &str) -> String {
 }
 
 fn is_open(state: &RuneShellState, run_id: &str, key: &str) -> bool {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&scoped_ui_key(run_id, key)))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    local_ui_bool(state, UI_NAMESPACE, &scoped_ui_key(run_id, key))
 }
 
 fn toggle_open(state: &mut RuneShellState, run_id: &str, key: &str) {
     let next = !is_open(state, run_id, key);
-    state
-        .local_plugin_ui
-        .entry(UI_NAMESPACE)
-        .or_default()
-        .insert(scoped_ui_key(run_id, key), Value::Bool(next));
+    local_ui_set_raw(
+        state,
+        UI_NAMESPACE,
+        scoped_ui_key(run_id, key),
+        Value::Bool(next),
+    );
 }
 
 /// Mirrors `heiko_codemode::ui::wall`.
@@ -592,13 +592,6 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
         }
     }
     lines
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct StoreWritesMirror {
-    set: BTreeMap<String, Value>,
-    delete: Vec<String>,
 }
 
 fn extract_store_summary(details: Option<&Value>) -> Option<String> {

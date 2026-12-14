@@ -42,10 +42,19 @@ use heiko_ui_state::{
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::{El, col, text};
-use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::vcs::VcsPluginState,
+    plugin_helpers::{
+        local_ui_bool,
+        local_ui_remove,
+        local_ui_set_raw,
+        local_ui_str,
+    },
+};
 use crate::state::RuneShellState;
 
 const PLUGIN: &str = OWNER;
@@ -166,84 +175,6 @@ pub(super) struct VcsLanded {
     inline_diff_keys: BTreeSet<(String, String, String)>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct VcsPluginState {
-    #[serde(default)]
-    landed: Vec<RawLanding>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawLanding {
-    repo_id: String,
-    #[serde(default)]
-    repo_name: Option<String>,
-    #[serde(default)]
-    run_id: Option<String>,
-    landing_id: String,
-    #[serde(default)]
-    landing_revision: String,
-    #[serde(default = "default_landing_state")]
-    state: LandingState,
-    #[serde(default)]
-    unavailable_reason: Option<String>,
-    #[serde(default)]
-    change_count: Option<usize>,
-    #[serde(default)]
-    file_count: Option<usize>,
-    #[serde(default)]
-    changes: Vec<RawChange>,
-    #[serde(default)]
-    files: Vec<RawFile>,
-    #[serde(default)]
-    truncated: bool,
-}
-
-fn default_landing_state() -> LandingState {
-    LandingState::Ready
-}
-
-#[derive(Debug, Deserialize)]
-struct RawChange {
-    change_id: String,
-    #[serde(default)]
-    short_id: Option<String>,
-    #[serde(default)]
-    first_line: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    is_tip: Option<bool>,
-    #[serde(default)]
-    conflict: bool,
-    #[serde(default)]
-    divergent: bool,
-    #[serde(default)]
-    empty: bool,
-    #[serde(default)]
-    bookmarks: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawFile {
-    path: String,
-    #[serde(default = "default_file_kind")]
-    kind: FileKind,
-    #[serde(default)]
-    added: usize,
-    #[serde(default)]
-    removed: usize,
-    #[serde(default)]
-    conflicted: bool,
-    #[serde(default)]
-    binary: bool,
-    #[serde(default)]
-    unified: Option<String>,
-}
-
-fn default_file_kind() -> FileKind {
-    FileKind::Modified
-}
-
 fn short_change_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
@@ -306,23 +237,14 @@ fn resolve_repo_name(workspace: &HeadlessWorkspace, repo_id: &str) -> String {
 }
 
 fn is_file_expanded(state: &RuneShellState, file_key: &str) -> bool {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(file_key))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    local_ui_bool(state, UI_NAMESPACE, file_key)
 }
 
 fn read_selected_landing(
     state: &RuneShellState,
     run_id: &str,
 ) -> Option<String> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&selected_landing_ui_key(run_id)))
-        .and_then(serde_json::Value::as_str)
+    local_ui_str(state, UI_NAMESPACE, &selected_landing_ui_key(run_id))
         .map(str::to_owned)
 }
 
@@ -855,13 +777,12 @@ impl VcsLanded {
                 repo_id,
                 landing_id,
             } => {
-                let key = selected_landing_ui_key(self.run_id.0.as_ref());
-                let val = landing_selection_key(repo_id, landing_id);
-                state
-                    .local_plugin_ui
-                    .entry(UI_NAMESPACE)
-                    .or_default()
-                    .insert(key, serde_json::Value::String(val));
+                local_ui_set_raw(
+                    state,
+                    UI_NAMESPACE,
+                    selected_landing_ui_key(self.run_id.0.as_ref()),
+                    Value::String(landing_selection_key(repo_id, landing_id)),
+                );
             }
             Action::ToggleFile {
                 repo_id,
@@ -881,15 +802,15 @@ impl VcsLanded {
                     return;
                 };
                 let next_expanded = !file.expanded;
-                let ui_map =
-                    state.local_plugin_ui.entry(UI_NAMESPACE).or_default();
                 if next_expanded {
-                    ui_map.insert(
+                    local_ui_set_raw(
+                        state,
+                        UI_NAMESPACE,
                         file.file_key.clone(),
-                        serde_json::Value::Bool(true),
+                        Value::Bool(true),
                     );
                 } else {
-                    ui_map.remove(&file.file_key);
+                    local_ui_remove(state, UI_NAMESPACE, &file.file_key);
                 }
 
                 // If expanding a non-binary file without an inline or cached

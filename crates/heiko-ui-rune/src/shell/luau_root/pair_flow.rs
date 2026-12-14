@@ -11,7 +11,7 @@ use heiko_ui_state::{
 use rune::{El, col};
 
 use super::ContentFrame;
-use crate::{RuneShellState, pairing_screen};
+use crate::{RuneShellState, pairing_controls as pairing_screen};
 
 pub(super) const CONTROLS: &str = "native/pairing-controls";
 

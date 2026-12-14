@@ -18,7 +18,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const REVIEW_OPEN_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -38,7 +38,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if #items > 0 then
         return ui.stack(items)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -49,84 +49,11 @@ const REV_PLUGINS_A: &str = "9c4d10e2cccccccccccccccccccccccccccccccc";
 const REV_PLUGINS_B: &str = "9c4d10e2dddddddddddddddddddddddddddddddd";
 
 fn install_review_open_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), REVIEW_OPEN_ROOT.into()),
-                (
-                    "review-draft".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-draft.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "review-open".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/review-open.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
-}
-
-fn type_into(runner: &mut RuneScreenRunner, key: &str, suffix: &str) {
-    runner.click(key).unwrap();
-    for ch in suffix.chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
-    }
-    runner.settle();
+    install_default_root_with(
+        state,
+        REVIEW_OPEN_ROOT,
+        &["review-draft", "review-open"],
+    );
 }
 
 struct CapturedCreate {

@@ -10,7 +10,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const TOOL_OUTPUT_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -19,31 +19,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.tool_output then
         return tool_output.render(window.tool_output, nav, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_tool_output_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), TOOL_OUTPUT_ROOT.into()),
-                (
-                    "tool-output".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/tool-output.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn make_tool_card(
     call_id: &str,
@@ -72,28 +50,8 @@ fn make_tool_card(
     }
 }
 
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let client_key = client_control_id(runner, key)
-        .unwrap_or_else(|| panic!("missing client control {key:?}"));
-    runner.click(&client_key).unwrap();
+fn click_and_settle(runner: &mut RuneScreenRunner, key: &str) {
+    click_control(runner, key);
     runner.settle();
 }
 
@@ -102,14 +60,6 @@ fn find_by_key(runner: &RuneScreenRunner, key: &str) -> Option<ElementInfo> {
         .elements()
         .into_iter()
         .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
 }
 
 fn has_button_containing(runner: &RuneScreenRunner, needle: &str) -> bool {
@@ -127,7 +77,7 @@ fn client_tool_output_projects_commands_unicode_grep_listing_read_empty_and_back
     let run_id = RunId("run-tools".into());
     let mut state = RuneShellState::new_workspace(1440.0);
     state.window_size = (1440.0, 900.0);
-    install_tool_output_root(&mut state);
+    install_default_root_with(&mut state, TOOL_OUTPUT_ROOT, &["tool-output"]);
 
     let mut run =
         RunView::new(run_id.clone(), "Tools output parity", "coder", "model");
@@ -413,20 +363,20 @@ fn client_tool_output_projects_commands_unicode_grep_listing_read_empty_and_back
 
     // Expand completed command -> output lines become visible; collapse hides them.
     assert!(!has_text_substr(&runner, "alpha output"));
-    click_control(&mut runner, "tool-output-toggle-cmd-done");
+    click_and_settle(&mut runner, "tool-output-toggle-cmd-done");
     assert!(has_text_substr(&runner, "alpha output"));
     assert!(has_text_substr(&runner, "beta output"));
-    click_control(&mut runner, "tool-output-toggle-cmd-done");
+    click_and_settle(&mut runner, "tool-output-toggle-cmd-done");
     assert!(!has_text_substr(&runner, "alpha output"));
 
     // Expand long listing -> page 1 of 2; click Next -> page 2 of 2 (16 entries).
-    click_control(&mut runner, "tool-output-toggle-ls-long");
+    click_and_settle(&mut runner, "tool-output-toggle-ls-long");
     assert!(has_text_substr(&runner, "Page 1 of 2"));
     assert!(has_text_substr(&runner, "entry-000.rs/"));
-    click_control(&mut runner, "tool-output-next-ls-long");
+    click_and_settle(&mut runner, "tool-output-next-ls-long");
     assert!(has_text_substr(&runner, "Page 2 of 2"));
     assert!(has_text_substr(&runner, "entry-079.rs"));
-    click_control(&mut runner, "tool-output-prev-ls-long");
+    click_and_settle(&mut runner, "tool-output-prev-ls-long");
     assert!(has_text_substr(&runner, "Page 1 of 2"));
 
     // Read-only UI actions emit zero external WorkspaceEvents.
@@ -439,7 +389,7 @@ fn client_tool_output_isolates_late_rows_malformed_details_page_bounds_and_inert
     let run_id = RunId("run-edges".into());
     let mut state = RuneShellState::new_workspace(1280.0);
     state.window_size = (1280.0, 860.0);
-    install_tool_output_root(&mut state);
+    install_default_root_with(&mut state, TOOL_OUTPUT_ROOT, &["tool-output"]);
 
     let big_output: String = (0..200)
         .map(|i| format!("line-{i:03}"))
@@ -526,7 +476,7 @@ fn client_tool_output_isolates_late_rows_malformed_details_page_bounds_and_inert
     state.apply_host_update(&HostUpdate::Run(Box::new(run.clone())), 1);
     state.navigate_workspace(Route::Run(run_id.clone()));
 
-    let mut runner = RuneScreenRunner::new(state, (1280.0, 860.0));
+    let mut runner = desktop_runner(state);
     runner.settle();
 
     // Command string must never become a button.
@@ -551,8 +501,8 @@ fn client_tool_output_isolates_late_rows_malformed_details_page_bounds_and_inert
     }
 
     // Expand call-a and advance to page 1.
-    click_control(&mut runner, "tool-output-toggle-call-a");
-    click_control(&mut runner, "tool-output-next-call-a");
+    click_and_settle(&mut runner, "tool-output-toggle-call-a");
+    click_and_settle(&mut runner, "tool-output-next-call-a");
     assert!(has_text_substr(&runner, "Page 2 of 4"));
     assert!(has_text_substr(&runner, "line-064"));
 

@@ -8,7 +8,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const ACTIVE_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -17,34 +17,12 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.active_work then
         return active_work.render(window.active_work, window, nav)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 const TRANSCRIPT_SECRET: &str =
     "SUPER_SECRET_TRANSCRIPT_BODY_SHOULD_NEVER_LEAK";
-
-fn install_active_work_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), ACTIVE_ROOT.into()),
-                (
-                    "active-work".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/active-work.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn two_project_catalog(hide_docbert: bool) -> Catalog {
     let mut catalog = Catalog::default();
@@ -73,43 +51,6 @@ fn make_run(
             .push(Item::Text(format!("reply:{TRANSCRIPT_SECRET}")));
     }
     run
-}
-
-fn active_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing active work control {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
 }
 
 fn text_position(runner: &RuneScreenRunner, needle: &str) -> usize {
@@ -176,16 +117,10 @@ fn setup_seeded_runner(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     state.select_workspace_project(&ProjectId::from("heiko"));
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
-    install_active_work_root(&mut state);
+    install_default_root_with(&mut state, ACTIVE_ROOT, &["active-work"]);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("active work root should be installed")
-    };
-    let live = live.clone();
+    let live = live_root(&runner);
     (runner, live)
 }
 
@@ -243,7 +178,7 @@ fn client_active_work_preserves_order_owner_actions_and_cross_project_navigation
         );
 
         // Stop the remaining live run and verify exact Cancel action.
-        let stop = active_handle(&live, "active-stop-docbert-work");
+        let stop = control_handle(&live, "active-stop-docbert-work");
         live.lock().unwrap().press(runner.state_mut(), stop);
         let stop_events = runner.state_mut().take_workspace_events();
         assert!(
@@ -257,7 +192,7 @@ fn client_active_work_preserves_order_owner_actions_and_cross_project_navigation
         // Open docbert-idle by its semantic ID (even though all titles are identical!).
         runner.invalidate();
         runner.settle();
-        let open = active_handle(&live, "active-run-docbert-idle");
+        let open = control_handle(&live, "active-run-docbert-idle");
         live.lock().unwrap().press(runner.state_mut(), open);
 
         let (route, project, back_stack) =
@@ -317,8 +252,8 @@ fn client_active_work_rejects_stale_rows_after_close_or_project_hide_and_omits_t
     );
 
     // 2. Capture stale handle for docbert-wait, then close it during refresh.
-    let stale_closed_open = active_handle(&live, "active-run-docbert-wait");
-    let close_btn = active_handle(&live, "active-close-docbert-wait");
+    let stale_closed_open = control_handle(&live, "active-run-docbert-wait");
+    let close_btn = control_handle(&live, "active-close-docbert-wait");
     live.lock().unwrap().press(runner.state_mut(), close_btn);
     let close_events = runner.state_mut().take_workspace_events();
     assert!(
@@ -369,7 +304,7 @@ fn client_active_work_rejects_stale_rows_after_close_or_project_hide_and_omits_t
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
     // 4. Capture stale handle for docbert-idle, then hide docbert project during refresh.
-    let stale_hidden_open = active_handle(&live, "active-run-docbert-idle");
+    let stale_hidden_open = control_handle(&live, "active-run-docbert-idle");
     runner.state_mut().apply_host_update(
         &HostUpdate::Catalog(Box::new(two_project_catalog(true))),
         11,
@@ -406,7 +341,7 @@ fn client_active_work_renders_empty_state_when_no_runs_are_open() {
     state.select_workspace_project(&ProjectId::from("heiko"));
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
-    install_active_work_root(&mut state);
+    install_default_root_with(&mut state, ACTIVE_ROOT, &["active-work"]);
     let runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     assert!(runner.overflow_boxes().is_empty());
     assert!(has_key(&runner, "luau-window-root"));

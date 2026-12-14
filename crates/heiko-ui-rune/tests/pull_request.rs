@@ -1,7 +1,7 @@
 //! Review & ship shows every pull request in full, opens what it shows
 //! (issue #104), and asks once per answer (issue #113).
 
-use heiko_agent::tool::RunId;
+use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
@@ -12,13 +12,24 @@ use heiko_ui_state::{
         PullRequest,
         RepoPullRequest,
         Review,
+        Revisions,
     },
     route::Route,
     update::HostUpdate,
+    view::{RunStatus, RunView},
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
-use crate::common::{apply_update, has_key, text_of, type_str};
+use crate::common::{
+    apply_update,
+    button_by_label,
+    click_label,
+    has_key,
+    has_live_text,
+    install_default_root,
+    text_of,
+    type_str,
+};
 
 const BODY: &str = "Retries 429s.\n\nHonors Retry-After, capped at a minute.";
 const WEB_BODY: &str = "Shows the wait.\n\nNo retry button while it waits.";
@@ -36,17 +47,31 @@ fn screen() -> RuneScreenRunner {
         body: BODY.into(),
         draft: true,
         keep_pushing: true,
+        revisions: Revisions {
+            revision: Some("rev-api".into()),
+            ..Revisions::default()
+        },
         siblings: vec![RepoPullRequest {
             repo: "org/web".into(),
             head: "heiko/retry-after".into(),
             base: "release".into(),
             title: "Show the retry wait".into(),
             body: WEB_BODY.into(),
+            revisions: Revisions {
+                revision: Some("rev-web".into()),
+                ..Revisions::default()
+            },
             ..RepoPullRequest::default()
         }],
         ..PullRequest::default()
     };
+    let mut run_view =
+        RunView::new(run(), "Honor Retry-After", "coder", "test");
+    run_view.status = RunStatus::Finished(StopReason::Stop);
+    run_view.heads.insert("org/api".into(), "rev-api".into());
+    run_view.heads.insert("org/web".into(), "rev-web".into());
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([7; 16]));
+    ws.apply(&HostUpdate::Run(Box::new(run_view)), 1);
     ws.apply(
         &HostUpdate::PullRequest {
             run: run(),
@@ -55,10 +80,9 @@ fn screen() -> RuneScreenRunner {
         1,
     );
     ws.navigate(Route::PullRequest(run()));
-    let mut runner = RuneScreenRunner::new(
-        RuneShellState::from_workspace(ws, 1440.0),
-        (1440.0, 1400.0),
-    );
+    let mut state = RuneShellState::from_workspace(ws, 1440.0);
+    install_default_root(&mut state);
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 1400.0));
     runner.state_mut().take_workspace_events();
     runner
 }
@@ -83,10 +107,10 @@ fn host(runner: &mut RuneScreenRunner, state: PrState, now: u64) {
 #[test]
 fn every_repo_shows_its_whole_draft_and_an_edit_reaches_only_its_repo() {
     let mut runner = screen();
-    assert_eq!(
-        text_of(&runner, "pr-where-org/web").as_deref(),
-        Some("org/web (heiko/retry-after -> release)")
-    );
+    assert!(has_live_text(
+        &runner,
+        "org/web (heiko/retry-after -> release)"
+    ));
     for (repo, body) in [("org/api", BODY), ("org/web", WEB_BODY)] {
         assert_eq!(
             text_of(&runner, &format!("pr-body-{repo}")).as_deref(),
@@ -103,7 +127,7 @@ fn every_repo_shows_its_whole_draft_and_an_edit_reaches_only_its_repo() {
         .expect("web draft");
     assert!(shown.1.contains("Screenshots."), "{shown:?}");
 
-    runner.click("ship-open").expect("Open pull request");
+    click_label(&mut runner, "Open pull request");
     let sent = creates(&mut runner);
     let [
         WorkspaceEvent::CreatePullRequest {
@@ -130,10 +154,13 @@ fn every_repo_shows_its_whole_draft_and_an_edit_reaches_only_its_repo() {
 #[test]
 fn opening_shows_at_once_and_a_second_click_sends_nothing() {
     let mut runner = screen();
-    runner.click("ship-open").expect("Open pull request");
+    click_label(&mut runner, "Open pull request");
     assert_eq!(creates(&mut runner).len(), 1);
-    assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Opening"));
-    assert!(runner.click("ship-open").is_err(), "no second button");
+    assert!(has_live_text(&runner, "Opening"));
+    assert!(
+        button_by_label(&runner, "Open pull request").is_none(),
+        "no second button"
+    );
     assert!(creates(&mut runner).is_empty());
     assert!(
         !has_key(&runner, "pr-body-org/api")
@@ -144,10 +171,10 @@ fn opening_shows_at_once_and_a_second_click_sends_nothing() {
     // The host acknowledges late, then fails: writing again is offered.
     host(&mut runner, PrState::Creating, 2);
     assert!(creates(&mut runner).is_empty());
-    assert!(!has_key(&runner, "ship-open"));
+    assert!(button_by_label(&runner, "Open pull request").is_none());
     host(&mut runner, PrState::Failed("push rejected".into()), 3);
-    assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Failed"));
-    assert!(has_key(&runner, "ship-write"));
+    assert!(has_live_text(&runner, "Failed"));
+    assert!(button_by_label(&runner, "Write again").is_some());
 
     // It opens: the result shows, and nothing opens it again.
     host(
@@ -161,6 +188,6 @@ fn opening_shows_at_once_and_a_second_click_sends_nothing() {
         },
         4,
     );
-    assert!(has_key(&runner, "pr-github-btn"));
-    assert!(!has_key(&runner, "ship-open"));
+    assert!(button_by_label(&runner, "Open on GitHub").is_some());
+    assert!(button_by_label(&runner, "Open pull request").is_none());
 }

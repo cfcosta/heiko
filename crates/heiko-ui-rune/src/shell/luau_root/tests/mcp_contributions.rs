@@ -18,7 +18,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 
 const SECRET_CANARY: &str = "mcp-contrib-env-secret-canary-88241";
 const HEADER_CANARY: &str = "tok-contrib-header-canary-55190";
@@ -60,25 +60,11 @@ end }
 "#;
 
 fn install_mcp_contributions_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), MCP_CONTRIBUTIONS_ROOT.into()),
-                (
-                    "mcp-contributions".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/mcp-contributions.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(
+        state,
+        MCP_CONTRIBUTIONS_ROOT,
+        &["mcp-contributions"],
+    );
 }
 
 fn mcp_plugin_acts(events: &[WorkspaceEvent]) -> Vec<&Value> {
@@ -223,39 +209,6 @@ fn assert_no_secrets_leaked(
             );
         }
     }
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|l| l.contains(needle)))
-    })
-}
-
-fn client_control_id(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        return None;
-    };
-    let live = live.lock().unwrap();
-    let rendered = live.rendered.as_ref()?;
-    let local = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    let _handle = live.registry.handle(rendered.mount, &local)?;
-    let control_key = live.registry.control_key(rendered.mount, &local)?;
-    Some(control_id(&control_key))
-}
-
-fn click_key(runner: &mut RuneScreenRunner, key: &str) {
-    let target = client_control_id(runner, key).unwrap_or_else(|| key.into());
-    runner
-        .click(&target)
-        .unwrap_or_else(|e| panic!("click {key}: {e:?}"));
 }
 
 #[test]
@@ -419,10 +372,10 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
         );
     }
 
-    assert!(has_text(&runner, "alpha · search"));
-    assert!(has_text(&runner, "beta · search"));
-    assert!(has_text(&runner, "docs asks to start"));
-    assert!(has_text(&runner, "heiko-mcp"));
+    assert!(has_text_substr(&runner, "alpha · search"));
+    assert!(has_text_substr(&runner, "beta · search"));
+    assert!(has_text_substr(&runner, "docs asks to start"));
+    assert!(has_text_substr(&runner, "heiko-mcp"));
 
     // Bounded phone layout: every visible element fits within 390px width.
     for el in runner.elements() {
@@ -439,7 +392,7 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
 
     // Approve pending Inbox item emits exact Act::Approve.
     runner.state_mut().take_workspace_events();
-    click_key(&mut runner, "mcp-approve:docs:hash-docs-1");
+    click_control(&mut runner, "mcp-approve:docs:hash-docs-1");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -449,7 +402,7 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
     assert_eq!(acts[0]["hash"], "hash-docs-1");
 
     // Defer pending Inbox item emits exact Act::Later.
-    click_key(&mut runner, "mcp-defer:docs:hash-docs-1");
+    click_control(&mut runner, "mcp-defer:docs:hash-docs-1");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -459,7 +412,7 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
     assert_eq!(acts[0]["hash"], "hash-docs-1");
 
     // Reconnect alpha emits exact Act::Reconnect.
-    click_key(&mut runner, "mcp-test-reconnect-alpha");
+    click_control(&mut runner, "mcp-test-reconnect-alpha");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -468,7 +421,7 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
     assert_eq!(acts[0]["server"], "alpha");
 
     // Sign in beta emits exact Act::SignIn.
-    click_key(&mut runner, "mcp-test-signin-beta");
+    click_control(&mut runner, "mcp-test-signin-beta");
     let events = runner.state_mut().take_workspace_events();
     let acts = mcp_plugin_acts(&events);
     assert_eq!(acts.len(), 1);
@@ -477,7 +430,7 @@ fn client_mcp_contributions_same_named_tools_pending_inbox_status_deep_link_and_
     assert_eq!(acts[0]["server"], "beta");
 
     // Sidebar deep link navigates to the project's MCP Servers page.
-    click_key(&mut runner, "mcp-sidebar-servers");
+    click_control(&mut runner, "mcp-sidebar-servers");
     let route = runner.state().with_workspace(|ws| ws.route().clone());
     match route {
         Route::Plugin {

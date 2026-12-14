@@ -43,7 +43,7 @@ use super::{
     canonical_digest as digest,
     display_capped as capped,
     scoped_plugin,
-    transcript_page::logical_item_id,
+    transcript_page::{logical_item_id, unique_item_id},
 };
 use crate::{
     DesktopAction,
@@ -58,6 +58,7 @@ const MAX_TEXT_BYTES: usize = 4096;
 const MAX_PREVIEW_BYTES: usize = 512;
 const MAX_LABEL_BYTES: usize = 256;
 const MAX_URL_BYTES: usize = 2048;
+const MAX_ROWS: usize = 64;
 
 #[derive(PartialEq)]
 struct RichSlot {
@@ -247,6 +248,16 @@ fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Link> {
         .collect()
 }
 
+fn push_preview_chunk(out: &mut String, raw: &str) {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(trimmed);
+    }
+}
+
 fn collect_plain_preview(blocks: &[Block], out: &mut String) {
     for block in blocks {
         if out.len() >= MAX_PREVIEW_BYTES {
@@ -254,22 +265,9 @@ fn collect_plain_preview(blocks: &[Block], out: &mut String) {
         }
         match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                let text = markdown::plain(inline);
-                if !text.trim().is_empty() {
-                    if !out.is_empty() {
-                        out.push(' ');
-                    }
-                    out.push_str(text.trim());
-                }
+                push_preview_chunk(out, &markdown::plain(inline));
             }
-            Block::Code { text, .. } => {
-                if !text.trim().is_empty() {
-                    if !out.is_empty() {
-                        out.push(' ');
-                    }
-                    out.push_str(text.trim());
-                }
-            }
+            Block::Code { text, .. } => push_preview_chunk(out, text),
             Block::List { items, .. } => {
                 for item in items {
                     collect_plain_preview(item, out);
@@ -278,23 +276,11 @@ fn collect_plain_preview(blocks: &[Block], out: &mut String) {
             Block::Quote(quoted) => collect_plain_preview(quoted, out),
             Block::Table { head, rows, .. } => {
                 for cell in head {
-                    let text = markdown::plain(cell);
-                    if !text.trim().is_empty() {
-                        if !out.is_empty() {
-                            out.push(' ');
-                        }
-                        out.push_str(text.trim());
-                    }
+                    push_preview_chunk(out, &markdown::plain(cell));
                 }
                 for row in rows {
                     for cell in row {
-                        let text = markdown::plain(cell);
-                        if !text.trim().is_empty() {
-                            if !out.is_empty() {
-                                out.push(' ');
-                            }
-                            out.push_str(text.trim());
-                        }
+                        push_preview_chunk(out, &markdown::plain(cell));
                     }
                 }
             }
@@ -326,24 +312,35 @@ fn source_label(raw: &str) -> String {
     capped(&label, MAX_LABEL_BYTES)
 }
 
-fn unique_row_id(
-    run_id: &RunId,
-    item: &Item,
-    seen_ids: &mut BTreeSet<String>,
-) -> String {
-    let base = logical_item_id(run_id, item);
-    if seen_ids.insert(base.clone()) {
-        base
-    } else {
-        let mut suffix = 1usize;
-        loop {
-            let candidate = format!("{base}:dup{suffix}");
-            if seen_ids.insert(candidate.clone()) {
-                break candidate;
-            }
-            suffix += 1;
-        }
-    }
+fn push_assistant_row(
+    id: String,
+    body: &str,
+    row_digests: &mut Vec<String>,
+    rich_slots: &mut BTreeMap<String, RichSlot>,
+    rows: &mut Vec<TextRow>,
+) {
+    let blocks = markdown::blocks(body);
+    let preview = plain_preview(&blocks);
+    let links = extract_links(&blocks, &id);
+    let slot = rich_slot(&id);
+    row_digests.push(id.clone());
+    rich_slots.insert(
+        slot.clone(),
+        RichSlot {
+            row_id: id.clone(),
+            row_revision: String::new(),
+            body: body.to_owned(),
+        },
+    );
+    rows.push(TextRow {
+        id,
+        revision: String::new(),
+        kind: TextRowKind::Assistant {
+            preview,
+            rich_slot: slot,
+            links,
+        },
+    });
 }
 
 impl TranscriptText {
@@ -352,7 +349,11 @@ impl TranscriptText {
             let Route::Run(_) = workspace.route() else {
                 return None;
             };
-            let run = workspace.selected_client_run().run()?.clone();
+            let run = workspace.selected_client_run().run()?;
+            if run.items.len() > MAX_ROWS {
+                return None;
+            }
+            let run = run.clone();
             let project_id = workspace
                 .active_project_id()
                 .map(|id| id.as_str().to_owned());
@@ -370,7 +371,8 @@ impl TranscriptText {
         let mut row_digests = Vec::new();
 
         for (idx, item) in run.items.iter().enumerate() {
-            let id = unique_row_id(&run.id, item, &mut seen_ids);
+            let id =
+                unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
             match item {
                 Item::User(body) if !body.trim().is_empty() => {
                     let at_msg = AtMessage {
@@ -407,53 +409,22 @@ impl TranscriptText {
                     });
                 }
                 Item::Text(body) | Item::Heiko(body) => {
-                    let blocks = markdown::blocks(body);
-                    let preview = plain_preview(&blocks);
-                    let links = extract_links(&blocks, &id);
-                    let slot = rich_slot(&id);
-                    row_digests.push(id.clone());
-                    rich_slots.insert(
-                        slot.clone(),
-                        RichSlot {
-                            row_id: id.clone(),
-                            row_revision: String::new(),
-                            body: body.clone(),
-                        },
-                    );
-                    rows.push(TextRow {
+                    push_assistant_row(
                         id,
-                        revision: String::new(),
-                        kind: TextRowKind::Assistant {
-                            preview,
-                            rich_slot: slot,
-                            links,
-                        },
-                    });
+                        body,
+                        &mut row_digests,
+                        &mut rich_slots,
+                        &mut rows,
+                    );
                 }
                 Item::Plugin(note) => {
-                    let body = &note.text;
-                    let blocks = markdown::blocks(body);
-                    let preview = plain_preview(&blocks);
-                    let links = extract_links(&blocks, &id);
-                    let slot = rich_slot(&id);
-                    row_digests.push(id.clone());
-                    rich_slots.insert(
-                        slot.clone(),
-                        RichSlot {
-                            row_id: id.clone(),
-                            row_revision: String::new(),
-                            body: body.clone(),
-                        },
-                    );
-                    rows.push(TextRow {
+                    push_assistant_row(
                         id,
-                        revision: String::new(),
-                        kind: TextRowKind::Assistant {
-                            preview,
-                            rich_slot: slot,
-                            links,
-                        },
-                    });
+                        &note.text,
+                        &mut row_digests,
+                        &mut rich_slots,
+                        &mut rows,
+                    );
                 }
                 Item::Retry {
                     attempt,

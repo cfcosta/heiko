@@ -139,12 +139,9 @@ impl IssueDetail {
             }
         }
 
-        let waits_on: Vec<DepLink> = found_issue
-            .as_ref()
-            .map(|issue| {
-                issue
-                    .waits_on
-                    .iter()
+        let map_deps =
+            |deps: &[heiko_ui_plugin::points::IssueRef]| -> Vec<DepLink> {
+                deps.iter()
                     .map(|dep| DepLink {
                         id: dep.id.clone(),
                         title: if dep.title.is_empty() {
@@ -154,25 +151,14 @@ impl IssueDetail {
                         },
                     })
                     .collect()
-            })
+            };
+        let waits_on = found_issue
+            .as_ref()
+            .map(|issue| map_deps(&issue.waits_on))
             .unwrap_or_default();
-
-        let blocks: Vec<DepLink> = found_issue
+        let blocks = found_issue
             .as_ref()
-            .map(|issue| {
-                issue
-                    .blocks
-                    .iter()
-                    .map(|dep| DepLink {
-                        id: dep.id.clone(),
-                        title: if dep.title.is_empty() {
-                            dep.id.clone()
-                        } else {
-                            display(&dep.title, 180)
-                        },
-                    })
-                    .collect()
-            })
+            .map(|issue| map_deps(&issue.blocks))
             .unwrap_or_default();
 
         let prs: Vec<PrLink> = found_issue
@@ -275,7 +261,7 @@ impl IssueDetail {
         if let (Some((plugin, edit_action)), Some(issue)) =
             (&self.keeper, &self.found_issue)
         {
-            stack = stack.child(crate::issues_screen::issue_triage_bar(
+            stack = stack.child(crate::issue_controls::issue_triage_bar(
                 plugin,
                 edit_action.as_deref(),
                 &self.project,
@@ -285,7 +271,7 @@ impl IssueDetail {
             has_any = true;
         }
         for (plugin, proposed) in &self.matching_moves {
-            stack = stack.child(crate::issues_screen::proposed_moves_view(
+            stack = stack.child(crate::issue_controls::proposed_moves_view(
                 plugin,
                 &self.project,
                 std::slice::from_ref(proposed),
@@ -368,7 +354,9 @@ impl IssueDetail {
                     {
                         return;
                     }
-                    crate::issues_screen::open_issue_edit(state, plugin, &head);
+                    crate::issue_controls::open_issue_edit(
+                        state, plugin, &head,
+                    );
                 }
             }
         }

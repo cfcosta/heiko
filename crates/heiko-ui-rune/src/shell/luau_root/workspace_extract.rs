@@ -12,12 +12,15 @@ use heiko_ui_client::workspace_extract::{
     View,
 };
 use heiko_ui_state::{
-    models::{ModelChoice, Speed},
     project_workspace::{ProjectWorkspaceIntent, WorkspaceExtractOutcome},
     route::Route,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{CapturedWorkspace, capture_workspace_vm, map_model_ref},
+};
 use crate::{RuneShellState, state::resolve_workspace_project_id};
 
 /// Tracks the latest native extraction request ID issued per project so
@@ -55,54 +58,30 @@ pub(super) struct WorkspaceExtract {
     pub(super) view: View,
 }
 
-fn speed_wire_name(speed: Speed) -> &'static str {
-    match speed {
-        Speed::Standard => "standard",
-        Speed::Fast => "fast",
-        Speed::Ultrafast => "ultrafast",
-    }
-}
-
-fn model_ref(choice: &ModelChoice) -> ModelRef {
-    ModelRef {
-        model: display(&choice.model, 128),
-        effort: choice.effort.label().to_owned(),
-        speed: speed_wire_name(choice.speed).to_owned(),
-    }
-}
-
 impl WorkspaceExtract {
     pub(super) fn capture(
         state: &RuneShellState,
         tracker: &Tracker,
     ) -> Option<Self> {
-        let (is_workspace, snapshot_revision, pending_extract) = state
-            .with_workspace(|ws| {
-                let is_workspace = matches!(ws.route(), Route::Workspace);
-                let proj = resolve_workspace_project_id(ws);
-                let rev = proj
-                    .as_ref()
-                    .and_then(|id| ws.project_workspace(id))
-                    .map(|snap| snap.revision)
-                    .unwrap_or(0);
-                let pending = proj
-                    .as_ref()
-                    .and_then(|id| ws.project_workspace_view(id))
-                    .and_then(|view| view.pending_extract.clone());
-                (is_workspace, rev, pending)
-            });
-        if !is_workspace {
-            return None;
-        }
-
-        let vm = crate::workspace_screen::view_model_for(state);
-        let project = vm
-            .project
-            .as_ref()
-            .map(|id| id.0.clone())
-            .unwrap_or_default();
+        let CapturedWorkspace {
+            vm,
+            project,
+            snapshot_revision,
+            ..
+        } = capture_workspace_vm(state, None)?;
+        let pending_extract = state.with_workspace(|ws| {
+            resolve_workspace_project_id(ws)
+                .and_then(|id| ws.project_workspace_view(&id))
+                .and_then(|view| view.pending_extract.clone())
+        });
         let choice = state.active_model_choice();
-        let model = (!choice.model.is_empty()).then(|| model_ref(&choice));
+        let model = (!choice.model.is_empty()).then(|| {
+            map_model_ref(&choice, |model, effort, speed| ModelRef {
+                model,
+                effort,
+                speed,
+            })
+        });
 
         let (phase, request_id, created_run, created_title, file_count, error) =
             if let Some(pending) = pending_extract {

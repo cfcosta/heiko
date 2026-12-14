@@ -13,7 +13,7 @@ use heiko_ui_state::{
     view::RunView,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::outputs_read::{OutputsRead, OutputsReadState};
 
 const OUTPUTS_ROOT: &str = r#"
@@ -23,7 +23,7 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     if window.outputs_read then
         return outputs_read.render(window.outputs_read, window, nav)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -32,25 +32,7 @@ const DIGEST_SECRET: &str = "digest-secret-never-expose-306";
 const HOST_PATH_SECRET: &str = "/home/alice/private-machine/Downloads";
 
 fn install_outputs_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), OUTPUTS_ROOT.into()),
-                (
-                    "outputs-read".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/outputs-read.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
+    install_default_root_with(state, OUTPUTS_ROOT, &["outputs-read"]);
 }
 
 fn outputs_route(project: &str) -> Route {
@@ -113,35 +95,6 @@ fn two_project_catalog() -> Catalog {
     catalog.projects.push(Project::new("work", "Work", []));
     catalog.projects.push(Project::new("other", "Other", []));
     catalog
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing outputs control {key:?}"))
-}
-
-fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
-fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref() == Some(needle)
-                || el.label.as_deref() == Some(needle))
-    })
 }
 
 fn text_position(runner: &RuneScreenRunner, needle: &str) -> usize {
@@ -228,13 +181,7 @@ fn setup_seeded_runner(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     install_outputs_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (width, 900.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("outputs root should be installed")
-    };
-    let live = live.clone();
+    let live = live_root(&runner);
     (runner, live)
 }
 

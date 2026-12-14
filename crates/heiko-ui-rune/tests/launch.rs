@@ -13,7 +13,16 @@ use heiko_ui_state::{
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
-use crate::common::{DESKTOP, has_key, make_workspace_runner, route};
+use crate::common::{
+    DESKTOP,
+    button_by_label,
+    click_label,
+    has_live_text,
+    has_text_substr,
+    install_default_root,
+    make_workspace_runner,
+    route,
+};
 
 pub(crate) fn catalog() -> Catalog {
     Catalog {
@@ -77,9 +86,10 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
     let mut b = client(2);
 
     let ra = submit(&mut a, "prompt A");
+    a.invalidate();
     a.settle();
     assert!(
-        has_key(&a, &format!("launch-{ra}")),
+        has_live_text(&a, "prompt A") && has_live_text(&a, "Starting…"),
         "A shows its pending launch"
     );
     assert_eq!(a.state().composer_text(), "");
@@ -94,15 +104,20 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
         a.state_mut().apply_host_update(&update, 10);
         b.state_mut().apply_host_update(&update, 10);
     }
+    a.invalidate();
     a.settle();
     assert_eq!(route(&a), Route::NewRun, "A does not open B's or C's run");
-    assert!(has_key(&a, &format!("launch-{ra}")), "A still waits");
+    assert!(
+        has_live_text(&a, "prompt A") && has_live_text(&a, "Starting…"),
+        "A still waits"
+    );
     assert_eq!(route(&b), Route::Run(RunId("run-b".into())));
 
     // A's reply comes last.
     let update = started("run-a", "heiko", Some(&ra));
     a.state_mut().apply_host_update(&update, 11);
     b.state_mut().apply_host_update(&update, 11);
+    a.invalidate();
     a.settle();
     assert_eq!(route(&a), Route::Run(RunId("run-a".into())));
     assert_eq!(route(&b), Route::Run(RunId("run-b".into())));
@@ -117,9 +132,10 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
         ((), ws.select_project(&ProjectId::from("docbert")))
     });
     a.state_mut().navigate_workspace(Route::NewRun);
+    a.invalidate();
     a.settle();
     assert!(
-        !has_key(&a, &format!("launch-{ra}")),
+        !has_live_text(&a, "prompt A"),
         "heiko's launch is not shown on docbert's New run"
     );
     a.state_mut()
@@ -149,11 +165,12 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
     let ra = submit(&mut a, "prompt A");
     assert!(a.state().composer_images.is_empty());
     a.state_mut().apply_host_update(&failed(&ra), 10);
+    a.invalidate();
     a.settle();
-    assert!(has_key(&a, &format!("launch-reason-{ra}")), "shows why");
+    assert!(has_live_text(&a, "Could not start the run"), "shows why");
 
     // Retry sends the same launch, text and image, once.
-    a.click(&format!("launch-retry-{ra}")).expect("Retry");
+    click_label(&mut a, "Retry");
     let events = a.state_mut().take_workspace_events();
     assert!(
         matches!(
@@ -163,18 +180,21 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
         ),
         "{events:?}"
     );
+    a.invalidate();
     a.settle();
-    assert!(!has_key(&a, &format!("launch-retry-{ra}")), "pending again");
+    assert!(button_by_label(&a, "Retry").is_none(), "pending again");
 
     // Rejected again; the person typed something newer meanwhile.
     a.state_mut().apply_host_update(&failed(&ra), 11);
     a.set_composer("newer idea");
+    a.invalidate();
     a.settle();
-    a.click(&format!("launch-edit-{ra}")).expect("Edit");
+    click_label(&mut a, "Edit");
+    a.invalidate();
     a.settle();
     assert_eq!(a.state().composer_text(), "newer idea\n\nprompt A");
     assert_eq!(a.state().composer_images.len(), 1, "the image is back");
-    assert!(!has_key(&a, &format!("launch-{ra}")));
+    assert!(!has_live_text(&a, "prompt A"));
 }
 
 #[test]
@@ -185,9 +205,10 @@ fn a_successful_launch_consumes_the_draft_once() {
         .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
     assert_eq!(route(&a), Route::Run(RunId("run-a".into())));
     a.state_mut().navigate_workspace(Route::NewRun);
+    a.invalidate();
     a.settle();
     assert_eq!(a.state().composer_text(), "", "the draft stays consumed");
-    assert!(!has_key(&a, &format!("launch-{ra}")));
+    assert!(!has_live_text(&a, "prompt A"));
 }
 
 fn issue_label(runner: &RuneScreenRunner) -> Option<String> {
@@ -261,16 +282,16 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
         2,
     );
     ws.navigate(Route::Setup(SetupStep::Ready));
-    let mut runner = RuneScreenRunner::new(
-        RuneShellState::from_workspace(ws, 1440.0),
-        (1440.0, 900.0),
-    );
+    let mut state = RuneShellState::from_workspace(ws, 1440.0);
+    install_default_root(&mut state);
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
     runner.state_mut().take_workspace_events();
     // Typed, as the field does.
     runner.state_mut().setup_first_task.edit =
         rune::TextEdit::new("Add a health check".to_owned());
+    runner.invalidate();
     runner.settle();
-    runner.click("first-run").expect("Start run");
+    click_label(&mut runner, "Start run");
     let events = runner.state_mut().take_workspace_events();
     assert!(
         !events
@@ -278,15 +299,16 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
             .any(|e| matches!(e, WorkspaceEvent::NewRun { .. })),
         "nothing starts in heiko while fresh clones: {events:?}"
     );
-    assert!(has_key(&runner, "first-run-waiting"));
+    assert!(has_text_substr(&runner, "finishes cloning"));
     assert_eq!(runner.state().setup_first_task.text(), "Add a health check");
 
     // The clone fails, then a retry clones it, then the catalog lists it.
     runner
         .state_mut()
         .apply_host_update(&clone(CloneState::Failed("net".into()), false), 3);
+    runner.invalidate();
     runner.settle();
-    assert!(has_key(&runner, "first-run-waiting"));
+    assert!(has_text_substr(&runner, "did not clone"));
     runner
         .state_mut()
         .apply_host_update(&clone(CloneState::Ready, true), 4);

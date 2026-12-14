@@ -21,15 +21,24 @@ use heiko_ui_client::agent_panel::{
 use heiko_ui_state::{
     route::Route,
     view::Item,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::agents::{
+        AgentData,
+        PLUGIN,
+        StatusData,
+        VersionData,
+        project_agent_name,
+        read_overview,
+    },
+    plugin_helpers::emit_plugin_act,
+};
 use crate::{ShellAction, state::RuneShellState};
-
-const PLUGIN: &str = "heiko-agents";
 
 const EVENT_KINDS: [&str; 9] = [
     "schedule",
@@ -42,104 +51,6 @@ const EVENT_KINDS: [&str; 9] = [
     "answer",
     "scheduled",
 ];
-
-/// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
-/// Intentionally omits `secrets`, actor objects, and any internal diagnostic
-/// fields so private data can never enter the client snapshot.
-#[derive(Debug, Default, Deserialize)]
-struct OverviewData {
-    #[serde(default)]
-    agents: Vec<AgentData>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentData {
-    name: String,
-    #[serde(default)]
-    status: StatusData,
-    #[serde(default)]
-    versions: Vec<VersionData>,
-    #[serde(default)]
-    used_today: u64,
-    #[serde(default)]
-    cap_today: u64,
-    #[serde(default)]
-    queued: usize,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    effort: String,
-    #[serde(default)]
-    chat: Option<String>,
-    #[serde(default)]
-    sandbox: Option<String>,
-    #[serde(default)]
-    notices: Vec<NoticeStub>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum StatusData {
-    #[default]
-    Waiting,
-    Working,
-    Paused,
-    AtCap,
-    Broken {
-        #[serde(default)]
-        error: String,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-struct TestResultData {
-    #[serde(default)]
-    passed: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct VersionData {
-    #[serde(default)]
-    commit: String,
-    #[serde(default)]
-    summary: String,
-    #[serde(default)]
-    tests: Vec<TestResultData>,
-    #[serde(default)]
-    live: bool,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-/// Minimal stub for counting pending notices without copying private payload.
-#[derive(Debug, Deserialize)]
-struct NoticeStub {
-    #[serde(default)]
-    id: String,
-}
-
-fn read_overview(workspace: &HeadlessWorkspace) -> Option<OverviewData> {
-    let raw = workspace.synced.catalog.plugin_data.get(PLUGIN)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn project_agent_name(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| project.id.as_str() == project_id)
-        .and_then(|project| project.plugins.get(PLUGIN))
-        .and_then(|value| value.json().get("agent"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-}
 
 fn status_kind(status: &StatusData) -> StatusKind {
     match status {
@@ -403,45 +314,24 @@ impl AgentPanel {
 
         match &binding.action {
             Action::Pause { agent } => {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "pause",
-                            "agent": agent,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({ "act": "pause", "agent": agent }),
                 );
             }
             Action::Resume { agent } => {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "resume",
-                            "agent": agent,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({ "act": "resume", "agent": agent }),
                 );
             }
             Action::AllowMore { agent } => {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "allow_more",
-                            "agent": agent,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: None,
-                    },
+                emit_plugin_act(
+                    state,
+                    PLUGIN,
+                    json!({ "act": "allow_more", "agent": agent }),
                 );
             }
             Action::OpenDetails {} => {

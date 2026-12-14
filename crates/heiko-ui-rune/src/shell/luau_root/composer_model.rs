@@ -142,29 +142,20 @@ impl ComposerModel {
         }
 
         match &binding.action {
-            Action::Toggle { menu } => match menu {
-                Menu::Model => {
-                    state.apply(ShellAction::ToggleComposerPopover(
-                        ComposerPopover::Model,
-                    ));
-                    true
-                }
-                Menu::Effort => {
-                    state.apply(ShellAction::ToggleComposerPopover(
-                        ComposerPopover::Effort,
-                    ));
-                    true
-                }
-                Menu::Speed => {
-                    if !live.view.show_speed {
-                        return false;
+            Action::Toggle { menu } => {
+                let popover = match menu {
+                    Menu::Model => ComposerPopover::Model,
+                    Menu::Effort => ComposerPopover::Effort,
+                    Menu::Speed => {
+                        if !live.view.show_speed {
+                            return false;
+                        }
+                        ComposerPopover::Speed
                     }
-                    state.apply(ShellAction::ToggleComposerPopover(
-                        ComposerPopover::Speed,
-                    ));
-                    true
-                }
-            },
+                };
+                state.apply(ShellAction::ToggleComposerPopover(popover));
+                true
+            }
             Action::SelectModel { id, provider } => {
                 if !state
                     .models

@@ -9,7 +9,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::*;
+use super::{harness::*, *};
 use crate::state::SteeringDelivery;
 
 const STEER_ROOT: &str = r#"
@@ -22,96 +22,12 @@ return ui.root { id = "window", render = function(window, nav, body)
             return ui.stack({ steer_ui })
         end
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
 fn install_run_steer_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), STEER_ROOT.into()),
-                (
-                    "run-steer".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-steer.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn live_root(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed run-steer Luau root");
-    };
-    Arc::clone(live)
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let guard = live.lock().unwrap();
-    let current = guard.rendered.as_ref().unwrap();
-    guard
-        .registry
-        .handle(
-            current.mount,
-            &LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap_or_else(|| panic!("missing control handle {key:?}"))
-}
-
-fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let guard = live.lock().unwrap();
-    let Some(current) = guard.rendered.as_ref() else {
-        return false;
-    };
-    guard
-        .registry
-        .handle(
-            current.mount,
-            &LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .is_some()
-}
-
-fn has_text(runner: &RuneScreenRunner, expected: &str) -> bool {
-    runner
-        .elements()
-        .into_iter()
-        .any(|el| !el.exiting && el.text.as_deref() == Some(expected))
-}
-
-fn button_by_label(
-    runner: &RuneScreenRunner,
-    label: &str,
-) -> Option<ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let key = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"))
-        .key
-        .expect("button key");
-    runner.click(&key).unwrap();
+    install_default_root_with(state, STEER_ROOT, &["run-steer"]);
 }
 
 fn submit_steer(state: &mut RuneShellState, text: &str) -> String {

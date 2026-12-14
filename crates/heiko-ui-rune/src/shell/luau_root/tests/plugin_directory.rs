@@ -2,7 +2,7 @@ use heiko_ui_client::plugin_directory::Action;
 use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 
 fn inventory(digest: &str) -> Catalog {
     let mut catalog = Catalog {
@@ -72,13 +72,7 @@ end }
         .unwrap_or_else(|failure| panic!("{failure}"));
     state.install_local_root(root).unwrap();
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected the Luau directory");
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     let stale = {
         let live = live.lock().unwrap();
         let rendered = live.rendered.as_ref().unwrap();

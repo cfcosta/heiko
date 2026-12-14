@@ -1,6 +1,5 @@
 use heiko_ui_client::{
     binding::{LocalControl, Owner},
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     composer_media::{Action, Binding},
     plan::NodeKey,
 };
@@ -24,6 +23,7 @@ use super::{
         PasteTarget,
         sanitize_label,
     },
+    harness::*,
     *,
 };
 use crate::ComposerImage;
@@ -50,31 +50,7 @@ fn sample_png() -> ClipboardImage {
 }
 
 fn mount_composer_package(state: &mut RuneShellState, package: &str) {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(COMPOSER_PACKAGE_SOURCE.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        COMPOSER_PACKAGE_SOURCE.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    let archive = Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap();
+    let archive = verified_bundle(package, COMPOSER_PACKAGE_SOURCE);
     state
         .mount_client_child_package(
             &archive,

@@ -6,13 +6,13 @@ use heiko_ui_state::project_workspace::{
     ProjectWorkspaceViewModel,
 };
 
-use super::*;
+use super::{harness::*, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(window, nav, body)
+return ui.root { id = "window", render = function(window, nav)
     local view = window.workspace_repositories
-    if not view then return body end
+    if not view then return ui.stack({}) end
     local buttons = { ui.button("All repositories", nav.workspace_repository(), "all") }
     for _, repo in ipairs(view.repositories) do
         local control = ui.button("Filter " .. repo, nav.workspace_repository(repo), "repo:" .. repo)
@@ -97,44 +97,19 @@ fn client_workspace_intent_reuses_the_actual_workspace_filter_on_disconnected_wi
             &choice("workspace-filter"),
         )
         .unwrap();
-        let mut native =
-            RuneScreenRunner::new(disconnected(width), (width, 900.0));
-        let ActiveRoot::Installed {
-            client: Some(live), ..
-        } = &client.state().window_root
-        else {
-            panic!("installed root");
-        };
-        let live = Arc::clone(live);
-        let binding = |key: &str| {
-            let live = live.lock().unwrap();
-            let current = live.rendered.as_ref().unwrap();
-            live.registry
-                .handle(
-                    current.mount,
-                    &heiko_ui_client::binding::LocalControl {
-                        key: NodeKey(key.to_owned()),
-                        entity: None,
-                    },
-                )
-                .unwrap()
-        };
-        assert_eq!(selected(&client), selected(&native));
-        for (native_key, label) in [
-            ("ws-filter-repo-api", "Filter api"),
-            ("ws-filter-repo-web", "Filter web"),
-            ("ws-filter-repo-all", "All repositories"),
+        let live = live_root(&client);
+        assert!(selected(&client).repo_filter.is_none());
+        for (expected, label) in [
+            (Some("api".to_owned()), "Filter api"),
+            (Some("web".to_owned()), "Filter web"),
+            (None, "All repositories"),
         ] {
-            native.click(native_key).unwrap();
             click(&mut client, label);
-            assert_eq!(selected(&client), selected(&native));
-            let applied = [selected(&native).repo_filter];
-            assert_eq!(filter_dispatches(&mut native), applied);
-            assert_eq!(filter_dispatches(&mut client), applied);
-            assert!(native.state_mut().take_workspace_events().is_empty());
+            assert_eq!(selected(&client).repo_filter, expected);
+            assert_eq!(filter_dispatches(&mut client), [expected]);
             assert!(client.state_mut().take_workspace_events().is_empty());
         }
-        let older = binding("repo:api");
+        let older = control_handle(&live, "repo:api");
         refresh(client.state_mut(), 11, &["api", "web"]);
         live.lock().unwrap().press(client.state_mut(), older);
         assert!(
@@ -143,7 +118,7 @@ fn client_workspace_intent_reuses_the_actual_workspace_filter_on_disconnected_wi
         );
         client.invalidate();
         client.settle();
-        let old_project = binding("repo:api");
+        let old_project = control_handle(&live, "repo:api");
         client.state_mut().select_workspace_project(&"home".into());
         client.state_mut().take_workspace_events();
         live.lock().unwrap().press(client.state_mut(), old_project);

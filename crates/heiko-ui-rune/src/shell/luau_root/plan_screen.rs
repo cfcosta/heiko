@@ -25,7 +25,11 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::emit_plugin_act,
+};
 use crate::state::{RuneShellState, ShellLayout};
 
 pub(super) const STEPS_SLOT: &str = "native/plan-plugin-steps";
@@ -327,15 +331,14 @@ impl PlanScreen {
         if step_els.is_empty() {
             return None;
         }
-        let mut stack = rune::col()
-            .key("plan-plugin-steps")
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(2.0));
-        for step_el in step_els {
-            stack = stack.child(step_el);
-        }
-        Some(stack)
+        Some(
+            rune::col()
+                .key("plan-plugin-steps")
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .children(step_els),
+        )
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -389,20 +392,16 @@ impl PlanScreen {
                                 &origin,
                             );
                         } else {
-                            state.pending_workspace_events.push(
-                                WorkspaceEvent::PluginAct {
-                                    plugin: LUAU_PLUGINS.to_owned(),
-                                    action: serde_json::json!({
-                                        "act": "action",
-                                        "plugin": PLAN_PLUGIN,
-                                        "action": "approve",
-                                        "args": { "version": version },
-                                        "run": self.run_id.0.as_ref(),
-                                    }),
-                                    asker: None,
-                                    setup_scope: None,
-                                    request: None,
-                                },
+                            emit_plugin_act(
+                                state,
+                                LUAU_PLUGINS,
+                                serde_json::json!({
+                                    "act": "action",
+                                    "plugin": PLAN_PLUGIN,
+                                    "action": "approve",
+                                    "args": { "version": version },
+                                    "run": self.run_id.0.as_ref(),
+                                }),
                             );
                         }
                     }

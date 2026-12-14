@@ -44,9 +44,24 @@ use heiko_ui_state::{
 };
 use rune::{El, col, row, text};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    mirrors::direnv::{
+        DirenvProjectData,
+        DirenvRecord,
+        DirenvRunState,
+        DirenvStoredSettings,
+    },
+    plugin_helpers::{
+        catalog_settings_or_default,
+        local_ui_get,
+        local_ui_remove,
+        local_ui_set,
+    },
+};
 use crate::state::RuneShellState;
 
 pub(super) const REVIEW_SLOT: &str =
@@ -56,39 +71,6 @@ const PLUGIN: &str = "heiko-direnv";
 const UI_NAMESPACE: &str = "heiko-direnv-contributions";
 const ACTIVE_REVIEW_KEY: &str = "active_review";
 const DECIDED_PREFIX: &str = "decided:";
-
-/// Mirror of `heiko_direnv::Record` for reading live run plugin state without
-/// coupling `heiko-ui-rune` directly to the plugin crate.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum DirenvRecord {
-    Asked { repo: String, envrc: String },
-    Loading { since: u64 },
-    Loaded,
-    Failed { status: String, output: String },
-    Denied,
-    Off,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvRunState {
-    #[serde(default)]
-    now: Option<DirenvRecord>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvProjectData {
-    #[serde(default)]
-    envrc: Vec<String>,
-    #[serde(default)]
-    direnv: bool,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvSettings {
-    #[serde(default)]
-    repos: BTreeMap<String, bool>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ActiveReview {
@@ -150,80 +132,30 @@ fn read_project_data(
     serde_json::from_value(raw.json().clone()).ok()
 }
 
-fn read_settings(workspace: &HeadlessWorkspace) -> DirenvSettings {
-    workspace
-        .synced
-        .catalog
-        .settings_in(PLUGIN, None)
-        .and_then(|raw| serde_json::from_value(raw.json().clone()).ok())
-        .unwrap_or_default()
-}
-
-fn read_active_review(state: &RuneShellState) -> Option<ActiveReview> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(ACTIVE_REVIEW_KEY))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-fn write_active_review(state: &mut RuneShellState, review: &ActiveReview) {
-    if let Ok(value) = serde_json::to_value(review) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(ACTIVE_REVIEW_KEY.to_owned(), value);
-    }
-}
-
-fn clear_active_review(state: &mut RuneShellState) {
-    if let Some(map) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        map.remove(ACTIVE_REVIEW_KEY);
-    }
-}
-
-fn read_decided(
-    state: &RuneShellState,
-    project_id: &str,
-    repo: &str,
-) -> Option<DecidedRecord> {
-    state
-        .local_plugin_ui
-        .get(UI_NAMESPACE)
-        .and_then(|map| map.get(&decided_key(project_id, repo)))
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-fn write_decided(
-    state: &mut RuneShellState,
-    project_id: &str,
-    repo: &str,
-    record: &DecidedRecord,
-) {
-    if let Ok(value) = serde_json::to_value(record) {
-        state
-            .local_plugin_ui
-            .entry(UI_NAMESPACE)
-            .or_default()
-            .insert(decided_key(project_id, repo), value);
-    }
-}
-
-fn clear_decided(state: &mut RuneShellState, project_id: &str, repo: &str) {
-    if let Some(map) = state.local_plugin_ui.get_mut(UI_NAMESPACE) {
-        map.remove(&decided_key(project_id, repo));
-    }
-}
-
 fn is_already_decided(
     state: &RuneShellState,
     project_id: &str,
     repo: &str,
     content_digest: &str,
 ) -> bool {
-    read_decided(state, project_id, repo)
-        .is_some_and(|record| record.content_digest == content_digest)
+    local_ui_get::<DecidedRecord>(
+        state,
+        UI_NAMESPACE,
+        &decided_key(project_id, repo),
+    )
+    .is_some_and(|record| record.content_digest == content_digest)
+}
+
+fn emit_direnv_act(state: &mut RuneShellState, action: Value) {
+    state
+        .pending_workspace_events
+        .push(WorkspaceEvent::PluginAct {
+            plugin: PLUGIN.to_owned(),
+            action,
+            asker: None,
+            setup_scope: None,
+            request: Some(OperationId::new().to_string()),
+        });
 }
 
 #[derive(PartialEq)]
@@ -234,7 +166,8 @@ pub(super) struct DirenvContributions {
 
 impl DirenvContributions {
     pub(super) fn capture(state: &RuneShellState) -> Option<Self> {
-        let active_review = read_active_review(state);
+        let active_review: Option<ActiveReview> =
+            local_ui_get(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY);
         state.with_workspace(|workspace| {
             let active_project =
                 workspace.active_project_id().map(|id| id.0.clone());
@@ -388,7 +321,8 @@ impl DirenvContributions {
             }
 
             // Project menu toggles for the active project.
-            let settings = read_settings(workspace);
+            let settings: DirenvStoredSettings =
+                catalog_settings_or_default(workspace, PLUGIN, None);
             let mut menu_project = None;
             let mut direnv_installed = false;
             let mut menu_repos = Vec::new();
@@ -493,8 +427,10 @@ impl DirenvContributions {
                 repo,
                 content_digest,
             } => {
-                write_active_review(
+                local_ui_set(
                     state,
+                    UI_NAMESPACE,
+                    ACTIVE_REVIEW_KEY,
                     &ActiveReview {
                         project_id: project_id.clone(),
                         repo: repo.clone(),
@@ -503,17 +439,9 @@ impl DirenvContributions {
                 );
             }
             Action::Reload { run_id } => {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "reload",
-                            "run": run_id,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(OperationId::new().to_string()),
-                    },
+                emit_direnv_act(
+                    state,
+                    json!({ "act": "reload", "run": run_id }),
                 );
             }
             Action::ToggleMenuRepo {
@@ -521,19 +449,14 @@ impl DirenvContributions {
                 repo,
                 load,
             } => {
-                clear_decided(state, project_id, repo);
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "decide",
-                            "repo": repo,
-                            "load": load,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(OperationId::new().to_string()),
-                    },
+                local_ui_remove(
+                    state,
+                    UI_NAMESPACE,
+                    &decided_key(project_id, repo),
+                );
+                emit_direnv_act(
+                    state,
+                    json!({ "act": "decide", "repo": repo, "load": load }),
                 );
             }
         }
@@ -663,7 +586,7 @@ pub(crate) fn submit_reviewed_decision(
         return false;
     }
     if is_already_decided(state, project_id, repo, content_digest) {
-        clear_active_review(state);
+        local_ui_remove(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY);
         return false;
     }
     let live_matches = state.with_workspace(|workspace| {
@@ -688,32 +611,23 @@ pub(crate) fn submit_reviewed_decision(
         })
     });
     if !live_matches {
-        clear_active_review(state);
+        local_ui_remove(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY);
         return false;
     }
 
-    write_decided(
+    local_ui_set(
         state,
-        project_id,
-        repo,
+        UI_NAMESPACE,
+        decided_key(project_id, repo),
         &DecidedRecord {
             content_digest: content_digest.to_owned(),
             load,
         },
     );
-    clear_active_review(state);
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN.to_owned(),
-            action: json!({
-                "act": "decide",
-                "repo": repo,
-                "load": load,
-            }),
-            asker: None,
-            setup_scope: None,
-            request: Some(OperationId::new().to_string()),
-        });
+    local_ui_remove(state, UI_NAMESPACE, ACTIVE_REVIEW_KEY);
+    emit_direnv_act(
+        state,
+        json!({ "act": "decide", "repo": repo, "load": load }),
+    );
     true
 }

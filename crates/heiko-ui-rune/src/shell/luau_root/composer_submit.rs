@@ -143,20 +143,18 @@ impl ComposerSubmit {
 
         let save_state = if mode != Mode::NewRun || compact {
             SaveState::Hidden
-        } else if let Some(save) = state.composer_save() {
-            if save.pending() {
-                SaveState::Saving {
-                    request: digest((&draft_key, save.submitted_text())),
-                }
-            } else if let Some(error) = &save.error {
-                SaveState::Failed {
-                    error: display(error, MAX_ERROR_LEN),
-                    can_restore: state.composer_text() != save.submitted_text(),
-                }
-            } else if !text.trim().is_empty() {
-                SaveState::Ready
-            } else {
-                SaveState::Hidden
+        } else if let Some(save) = state.composer_save()
+            && save.pending()
+        {
+            SaveState::Saving {
+                request: digest((&draft_key, save.submitted_text())),
+            }
+        } else if let Some(save) = state.composer_save()
+            && let Some(error) = &save.error
+        {
+            SaveState::Failed {
+                error: display(error, MAX_ERROR_LEN),
+                can_restore: state.composer_text() != save.submitted_text(),
             }
         } else if !text.trim().is_empty() {
             SaveState::Ready
@@ -247,18 +245,21 @@ impl ComposerSubmit {
         }
 
         let frozen = live.frozen_candidate.clone();
+        let can_submit_draft =
+            |state: &RuneShellState, draft_key: &str, draft_version: &str| {
+                !state.composer_override_unavailable()
+                    && !ime_or_menu_owns_enter(state)
+                    && !live.view.offline_blocked
+                    && draft_key == live.view.draft_key
+                    && draft_version == live.view.draft_version
+            };
         match &binding.action {
             Action::Send {
                 draft_key,
                 draft_version,
                 ..
             } => {
-                if state.composer_override_unavailable()
-                    || ime_or_menu_owns_enter(state)
-                    || live.view.offline_blocked
-                    || draft_key != &live.view.draft_key
-                    || draft_version != &live.view.draft_version
-                {
+                if !can_submit_draft(state, draft_key, draft_version) {
                     return None;
                 }
                 state.apply(ShellAction::SubmitPrompt);
@@ -274,29 +275,20 @@ impl ComposerSubmit {
                 draft_version,
                 ..
             } => {
-                if state.composer_override_unavailable()
-                    || ime_or_menu_owns_enter(state)
-                    || live.view.offline_blocked
-                    || draft_key != &live.view.draft_key
-                    || draft_version != &live.view.draft_version
-                {
+                if !can_submit_draft(state, draft_key, draft_version) {
                     return None;
                 }
                 state.apply(ShellAction::SaveForLater);
                 Some(frozen)
             }
-            Action::RestoreSavedDraft { draft_key, .. } => {
+            Action::RestoreSavedDraft { draft_key, .. }
+            | Action::DismissSave { draft_key, .. } => {
                 if draft_key != &live.view.draft_key {
                     return None;
                 }
-                state.dismiss_composer_save(true);
-                Some(frozen)
-            }
-            Action::DismissSave { draft_key, .. } => {
-                if draft_key != &live.view.draft_key {
-                    return None;
-                }
-                state.dismiss_composer_save(false);
+                let restore =
+                    matches!(binding.action, Action::RestoreSavedDraft { .. });
+                state.dismiss_composer_save(restore);
                 Some(frozen)
             }
         }

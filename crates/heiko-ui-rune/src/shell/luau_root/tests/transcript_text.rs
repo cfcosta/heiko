@@ -20,21 +20,21 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{harness::*, *};
 use crate::state::DesktopAction;
 
 const TRANSCRIPT_TEXT_ROOT: &str = r#"
 local ui = require("heiko").ui
 local run_header = require("run-header")
 local transcript_text = require("transcript-text")
-return ui.root { id = "window", render = function(window, nav, body, children)
+return ui.root { id = "window", render = function(window, nav, _, children)
     if window.run_chrome then
         local run_body = if window.transcript_text and window.run_chrome.available
             then transcript_text.render(window.transcript_text, nav, children)
-            else body
+            else ui.stack({})
         return run_header.render(window.run_chrome, window, nav, run_body, children)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
 
@@ -228,65 +228,6 @@ fn install_text_plugins(
     };
 }
 
-fn install_transcript_text_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), TRANSCRIPT_TEXT_ROOT.into()),
-                (
-                    "run-header".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-header.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "run-fork".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/run-fork.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "direnv-contributions".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/direnv-contributions.luau"
-                    )
-                    .into(),
-                ),
-                (
-                    "transcript-text".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/transcript-text.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
-
-fn current(runner: &RuneScreenRunner) -> Arc<Mutex<Live>> {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("expected installed root");
-    };
-    Arc::clone(live)
-}
-
-fn find_button(runner: &RuneScreenRunner, label: &str) -> Option<ElementInfo> {
-    runner.elements().into_iter().find(|el| {
-        !el.exiting && el.role == "button" && el.label.as_deref() == Some(label)
-    })
-}
-
 fn seed_project_workspace(width: f32) -> RuneShellState {
     let mut state = workspace(width);
     let mut repo = heiko_ui_state::catalog::Repo::new("work", "/work");
@@ -345,18 +286,22 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
     ];
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(RunId("run-rich".into())));
-    install_transcript_text_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TRANSCRIPT_TEXT_ROOT,
+        &[
+            "run-header",
+            "run-fork",
+            "direnv-contributions",
+            "transcript-text",
+        ],
+    );
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
 
     // Active root owner is heiko-default-root.
-    assert!(matches!(
-        &runner.state().window_root,
-        ActiveRoot::Installed { id, .. }
-            if id.package.as_str() == "heiko-default-root"
-                && id.contribution.as_str() == "window"
-    ));
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Markdown rendered natively: no raw syntax tokens, formatted text present.
     let texts: Vec<String> = runner
@@ -389,7 +334,7 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
 
     // USER_MESSAGE plugin owner isolation.
     runner.state_mut().take_workspace_events();
-    let user_btn = find_button(&runner, "User Plugin Act")
+    let user_btn = button_by_label(&runner, "User Plugin Act")
         .expect("USER_MESSAGE plugin button");
     runner.click(user_btn.key.as_deref().unwrap()).unwrap();
     let events = runner.state_mut().take_workspace_events();
@@ -404,7 +349,7 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
 
     // TRANSCRIPT anchor plugin owner isolation.
     runner.state_mut().take_workspace_events();
-    let anchor_btn = find_button(&runner, "Anchor Action v1")
+    let anchor_btn = button_by_label(&runner, "Anchor Action v1")
         .expect("TRANSCRIPT anchor plugin button");
     runner.click(anchor_btn.key.as_deref().unwrap()).unwrap();
     let events = runner.state_mut().take_workspace_events();
@@ -419,8 +364,8 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
 
     // CONTEXT plugin owner isolation.
     runner.state_mut().take_workspace_events();
-    let ctx_btn =
-        find_button(&runner, "Context Action").expect("CONTEXT plugin button");
+    let ctx_btn = button_by_label(&runner, "Context Action")
+        .expect("CONTEXT plugin button");
     runner.click(ctx_btn.key.as_deref().unwrap()).unwrap();
     let events = runner.state_mut().take_workspace_events();
     assert!(
@@ -436,7 +381,7 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
     // javascript: and file: are rejected.
     runner.state_mut().take_desktop_actions();
     let (safe_binding, js_link_id, file_link_id, assistant_id) = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let text_view = live
             .input
@@ -496,7 +441,7 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
 
     // Apply permitted binding -> exact OpenUrl desktop action.
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let text_view = live
             .input
@@ -514,7 +459,7 @@ fn client_transcript_text_preserves_plugin_owner_isolation_markdown_and_link_gat
 
     // Forged unsupported scheme bindings cannot pass apply().
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let text_view = live
             .input
@@ -562,13 +507,22 @@ fn client_transcript_text_reorder_and_stale_anchor_revision_invalidation() {
     ];
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
     state.navigate_workspace(Route::Run(RunId("run-rev".into())));
-    install_transcript_text_root(&mut state);
+    install_default_root_with(
+        &mut state,
+        TRANSCRIPT_TEXT_ROOT,
+        &[
+            "run-header",
+            "run-fork",
+            "direnv-contributions",
+            "transcript-text",
+        ],
+    );
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
 
     // Trailing RunStatus::Interrupted notice is present when last item is not Stop.
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let view = &live
             .input
@@ -589,7 +543,7 @@ fn client_transcript_text_reorder_and_stale_anchor_revision_invalidation() {
 
     // Record pre-reorder link binding and anchor revision.
     let (old_binding_a, old_id_a, old_id_b, old_anchor_rev) = {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let view = &live
             .input
@@ -642,7 +596,7 @@ fn client_transcript_text_reorder_and_stale_anchor_revision_invalidation() {
     // After reorder: each logical item keeps its own source/target link,
     // stale binding from previous revision is rejected, and anchor_revision updated.
     {
-        let live = current(&runner);
+        let live = live_root(&runner);
         let live = live.lock().unwrap();
         let text_view = live
             .input
@@ -681,8 +635,8 @@ fn client_transcript_text_reorder_and_stale_anchor_revision_invalidation() {
     }
 
     // Old v1 anchor button is gone; v2 anchor button is active.
-    assert!(find_button(&runner, "Anchor Action v1").is_none());
-    let v2_btn = find_button(&runner, "Anchor Action v2")
+    assert!(button_by_label(&runner, "Anchor Action v1").is_none());
+    let v2_btn = button_by_label(&runner, "Anchor Action v2")
         .expect("revised v2 anchor button");
     runner.state_mut().take_workspace_events();
     runner.click(v2_btn.key.as_deref().unwrap()).unwrap();
@@ -700,5 +654,5 @@ fn client_transcript_text_reorder_and_stale_anchor_revision_invalidation() {
     TEXT_FIXTURES.lock().unwrap().show_anchor = false;
     runner.invalidate();
     runner.settle();
-    assert!(find_button(&runner, "Anchor Action v2").is_none());
+    assert!(button_by_label(&runner, "Anchor Action v2").is_none());
 }

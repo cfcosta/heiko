@@ -14,7 +14,9 @@ use heiko_ui_state::{
 use crate::common::{
     DESKTOP,
     PHONE,
-    box_ids,
+    click_label,
+    has_live_text,
+    install_default_root,
     make_catalog,
     make_run,
     make_runner,
@@ -47,7 +49,20 @@ fn state(width: f32) -> RuneShellState {
     state.select_workspace_project(&ProjectId::from("heiko"));
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
+    install_default_root(&mut state);
     state
+}
+
+fn text_position(runner: &RuneScreenRunner, needle: &str) -> usize {
+    runner
+        .elements()
+        .into_iter()
+        .rposition(|el| {
+            !el.exiting
+                && (el.text.as_deref() == Some(needle)
+                    || el.label.as_deref() == Some(needle))
+        })
+        .unwrap_or_else(|| panic!("missing {needle:?}"))
 }
 
 #[test]
@@ -55,21 +70,29 @@ fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
     for size in [DESKTOP, PHONE] {
         let runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
-        let ids = box_ids(&runner);
-        let at = |key: &str| {
-            ids.iter()
-                .position(|id| id == key)
-                .unwrap_or_else(|| panic!("{key} at {size:?}"))
-        };
-        assert!(at("active-lane-needs-you") < at("active-run-failed"));
-        assert!(at("active-run-failed") < at("active-lane-working"));
-        assert!(at("active-lane-working") < at("active-run-working"));
-        assert!(at("active-run-working") < at("active-lane-idle"));
-        assert!(at("active-lane-idle") < at("active-run-idle"));
+        let at = |needle: &str| text_position(&runner, needle);
+        assert!(at("Needs you (1)") < at("failed"));
+        assert!(at("failed") < at("Working (1)"));
+        assert!(at("Working (1)") < at("working"));
+        assert!(at("working") < at("Idle (1)"));
+        assert!(at("Idle (1)") < at("idle"));
         // A live run is stopped; one that is not, closed.
-        at("active-stop-working");
-        at("active-close-failed");
-        assert!(!ids.iter().any(|id| id == "active-close-working"));
+        let buttons: Vec<String> = runner
+            .elements()
+            .into_iter()
+            .filter(|el| !el.exiting && el.role == "button")
+            .filter_map(|el| el.label)
+            .collect();
+        assert_eq!(
+            buttons.iter().filter(|l| l.as_str() == "Stop").count(),
+            1,
+            "{size:?}: {buttons:?}"
+        );
+        assert_eq!(
+            buttons.iter().filter(|l| l.as_str() == "Close").count(),
+            2,
+            "{size:?}: {buttons:?}"
+        );
     }
 }
 
@@ -77,7 +100,7 @@ fn every_projects_runs_are_listed_by_lane_on_desktop_and_phone() {
 fn a_row_opens_its_run_in_its_own_project() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
-        runner.click("active-run-failed").expect("row");
+        click_label(&mut runner, "failed");
         assert_eq!(route(&runner), Route::Run(RunId("failed".into())));
         assert_eq!(
             runner.state().with_workspace(|ws| ws.project.clone()),
@@ -89,7 +112,7 @@ fn a_row_opens_its_run_in_its_own_project() {
 #[test]
 fn stop_cancels_and_close_closes_on_every_device() {
     let mut runner = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
-    runner.click("active-stop-working").expect("Stop");
+    click_label(&mut runner, "Stop");
     let events = runner.state_mut().take_workspace_events();
     assert!(
         events.iter().any(|event| matches!(
@@ -99,7 +122,18 @@ fn stop_cancels_and_close_closes_on_every_device() {
         "{events:?}"
     );
 
-    runner.click("active-close-idle").expect("Close");
+    let close_idle_key = runner
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            !el.exiting
+                && el.role == "button"
+                && el.label.as_deref() == Some("Close")
+        })
+        .nth(1)
+        .and_then(|el| el.key)
+        .expect("Close button for idle run");
+    runner.click(&close_idle_key).expect("Close");
     let events = runner.state_mut().take_workspace_events();
     assert!(
         events.iter().any(|event| matches!(
@@ -109,15 +143,17 @@ fn stop_cancels_and_close_closes_on_every_device() {
         )),
         "{events:?}"
     );
-    assert!(!box_ids(&runner).iter().any(|id| id == "active-run-idle"));
-    assert!(!box_ids(&runner).iter().any(|id| id == "active-lane-idle"));
+    assert!(!has_live_text(&runner, "idle"));
+    assert!(!has_live_text(&runner, "Idle (1)"));
 }
 
 #[test]
 fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
     let mut desk = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
     desk.state_mut().navigate_workspace(Route::inbox());
-    desk.click("nav-active").expect("sidebar row");
+    desk.invalidate();
+    desk.settle();
+    click_label(&mut desk, "Active work");
     assert_eq!(route(&desk), Route::Active);
     assert_eq!(
         desk.state()
@@ -127,7 +163,9 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 
     let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
     phone.state_mut().navigate_workspace(Route::More);
-    phone.click("more-active").expect("More entry");
+    phone.invalidate();
+    phone.settle();
+    click_label(&mut phone, "Active work");
     assert_eq!(route(&phone), Route::Active);
 }
 
@@ -135,5 +173,5 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 fn nothing_open_says_so() {
     let catalog = make_catalog(&[("heiko", "heiko")]);
     let runner = make_runner(PHONE, &catalog, None, Route::Active);
-    assert!(box_ids(&runner).iter().any(|id| id == "active-empty"));
+    assert!(has_live_text(&runner, "No run is open in any project."));
 }

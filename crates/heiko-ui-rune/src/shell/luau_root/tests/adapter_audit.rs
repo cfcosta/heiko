@@ -5,7 +5,6 @@ use std::{
 };
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::{ApiVersion, ClientContribution, ContributionId};
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     CallData,
@@ -32,11 +31,8 @@ use heiko_ui_state::{
 };
 use serde_json::{Value, json};
 
-use super::*;
-use crate::shell::root::{Catalog as Roots, Choice};
-
-const DEFAULT_ROOT_PACKAGE: &str = "heiko-default-root";
-const DEFAULT_ROOT_CONTRIBUTION: &str = "window";
+use super::{harness::register_default_root, *};
+use crate::shell::root::Choice;
 
 /// Explicit 4-bucket classification for every live contribution adapter (#411),
 /// plus `LuauPackageOwned` for migrated client-composed surfaces.
@@ -512,34 +508,6 @@ fn empty_env<'a>(
     }
 }
 
-fn load_default_root(roots: &mut Roots) -> ClientContribution {
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = manifest_dir.join("../../client/default/src");
-    let mut modules = BTreeMap::new();
-    for entry in std::fs::read_dir(&src_dir).expect("read client/default/src") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("luau") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("module stem")
-                .to_owned();
-            let source = std::fs::read_to_string(&path).expect("read luau");
-            modules.insert(name, source);
-        }
-    }
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new(DEFAULT_ROOT_PACKAGE),
-        contribution: ContributionId::new(DEFAULT_ROOT_CONTRIBUTION),
-    };
-    roots
-        .register_luau(id.clone(), 1, modules, "client".to_owned())
-        .expect("register heiko-default-root");
-    id
-}
-
 fn build_audit_registry() -> Registry {
     Registry::new()
         .with(AuditAgentsPlugin)
@@ -885,7 +853,7 @@ fn client_cards_ownership_classifies_all_points_migrated_cards_and_four_buckets(
 #[test]
 fn client_cards_ownership_dual_root_and_registry_free_phone() {
     let mut roots = Roots::default();
-    let installed = load_default_root(&mut roots);
+    let installed = register_default_root(&mut roots);
 
     let routes = [
         Route::Run(RunId("run-audit".into())),

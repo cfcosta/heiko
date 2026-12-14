@@ -9,7 +9,7 @@ use heiko_ui_state::{
 };
 use serde_json::json;
 
-use super::*;
+use super::{harness::*, *};
 use crate::shell::luau_root::vcs_landed::landed_diff_fetch_key;
 
 const VCS_LANDED_ROOT: &str = r#"
@@ -23,31 +23,9 @@ return ui.root { id = "window", render = function(window, nav, body, children)
         end
         return ui.split(ui.text("Run rail"), surface, 240)
     end
-    return ui.stack({ body })
+    return ui.stack({})
 end }
 "#;
-
-fn install_vcs_landed_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new("heiko-default-root"),
-            [
-                ("client".into(), VCS_LANDED_ROOT.into()),
-                (
-                    "vcs-landed".into(),
-                    include_str!(
-                        "../../../../../../client/default/src/vcs-landed.luau"
-                    )
-                    .into(),
-                ),
-            ]
-            .into(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
-}
 
 fn run_with_tool_card_and_landings(
     run_id: &str,
@@ -158,56 +136,14 @@ fn setup_runner(
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let run_id = run.id.clone();
     let mut state = workspace(width);
-    install_vcs_landed_root(&mut state);
+    install_default_root_with(&mut state, VCS_LANDED_ROOT, &["vcs-landed"]);
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
     state.navigate_workspace(Route::Run(run_id));
     state.take_workspace_events();
     let mut runner = RuneScreenRunner::new(state, (width, 844.0));
     runner.settle();
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &runner.state().window_root
-    else {
-        panic!("vcs_landed root should be installed")
-    };
-    let live = Arc::clone(live);
+    let live = live_root(&runner);
     (runner, live)
-}
-
-fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
-    let live = live.lock().unwrap();
-    let current = live.rendered.as_ref().unwrap();
-    live.registry
-        .handle(
-            current.mount,
-            &heiko_ui_client::binding::LocalControl {
-                key: NodeKey(key.to_owned()),
-                entity: None,
-            },
-        )
-        .unwrap()
-}
-
-fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = runner
-        .elements()
-        .into_iter()
-        .find(|el| {
-            !el.exiting
-                && el.role == "button"
-                && el.label.as_deref() == Some(label)
-        })
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-fn has_text_containing(runner: &RuneScreenRunner, needle: &str) -> bool {
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.text.as_deref().is_some_and(|t| t.contains(needle))
-                || el.label.as_deref().is_some_and(|t| t.contains(needle)))
-    })
 }
 
 fn deliver_landed_diff(
@@ -242,7 +178,7 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
         "run-landed-1",
         two_repo_landings_payload(),
     );
-    let (mut runner, live) = setup_runner(1200.0, run);
+    let (mut runner, _live) = setup_runner(1200.0, run);
 
     // Pre-populate interactive tool-card expansion state for the exact same path.
     runner
@@ -261,22 +197,10 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
 
     // Active owner is heiko-default-root/window, zero legacy fallback, zero events on render.
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    let ActiveRoot::Installed { id, .. } = &runner.state().window_root else {
-        panic!("expected installed Luau root");
-    };
-    assert_eq!(id.package.as_str(), "heiko-default-root");
-    assert_eq!(id.contribution.as_str(), "window");
-    {
-        let guard = live.lock().unwrap();
-        let rendered = guard.rendered.as_ref().unwrap();
-        assert!(!super::frame_has_key(
-            rendered.frame.plan.root(),
-            "legacy-root-body"
-        ));
-    }
+    assert_luau_owner(&runner, DEFAULT_ROOT_PACKAGE);
 
     // Authoritative revision and counts for api landing are rendered.
-    assert!(has_text_containing(
+    assert!(has_text_substr(
         &runner,
         "API · rev rev-api-111 · 2 changes · 1 file"
     ));
@@ -313,7 +237,7 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
         "src/lib.rs",
         "@@ -1,1 +1,2 @@\n-old api line\n+new api landed line\n",
     );
-    assert!(has_text_containing(&runner, "new api landed line"));
+    assert!(has_text_substr(&runner, "new api landed line"));
     assert!(runner.elements().iter().any(|el| {
         !el.exiting
             && el.role == "region"
@@ -321,7 +245,7 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
     }));
 
     runner.resize(390.0, 844.0);
-    assert!(has_text_containing(&runner, "new api landed line"));
+    assert!(has_text_substr(&runner, "new api landed line"));
     assert!(runner.elements().iter().any(|el| {
         !el.exiting
             && el.role == "region"
@@ -332,11 +256,11 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
     // Switch to web landing: zero events, api hunks disappear, web src/lib.rs is NOT expanded.
     click_label(&mut runner, "Landing web land-web-1");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_text_containing(
+    assert!(has_text_substr(
         &runner,
         "Web · rev rev-web-222 · 1 change · 1 file"
     ));
-    assert!(!has_text_containing(&runner, "new api landed line"));
+    assert!(!has_text_substr(&runner, "new api landed line"));
 
     // Expand web/src/lib.rs and verify web hunks appear independently.
     click_label(&mut runner, "Landed file web/src/lib.rs");
@@ -350,8 +274,8 @@ fn client_vcs_landed_multi_repo_same_path_isolation_and_native_diff() {
         "src/lib.rs",
         "@@ -0,0 +1,1 @@\n+new web landed line\n",
     );
-    assert!(has_text_containing(&runner, "new web landed line"));
-    assert!(!has_text_containing(&runner, "new api landed line"));
+    assert!(has_text_substr(&runner, "new web landed line"));
+    assert!(!has_text_substr(&runner, "new api landed line"));
 
     // Interactive tool-card expansion state remained completely untouched.
     assert!(
@@ -401,7 +325,7 @@ fn client_vcs_landed_drops_late_response_and_distinguishes_unavailable_from_empt
         "src/lib.rs",
         "@@ -1,1 +1,1 @@\n+stale api late hunk\n",
     );
-    assert!(!has_text_containing(&runner, "stale api late hunk"));
+    assert!(!has_text_substr(&runner, "stale api late hunk"));
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
     // Pressing the captured stale handle from api emits zero events.
@@ -413,11 +337,11 @@ fn client_vcs_landed_drops_late_response_and_distinguishes_unavailable_from_empt
     // Empty landing renders verified empty state.
     click_label(&mut runner, "Landing docs land-empty");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_text_containing(
+    assert!(has_text_substr(
         &runner,
         "Verified empty landing (0 changes)."
     ));
-    assert!(!has_text_containing(
+    assert!(!has_text_substr(
         &runner,
         "Landing snapshot was garbage-collected."
     ));
@@ -425,11 +349,11 @@ fn client_vcs_landed_drops_late_response_and_distinguishes_unavailable_from_empt
     // Unavailable landing renders distinct unavailable copy, never conflated with verified empty.
     click_label(&mut runner, "Landing ops land-unavail");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    assert!(has_text_containing(
+    assert!(has_text_substr(
         &runner,
         "Landing snapshot was garbage-collected."
     ));
-    assert!(!has_text_containing(
+    assert!(!has_text_substr(
         &runner,
         "Verified empty landing (0 changes)."
     ));

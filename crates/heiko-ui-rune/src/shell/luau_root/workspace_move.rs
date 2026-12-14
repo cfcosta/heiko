@@ -13,24 +13,29 @@ use heiko_ui_client::workspace_move::{
     TargetRun,
     View,
 };
-use heiko_ui_data::diff::ChangeKind as DataChangeKind;
-use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-use heiko_ui_state::{
-    models::{ModelChoice, Speed},
-    project_workspace::{
-        ProjectWorkspaceIntent,
-        ProjectWorkspaceRunRow,
-        ProjectWorkspaceSurface,
-        ProjectWorkspaceViewModel,
-        WorkspaceExtractOutcome,
-        WorkspaceMoveFeedback,
-    },
-    route::Route,
+use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
+use heiko_ui_state::project_workspace::{
+    ProjectWorkspaceIntent,
+    ProjectWorkspaceSurface,
+    WorkspaceExtractOutcome,
+    WorkspaceMoveFeedback,
 };
-use rune::{El, edit_access, row, text_input};
+use rune::{El, edit_access, text_input};
 
-use super::{canonical_digest as digest, display_capped as display};
-use crate::{RuneShellState, state::resolve_workspace_project_id};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::{
+        CapturedWorkspace,
+        capture_workspace_vm,
+        discard_confirm_prompt,
+        draw_input_box,
+        map_change_kind,
+        map_model_ref,
+        run_title_for,
+    },
+};
+use crate::RuneShellState;
 
 pub(super) const COMMIT_TITLE_SLOT: &str = "native/workspace-commit-title";
 
@@ -40,94 +45,28 @@ pub(super) struct WorkspaceMove {
     selected_file: Option<(String, String)>,
 }
 
-fn run_title_for(runs: &[ProjectWorkspaceRunRow], run_id: &RunId) -> String {
-    let raw = runs
-        .iter()
-        .find(|row| &row.run == run_id)
-        .map(|row| row.title.as_str())
-        .filter(|title| !title.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    display(raw, 180)
-}
-
-fn map_change_kind(kind: DataChangeKind) -> ChangeKind {
-    match kind {
-        DataChangeKind::Added => ChangeKind::Added,
-        DataChangeKind::Modified => ChangeKind::Modified,
-        DataChangeKind::Removed => ChangeKind::Removed,
-    }
-}
-
-fn speed_wire_name(speed: Speed) -> &'static str {
-    match speed {
-        Speed::Standard => "standard",
-        Speed::Fast => "fast",
-        Speed::Ultrafast => "ultrafast",
-    }
-}
-
-fn model_ref(choice: &ModelChoice) -> ModelRef {
-    ModelRef {
-        model: display(&choice.model, 128),
-        effort: choice.effort.label().to_owned(),
-        speed: speed_wire_name(choice.speed).to_owned(),
-    }
-}
-
-fn discard_confirm_prompt(vm: &ProjectWorkspaceViewModel) -> String {
-    let files = vm.dirty_file_count;
-    let repos = vm.dirty_repo_count;
-    let saved = vm.user_commits_above_megamerge;
-    let file_noun = if files == 1 { "file" } else { "files" };
-    let saved_noun = if saved == 1 { "change" } else { "changes" };
-
-    match (files > 0, saved > 0) {
-        (true, true) if repos > 1 => format!(
-            "Discard {files} {file_noun} across {repos} repositories and {saved} saved {saved_noun}?"
-        ),
-        (true, true) => {
-            format!(
-                "Discard {files} {file_noun} and {saved} saved {saved_noun}?"
-            )
-        }
-        (true, false) if repos > 1 => {
-            format!("Discard {files} {file_noun} across {repos} repositories?")
-        }
-        (true, false) => format!("Discard {files} {file_noun}?"),
-        (false, true) => format!("Discard {saved} saved {saved_noun}?"),
-        (false, false) => "Discard workspace changes?".to_owned(),
-    }
-}
-
 /// Renders the native 1-line commit summary `text_input` mounted in
 /// [`COMMIT_TITLE_SLOT`] so IME, focus, and newer titles survive resize and
 /// stale rejections.
 pub(super) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .h(size::BUTTON_MEDIUM)
-        .px(sp(3.0))
-        .center_y()
-        .fill(theme.card)
-        .border(size::LINE, theme.border_strong)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(
-                &state.workspace_commit_title.edit,
-                text_style(Type::CONTROL),
-            )
-            .key("ws-commit-title-input")
-            .label("Summary")
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .color(theme.text)
-            .placeholder("Summary (optional)", theme.dim)
-            .on_edit(edit_access(|state: &mut RuneShellState| {
-                &mut state.workspace_commit_title.edit
-            })),
+    draw_input_box(
+        theme,
+        None,
+        text_input(
+            &state.workspace_commit_title.edit,
+            text_style(Type::CONTROL),
         )
+        .key("ws-commit-title-input")
+        .label("Summary")
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(theme.text)
+        .placeholder("Summary (optional)", theme.dim)
+        .on_edit(edit_access(|state: &mut RuneShellState| {
+            &mut state.workspace_commit_title.edit
+        })),
+    )
 }
 
 impl WorkspaceMove {
@@ -135,29 +74,16 @@ impl WorkspaceMove {
         state: &RuneShellState,
         compact: bool,
     ) -> Option<Self> {
-        let (is_workspace, snapshot_revision, discard_scope) = state
-            .with_workspace(|ws| {
-                let is_workspace = matches!(ws.route(), Route::Workspace);
-                let snap = resolve_workspace_project_id(ws)
-                    .and_then(|id| ws.project_workspace(&id));
-                let rev = snap.map(|s| s.revision).unwrap_or(0);
-                let scope = snap.map(|s| s.discard_scope());
-                (is_workspace, rev, scope)
-            });
-        if !is_workspace {
-            return None;
-        }
-
-        let vm = crate::workspace_screen::view_model_for(state);
-        if vm.surface != ProjectWorkspaceSurface::YourChanges {
-            return None;
-        }
-
-        let project = vm
-            .project
-            .as_ref()
-            .map(|id| id.0.clone())
-            .unwrap_or_default();
+        let CapturedWorkspace {
+            vm,
+            project,
+            snapshot_revision,
+            discard_scope,
+            ..
+        } = capture_workspace_vm(
+            state,
+            Some(ProjectWorkspaceSurface::YourChanges),
+        )?;
         let multi_repo = vm.repo_names.len() > 1;
         let can_open_editor =
             state.supports_client_workspace_terminal() && !compact;
@@ -214,7 +140,14 @@ impl WorkspaceMove {
         let discard_prompt =
             vm.confirming_discard.then(|| discard_confirm_prompt(&vm));
 
-        let active_model = model_ref(&state.active_model_choice());
+        let active_model = map_model_ref(
+            &state.active_model_choice(),
+            |model, effort, speed| ModelRef {
+                model,
+                effort,
+                speed,
+            },
+        );
         let dependency = vm.dependency_block.as_ref().and_then(|block| {
             let first_run = block.blocking_runs.first()?;
             let first_run_id = first_run.0.to_string();
@@ -265,7 +198,12 @@ impl WorkspaceMove {
             .dirty_files
             .iter()
             .map(|dirty| {
-                let kind = map_change_kind(dirty.kind);
+                let kind = map_change_kind(
+                    dirty.kind,
+                    ChangeKind::Added,
+                    ChangeKind::Modified,
+                    ChangeKind::Removed,
+                );
                 let selected = vm
                     .selected_file
                     .as_ref()

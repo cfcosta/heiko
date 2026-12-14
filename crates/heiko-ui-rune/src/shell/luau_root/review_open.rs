@@ -11,14 +11,18 @@ use heiko_ui_client::review_open::{
     View,
 };
 use heiko_ui_state::{
-    pull_request::{PrState, PullRequest, Revisions},
+    pull_request::{PrState, PullRequest},
     route::Route,
     ship::{ShipIntent, Stage},
     view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    review_status::{collect_pr_repos, format_ship_error, head_revision_for},
+};
 use crate::state::RuneShellState;
 
 #[derive(PartialEq)]
@@ -27,86 +31,37 @@ pub(super) struct ReviewOpen {
     pub(super) view: View,
 }
 
-fn repo_snapshot(
-    workspace: &HeadlessWorkspace,
-    run_id: &RunId,
-    repo: &str,
-    repo_name: &str,
-    base: &str,
-    drafted_title: &str,
-    drafted_body: &str,
-    revisions: &Revisions,
-    run: Option<&RunView>,
-) -> (RepoSnapshot, bool) {
-    let name = if repo_name.is_empty() {
-        repo
-    } else {
-        repo_name
-    };
-    let head_revision = run
-        .and_then(|r| r.heads.get(name).or_else(|| r.heads.get(repo)).cloned());
-    let head_matches_draft =
-        match (head_revision.as_deref(), revisions.revision.as_deref()) {
-            (Some(head), Some(draft_rev)) => {
-                !head.is_empty() && !draft_rev.is_empty() && head == draft_rev
-            }
-            _ => false,
-        };
-    let (title, body) = workspace
-        .pull_request_text(run_id, repo)
-        .unwrap_or_else(|| (drafted_title.to_owned(), drafted_body.to_owned()));
-    let snapshot = RepoSnapshot {
-        repo: repo.to_owned(),
-        head_revision,
-        base: base.to_owned(),
-        title,
-        body,
-    };
-    let current = head_matches_draft && snapshot.is_openable();
-    (snapshot, current)
-}
-
 fn collect_repos(
     workspace: &HeadlessWorkspace,
     run_id: &RunId,
     pr: &PullRequest,
     run: Option<&RunView>,
 ) -> (Vec<RepoSnapshot>, bool) {
-    let mut entries = Vec::new();
     let mut all_current = pr.total_prs() <= MAX_REPOS;
-    if !pr.repo.is_empty() {
-        let (snap, current) = repo_snapshot(
-            workspace,
-            run_id,
-            &pr.repo,
-            &pr.repo_name,
-            &pr.base,
-            &pr.title,
-            &pr.body,
-            &pr.revisions,
-            run,
-        );
-        all_current &= current;
-        entries.push(snap);
-    }
-    for sib in &pr.siblings {
-        if entries.len() >= MAX_REPOS {
-            all_current = false;
-            break;
-        }
-        let (snap, current) = repo_snapshot(
-            workspace,
-            run_id,
-            &sib.repo,
-            &sib.repo_name,
-            &sib.base,
-            &sib.title,
-            &sib.body,
-            &sib.revisions,
-            run,
-        );
-        all_current &= current;
-        entries.push(snap);
+    let mut entries = Vec::new();
+    for entry in collect_pr_repos(pr, MAX_REPOS) {
+        let head_revision = head_revision_for(run, entry.repo, entry.name);
+        let head_matches_draft = match (
+            head_revision.as_deref(),
+            entry.revisions.revision.as_deref(),
+        ) {
+            (Some(head), Some(draft_rev)) => {
+                !head.is_empty() && !draft_rev.is_empty() && head == draft_rev
+            }
+            _ => false,
+        };
+        let (title, body) = workspace
+            .pull_request_text(run_id, entry.repo)
+            .unwrap_or_else(|| (entry.title.to_owned(), entry.body.to_owned()));
+        let snapshot = RepoSnapshot {
+            repo: entry.repo.to_owned(),
+            head_revision,
+            base: entry.base.to_owned(),
+            title,
+            body,
+        };
+        all_current &= head_matches_draft && snapshot.is_openable();
+        entries.push(snapshot);
     }
     entries.sort();
     let ready = !entries.is_empty() && all_current;
@@ -133,16 +88,14 @@ impl ReviewOpen {
             && ship.behind.is_empty()
             && all_current;
 
-        let run_error = ship
-            .error
-            .as_deref()
-            .filter(|e| !e.is_empty())
-            .map(|e| display(e, 320))
-            .or_else(|| match pr.map(|p| &p.state) {
-                Some(PrState::Failed(msg)) if !msg.is_empty() => {
-                    Some(display(msg, 320))
+        let run_error =
+            format_ship_error(ship.error.as_deref()).or_else(|| {
+                match pr.map(|p| &p.state) {
+                    Some(PrState::Failed(msg)) if !msg.is_empty() => {
+                        Some(display(msg, 320))
+                    }
+                    _ => None,
                 }
-                _ => None,
             });
 
         let (state, can_open, can_retry, label, error, outcome) = if matches!(

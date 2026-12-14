@@ -8,7 +8,6 @@
 
 use std::rc::Rc;
 
-use heiko_agent::tool::RunId;
 use heiko_ui_client::new_run::{
     Action,
     Binding,
@@ -32,6 +31,7 @@ use super::{
     ActiveRoot,
     canonical_digest as digest,
     display_capped as display,
+    plugin_helpers::catalog_plugin_data_raw,
 };
 use crate::{
     ShellRoute,
@@ -60,12 +60,8 @@ fn plan_first_offered(workspace: &HeadlessWorkspace) -> bool {
     if in_catalog {
         return true;
     }
-    let in_luau_data = workspace
-        .synced
-        .catalog
-        .plugin_data
-        .get(LUAU_PLUGINS)
-        .and_then(|value| value.json().get("plugins"))
+    let in_luau_data = catalog_plugin_data_raw(workspace, LUAU_PLUGINS)
+        .and_then(|value| value.get("plugins"))
         .and_then(|plugins| plugins.get(PLAN_PLUGIN))
         .is_some_and(|entry| entry.get("off").is_none_or(|off| off.is_null()));
     if in_luau_data {
@@ -180,7 +176,7 @@ impl NewRun {
     pub(super) fn composer_authority(
         &self,
         installation: u64,
-    ) -> Option<crate::screens::ComposerAuthority> {
+    ) -> Option<crate::composer::ComposerAuthority> {
         if !self.view.has_composer_slot {
             return None;
         }
@@ -207,7 +203,7 @@ impl NewRun {
         installation: u64,
     ) -> Option<rune::El> {
         let permits = self.composer_authority(installation)?;
-        crate::screens::draw_scoped_composer(state, layout, theme, permits)
+        crate::composer::draw_scoped_composer(state, layout, theme, permits)
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -223,17 +219,7 @@ impl NewRun {
                 let expected_project = self.project.clone();
                 let req = request.clone();
                 state.update_workspace(|ws| {
-                    if !matches!(ws.route(), Route::NewRun)
-                        || ws.active_project_id().as_ref()
-                            != Some(&expected_project)
-                    {
-                        return ((), Vec::new());
-                    }
-                    let owned_by_project =
-                        ws.launches.get(&req).is_some_and(|launch| {
-                            launch.project == expected_project
-                        });
-                    if !owned_by_project {
+                    if !is_current_project_launch(ws, &expected_project, &req) {
                         return ((), Vec::new());
                     }
                     ((), ws.retry_launch(&req))
@@ -242,15 +228,9 @@ impl NewRun {
             Action::EditLaunch { request, .. } => {
                 let expected_project = self.project.clone();
                 let eligible = state.with_workspace(|ws| {
-                    matches!(ws.route(), Route::NewRun)
-                        && ws.active_project_id().as_ref()
-                            == Some(&expected_project)
+                    is_current_project_launch(ws, &expected_project, request)
                         && ws.launches.get(request).is_some_and(|launch| {
-                            launch.project == expected_project
-                                && matches!(
-                                    launch.state,
-                                    LaunchState::Failed(_)
-                                )
+                            matches!(launch.state, LaunchState::Failed(_))
                         })
                 });
                 if eligible {
@@ -261,15 +241,7 @@ impl NewRun {
                 let expected_project = self.project.clone();
                 let req = request.clone();
                 state.update_workspace(|ws| {
-                    if !matches!(ws.route(), Route::NewRun)
-                        || ws.active_project_id().as_ref()
-                            != Some(&expected_project)
-                    {
-                        return ((), Vec::new());
-                    }
-                    if ws.launches.get(&req).is_some_and(|launch| {
-                        launch.project == expected_project
-                    }) {
+                    if is_current_project_launch(ws, &expected_project, &req) {
                         ws.dismiss_launch(&req);
                     }
                     ((), Vec::new())
@@ -301,4 +273,17 @@ impl NewRun {
             }
         }
     }
+}
+
+fn is_current_project_launch(
+    ws: &HeadlessWorkspace,
+    expected_project: &ProjectId,
+    request: &str,
+) -> bool {
+    matches!(ws.route(), Route::NewRun)
+        && ws.active_project_id().as_ref() == Some(expected_project)
+        && ws
+            .launches
+            .get(request)
+            .is_some_and(|launch| launch.project == *expected_project)
 }
