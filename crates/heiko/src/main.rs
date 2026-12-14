@@ -88,7 +88,6 @@ options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
   --demo                open the demo workspace without starting a live host
-  --luau-root           use the packaged Luau window layout (default)
   --native-root         start on the trusted native window layout
   --demo-script <path>  run a custom Luau demo script (implies --demo)
   --finished            open the demo session already finished
@@ -131,10 +130,10 @@ enum CliOutcome {
     Version,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Args {
     demo: bool,
-    luau_root: bool,
+    native_root: bool,
     demo_script: Option<PathBuf>,
     finished: bool,
     steps: Option<usize>,
@@ -146,26 +145,6 @@ struct Args {
     model: Option<String>,
     prompt: Option<String>,
     reduce_motion: bool,
-}
-
-impl Default for Args {
-    fn default() -> Self {
-        Self {
-            demo: false,
-            luau_root: true,
-            demo_script: None,
-            finished: false,
-            steps: None,
-            open: None,
-            phone: false,
-            frame: None,
-            snap: None,
-            scene: None,
-            model: None,
-            prompt: None,
-            reduce_motion: false,
-        }
-    }
 }
 
 impl Args {
@@ -272,8 +251,8 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
             "-h" | "--help" => return Ok(CliOutcome::Help),
             "-V" | "--version" => return Ok(CliOutcome::Version),
             "--demo" => parsed.demo = true,
-            "--luau-root" => parsed.luau_root = true,
-            "--native-root" => parsed.luau_root = false,
+            "--luau-root" => {}
+            "--native-root" => parsed.native_root = true,
             "--demo-script" => {
                 let val = next("--demo-script", &mut i)?;
                 parsed.demo = true;
@@ -1775,6 +1754,10 @@ fn build_rich_demo_state(
     }
 
     state.take_workspace_events();
+    #[cfg(test)]
+    if !args.native_root {
+        install_default_root(&mut state);
+    }
     warm_fetched_trees(&mut state, &mut bridge, viewport);
 
     Ok((state, bridge))
@@ -2190,7 +2173,7 @@ fn main() {
         }
     };
 
-    if args.luau_root
+    if !args.native_root
         && matches!(
             initial_state.selected_root(),
             heiko_ui_rune::shell::root::Choice::Bundled
@@ -2217,6 +2200,38 @@ fn main() {
 }
 
 #[cfg(test)]
+pub(crate) fn install_default_root(state: &mut RuneShellState) {
+    use std::{path::PathBuf, sync::OnceLock};
+
+    use heiko_luau_plugins_host::{
+        client_bundle::{pack_from_directory, standalone_contracts},
+        runtime::{Files, PLUGIN},
+    };
+    use heiko_ui_client::bundle::Verified;
+    use heiko_ui_rune::shell::packaged_root;
+
+    static ARCHIVE: OnceLock<Verified> = OnceLock::new();
+    let verified = ARCHIVE.get_or_init(|| {
+        if let Ok(verified) = packaged_root::read() {
+            return verified;
+        }
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default");
+        let files =
+            Files::read(&folder, PLUGIN).expect("read client/default files");
+        let contracts = standalone_contracts(&files)
+            .expect("client/default standalone contracts");
+        let bundle = pack_from_directory(&folder, &files, &contracts, &[])
+            .expect("pack client/default bundle");
+        Verified::verify(&bundle.bytes, &bundle.digest)
+            .expect("verify client/default bundle")
+    });
+    state
+        .install_default_luau_root(verified)
+        .expect("install default Luau root");
+}
+
+#[cfg(test)]
 mod tests {
     use heiko_ui_data::probe::{ProbeRect, runs_out_rect};
     use heiko_ui_rune::RuneScreenRunner;
@@ -2237,6 +2252,7 @@ mod tests {
             ..Catalog::default()
         };
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
+        install_default_root(&mut state);
         for id in ["a", "b"] {
             let run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "fixture");
@@ -2292,6 +2308,7 @@ mod tests {
             .settings
             .set_default("coder", ModelChoice::new("before", Effort::Medium));
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
+        install_default_root(&mut state);
         for id in ["a", "b"] {
             let mut run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "before");
@@ -2377,6 +2394,9 @@ mod tests {
     fn single_workspace_delivery_desktop_keeps_launch_cancel_and_project_selection()
      {
         let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+        install_default_root(runner.state_mut());
+        runner.invalidate();
+        runner.settle();
         runner.open(ShellRoute::NewRun);
         runner.set_composer("start from heiko");
         runner.click("composer-submit").unwrap();
@@ -2513,32 +2533,39 @@ mod tests {
                 ..Args::default()
             }))
         );
-        assert_eq!(
-            parse_args(&strings(&[])),
-            Ok(CliOutcome::Run(Args {
-                luau_root: true,
-                ..Args::default()
-            }))
-        );
-        assert_eq!(
-            parse_args(&strings(&["--native-root"])),
-            Ok(CliOutcome::Run(Args {
-                luau_root: false,
-                ..Args::default()
-            }))
-        );
-        assert_eq!(
-            parse_args(&strings(&["--native-root", "--luau-root"])),
-            Ok(CliOutcome::Run(Args {
-                luau_root: true,
-                ..Args::default()
-            }))
-        );
         assert!(parse_args(&strings(&["--steps", "abc"])).is_err());
         assert!(parse_args(&strings(&["--steps"])).is_err());
         assert!(parse_args(&strings(&["--frame", "0x900"])).is_err());
         assert!(parse_args(&strings(&["--frame", "bad"])).is_err());
         assert!(parse_args(&strings(&["--unknown-flag"])).is_err());
+    }
+
+    #[test]
+    fn startup_without_opt_in_uses_bundled_default_and_inert_legacy_flag() {
+        assert!(!USAGE.contains("--luau-root"));
+        assert_eq!(
+            parse_args(&strings(&[])),
+            Ok(CliOutcome::Run(Args::default()))
+        );
+        assert_eq!(
+            parse_args(&strings(&["--luau-root"])),
+            Ok(CliOutcome::Run(Args::default()))
+        );
+        let native = Args {
+            native_root: true,
+            ..Args::default()
+        };
+        assert_eq!(
+            parse_args(&strings(&["--native-root"])),
+            Ok(CliOutcome::Run(native))
+        );
+        assert_eq!(
+            parse_args(&strings(&["--native-root", "--luau-root"])),
+            Ok(CliOutcome::Run(Args {
+                native_root: true,
+                ..Args::default()
+            }))
+        );
     }
 
     #[test]

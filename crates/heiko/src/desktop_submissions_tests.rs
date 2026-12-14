@@ -158,8 +158,8 @@ fn start(
                     "client".to_owned(),
                     r#"
 local ui = require('heiko').ui
-return ui.root { id = 'root', render = function(_, _, body, children)
-    return ui.stack { ui.text('Alternate layout'), children.page or body }
+return ui.root { id = 'root', render = function(_, _, _, children)
+    return ui.stack { ui.text('Alternate layout'), children.page or ui.text('Inbox') }
 end }
 "#
                     .to_owned(),
@@ -176,6 +176,7 @@ end }
         )
         .unwrap()
     } else {
+        super::install_default_root(&mut state);
         RuneScreenRunner::new(state, (width, 900.0))
     };
     let mut bridge = bridge;
@@ -198,7 +199,7 @@ end }
         runner.invalidate();
         runner.settle();
     } else {
-        runner.click("nav-client-page-garden-layout/tasks").unwrap();
+        press(&mut runner, "Alternate checklist");
     }
     pump(&mut bridge, &mut runner, &notifications, |runner| {
         sees(runner, "Invoice") && sees(runner, "Mail")
@@ -398,7 +399,7 @@ fn client_page_component_saves_through_the_installed_desktop_owner() {
             runner.state_mut().navigate_workspace(Route::inbox());
             runner.invalidate();
             runner.settle();
-            runner.click("nav-client-page-garden-layout/tasks").unwrap();
+            press(&mut runner, "Alternate checklist");
             pump(&mut bridge, &mut runner, &wakes, |runner| {
                 sees(runner, "Invoice")
             });
@@ -713,14 +714,35 @@ fn desktop_client_read_refreshes_only_the_matching_committed_scope() {
     assert!(!sees(&runner, "Done Invoice"));
 }
 
+fn arm_delay(
+    delay: &Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (release, held) = tokio::sync::oneshot::channel();
+    *delay.lock().unwrap() = Some(held);
+    release
+}
+
+fn release_and_settle(
+    release: tokio::sync::oneshot::Sender<()>,
+    wakes: &std_mpsc::Receiver<()>,
+    bridge: &mut LiveBridge,
+    runner: &mut RuneScreenRunner,
+) {
+    while wakes.try_recv().is_ok() {}
+    release.send(()).unwrap();
+    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    bridge.poll(runner.state_mut());
+    runner.invalidate();
+    runner.settle();
+}
+
 #[test]
 fn desktop_client_read_fences_an_older_result_and_a_revoked_mount() {
     let (mut fixture, reads, delay) = delivers_reads();
     let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
     let _ = reads.try_recv().unwrap();
     let mount = runner.state().active_installed_client_read().unwrap().0;
-    let (release, held) = tokio::sync::oneshot::channel();
-    *delay.lock().unwrap() = Some(held);
+    let release = arm_delay(&delay);
     store_record(
         &fixture,
         PROJECT,
@@ -737,12 +759,7 @@ fn desktop_client_read_fences_an_older_result_and_a_revoked_mount() {
     let current = reads.try_recv().unwrap();
     assert_eq!(current.0, PROJECT);
     assert_ne!(current.1, stale.1);
-    while wakes.try_recv().is_ok() {}
-    release.send(()).unwrap();
-    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
-    bridge.poll(runner.state_mut());
-    runner.invalidate();
-    runner.settle();
+    release_and_settle(release, &wakes, &mut bridge, &mut runner);
     assert!(sees(&runner, "Done Invoice"));
     assert_eq!(
         runner.state().active_installed_client_read().unwrap().0,
@@ -750,8 +767,7 @@ fn desktop_client_read_fences_an_older_result_and_a_revoked_mount() {
     );
     assert!(reads.try_recv().is_err());
 
-    let (release, held) = tokio::sync::oneshot::channel();
-    *delay.lock().unwrap() = Some(held);
+    let release = arm_delay(&delay);
     store_record(
         &fixture,
         PROJECT,
@@ -769,12 +785,7 @@ fn desktop_client_read_fences_an_older_result_and_a_revoked_mount() {
         runner.state().active_installed_client_read().is_none()
     });
     assert!(!sees(&runner, "Done Invoice"));
-    while wakes.try_recv().is_ok() {}
-    release.send(()).unwrap();
-    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
-    bridge.poll(runner.state_mut());
-    runner.invalidate();
-    runner.settle();
+    release_and_settle(release, &wakes, &mut bridge, &mut runner);
     assert!(!sees(&runner, "Done Invoice"));
     assert!(reads.try_recv().is_err());
 }
@@ -785,8 +796,7 @@ fn desktop_client_read_discards_held_rows_on_project_switch_or_detach() {
         let (mut fixture, reads, delay) = delivers_reads();
         let (mut bridge, mut runner, wakes) = start(false, &mut fixture);
         assert_eq!(reads.try_recv().unwrap().0, PROJECT);
-        let (release, held) = tokio::sync::oneshot::channel();
-        *delay.lock().unwrap() = Some(held);
+        let release = arm_delay(&delay);
         store_record(
             &fixture,
             PROJECT,
@@ -806,12 +816,7 @@ fn desktop_client_read_discards_held_rows_on_project_switch_or_detach() {
                 .select_workspace_project(&"elsewhere".into());
         }
         bridge.poll(runner.state_mut());
-        while wakes.try_recv().is_ok() {}
-        release.send(()).unwrap();
-        wakes.recv_timeout(Duration::from_secs(2)).unwrap();
-        bridge.poll(runner.state_mut());
-        runner.invalidate();
-        runner.settle();
+        release_and_settle(release, &wakes, &mut bridge, &mut runner);
         assert!(!sees(&runner, "Held original row"));
         assert!(reads.try_recv().is_err());
     }
@@ -872,7 +877,7 @@ fn desktop_client_read_matches_selected_generation_and_coalesced_writes(
                 generation = generation.wrapping_add(1);
             }
             4 if !selected && attached => {
-                runner.click("nav-client-page-garden-layout/tasks").unwrap();
+                press(&mut runner, "Alternate checklist");
                 selected = true;
                 issue = true;
                 generation = generation.wrapping_add(1);
@@ -1115,6 +1120,7 @@ fn client_release_controls_native_confirmation_reaches_the_host_catalog() {
     }));
     let host_id = host.replica_id().to_string();
     let mut state = RuneShellState::new_workspace(1440.0);
+    super::install_default_root(&mut state);
     state
         .configure_desktop_layouts(path, host_id.clone())
         .unwrap();

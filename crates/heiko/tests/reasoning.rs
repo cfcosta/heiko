@@ -25,11 +25,11 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::host::{
     REPO,
+    finish_run,
     fresh_checkout,
-    host_in_dir,
+    host_with_luau_plugins,
+    luau_plugin_state,
     own_dir,
-    until_end,
-    wait_until_done,
 };
 
 /// A host on `llm` with one repository, its decider `decide`.
@@ -37,24 +37,17 @@ fn host_on(
     llm: &ScriptedModel,
     decide: heiko_decide::fake::FakeDecider,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let dir = own_dir();
-    crate::common::enable_all_luau_plugins(&dir);
-    let (host, events) = host_in_dir(&dir, llm.clone(), fresh_checkout());
-    (
-        host.with_service(heiko_decide::Upstream(Arc::new(decide))),
-        events,
+    host_with_luau_plugins(
+        &own_dir(),
+        llm.clone(),
+        fresh_checkout(),
+        Some(Arc::new(decide)),
     )
 }
 
 /// heiko-reasoning's state in `view`, as heiko-luau-plugins' fold keeps it.
 fn reasoning_of(view: &RunView) -> Value {
-    view.plugin_states
-        .get(heiko_luau_plugins::NAME)
-        .map(|state| {
-            state.json()["plugins"][heiko_luau_plugins::names::REASONING]["state"]
-                .clone()
-        })
-        .unwrap_or_default()
+    luau_plugin_state(view, heiko_luau_plugins::names::REASONING)
 }
 
 /// The key a note of heiko-reasoning's is anchored at, if `key` is one.
@@ -127,10 +120,9 @@ fn auto_reasoning_takes_the_effort_decide_picks() {
     let mut view = host
         .block_on(host.start("track down the race", &auto, REPO))
         .unwrap();
-    for event in until_end(&mut events) {
+    for event in finish_run(&host, &mut events, &view.id) {
         view.apply(&event);
     }
-    wait_until_done(&host, &view.id);
     assert_eq!(
         llm.requests()[0].settings.reasoning,
         Some(ReasoningEffort::High)
@@ -152,14 +144,13 @@ fn auto_reasoning_takes_the_effort_decide_picks() {
     let run = host
         .block_on(host.start("rename a variable", &low, REPO))
         .unwrap();
-    let stops: Vec<StopReason> = until_end(&mut events)
+    let stops: Vec<StopReason> = finish_run(&host, &mut events, &run.id)
         .into_iter()
         .filter_map(|event| match event {
             RunEvent::RunEnd { stop, .. } => Some(stop),
             _ => None,
         })
         .collect();
-    wait_until_done(&host, &run.id);
     assert_eq!(stops, [StopReason::Stop]);
     assert!(decide.requests().is_empty(), "{:?}", decide.requests());
     assert_eq!(
@@ -190,8 +181,7 @@ fn reasoning_settings_reach_the_plugin() {
     let view = host
         .block_on(host.start("track down the race", &auto, REPO))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     let asked = decide.requests();
     assert!(
         asked[0].questions.contains_key("lease"),
@@ -243,10 +233,9 @@ fn each_message_is_scored_again() {
     let mut view = host
         .block_on(host.start("how are you?", &auto, REPO))
         .unwrap();
-    for event in until_end(&mut events) {
+    for event in finish_run(&host, &mut events, &view.id) {
         view.apply(&event);
     }
-    wait_until_done(&host, &view.id);
     // What the composer sends next: auto again, not the picked none.
     let effort = view
         .plan
@@ -258,8 +247,7 @@ fn each_message_is_scored_again() {
     assert_eq!(next, auto);
     host.block_on(host.resume(&view.id, "prove the Riemann hypothesis", &next))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &view.id);
+    finish_run(&host, &mut events, &view.id);
     let asked: Vec<_> = llm
         .requests()
         .iter()

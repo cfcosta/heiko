@@ -105,7 +105,7 @@ files account for 7,017 of the lines above. Split them by destination.
 | `pending_changes.rs`       |         3 |   113 | [Pending and uncertain work](https://github.com/cfcosta/heiko/issues/239) without a functioning root                   |
 
 Three destinations need an explicit handoff before the big switch in
-[`screens.rs`](../../crates/heiko-ui-rune/src/screens.rs) disappears.
+`screens.rs` disappears.
 
 1. `plugin_page_screen` currently reaches the real client page renderer
    and `remote_plugin_page`. Exercise a new client page, an older page and

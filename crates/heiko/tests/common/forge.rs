@@ -27,6 +27,50 @@ use heiko_ui_plugin::{
     vcs::Remote,
 };
 
+/// Creates a bare Git repository at `<remote_root>/<full_name>.git` seeded
+/// with one commit containing `init_file` (`init_content`).
+#[allow(dead_code)]
+pub fn make_bare(
+    remote_root: &std::path::Path,
+    full_name: &str,
+    init_file: &str,
+    init_content: &str,
+) -> PathBuf {
+    let src = remote_root.join(format!("src-{}", full_name.replace('/', "-")));
+    std::fs::create_dir_all(&src).unwrap();
+    git::git(&src, &["init", "--quiet"]);
+    std::fs::write(src.join(init_file), init_content).unwrap();
+    git::git(&src, &["add", init_file]);
+    git::git(&src, &["commit", "--quiet", "-m", "initial"]);
+    let bare = remote_root.join(format!("{full_name}.git"));
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    git::git(
+        remote_root,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            src.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    bare
+}
+
+/// Returns whether `rev` in `bare` contains `path`.
+#[allow(dead_code)]
+pub fn bare_has(bare: &std::path::Path, rev: &str, path: &str) -> bool {
+    git::output(bare, &["cat-file", "-e", &format!("{rev}:{path}")])
+        .status
+        .success()
+}
+
+/// Returns the commit SHA of `refs/heads/<branch>` in `bare`.
+#[allow(dead_code)]
+pub fn bare_branch(bare: &std::path::Path, branch: &str) -> String {
+    git::git(bare, &["rev-parse", &format!("refs/heads/{branch}")])
+}
+
 /// The token a signed-in fake hands out with its remotes.
 pub const TOKEN: &str = "ghu_token";
 
@@ -110,6 +154,37 @@ impl FakeForge {
             .insert(full_name.to_owned(), msg.to_owned());
     }
 
+    fn with_pull_mut(
+        &self,
+        full_name: &str,
+        number: u64,
+        update: impl FnOnce(&mut StoredPull),
+    ) {
+        if let Some(stored) = self
+            .pulls
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s.pull.repo == full_name && s.number == number)
+        {
+            update(stored);
+        }
+    }
+
+    fn find_pull_cloned(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> anyhow::Result<StoredPull> {
+        self.pulls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.pull.repo == full_name && s.number == number)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("No pull #{number} in {full_name}"))
+    }
+
     /// Mutates a stored PR's `PullState` (e.g. Draft -> Open, Open -> Closed,
     /// Closed -> Open, Open -> Merged) to simulate external GitHub events.
     #[allow(dead_code)]
@@ -119,14 +194,10 @@ impl FakeForge {
         number: u64,
         state: PullState,
     ) {
-        let mut pulls = self.pulls.lock().unwrap();
-        if let Some(stored) = pulls
-            .iter_mut()
-            .find(|s| s.pull.repo == full_name && s.number == number)
-        {
+        self.with_pull_mut(full_name, number, |stored| {
             stored.state = state;
             stored.pull.draft = state == PullState::Draft;
-        }
+        });
     }
 
     /// Mutates a stored PR's `Checks` state.
@@ -137,13 +208,9 @@ impl FakeForge {
         number: u64,
         checks: Checks,
     ) {
-        let mut pulls = self.pulls.lock().unwrap();
-        if let Some(stored) = pulls
-            .iter_mut()
-            .find(|s| s.pull.repo == full_name && s.number == number)
-        {
+        self.with_pull_mut(full_name, number, |stored| {
             stored.checks = checks;
-        }
+        });
     }
 
     /// Mutates a stored PR's `ReviewDecision`.
@@ -154,13 +221,9 @@ impl FakeForge {
         number: u64,
         review: ReviewDecision,
     ) {
-        let mut pulls = self.pulls.lock().unwrap();
-        if let Some(stored) = pulls
-            .iter_mut()
-            .find(|s| s.pull.repo == full_name && s.number == number)
-        {
+        self.with_pull_mut(full_name, number, |stored| {
             stored.review = review;
-        }
+        });
     }
 
     /// Installs a one-shot barrier on the next `pull_status` call: it reads
@@ -393,16 +456,7 @@ impl Forge for FakeForge {
             {
                 anyhow::bail!("{msg}");
             }
-            let entry = self
-                .pulls
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|s| s.pull.repo == full_name && s.number == number)
-                .cloned()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("No pull #{number} in {full_name}")
-                })?;
+            let entry = self.find_pull_cloned(full_name, number)?;
             let head_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
             let status = PullStatus {
                 state: entry.state,
@@ -434,16 +488,7 @@ impl Forge for FakeForge {
             {
                 anyhow::bail!("{msg}");
             }
-            let entry = self
-                .pulls
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|s| s.pull.repo == full_name && s.number == number)
-                .cloned()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("No pull #{number} in {full_name}")
-                })?;
+            let entry = self.find_pull_cloned(full_name, number)?;
             if entry.state == PullState::Draft {
                 anyhow::bail!("Pull request #{number} in {full_name} is draft");
             }
@@ -474,15 +519,9 @@ impl Forge for FakeForge {
                     ],
                 );
             }
-            if let Some(stored) = self
-                .pulls
-                .lock()
-                .unwrap()
-                .iter_mut()
-                .find(|s| s.pull.repo == full_name && s.number == number)
-            {
+            self.with_pull_mut(full_name, number, |stored| {
                 stored.state = PullState::Merged;
-            }
+            });
             Ok(target_sha)
         })
     }

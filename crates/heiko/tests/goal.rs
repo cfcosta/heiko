@@ -25,8 +25,11 @@ use crate::common::host::{
     REPO,
     WAIT,
     fresh_checkout,
-    host_in_dir,
+    host_with_luau_plugins,
+    luau_plugin_state,
     own_dir,
+    resume_and_finish,
+    start_and_finish,
     until_end,
     wait_until_done,
 };
@@ -47,25 +50,12 @@ fn host_with(
     llm: &ScriptedModel,
     decide: Option<Arc<dyn heiko_decide::Decider>>,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    let dir = own_dir();
-    crate::common::enable_all_luau_plugins(&dir);
-    let (host, events) = host_in_dir(&dir, llm.clone(), fresh_checkout());
-    let host = match decide {
-        Some(decide) => host.with_service(heiko_decide::Upstream(decide)),
-        None => host,
-    };
-    (host, events)
+    host_with_luau_plugins(&own_dir(), llm.clone(), fresh_checkout(), decide)
 }
 
 /// heiko-goal's state in `view`, as heiko-luau-plugins' fold keeps it.
 fn goal_of(view: &RunView) -> Value {
-    view.plugin_states
-        .get(heiko_luau_plugins::NAME)
-        .map(|state| {
-            state.json()["plugins"][heiko_luau_plugins::names::GOAL]["state"]
-                .clone()
-        })
-        .unwrap_or_default()
+    luau_plugin_state(view, heiko_luau_plugins::names::GOAL)
 }
 
 /// The text of heiko-goal's notes in `view`'s transcript, in order.
@@ -143,12 +133,7 @@ fn a_fork_shows_the_goal_it_inherits() {
         .turn(|t| t.text("ok"))
         .turn(|t| t.text("looked"));
     let (host, mut events) = host_on(&llm, None);
-    let chat = host
-        .block_on(host.start("hello", &ModelChoice::default(), REPO))
-        .unwrap()
-        .id;
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    let chat = start_and_finish(&host, &mut events, "hello");
     store_state(
         &host,
         &chat,
@@ -159,10 +144,7 @@ fn a_fork_shows_the_goal_it_inherits() {
         } }),
     );
     // A turn after it: forks start from there, the goal before.
-    host.block_on(host.resume(&chat, "again", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    resume_and_finish(&host, &mut events, &chat, "again");
     let mut view = host
         .block_on(host.fork(
             &chat,

@@ -21,9 +21,12 @@ use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
-use heiko_ui_state::{models::ModelChoice, view::Ending};
+use heiko_ui_state::view::Ending;
 
-use crate::common::host::{host, top_level, until_end, wait_until_done};
+use crate::common::{
+    host::{fork_and_finish, host, start_and_finish},
+    vcs_commit,
+};
 
 /// Which of the two runs a call is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]
@@ -87,36 +90,28 @@ fn run_call<'a>(
     })
 }
 
+fn top_and_fork() -> (Host, RunId, RunId) {
+    let write = |path: &str| serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" });
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("write", write("m.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: m")))
+        .turn(|t| t.text("done"))
+        .turn(|t| t.tool_call("write", write("c.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
+        .turn(|t| t.text("done too"));
+    let (host, mut events) = host(llm);
+    let top = start_and_finish(&host, &mut events, "write m");
+    let fork = fork_and_finish(&host, &mut events, &top, None, "write c");
+    (host, top, fork)
+}
+
 #[hegel::test(
     test_cases = 15,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
 )]
 fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
     let calls: Vec<Call> = tc.draw(gs::vecs(call()).min_size(1).max_size(8));
-    let write = |path: &str| serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" });
-    let commit = |message: &str| {
-        crate::common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("m.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: m")))
-        .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("c.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: c")))
-        .turn(|t| t.text("done too"));
-    let (host, mut events) = host(llm);
-    let top = top_level(&host, "write m");
-    until_end(&mut events);
-    wait_until_done(&host, &top);
-    let fork = host
-        .block_on(host.fork(&top, None, "write c", &ModelChoice::default()))
-        .unwrap()
-        .id;
-    until_end(&mut events);
-    wait_until_done(&host, &fork);
+    let (host, top, fork) = top_and_fork();
 
     let futures = calls.iter().map(|&call| {
         let run = match call {
@@ -197,31 +192,8 @@ fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
 /// succeeds and the stored ending matches the winner.
 #[test]
 fn concurrent_land_and_drop_on_the_same_fork_never_both_succeed() {
-    let write = |path: &str| serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" });
-    let commit = |message: &str| {
-        crate::common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     for round in 0..8 {
-        let llm = ScriptedModel::new()
-            .turn(|t| t.tool_call("write", write("m.txt")))
-            .turn(|t| t.tool_call("codemode", commit("feat: m")))
-            .turn(|t| t.text("done"))
-            .turn(|t| t.tool_call("write", write("c.txt")))
-            .turn(|t| t.tool_call("codemode", commit("feat: c")))
-            .turn(|t| t.text("done too"));
-        let (host, mut events) = host(llm);
-        let top = top_level(&host, "write m");
-        until_end(&mut events);
-        wait_until_done(&host, &top);
-        let fork = host
-            .block_on(host.fork(&top, None, "write c", &ModelChoice::default()))
-            .unwrap()
-            .id;
-        until_end(&mut events);
-        wait_until_done(&host, &fork);
+        let (host, top, fork) = top_and_fork();
 
         let calls = if round % 2 == 0 {
             vec![

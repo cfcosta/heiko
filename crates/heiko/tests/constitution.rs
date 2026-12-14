@@ -27,10 +27,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::common::host::{
     REPO,
     checkout_of,
-    host_in_dir,
+    finish_run,
+    host_with_luau_plugins,
     own_dir,
-    until_end,
-    wait_until_done,
 };
 
 /// A checkout imported from a new repository with one commit, under
@@ -48,15 +47,14 @@ fn host_at(
     llm: &ScriptedModel,
     score: Option<f64>,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
-    crate::common::enable_all_luau_plugins(dir);
-    let (host, events) = host_in_dir(dir, llm.clone(), checkout(dir));
-    let host = match score {
-        Some(score) => {
-            host.with_service(heiko_decide::Upstream(Arc::new(decide(score))))
-        }
-        None => host,
-    };
-    (host, events)
+    host_with_luau_plugins(
+        dir,
+        llm.clone(),
+        checkout(dir),
+        score.map(|score| {
+            Arc::new(decide(score)) as Arc<dyn heiko_decide::Decider>
+        }),
+    )
 }
 
 /// A decider that scores each rule `score`, and refuses what other plugins
@@ -182,10 +180,9 @@ fn the_constitution_blocks_a_call_that_breaks_a_rule() {
     let mut view = host
         .block_on(host.start("write a.txt", &ModelChoice::default(), REPO))
         .unwrap();
-    for event in until_end(&mut events) {
+    for event in finish_run(&host, &mut events, &view.id) {
         view.apply(&event);
     }
-    wait_until_done(&host, &view.id);
     let blocked = |view: &RunView| {
         view.items.iter().any(|item| {
             matches!(item, Item::Tool(card)
@@ -347,10 +344,9 @@ fn what_waits_for_a_person_outlasts_the_host() {
     let mut view = host
         .block_on(host.start("write a.txt", &ModelChoice::default(), REPO))
         .unwrap();
-    for event in until_end(&mut events) {
+    for event in finish_run(&host, &mut events, &view.id) {
         view.apply(&event);
     }
-    wait_until_done(&host, &view.id);
     // It ran, flagged.
     assert!(view.items.iter().any(|item| matches!(item, Item::Tool(card)
         if matches!(&card.state, ToolState::Flagged { .. }))));

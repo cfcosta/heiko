@@ -379,13 +379,8 @@ impl LlmSession for MarkerSession {
                         "content": content,
                     }),
                 ),
-                Action::Commit(message) => turn.tool_call(
-                    "codemode",
-                    crate::common::script_call(
-                        "vcs_commit",
-                        &serde_json::json!({ "message": message }),
-                    ),
-                ),
+                Action::Commit(message) => turn
+                    .tool_call("codemode", crate::common::vcs_commit(&message)),
                 Action::WaitThen { .. } => unreachable!(),
             });
             self.inner.respond(transcript, timestamp)
@@ -1418,7 +1413,24 @@ fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
         [HostUpdate::Snapshot(Box::new(h.ui.synced.clone()))],
     );
     screen.state_mut().take_workspace_events();
-    screen.click("ws-dep-fork").expect("click the sibling fork");
+    let fork_btn = screen
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.role == "button"
+                && el
+                    .label
+                    .as_deref()
+                    .or(el.text.as_deref())
+                    .is_some_and(|label| label.starts_with("Fork from "))
+                && !el.inert
+                && !el.exiting
+                && el.visible[2] > 0.0
+                && el.visible[3] > 0.0
+        })
+        .expect("click the sibling fork");
+    let [x, y, w, h_btn] = fork_btn.rect;
+    screen.click_xy(x + w / 2.0, y + h_btn / 2.0);
     let event = screen
         .state_mut()
         .take_workspace_events()

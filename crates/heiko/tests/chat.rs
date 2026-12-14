@@ -20,8 +20,8 @@ use heiko_ui_state::{
 use rune::{ClipboardContent, clipboard::ClipboardImage};
 
 use crate::common::{
-    host::{host_on, top_level, until_end, wait_until_done},
-    screen::{HostScreen, shows_text, type_into},
+    host::{host_on, start_and_finish, wait_until_done},
+    screen::{HostScreen, click_button, shows_text, type_into},
 };
 
 fn finished_chat(
@@ -30,9 +30,7 @@ fn finished_chat(
 ) -> (tempfile::TempDir, HostScreen, RunId) {
     let root = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(model, root.path());
-    let run = top_level(&host, prompt);
-    until_end(&mut events);
-    wait_until_done(&host, &run);
+    let run = start_and_finish(&host, &mut events, prompt);
     let mut ui = HostScreen::new(host, events, Route::Run(run.clone()));
     ui.screen.state_mut().take_workspace_events();
     (root, ui, run)
@@ -45,7 +43,7 @@ fn forking_without_a_prompt_opens_the_new_chat_without_a_blank_message() {
         .turn(|t| t.text("fork reply"));
     let (_root, mut ui, parent) = finished_chat(model, "seed prompt");
 
-    ui.screen.click("btn-fork").unwrap();
+    click_button(&mut ui.screen, "Fork from turn 1");
     let outgoing = ui.screen.state_mut().take_workspace_events();
     let request = outgoing
         .iter()
@@ -140,7 +138,7 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
         );
     assert_eq!(picture.mime, "image/png");
     ui.send(outgoing);
-    ui.wait_for_text("Image attachment");
+    ui.wait_for_text("1 image attachment(s)");
     assert!(shows_text(&ui.screen, "Check this image"));
 
     ui.host.block_on(async {
@@ -159,5 +157,5 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
         }).await.expect("the sent image is in durable history");
     });
     ui.reopen(Route::Run(run));
-    ui.wait_for_text("Image attachment");
+    ui.wait_for_text("1 image attachment(s)");
 }

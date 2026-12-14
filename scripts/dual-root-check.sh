@@ -226,7 +226,7 @@ export HEIKO_CLIENT_BUNDLE="$BUNDLE_PATH"
 MATRIX_RAW="$WORK_TMP/raw-matrix-report.json"
 MATRIX_CMD=(
   test tests/ui
-  --screen-root-matrix native,packaged
+  --screen-root-matrix "packaged,$BUNDLE_PATH"
   --seed "$SEED"
   --cases "$CASES"
   --timeout "$TIMEOUT"

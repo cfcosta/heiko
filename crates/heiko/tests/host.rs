@@ -36,6 +36,7 @@ use crate::common::{
         checkout_of,
         checkout_with_readme,
         finish_run,
+        fresh_checkout,
         fresh_repo_list,
         host,
         host_config,
@@ -43,13 +44,19 @@ use crate::common::{
         host_on,
         host_over,
         host_with_store,
+        jj_repo,
         own_dir,
         runtime,
         top_level,
         until_end,
         wait_until_done,
     },
+    vcs_commit,
 };
+
+fn write_x(path: &str) -> serde_json::Value {
+    serde_json::json!({ "path": path, "content": "x\n" })
+}
 
 /// A host whose sub-agents ask `child` and every other run `main`
 /// ([`Routed`]).
@@ -73,12 +80,6 @@ fn routed_host(
 /// request instead (ADR 0077), and trunk stays where it was.
 #[test]
 fn chats_are_top_level_and_forks_fork_the_run_chosen() {
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("first"))
         .turn(|t| t.text("hello back"))
@@ -89,7 +90,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
                 serde_json::json!({ "path": "repo/a.txt", "content": "a.txt\n" }),
             )
         })
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("wrote a"));
     let (host, mut events) = host(llm.clone());
     let first = host
@@ -476,28 +477,16 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
     let write = |content: &str| serde_json::json!({ "path": format!("{REPO}/a.txt"), "content": content });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("one\n")))
         .turn(|t| t.tool_call("write", write("two\n")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a.txt says two")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a.txt says two")))
         .turn(|t| t.text("done"))
         // The fork starts on turn 1's files, uncommitted, and keeps them.
-        .turn(|t| t.tool_call("codemode", commit("feat: a.txt says one")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a.txt says one")))
         .turn(|t| t.text("forked"));
     let (host, mut events) = host_on(llm.clone(), src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout,
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout));
 
     let main = top_level(&host, "write a.txt twice");
     finish_run(&host, &mut events, &main);
@@ -613,30 +602,16 @@ fn a_fork_lands_on_its_parent_and_closes() {
     let repos = tempfile::tempdir().unwrap();
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a and b")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a and b")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a and c")))
+        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a and c")))
         .turn(|t| t.text("forked"));
     let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout.clone(),
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
 
     let main = top_level(&host, "write two files");
     finish_run(&host, &mut events, &main);
@@ -740,29 +715,15 @@ fn a_chat_after_an_update() -> AfterUpdate {
     let repos = tempfile::tempdir().unwrap();
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
 
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: c")))
+        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
         .turn(|t| t.text("done too"));
     let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout.clone(),
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
 
     let main = top_level(&host, "write a");
     finish_run(&host, &mut events, &main);
@@ -822,17 +783,9 @@ fn a_chat_lands_after_an_update() {
 /// request instead (ADR 0077).
 #[test]
 fn asking_where_a_top_level_run_lands_makes_no_run() {
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm.clone());
     let run = top_level(&host, "write a");
@@ -872,18 +825,10 @@ fn asking_where_a_top_level_run_lands_makes_no_run() {
 /// runs; a fork of any other run was refused while it ran.
 #[test]
 fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: c")))
+        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
         .turn(|t| t.text("done"))
         // The parent goes on, slowly, so the landing finds it going.
         .turn(|t| t.text("still at it").delay(Duration::from_millis(800)));
@@ -1089,13 +1034,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
                 "write",
                 serde_json::json!({ "path": "c.txt", "content": "c\n" }),
             )
-            .tool_call(
-                "codemode",
-                common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({ "message": "feat: add c.txt" }),
-                ),
-            )
+            .tool_call("codemode", vcs_commit("feat: add c.txt"))
         })
         .turn(|t| t.text("wrote c.txt"));
     let runtime = runtime();
@@ -1110,13 +1049,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     })
     .name("coder");
     let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout.clone(),
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
     let main = top_level(&host, "hand c.txt off");
     // Both end: main without waiting, the sub-agent once it is done.
     let mut ended = Vec::new();
@@ -1225,13 +1158,7 @@ fn detached_sub_agent(
     })
     .name("coder");
     let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout,
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout));
     let main = top_level(&host, "hand c.txt off");
     let mut ended = Vec::new();
     while ended.len() < 2 {
@@ -1261,13 +1188,7 @@ fn hand_off() -> (ScriptedModel, ScriptedModel) {
                 "write",
                 serde_json::json!({ "path": "c.txt", "content": "c\n" }),
             )
-            .tool_call(
-                "codemode",
-                common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({ "message": "feat: add c.txt" }),
-                ),
-            )
+            .tool_call("codemode", vcs_commit("feat: add c.txt"))
         })
         .turn(|t| t.text("wrote c.txt"));
     (main_llm, child_llm)
@@ -1532,13 +1453,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     .plugin(SlowFinish(Duration::from_secs(7)))
     .name("coder");
     let (host, mut events) = host_of(runtime, store, agent, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout,
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout));
     let main = top_level(&host, "read both");
     let mut ended = Vec::new();
     while ended.len() < 3 {
@@ -1612,13 +1527,8 @@ fn runs_come_back_under_their_repository() {
         .turn(|t| t.text("one"))
         .turn(|t| t.text("two"));
     let (host, mut events) = host(llm);
-    let host = host.with_repository(
-        "other",
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout_of(other.path()),
-            Identity::default(),
-        )),
-    );
+    let host =
+        host.with_repository("other", jj_repo(checkout_of(other.path())));
 
     let here = host
         .block_on(host.start("in the first", &ModelChoice::default(), REPO))
@@ -1914,13 +1824,7 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     let account = heiko_chatgpt::plan_account(&credentials.dir).unwrap();
     assert_eq!(account, plan);
     let (host, _events) = Host::new(config).unwrap();
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout_of(&tempfile::tempdir().unwrap().keep()),
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(fresh_checkout()));
     assert!(host.models().access.signed_in);
 
     // Switching to an account that declined plan usage leaves nothing
@@ -2009,29 +1913,15 @@ fn a_finished_run_goes_on_in_its_workspace() {
     let src = tempfile::tempdir().unwrap();
     let repos = tempfile::tempdir().unwrap();
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: b")))
+        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let (host, mut events) = host_on(llm.clone(), src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout,
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout));
 
     let chat = host
         .block_on(host.start("write a.txt", &ModelChoice::default(), REPO))
@@ -2151,13 +2041,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         })
         .turn(|t| t.text("changed"));
     let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(
-        REPO,
-        std::sync::Arc::new(heiko_vcs::JjRepository::new(
-            checkout,
-            Identity::default(),
-        )),
-    );
+    let host = host.with_repository(REPO, jj_repo(checkout));
     // What memory keeps of the project, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
@@ -2260,15 +2144,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({"message": "feat: committed"}),
-                ),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: committed")))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
         .turn(|t| t.text("done"))
         .turn(|t| t.text("still done"))
@@ -2376,15 +2252,7 @@ fn a_run_reads_the_repository_s_agents_file() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hello"))
         .turn(|t| t.tool_call("write", rules))
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({ "message": "docs: tabs" }),
-                ),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", vcs_commit("docs: tabs")))
         .turn(|t| t.text("the rules say tabs"))
         .turn(|t| t.text("tabs it is"))
         .turn(|t| t.text("hello again"));
@@ -2446,24 +2314,16 @@ fn a_repository_without_an_agents_file_adds_nothing() {
 #[test]
 fn a_chat_lands_and_goes_on() {
     use heiko_ui::host::LandingStep;
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: b")))
+        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
         .turn(|t| t.text("wrote b"))
-        .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: c")))
+        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
         .turn(|t| t.text("wrote c"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -2561,21 +2421,13 @@ fn a_chat_lands_and_goes_on() {
 #[test]
 fn a_landed_or_dropped_chat_takes_no_more_messages() {
     use heiko_ui_state::view::Ending;
-    let write =
-        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| {
-        common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": message }),
-        )
-    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
-        .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: a")))
+        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
         .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("codemode", commit("feat: b")))
+        .turn(|t| t.tool_call("write", write_x("repo/b.txt")))
+        .turn(|t| t.tool_call("codemode", vcs_commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -3537,8 +3389,6 @@ fn offline_say_burst_on_idle_chat_processes_all_messages_in_order(
 
 #[test]
 fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
-    use std::sync::Arc;
-
     use heiko_ui_plugin::vcs::Repository as _;
 
     let own = own_dir();
@@ -3552,14 +3402,8 @@ fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
         store,
         config.clone(),
     );
-    let backend_repo = Arc::new(heiko_vcs::JjRepository::new(
-        checkout_of(&tempfile::tempdir().unwrap().keep()),
-        Identity::default(),
-    ));
-    let frontend_repo = Arc::new(heiko_vcs::JjRepository::new(
-        checkout_of(&tempfile::tempdir().unwrap().keep()),
-        Identity::default(),
-    ));
+    let backend_repo = jj_repo(fresh_checkout());
+    let frontend_repo = jj_repo(fresh_checkout());
     let host = host
         .with_repository("backend", backend_repo.clone())
         .with_repository("frontend", frontend_repo);
@@ -3611,19 +3455,13 @@ fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
 
 #[test]
 fn active_project_root_runs_filters_by_project_kind_ending_and_closed() {
-    use std::sync::Arc;
-
     let llm = ScriptedModel::new()
         .turn(|t| t.text("a1"))
         .turn(|t| t.text("a2"))
         .turn(|t| t.text("b1"))
         .turn(|t| t.text("fork-a1"));
     let (host, mut events) = host(llm);
-    let other_repo = Arc::new(heiko_vcs::JjRepository::new(
-        checkout_of(&tempfile::tempdir().unwrap().keep()),
-        Identity::default(),
-    ));
-    let host = host.with_repository("other", other_repo);
+    let host = host.with_repository("other", jj_repo(fresh_checkout()));
 
     let proj_a = host.project_of(REPO).unwrap();
     let proj_b = host.project_of("other").unwrap();

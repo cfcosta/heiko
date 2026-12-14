@@ -24,7 +24,7 @@ use heiko_ui_state::{
 
 use crate::common::{
     host::{host_config, runtime},
-    screen::{HostScreen, shows_text},
+    screen::{HostScreen, click_button, shows_text},
 };
 
 fn make_checkout(path: &Path, colocated: bool) {
@@ -57,7 +57,7 @@ fn make_checkout(path: &Path, colocated: bool) {
 }
 
 fn add_answer(ui: &mut HostScreen, folder: &Path) -> Result<String, String> {
-    ui.screen.click("add-local-folder").unwrap();
+    click_button(&mut ui.screen, "Add local folder");
     ui.screen
         .resolve_file_dialog(Some(folder.to_owned()))
         .unwrap();
@@ -122,17 +122,17 @@ fn add_local_folder_preserves_git_state_and_recovers_from_catalog_failure() {
     ui.screen.settle();
     ui.screen.state_mut().take_workspace_events();
 
-    ui.screen.click("add-local-folder").unwrap();
+    click_button(&mut ui.screen, "Add local folder");
     ui.screen.resolve_file_dialog(None).unwrap();
     assert!(ui.screen.state_mut().take_workspace_events().is_empty());
     assert_eq!(ui.screen.state().route_debug(), "Repositories");
     ui.screen.resize(390.0, 844.0);
-    assert!(
-        !ui.screen
-            .elements()
-            .iter()
-            .any(|element| element.key.as_deref() == Some("add-local-folder"))
-    );
+    assert!(!ui.screen.elements().iter().any(|element| {
+        element.role == "button"
+            && element.label.as_deref().or(element.text.as_deref())
+                == Some("Add local folder")
+            && !element.exiting
+    }));
     ui.screen.resize(1440.0, 900.0);
 
     assert!(add_answer(&mut ui, data.path()).is_err());
@@ -168,7 +168,7 @@ fn add_local_folder_preserves_git_state_and_recovers_from_catalog_failure() {
         }
 
         let added = add_answer(&mut ui, &folder).unwrap();
-        assert!(shows_text(&ui.screen, &format!("Added {added}")));
+        assert!(shows_text(&ui.screen, "Local repository added"));
         assert!(folder.join(".jj").is_dir());
         assert_preserved();
         assert!(

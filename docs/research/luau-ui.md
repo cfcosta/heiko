@@ -97,7 +97,7 @@ Rune route native editing and reserved system keys first, then dispatch
 the active package's shortcuts through the same intents as clicks.
 
 Start with one temporary mount for the current
-[`screens::render_screen`](../../crates/heiko-ui-rune/src/screens.rs).
+`screens::render_screen`.
 The existing Rust composition should be the first caller. Extract the
 sidebar, inspector, tabs and overlays only as the next caller needs them.
 Keep setup's special framing intact during the split. Give each temporary
@@ -247,7 +247,7 @@ requests on every frame would make a redraw capable of repeating an action.
   draft revision. A repeated Submit while pending produces no second write.
 - Assign a request token at dispatch, before queueing. Replace the queue scan
   in `dispatch_tracked_plugin_action` and the corresponding logic in
-  [`save_issue_edit`](../../crates/heiko-ui-rune/src/issues_screen.rs).
+  [`save_issue_edit`](../../crates/heiko-ui-rune/src/issue_controls.rs).
   [The driver](../../crates/heiko-ui/src/host/driver.rs) can emit a
   `PluginReply` with payload and phone `asker`, followed by
   `PluginActionFinished` with request ID and optional error. Only the latter

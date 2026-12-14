@@ -34,10 +34,7 @@ use std::{
 
 use hegel::{HealthCheck, TestCase, generators as gs};
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_testing::{
-    git::{self, git},
-    scripted::ScriptedModel,
-};
+use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::host::Host;
 use heiko_ui_plugin::forge::{
     Checks as ForgeChecks,
@@ -47,7 +44,7 @@ use heiko_ui_plugin::forge::{
 };
 use heiko_ui_state::{
     models::ModelChoice,
-    pull_request::{Checks, PrState, Review},
+    pull_request::{Checks, PrState, PullRequest, Review},
     view::Ending,
     workspace::AddTo,
 };
@@ -55,12 +52,13 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     self,
-    forge::FakeForge,
+    forge::{FakeForge, bare_branch, bare_has, make_bare},
     host::{
         disable_memory_after_run,
+        finish_run,
         host_config,
+        resume_and_finish,
         runtime,
-        until_end,
         wait_until_done,
     },
 };
@@ -87,32 +85,37 @@ fn open_host(
     (host, events)
 }
 
-fn bare_has(bare: &Path, rev: &str, path: &str) -> bool {
-    git::output(bare, &["cat-file", "-e", &format!("{rev}:{path}")])
-        .status
-        .success()
-}
-
-fn make_bare(remote_root: &Path, full: &str, init_file: &str) -> PathBuf {
-    let src = remote_root.join(format!("src-{}", full.replace('/', "-")));
-    std::fs::create_dir_all(&src).unwrap();
-    git(&src, &["init", "--quiet"]);
-    std::fs::write(src.join(init_file), "v0\n").unwrap();
-    git(&src, &["add", init_file]);
-    git(&src, &["commit", "--quiet", "-m", "initial"]);
-    let bare = remote_root.join(format!("{full}.git"));
-    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
-    git(
-        remote_root,
-        &[
-            "clone",
-            "--quiet",
-            "--bare",
-            src.to_str().unwrap(),
-            bare.to_str().unwrap(),
-        ],
-    );
-    bare
+fn queue_repo_commit(
+    llm: &ScriptedModel,
+    repo: &str,
+    file: &str,
+    content: &str,
+    message: String,
+) {
+    let path = format!("@{repo}/{file}");
+    let repo = repo.to_owned();
+    let content = content.to_owned();
+    let _ = llm
+        .clone()
+        .turn(move |t| {
+            t.tool_call(
+                "write",
+                serde_json::json!({ "path": path, "content": content }),
+            )
+        })
+        .turn(move |t| {
+            t.tool_call(
+                "codemode",
+                crate::common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({
+                        "repository": repo,
+                        "message": message,
+                    }),
+                ),
+            )
+        })
+        .turn(|t| t.text("committed"));
 }
 
 struct ShippedPr {
@@ -143,8 +146,10 @@ struct PrShippingMachine {
 impl PrShippingMachine {
     fn new() -> Self {
         let remote_root = tempfile::tempdir().unwrap();
-        let api_bare = make_bare(remote_root.path(), "cfcosta/api", "api.txt");
-        let web_bare = make_bare(remote_root.path(), "cfcosta/web", "web.txt");
+        let api_bare =
+            make_bare(remote_root.path(), "cfcosta/api", "api.txt", "v0\n");
+        let web_bare =
+            make_bare(remote_root.path(), "cfcosta/web", "web.txt", "v0\n");
         let local_folder = remote_root.path().join("notes");
         std::fs::create_dir_all(&local_folder).unwrap();
         git(&local_folder, &["init", "--quiet"]);
@@ -191,8 +196,7 @@ impl PrShippingMachine {
                 None,
             ))
             .unwrap();
-        until_end(&mut events);
-        wait_until_done(&host, &run.id);
+        finish_run(&host, &mut events, &run.id);
 
         Self {
             _remote_root: remote_root,
@@ -217,6 +221,70 @@ impl PrShippingMachine {
 
     fn host(&self) -> &Host {
         self.host.as_ref().unwrap()
+    }
+
+    fn prepare(&self, run: &RunId) -> PullRequest {
+        self.host()
+            .block_on(self.host().prepare_pull_request(run))
+            .unwrap()
+    }
+
+    fn try_ship(
+        &self,
+        run: &RunId,
+        draft: &PullRequest,
+        as_draft: bool,
+        keep_pushing: bool,
+    ) -> anyhow::Result<PullRequest> {
+        self.host()
+            .block_on(self.host().ship_pull_requests(
+                run,
+                draft,
+                &draft.title,
+                &draft.body,
+                as_draft,
+                keep_pushing,
+                &[],
+                &[],
+            ))
+            .map(|(shipped, _)| shipped)
+    }
+
+    fn prepare_and_ship(
+        &self,
+        run: &RunId,
+        as_draft: bool,
+        keep_pushing: bool,
+    ) -> PullRequest {
+        let draft = self.prepare(run);
+        self.try_ship(run, &draft, as_draft, keep_pushing).unwrap()
+    }
+
+    fn refresh(&self, run: &RunId) -> (Option<PullRequest>, Option<usize>) {
+        self.host()
+            .block_on(self.host().refresh_pull_requests(run))
+            .unwrap()
+    }
+
+    fn try_merge(&self, run: &RunId) -> anyhow::Result<usize> {
+        self.host()
+            .block_on(self.host().merge_pull_requests(run, MergeMethod::Squash))
+    }
+
+    fn restart_and_restore(&mut self) -> Vec<(RunId, PullRequest)> {
+        self.host.take();
+        let (reopened, events) =
+            open_host(self.llm.clone(), self.forge.clone(), self.data.path());
+        let restored =
+            reopened.block_on(reopened.restore_shipped_pull_requests());
+        self.host = Some(reopened);
+        self.events = events;
+        restored
+    }
+
+    fn resume(&mut self, run: &RunId, prompt: &str) {
+        let host = self.host.as_ref().unwrap();
+        resume_and_finish(host, &mut self.events, run, prompt);
     }
 
     fn check_invariants(&self) {
@@ -317,15 +385,7 @@ impl PrShippingMachine {
             .turn(|t| t.text("committed"));
 
         let run = self.run.clone();
-        self.host()
-            .block_on(self.host().resume(
-                &run,
-                "make an edit",
-                &ModelChoice::default(),
-            ))
-            .unwrap();
-        until_end(&mut self.events);
-        wait_until_done(self.host(), &run);
+        self.resume(&run, "make an edit");
 
         self.touched[repo_idx] = true;
         self.expected_files[repo_idx].insert(file.clone());
@@ -340,10 +400,7 @@ impl PrShippingMachine {
                     .unwrap(),
                 "follow-up commit on open PR repo must push"
             );
-            let head = git(
-                &self.bares[repo_idx],
-                &["rev-parse", &format!("refs/heads/{}", open.branch)],
-            );
+            let head = bare_branch(&self.bares[repo_idx], &open.branch);
             assert!(
                 bare_has(&self.bares[repo_idx], &head, &file),
                 "follow-up file {file} missing on remote PR branch"
@@ -366,30 +423,13 @@ impl PrShippingMachine {
         let repo_name = REPO_NAMES[repo_idx];
         self.seq += 1;
         let file = format!("fork_{}.txt", self.seq);
-        let path = format!("@{repo_name}/{file}");
-        let msg = format!("feat({repo_name}): fork {file}");
-        let _ = self
-            .llm
-            .clone()
-            .turn(move |t| {
-                t.tool_call(
-                    "write",
-                    serde_json::json!({ "path": path, "content": "fork\n" }),
-                )
-            })
-            .turn(move |t| {
-                t.tool_call(
-                    "codemode",
-                    crate::common::script_call(
-                        "vcs_commit",
-                        &serde_json::json!({
-                            "repository": repo_name,
-                            "message": msg,
-                        }),
-                    ),
-                )
-            })
-            .turn(|t| t.text("fork committed"));
+        queue_repo_commit(
+            &self.llm,
+            repo_name,
+            &file,
+            "fork\n",
+            format!("feat({repo_name}): fork {file}"),
+        );
 
         let run = self.run.clone();
         let fork = self
@@ -401,8 +441,8 @@ impl PrShippingMachine {
                 &ModelChoice::default(),
             ))
             .unwrap();
-        until_end(&mut self.events);
-        wait_until_done(self.host(), &fork.id);
+        let host = self.host.as_ref().unwrap();
+        finish_run(host, &mut self.events, &fork.id);
 
         self.host()
             .block_on(self.host().land_all_atomic(&fork.id, &[]))
@@ -711,57 +751,11 @@ fn multi_repo_pr_shipping_lifecycle_model(tc: TestCase) {
 fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying()
  {
     let mut m = PrShippingMachine::new();
+    let run = m.run.clone();
 
     // 1. Commit in `api` and ship its PR.
-    m.seq += 1;
-    let _ = m
-        .llm
-        .clone()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "@api/first.txt", "content": "v1\n" }),
-            )
-        })
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                crate::common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({
-                        "repository": "api",
-                        "message": "feat(api): first",
-                    }),
-                ),
-            )
-        })
-        .turn(|t| t.text("committed"));
-    let run = m.run.clone();
-    m.host()
-        .block_on(m.host().resume(&run, "first", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut m.events);
-    wait_until_done(m.host(), &run);
-    m.touched[0] = true;
-    m.expected_files[0].insert("first.txt".into());
-
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    commit_file(&mut m, 0, "first.txt", "v1\n");
+    let shipped = m.prepare_and_ship(&run, false, true);
     m.shipped = true;
     let branch = shipped.head.clone();
     m.open_prs.push(ShippedPr {
@@ -770,65 +764,23 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
     });
 
     // 2. Push an external commit to the remote PR branch and refresh status.
-    let scratch = tempfile::tempdir().unwrap();
-    git(
-        scratch.path(),
-        &[
-            "clone",
-            "--quiet",
-            "-b",
-            &branch,
-            m.bares[0].to_str().unwrap(),
-            "work",
-        ],
+    let _ = push_external_commit(
+        &m.bares[0],
+        &branch,
+        "review_suggestion.txt",
+        "ok\n",
     );
-    let work = scratch.path().join("work");
-    std::fs::write(work.join("review_suggestion.txt"), "ok\n").unwrap();
-    git(&work, &["add", "review_suggestion.txt"]);
-    git(&work, &["commit", "--quiet", "-m", "apply suggestion"]);
-    git(&work, &["push", "--quiet", "origin", &branch]);
-
-    let _ = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let _ = m.refresh(&run);
 
     // 3. Follow-up turn commits in `api` and pushes on top of the remote SHA.
-    let _ = m
-        .llm
-        .clone()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "@api/second.txt", "content": "v2\n" }),
-            )
-        })
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                crate::common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({
-                        "repository": "api",
-                        "message": "feat(api): second",
-                    }),
-                ),
-            )
-        })
-        .turn(|t| t.text("committed second"));
-    m.host()
-        .block_on(m.host().resume(&run, "second", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut m.events);
-    wait_until_done(m.host(), &run);
+    commit_file(&mut m, 0, "second.txt", "v2\n");
 
     assert!(
         m.host()
             .block_on(m.host().push_later_commits(&run))
             .unwrap()
     );
-    let head =
-        git(&m.bares[0], &["rev-parse", &format!("refs/heads/{branch}")]);
+    let head = bare_branch(&m.bares[0], &branch);
     assert!(bare_has(&m.bares[0], &head, "review_suggestion.txt"));
     assert!(bare_has(&m.bares[0], &head, "second.txt"));
     m.check_invariants();
@@ -841,37 +793,15 @@ fn commit_file(
     content: &str,
 ) {
     let repo_name = REPO_NAMES[repo_idx];
-    let path = format!("@{repo_name}/{file}");
-    let msg = format!("feat({repo_name}): add {file}");
-    let body = content.to_owned();
-    let _ = m
-        .llm
-        .clone()
-        .turn(move |t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": path, "content": body }),
-            )
-        })
-        .turn(move |t| {
-            t.tool_call(
-                "codemode",
-                crate::common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({
-                        "repository": repo_name,
-                        "message": msg,
-                    }),
-                ),
-            )
-        })
-        .turn(|t| t.text("committed"));
+    queue_repo_commit(
+        &m.llm,
+        repo_name,
+        file,
+        content,
+        format!("feat({repo_name}): add {file}"),
+    );
     let run = m.run.clone();
-    m.host()
-        .block_on(m.host().resume(&run, "commit", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut m.events);
-    wait_until_done(m.host(), &run);
+    m.resume(&run, "commit");
     m.touched[repo_idx] = true;
     m.expected_files[repo_idx].insert(file.to_owned());
 }
@@ -912,75 +842,29 @@ fn issue_01_resumable_pr_creation_after_push_and_sibling_open_and_restart() {
     commit_file(&mut m, 1, "b.txt", "b\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
+    let draft = m.prepare(&run);
     assert_eq!(draft.total_prs(), 2);
 
     // 1. Fail `open_pull` on repo A AFTER its branch push succeeded.
     m.forge
         .fail_next_open_pull("cfcosta/api", "transient 502 on api");
-    let err1 = m.host().block_on(m.host().ship_pull_requests(
-        &run,
-        &draft,
-        &draft.title,
-        &draft.body,
-        false,
-        true,
-        &[],
-        &[],
-    ));
-    assert!(err1.is_err());
+    assert!(m.try_ship(&run, &draft, false, true).is_err());
     assert!(m.forge.pulls().is_empty());
 
     // 2. Restart host! Partial progress (api=Pushed, web=Pending) must restore.
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let restored = reopened.block_on(reopened.restore_shipped_pull_requests());
+    let restored = m.restart_and_restore();
     assert!(restored.iter().any(|(id, _)| id == &run));
-    m.host = Some(reopened);
-    m.events = events;
 
     // 3. Fail `open_pull` on repo B AFTER repo A opened and repo B pushed.
     m.forge
         .fail_next_open_pull("cfcosta/web", "transient 502 on web");
-    let err2 = m.host().block_on(m.host().ship_pull_requests(
-        &run,
-        &draft,
-        &draft.title,
-        &draft.body,
-        false,
-        true,
-        &[],
-        &[],
-    ));
-    assert!(err2.is_err());
+    assert!(m.try_ship(&run, &draft, false, true).is_err());
     assert_eq!(m.forge.pulls().len(), 1);
     assert_eq!(m.forge.pulls()[0].repo, "cfcosta/api");
 
     // 4. Restart host again and finish shipping: must open ONLY web, zero duplicates.
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let _ = reopened.block_on(reopened.restore_shipped_pull_requests());
-    m.host = Some(reopened);
-    m.events = events;
-
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let _ = m.restart_and_restore();
+    let shipped = m.try_ship(&run, &draft, false, true).unwrap();
     assert_eq!(shipped.total_prs(), 2);
     assert_eq!(m.forge.pulls().len(), 2, "must not create duplicate PRs");
 }
@@ -993,70 +877,36 @@ fn issue_02_refresh_persists_head_only_and_draft_only_changes_across_restart() {
     commit_file(&mut m, 0, "a.txt", "v1\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            true, // start as draft
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, true, true);
     let branch = shipped.head.clone();
     let number = shipped.state.number_and_url().unwrap().0;
 
     // First refresh settles checks Running -> Passed while still draft.
-    let (pr1, _) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (pr1, _) = m.refresh(&run);
     assert!(pr1.unwrap().draft);
 
     // 1. Draft-only change (Draft -> Open, checks/review/mergeable unchanged).
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Open);
-    let (pr2, _) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (pr2, _) = m.refresh(&run);
     assert!(!pr2.unwrap().draft);
 
     // 2. Head-only change (external commit on PR branch, checks/review unchanged).
     let _new_sha =
         push_external_commit(&m.bares[0], &branch, "ext.txt", "ext\n");
-    let _ = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let _ = m.refresh(&run);
 
     // 3. Restart host and verify BOTH draft=false AND the new head SHA persisted:
     //    `merge_pull_requests` must succeed against FakeForge's expected-SHA guard!
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let restored = reopened.block_on(reopened.restore_shipped_pull_requests());
+    let restored = m.restart_and_restore();
     let restored_pr = restored
         .iter()
         .find(|(id, _)| id == &run)
         .map(|(_, pr)| pr.clone())
         .expect("restored PR");
     assert!(!restored_pr.draft, "draft=false must survive restart");
-    m.host = Some(reopened);
-    m.events = events;
 
-    let merged = m
-        .host()
-        .block_on(m.host().merge_pull_requests(&run, MergeMethod::Squash))
-        .unwrap();
-    assert_eq!(merged, 1);
+    assert_eq!(m.try_merge(&run).unwrap(), 1);
 }
 
 /// Issue #3: When a follow-up push advances repo A and repo B rejects, repo A's
@@ -1069,23 +919,7 @@ fn issue_03_partial_followup_push_persists_sibling_and_surfaces_failed_repo() {
     commit_file(&mut m, 1, "b1.txt", "b1\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, false, true);
     let api_branch = shipped.head.clone();
     let web_branch = shipped.siblings[0].head.clone();
 
@@ -1100,17 +934,11 @@ fn issue_03_partial_followup_push_persists_sibling_and_surfaces_failed_repo() {
     assert!(err.is_err(), "web lease rejection must return error");
 
     // Api's follow-up commit must already be on the remote.
-    let api_head = git(
-        &m.bares[0],
-        &["rev-parse", &format!("refs/heads/{api_branch}")],
-    );
+    let api_head = bare_branch(&m.bares[0], &api_branch);
     assert!(bare_has(&m.bares[0], &api_head, "a2.txt"));
 
     // Restart host: restored PR must keep api's updated cursor AND surface web's push_error.
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let restored = reopened.block_on(reopened.restore_shipped_pull_requests());
+    let restored = m.restart_and_restore();
     let restored_pr = restored
         .iter()
         .find(|(id, _)| id == &run)
@@ -1128,24 +956,16 @@ fn issue_03_partial_followup_push_persists_sibling_and_surfaces_failed_repo() {
             .is_some_and(|s| s.contains("cfcosta/web")),
         "UI attention must identify failing repo"
     );
-    m.host = Some(reopened);
-    m.events = events;
 
     // Refresh picks up web's external SHA; retrying push_later_commits succeeds
     // for web without duplicating api's commit!
-    let _ = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let _ = m.refresh(&run);
     assert!(
         m.host()
             .block_on(m.host().push_later_commits(&run))
             .unwrap()
     );
-    let web_head = git(
-        &m.bares[1],
-        &["rev-parse", &format!("refs/heads/{web_branch}")],
-    );
+    let web_head = bare_branch(&m.bares[1], &web_branch);
     assert!(bare_has(&m.bares[1], &web_head, "b2.txt"));
     assert!(bare_has(&m.bares[1], &web_head, "ext_b.txt"));
 }
@@ -1160,23 +980,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     commit_file(&mut m, 0, "before.txt", "v1\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            false, // keep_pushing off
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, false, false);
     let number = shipped.state.number_and_url().unwrap().0;
 
     // Commit unshipped local work in `api`.
@@ -1184,10 +988,10 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 
     // 1. Explicit merge must refuse BEFORE calling forge.merge_pull.
     let before_asked = m.forge.asked().len();
-    let merge_err = m
-        .host()
-        .block_on(m.host().merge_pull_requests(&run, MergeMethod::Squash));
-    assert!(merge_err.is_err(), "unshipped work must block merge");
+    assert!(
+        m.try_merge(&run).is_err(),
+        "unshipped work must block merge"
+    );
     assert_eq!(
         m.forge.asked().len(),
         before_asked,
@@ -1197,10 +1001,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     // 2. Externally merge the PR on GitHub, then refresh.
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Merged);
-    let (view, finalized) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (view, finalized) = m.refresh(&run);
     assert!(view.unwrap().all_merged());
     assert_eq!(
         finalized, None,
@@ -1223,17 +1024,10 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 
     // 3. Restart host and verify the run is still non-finalized and can prepare
     //    a follow-up PR!
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let _ = reopened.block_on(reopened.restore_shipped_pull_requests());
-    assert_eq!(reopened.block_on(reopened.ending_of(&run)).unwrap(), None);
-    let follow_up = reopened
-        .block_on(reopened.prepare_pull_request(&run))
-        .unwrap();
+    let _ = m.restart_and_restore();
+    assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
+    let follow_up = m.prepare(&run);
     assert_eq!(follow_up.total_prs(), 1);
-    m.host = Some(reopened);
-    m.events = events;
 }
 
 /// Issue #5: Local shipping allocates unique `ship/<tail>` names (`-2`, ...)
@@ -1247,29 +1041,11 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     // Run 1 commits in local-only `notes` and ships.
     commit_file(&mut m, 2, "r1.txt", "run1\n");
     let run1 = m.run.clone();
-    let draft1 = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run1))
-        .unwrap();
+    let draft1 = m.prepare(&run1);
     assert_eq!(draft1.local_bookmarks.len(), 1);
     let bm1 = draft1.local_bookmarks[0].bookmark.clone();
-    let _ = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run1,
-            &draft1,
-            &draft1.title,
-            &draft1.body,
-            false,
-            false,
-            &[],
-            &[],
-        ))
-        .unwrap();
-    let sha1 = git(
-        &m.local_folder,
-        &["rev-parse", &format!("refs/heads/{bm1}")],
-    );
+    let _ = m.try_ship(&run1, &draft1, false, false).unwrap();
+    let sha1 = bare_branch(&m.local_folder, &bm1);
 
     // Run 2 starts with the SAME prompt (same slug!) and commits in `notes`.
     let _ = m.llm.clone().turn(|t| t.text("ready"));
@@ -1282,36 +1058,17 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
             None,
         ))
         .unwrap();
-    until_end(&mut m.events);
-    wait_until_done(m.host(), &run2.id);
+    let host = m.host.as_ref().unwrap();
+    finish_run(host, &mut m.events, &run2.id);
 
-    let _ = m
-        .llm
-        .clone()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "@notes/r2.txt", "content": "run2\n" }),
-            )
-        })
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                crate::common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({
-                        "repository": "notes",
-                        "message": "feat(notes): run2",
-                    }),
-                ),
-            )
-        })
-        .turn(|t| t.text("committed"));
-    m.host()
-        .block_on(m.host().resume(&run2.id, "work", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut m.events);
-    wait_until_done(m.host(), &run2.id);
+    queue_repo_commit(
+        &m.llm,
+        "notes",
+        "r2.txt",
+        "run2\n",
+        "feat(notes): run2".into(),
+    );
+    m.resume(&run2.id, "work");
 
     // Direct CAS guard: trying to overwrite `bm1` with run2's head must fail!
     let notes_repo = common::checkout(m.host(), "notes");
@@ -1329,38 +1086,17 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     );
 
     // `prepare_pull_request` for run2 allocates a unique `-2` bookmark and preserves `bm1`!
-    let draft2 = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run2.id))
-        .unwrap();
+    let draft2 = m.prepare(&run2.id);
     let bm2 = draft2.local_bookmarks[0].bookmark.clone();
     assert_ne!(bm1, bm2);
     assert!(bm2.ends_with("-2"), "expected -2 suffix, got {bm2}");
-    let _ = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run2.id,
-            &draft2,
-            &draft2.title,
-            &draft2.body,
-            false,
-            false,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let _ = m.try_ship(&run2.id, &draft2, false, false).unwrap();
     assert_eq!(
-        git(
-            &m.local_folder,
-            &["rev-parse", &format!("refs/heads/{bm1}")]
-        ),
+        bare_branch(&m.local_folder, &bm1),
         sha1,
         "first run's bookmark must remain untouched"
     );
-    let sha2 = git(
-        &m.local_folder,
-        &["rev-parse", &format!("refs/heads/{bm2}")],
-    );
+    let sha2 = bare_branch(&m.local_folder, &bm2);
     assert_ne!(sha1, sha2);
 }
 
@@ -1373,27 +1109,17 @@ fn issue_06_preflight_and_ship_fail_visibly_when_upstream_fetch_fails() {
     let run = m.run.clone();
 
     // Prepare succeeds while remote is reachable.
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
+    let draft = m.prepare(&run);
 
     // Make the bare remote unreachable by moving it aside.
     let moved = m.bares[0].with_extension("git.offline");
     std::fs::rename(&m.bares[0], &moved).unwrap();
 
     // 1. `ship_pull_requests` Phase 1 must fail visibly before pushing.
-    let ship_err = m.host().block_on(m.host().ship_pull_requests(
-        &run,
-        &draft,
-        &draft.title,
-        &draft.body,
-        false,
-        true,
-        &[],
-        &[],
-    ));
-    assert!(ship_err.is_err(), "ship must fail visibly when fetch fails");
+    assert!(
+        m.try_ship(&run, &draft, false, true).is_err(),
+        "ship must fail visibly when fetch fails"
+    );
     assert!(
         m.forge.pulls().is_empty(),
         "no PR may open when upstream fetch fails"
@@ -1419,40 +1145,18 @@ fn issue_17_pr_watcher_survives_idle_transient_error_reopen_and_restart() {
     commit_file(&mut m, 0, "a.txt", "v1\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, false, true);
     let number = shipped.state.number_and_url().unwrap().0;
 
     // 1. Verify Closed -> Open reopen is observed by `refresh_pull_requests`.
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Closed);
-    let (closed_view, _) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (closed_view, _) = m.refresh(&run);
     assert!(matches!(closed_view.unwrap().state, PrState::Closed { .. }));
 
     m.forge
         .set_pull_state("cfcosta/api", number, PullState::Open);
-    let (reopened_view, _) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (reopened_view, _) = m.refresh(&run);
     assert!(matches!(
         reopened_view.unwrap().state,
         PrState::Opened { .. }
@@ -1523,24 +1227,7 @@ fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, 0, "a.txt", "v1\n");
     let run = m.run.clone();
-
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let _ = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let _ = m.prepare_and_ship(&run, false, true);
 
     // Rewrite the published commit in place using `jj describe @-` (preserves
     // change_id while changing commit_id!).
@@ -1594,39 +1281,16 @@ fn issue_28_partial_merge_persists_and_resumes_remaining_repo_across_restart() {
     commit_file(&mut m, 0, "a.txt", "a\n");
     commit_file(&mut m, 1, "b.txt", "b\n");
     let run = m.run.clone();
-
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let _ = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let _ = m.prepare_and_ship(&run, false, true);
 
     // Fail ONLY repo B's merge after repo A merges.
     m.forge
         .fail_next_merge_pull("cfcosta/web", "temporary 409 on web");
-    let err = m
-        .host()
-        .block_on(m.host().merge_pull_requests(&run, MergeMethod::Squash));
-    assert!(err.is_err());
+    assert!(m.try_merge(&run).is_err());
     assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
 
     // Restart host: api must be restored as Merged, web still Opened.
-    m.host.take();
-    let (reopened, events) =
-        open_host(m.llm.clone(), m.forge.clone(), m.data.path());
-    let restored = reopened.block_on(reopened.restore_shipped_pull_requests());
+    let restored = m.restart_and_restore();
     let pr = restored
         .iter()
         .find(|(id, _)| id == &run)
@@ -1634,16 +1298,10 @@ fn issue_28_partial_merge_persists_and_resumes_remaining_repo_across_restart() {
         .unwrap();
     assert!(matches!(pr.state, PrState::Merged { .. }));
     assert!(matches!(pr.siblings[0].state, PrState::Opened { .. }));
-    m.host = Some(reopened);
-    m.events = events;
 
     // Retry merge: must NOT call merge_pull on api again; only merges web!
     let before = m.forge.asked().len();
-    let count = m
-        .host()
-        .block_on(m.host().merge_pull_requests(&run, MergeMethod::Squash))
-        .unwrap();
-    assert_eq!(count, 2);
+    assert_eq!(m.try_merge(&run).unwrap(), 2);
     let new_calls = &m.forge.asked()[before..];
     assert!(
         new_calls.iter().all(|c| !c.contains("cfcosta/api")),
@@ -1667,32 +1325,13 @@ fn issue_29_sibling_draft_blocks_merge_before_any_forge_call() {
     commit_file(&mut m, 1, "b.txt", "b\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, false, true);
     let web_num = shipped.siblings[0].state.number_and_url().unwrap().0;
 
     // Externally convert ONLY the sibling (`web`) to Draft, then refresh.
     m.forge
         .set_pull_state("cfcosta/web", web_num, PullState::Draft);
-    let (refreshed, _) = m
-        .host()
-        .block_on(m.host().refresh_pull_requests(&run))
-        .unwrap();
+    let (refreshed, _) = m.refresh(&run);
     let refreshed = refreshed.unwrap();
     assert!(!refreshed.draft);
     assert!(refreshed.siblings[0].draft);
@@ -1700,10 +1339,7 @@ fn issue_29_sibling_draft_blocks_merge_before_any_forge_call() {
 
     // `merge_pull_requests` must refuse before calling `merge_pull` on api!
     let before = m.forge.asked().len();
-    let err = m
-        .host()
-        .block_on(m.host().merge_pull_requests(&run, MergeMethod::Squash));
-    assert!(err.is_err(), "draft sibling must block merge");
+    assert!(m.try_merge(&run).is_err(), "draft sibling must block merge");
     assert_eq!(
         m.forge.asked().len(),
         before,
@@ -1719,23 +1355,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     commit_file(&mut m, 0, "a1.txt", "v1\n");
     let run = m.run.clone();
 
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let (shipped, _) = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let shipped = m.prepare_and_ship(&run, false, true);
     let branch = shipped.head.clone();
 
     // Drive the host so the coalesced keep-pushing worker is active.
@@ -1768,8 +1388,7 @@ fn issue_33_keep_pushing_triggers_after_finish_commit_and_surfaces_failure() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut pushed = false;
     while Instant::now() < deadline {
-        let head =
-            git(&m.bares[0], &["rev-parse", &format!("refs/heads/{branch}")]);
+        let head = bare_branch(&m.bares[0], &branch);
         if bare_has(&m.bares[0], &head, "pending_finish.txt") {
             pushed = true;
             break;
@@ -1838,48 +1457,22 @@ fn issue_37_stale_draft_rejected_when_run_or_touched_repos_change() {
     let run = m.run.clone();
 
     // Prepare draft when only `api` has a1.txt.
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
+    let draft = m.prepare(&run);
     assert_eq!(draft.total_prs(), 1);
 
     // 1. Add a commit to the existing target (`api`) while draft is open.
     commit_file(&mut m, 0, "a2.txt", "v2\n");
-    let err1 = m.host().block_on(m.host().ship_pull_requests(
-        &run,
-        &draft,
-        &draft.title,
-        &draft.body,
-        false,
-        true,
-        &[],
-        &[],
-    ));
     assert!(
-        err1.is_err(),
+        m.try_ship(&run, &draft, false, true).is_err(),
         "stale draft after new commit must be rejected"
     );
     assert!(m.forge.pulls().is_empty());
 
     // 2. Re-prepare, then touch a NEW repo (`web`) while draft is open.
-    let draft2 = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
+    let draft2 = m.prepare(&run);
     commit_file(&mut m, 1, "b1.txt", "b1\n");
-    let err2 = m.host().block_on(m.host().ship_pull_requests(
-        &run,
-        &draft2,
-        &draft2.title,
-        &draft2.body,
-        false,
-        true,
-        &[],
-        &[],
-    ));
     assert!(
-        err2.is_err(),
+        m.try_ship(&run, &draft2, false, true).is_err(),
         "stale draft after touching additional repo must be rejected"
     );
     assert!(m.forge.pulls().is_empty());
@@ -1916,34 +1509,16 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
             None,
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run.id);
+    finish_run(&host, &mut events, &run.id);
 
-    let _ = llm
-        .clone()
-        .turn(|t| {
-            t.tool_call(
-                "write",
-                serde_json::json!({ "path": "@empty/init.txt", "content": "hi\n" }),
-            )
-        })
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                crate::common::script_call(
-                    "vcs_commit",
-                    &serde_json::json!({
-                        "repository": "empty",
-                        "message": "feat: initial file",
-                    }),
-                ),
-            )
-        })
-        .turn(|t| t.text("committed"));
-    host.block_on(host.resume(&run.id, "add file", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run.id);
+    queue_repo_commit(
+        &llm,
+        "empty",
+        "init.txt",
+        "hi\n",
+        "feat: initial file".into(),
+    );
+    resume_and_finish(&host, &mut events, &run.id, "add file");
 
     // 1. `prepare_pull_request` must refuse with an actionable error.
     let err = host
@@ -1971,24 +1546,7 @@ fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, 0, "a1.txt", "v1\n");
     let run = m.run.clone();
-
-    let draft = m
-        .host()
-        .block_on(m.host().prepare_pull_request(&run))
-        .unwrap();
-    let _ = m
-        .host()
-        .block_on(m.host().ship_pull_requests(
-            &run,
-            &draft,
-            &draft.title,
-            &draft.body,
-            false,
-            true,
-            &[],
-            &[],
-        ))
-        .unwrap();
+    let _ = m.prepare_and_ship(&run, false, true);
 
     // Commit a follow-up locally so `push_later_commits` has work to push.
     commit_file(&mut m, 0, "a2.txt", "v2\n");

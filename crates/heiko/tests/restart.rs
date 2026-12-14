@@ -17,16 +17,20 @@ use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::Checkout;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::host::{
-    REPO,
-    checkout_with_readme,
-    finish_run,
-    host_in,
-    jj_repo,
-    runtime,
-    stamp_forge_on_project_list,
-    until_end,
-    wait_until_done,
+use crate::common::{
+    host::{
+        REPO,
+        checkout_with_readme,
+        finish_run,
+        fork_and_finish,
+        host_in,
+        jj_repo,
+        resume_and_finish,
+        runtime,
+        stamp_forge_on_project_list,
+        start_and_finish,
+    },
+    vcs_commit,
 };
 
 /// What outlives a host: its store, repository list and checkout.
@@ -68,11 +72,21 @@ impl Disk {
         )
     }
 
-    /// Stores `entry` on `run`, as a host would have before it closed.
-    fn store(&self, run: &RunId, entry: Entry) {
+    fn with_store<F, Fut, T>(&self, f: F) -> T
+    where
+        F: FnOnce(heiko_store::Store) -> Fut,
+        Fut: std::future::Future<Output = T>,
+    {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let store = heiko_store_sqlite::open(self.db()).await.unwrap();
+            f(store).await
+        })
+    }
+
+    /// Stores `entry` on `run`, as a host would have before it closed.
+    fn store(&self, run: &RunId, entry: Entry) {
+        self.with_store(|store| async move {
             store
                 .append_turn(&run.0, &[entry], TurnUsage::default())
                 .await
@@ -87,11 +101,7 @@ fn chat(
     events: &mut UnboundedReceiver<RunEvent>,
     prompt: &str,
 ) -> RunId {
-    let view = host
-        .block_on(host.start(prompt, &ModelChoice::default(), REPO))
-        .unwrap();
-    finish_run(host, events, &view.id);
-    view.id
+    start_and_finish(host, events, prompt)
 }
 
 /// Forks `parent` at its latest turn with `prompt`, and waits for the
@@ -102,12 +112,7 @@ fn forked(
     parent: &RunId,
     prompt: &str,
 ) -> RunId {
-    let view = host
-        .block_on(host.fork(parent, None, prompt, &ModelChoice::default()))
-        .unwrap();
-    until_end(events);
-    wait_until_done(host, &view.id);
-    view.id
+    fork_and_finish(host, events, parent, None, prompt)
 }
 
 /// A chat's script: it writes `file` in the repository, mounted in its
@@ -115,10 +120,7 @@ fn forked(
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
     let path = format!("{REPO}/{file}");
     let write = serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = crate::common::script_call(
-        "vcs_commit",
-        &serde_json::json!({ "message": format!("feat: {file}") }),
-    );
+    let commit = vcs_commit(&format!("feat: {file}"));
     llm.turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"))
@@ -189,14 +191,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     assert_eq!(checkout.blocking().workspaces().unwrap(), [kept_name]);
 
     // The open chat goes on where it was.
-    host.block_on(host.resume(
-        &kept,
-        "anything else?",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &kept);
+    resume_and_finish(&host, &mut events, &kept, "anything else?");
     assert_eq!(host.block_on(host.workspace(&kept)).unwrap(), kept_dir);
     llm.assert_exhausted();
 }
@@ -204,9 +199,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
 impl Disk {
     /// The run `run` as the store has it, read from a store of its own.
     fn record(&self, run: &RunId) -> heiko_store::RunRecord {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let store = heiko_store_sqlite::open(self.db()).await.unwrap();
+        self.with_store(|store| async move {
             store.run(&run.0).await.unwrap().unwrap()
         })
     }
@@ -214,9 +207,7 @@ impl Disk {
     /// Leaves `run` `running` in the store, as a heiko that closed during
     /// its turn did.
     fn leave_running(&self, run: &RunId) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let store = heiko_store_sqlite::open(self.db()).await.unwrap();
+        self.with_store(|store| async move {
             store.reopen_run(&run.0, "gpt-6-luna").await.unwrap();
         });
     }
@@ -237,10 +228,7 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     std::fs::write(dir.join(REPO).join("half.txt"), "the cut-off turn's\n")
         .unwrap();
 
-    let commit = crate::common::script_call(
-        "vcs_commit",
-        &serde_json::json!({ "message": "feat: the cut-off turn" }),
-    );
+    let commit = vcs_commit("feat: the cut-off turn");
     let llm = ScriptedModel::new()
         .turn(|t| t.text("picking up"))
         .turn(|t| t.tool_call("codemode", commit))
@@ -272,8 +260,7 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         assert!(host.block_on(host.resume_cut_off(&finished)).is_err());
     }
     host.block_on(host.resume_cut_off(&run)).unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run);
+    finish_run(&host, &mut events, &run);
     assert_eq!(host.block_on(host.workspace(&run)).unwrap(), dir);
     // The first request after the restart ends on heiko's message.
     let asked = llm.requests();

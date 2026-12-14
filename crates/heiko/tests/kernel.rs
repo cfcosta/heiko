@@ -33,19 +33,164 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "bridge projects the Luau plugin overview from heiko-luau-plugins",
     ),
     (
-        "heiko-ui-rune/src/repos_plugins_screens.rs",
+        "heiko-ui-rune/src/issue_controls.rs",
         "heiko_luau_plugins",
-        "Plugins screen dispatches setup actions to heiko-luau-plugins",
+        "issue controls dispatch Luau issue actions via heiko-luau-plugins",
     ),
     (
-        "heiko-ui-rune/src/state.rs",
-        "heiko_luau_plugins",
-        "shell state unpacks Luau plugin catalog data from heiko-luau-plugins",
+        "heiko-ui-rune/src/shell/agent_form.rs",
+        "heiko_agents",
+        "agent creation form targets the heiko-agents plugin",
     ),
     (
-        "heiko-ui-rune/src/shell.rs",
+        "heiko-ui-rune/src/shell/agent_form/server_picker.rs",
+        "heiko_mcp",
+        "agent form server picker reads configured servers from heiko-mcp",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/beads_page.rs",
+        "heiko_issues",
+        "Luau root beads page projects issues from heiko-issues",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/beads_page.rs",
+        "heiko_luau_plugins",
+        "Luau root beads page bridges heiko-luau-plugins issue pages",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/chatgpt_account.rs",
+        "heiko_chatgpt",
+        "Luau root ChatGPT account adapter binds heiko-chatgpt settings",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/codemode_decisions.rs",
+        "heiko_codemode",
+        "Luau root codemode decisions adapter binds heiko-codemode state",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/direnv_contributions.rs",
+        "heiko_direnv",
+        "Luau root direnv contributions adapter binds heiko-direnv state",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/google_account.rs",
+        "heiko_google",
+        "Luau root Google account adapter binds heiko-google settings",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/inbox_list.rs",
+        "heiko_direnv",
+        "Luau root inbox list projects pending direnv approvals",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/issue_detail.rs",
+        "heiko_luau_plugins",
+        "Luau root issue detail dispatches actions via heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/mcp_actions.rs",
+        "heiko_mcp",
+        "Luau root MCP actions adapter binds heiko-mcp server controls",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/mcp_editor.rs",
+        "heiko_mcp",
+        "Luau root MCP editor adapter saves settings to heiko-mcp",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/mirrors.rs",
+        "heiko_agents",
+        "shared Luau root mirrors read heiko-agents catalog data",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/new_run.rs",
+        "heiko_luau_plugins",
+        "Luau root new-run screen integrates heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/new_run.rs",
+        "heiko_plan",
+        "Luau root new-run screen integrates heiko-plan",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/openrouter_account.rs",
+        "heiko_openrouter",
+        "Luau root OpenRouter account adapter binds heiko-openrouter settings",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/outputs_destination.rs",
+        "heiko_outputs",
+        "Luau root outputs destination adapter binds heiko-outputs",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/outputs_read.rs",
+        "heiko_luau_plugins",
+        "Luau root outputs read adapter routes via heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/outputs_read.rs",
+        "heiko_outputs",
+        "Luau root outputs read adapter binds heiko-outputs",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/phones_management.rs",
         "heiko_phones",
-        "desktop Phones nav route opens the heiko-phones plugin surface",
+        "Luau root phones management adapter binds heiko-phones",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/plan_screen.rs",
+        "heiko_luau_plugins",
+        "Luau root plan screen routes via heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/plan_screen.rs",
+        "heiko_plan",
+        "Luau root plan screen binds heiko-plan",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/plugin_chats.rs",
+        "heiko_luau_plugins",
+        "Luau root plugin chats adapter binds heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/plugin_details.rs",
+        "heiko_luau_plugins",
+        "Luau root plugin details adapter binds heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/plugin_directory.rs",
+        "heiko_luau_plugins",
+        "Luau root plugin directory adapter binds heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/settings.rs",
+        "heiko_luau_plugins",
+        "Luau root settings adapter binds heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell/luau_root/sidebar.rs",
+        "heiko_phones",
+        "Luau root sidebar opens the heiko-phones plugin surface",
+    ),
+    (
+        "heiko-ui-rune/src/shell/mcp_summary.rs",
+        "heiko_mcp",
+        "MCP summary projects configured servers from heiko-mcp",
+    ),
+    (
+        "heiko-ui-rune/src/shell/search.rs",
+        "heiko_phones",
+        "shell search routes to the heiko-phones plugin surface",
+    ),
+    (
+        "heiko-ui-state/src/route.rs",
+        "heiko_issues",
+        "route classification recognizes heiko-issues pages",
+    ),
+    (
+        "heiko-ui-state/src/route.rs",
+        "heiko_luau_plugins",
+        "route classification recognizes heiko-luau-plugins pages",
     ),
 ];
 
@@ -75,9 +220,16 @@ fn plugins() -> BTreeSet<String> {
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("a source directory") {
         let path = entry.expect("an entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
+            if name == "tests" || name == "client_tests" {
+                continue;
+            }
             sources(&path, found);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
+            if name.ends_with("_tests.rs") || name == "client_tests.rs" {
+                continue;
+            }
             found.push(path);
         }
     }

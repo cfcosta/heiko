@@ -175,7 +175,7 @@ Keep secret values and the raw store out of the UI.
 [ADR 0079](../decisions/0079-the-person-edits-and-triages-issues-without-a-run.md)
 shares an open issue form and both fields. Preserve that promise. One UI
 can put the editor in a sheet and another inline. The
-[current keys](../../crates/heiko-ui-rune/src/issues_screen.rs) include
+[current keys](../../crates/heiko-ui-rune/src/issue_controls.rs) include
 the plugin and issue ID. Scope the new bindings to the paired host,
 provider, project, entity, schema, edit session and field. Expose a typed
 handle. Let Rust encode the storage key and choose the merge rule.

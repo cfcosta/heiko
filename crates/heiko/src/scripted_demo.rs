@@ -175,125 +175,101 @@ impl ScriptedDemoHost {
     }
 }
 
+fn push_effect(queue: &Mutex<Vec<DemoEffect>>, effect: DemoEffect) {
+    if let Ok(mut q) = queue.lock() {
+        q.push(effect);
+    }
+}
+
 fn build_demo_api(
     lua: &Lua,
     queue: Arc<Mutex<Vec<DemoEffect>>>,
 ) -> mlua::Result<Table> {
     let api = lua.create_table()?;
 
-    {
-        let queue = Arc::clone(&queue);
-        api.set(
-            "seed_catalog",
-            lua.create_function(move |lua, spec_val: LuaValue| {
-                let spec: Value = lua.from_value(spec_val)?;
-                let catalog = catalog_from_spec(&spec);
-                if let Ok(mut q) = queue.lock() {
-                    q.push(DemoEffect::HostUpdate(Box::new(
-                        HostUpdate::Catalog(Box::new(catalog)),
-                    )));
-                }
-                Ok(())
-            })?,
-        )?;
-    }
+    let q = Arc::clone(&queue);
+    api.set(
+        "seed_catalog",
+        lua.create_function(move |lua, spec_val: LuaValue| {
+            let spec: Value = lua.from_value(spec_val)?;
+            push_effect(
+                &q,
+                DemoEffect::HostUpdate(Box::new(HostUpdate::Catalog(
+                    Box::new(catalog_from_spec(&spec)),
+                ))),
+            );
+            Ok(())
+        })?,
+    )?;
 
-    {
-        let queue = Arc::clone(&queue);
-        api.set(
-            "seed_run",
-            lua.create_function(move |lua, spec_val: LuaValue| {
-                let spec: Value = lua.from_value(spec_val)?;
-                let view = run_from_spec(&spec);
-                if let Ok(mut q) = queue.lock() {
-                    q.push(DemoEffect::HostUpdate(Box::new(HostUpdate::Run(
-                        Box::new(view),
-                    ))));
-                }
-                Ok(())
-            })?,
-        )?;
-    }
+    let q = Arc::clone(&queue);
+    api.set(
+        "seed_run",
+        lua.create_function(move |lua, spec_val: LuaValue| {
+            let spec: Value = lua.from_value(spec_val)?;
+            push_effect(
+                &q,
+                DemoEffect::HostUpdate(Box::new(HostUpdate::Run(Box::new(
+                    run_from_spec(&spec),
+                )))),
+            );
+            Ok(())
+        })?,
+    )?;
 
-    {
-        let queue = Arc::clone(&queue);
-        api.set(
-            "host_update",
-            lua.create_function(move |lua, update_val: LuaValue| {
-                let raw: Value = lua.from_value(update_val)?;
-                let update: HostUpdate = serde_json::from_value(raw)
-                    .map_err(|err| mlua::Error::external(err.to_string()))?;
-                if let Ok(mut q) = queue.lock() {
-                    q.push(DemoEffect::HostUpdate(Box::new(update)));
-                }
-                Ok(())
-            })?,
-        )?;
-    }
+    let q = Arc::clone(&queue);
+    api.set(
+        "host_update",
+        lua.create_function(move |lua, update_val: LuaValue| {
+            let raw: Value = lua.from_value(update_val)?;
+            let update: HostUpdate = serde_json::from_value(raw)
+                .map_err(|err| mlua::Error::external(err.to_string()))?;
+            push_effect(&q, DemoEffect::HostUpdate(Box::new(update)));
+            Ok(())
+        })?,
+    )?;
 
-    {
-        let queue = Arc::clone(&queue);
-        api.set(
-            "run_event",
-            lua.create_function(move |lua, event_val: LuaValue| {
-                let raw: Value = lua.from_value(event_val)?;
-                let event: RunEvent = serde_json::from_value(raw)
-                    .map_err(|err| mlua::Error::external(err.to_string()))?;
-                if let Ok(mut q) = queue.lock() {
-                    q.push(DemoEffect::RunEvent(event));
-                }
-                Ok(())
-            })?,
-        )?;
-    }
+    let q = Arc::clone(&queue);
+    api.set(
+        "run_event",
+        lua.create_function(move |lua, event_val: LuaValue| {
+            let raw: Value = lua.from_value(event_val)?;
+            let event: RunEvent = serde_json::from_value(raw)
+                .map_err(|err| mlua::Error::external(err.to_string()))?;
+            push_effect(&q, DemoEffect::RunEvent(event));
+            Ok(())
+        })?,
+    )?;
 
-    {
-        let queue = Arc::clone(&queue);
-        api.set(
-            "navigate",
-            lua.create_function(move |_, target: String| {
-                if let Ok(mut q) = queue.lock() {
-                    match target.as_str() {
-                        "setup:welcome" => {
-                            q.push(DemoEffect::StartSetup(SetupStep::Welcome));
-                        }
-                        "setup:repos" => {
-                            q.push(DemoEffect::StartSetup(SetupStep::Repos));
-                        }
-                        "setup:ready" => {
-                            q.push(DemoEffect::StartSetup(SetupStep::Ready));
-                        }
-                        "new-run" | "new" => {
-                            q.push(DemoEffect::Navigate(Route::NewRun));
-                        }
-                        "inbox" => {
-                            q.push(DemoEffect::Navigate(Route::Inbox {
-                                done: false,
-                                item: None,
-                            }));
-                        }
-                        "models" => {
-                            q.push(DemoEffect::Navigate(Route::Models));
-                        }
-                        "plugins" => {
-                            q.push(DemoEffect::Navigate(Route::Plugins));
-                        }
-                        "repositories" => {
-                            q.push(DemoEffect::Navigate(Route::Repositories));
-                        }
-                        _ => {
-                            if let Some(run_id) = target.strip_prefix("run:") {
-                                q.push(DemoEffect::Navigate(Route::Run(
-                                    RunId(run_id.into()),
-                                )));
-                            }
-                        }
-                    }
+    api.set(
+        "navigate",
+        lua.create_function(move |_, target: String| {
+            let effect = match target.as_str() {
+                "setup:welcome" => {
+                    Some(DemoEffect::StartSetup(SetupStep::Welcome))
                 }
-                Ok(())
-            })?,
-        )?;
-    }
+                "setup:repos" => Some(DemoEffect::StartSetup(SetupStep::Repos)),
+                "setup:ready" => Some(DemoEffect::StartSetup(SetupStep::Ready)),
+                "new-run" | "new" => Some(DemoEffect::Navigate(Route::NewRun)),
+                "inbox" => Some(DemoEffect::Navigate(Route::Inbox {
+                    done: false,
+                    item: None,
+                })),
+                "models" => Some(DemoEffect::Navigate(Route::Models)),
+                "plugins" => Some(DemoEffect::Navigate(Route::Plugins)),
+                "repositories" => {
+                    Some(DemoEffect::Navigate(Route::Repositories))
+                }
+                _ => target.strip_prefix("run:").map(|id| {
+                    DemoEffect::Navigate(Route::Run(RunId(id.into())))
+                }),
+            };
+            if let Some(effect) = effect {
+                push_effect(&queue, effect);
+            }
+            Ok(())
+        })?,
+    )?;
 
     Ok(api)
 }

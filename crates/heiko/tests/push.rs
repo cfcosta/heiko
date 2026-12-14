@@ -12,18 +12,16 @@
 use std::path::{Path, PathBuf};
 
 use heiko_agent::{event::RunEvent, tool::RunId};
-use heiko_testing::{
-    git::{self, git},
-    scripted::ScriptedModel,
-};
+use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::host::Host;
 use heiko_ui_state::models::ModelChoice;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
     self,
-    forge::FakeForge,
-    host::{finish_run, host_in_memory, until_end, wait_until_done},
+    forge::{FakeForge, bare_branch, bare_has, make_bare},
+    host::{finish_run, fork_and_finish, host_in_memory, resume_and_finish},
+    vcs_commit as commit,
 };
 
 const FULL_NAME: &str = "cfcosta/hello";
@@ -38,18 +36,7 @@ struct GitHub {
 impl GitHub {
     fn new() -> Self {
         let remote = tempfile::tempdir().unwrap();
-        let work = remote.path().join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        git(&work, &["init", "--quiet"]);
-        std::fs::write(work.join("README.md"), "hello\n").unwrap();
-        git(&work, &["add", "README.md"]);
-        git(&work, &["commit", "--quiet", "-m", "first"]);
-        let bare = remote.path().join(format!("{FULL_NAME}.git"));
-        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
-        git(
-            remote.path(),
-            &["clone", "--quiet", "--bare", "work", bare.to_str().unwrap()],
-        );
+        let bare = make_bare(remote.path(), FULL_NAME, "README.md", "hello\n");
         Self { remote, bare }
     }
 
@@ -61,17 +48,12 @@ impl GitHub {
 
     /// GitHub's `main`, or another branch.
     fn branch(&self, name: &str) -> String {
-        git(&self.bare, &["rev-parse", &format!("refs/heads/{name}")])
+        bare_branch(&self.bare, name)
     }
 
     /// Whether `commit` on GitHub has `path`.
     fn has(&self, commit: &str, path: &str) -> bool {
-        git::output(
-            &self.bare,
-            &["cat-file", "-e", &format!("{commit}:{path}")],
-        )
-        .status
-        .success()
+        bare_has(&self.bare, commit, path)
     }
 }
 
@@ -93,9 +75,7 @@ fn go_on(
     run: &RunId,
     prompt: &str,
 ) {
-    host.block_on(host.resume(run, prompt, &ModelChoice::default()))
-        .unwrap();
-    finish_run(host, events, run);
+    resume_and_finish(host, events, run, prompt);
 }
 
 /// What a chat writes at `path` in the repository, mounted in its
@@ -106,13 +86,6 @@ fn mounted(path: &str) -> String {
 
 fn write(path: &str, text: &str) -> serde_json::Value {
     serde_json::json!({ "path": path, "content": text })
-}
-
-fn commit(message: &str) -> serde_json::Value {
-    crate::common::script_call(
-        "vcs_commit",
-        &serde_json::json!({ "message": message }),
-    )
 }
 
 /// The repository as the sidebar lists it.
@@ -147,8 +120,7 @@ fn a_chat_pull_request_carries_only_its_commits() {
             &repo.name,
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
+    finish_run(&host, &mut events, &chat.id);
 
     let draft = host.block_on(host.prepare_pull_request(&chat.id)).unwrap();
     assert_eq!(draft.repo, FULL_NAME);
@@ -240,31 +212,10 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     use heiko_ui_state::{view::Ending, workspace::AddTo};
 
     let remote_root = tempfile::tempdir().unwrap();
-    let make_bare = |full: &str, init_file: &str| -> PathBuf {
-        let src = remote_root
-            .path()
-            .join(format!("src-{}", full.replace('/', "-")));
-        std::fs::create_dir_all(&src).unwrap();
-        git(&src, &["init", "--quiet"]);
-        std::fs::write(src.join(init_file), "v0\n").unwrap();
-        git(&src, &["add", init_file]);
-        git(&src, &["commit", "--quiet", "-m", "initial"]);
-        let bare = remote_root.path().join(format!("{full}.git"));
-        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
-        git(
-            remote_root.path(),
-            &[
-                "clone",
-                "--quiet",
-                "--bare",
-                src.to_str().unwrap(),
-                bare.to_str().unwrap(),
-            ],
-        );
-        bare
-    };
-    let api_bare = make_bare("cfcosta/api", "api.txt");
-    let web_bare = make_bare("cfcosta/web", "web.txt");
+    let api_bare =
+        make_bare(remote_root.path(), "cfcosta/api", "api.txt", "v0\n");
+    let web_bare =
+        make_bare(remote_root.path(), "cfcosta/web", "web.txt", "v0\n");
 
     let local_folder = remote_root.path().join("notes");
     std::fs::create_dir_all(&local_folder).unwrap();
@@ -394,8 +345,7 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
             None,
         ))
         .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &run.id);
+    finish_run(&host, &mut events, &run.id);
 
     let issue_before = host.block_on(host.issue_head_of(&run.id)).unwrap();
     assert_eq!(issue_before.column, "in_progress");
@@ -476,50 +426,19 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     assert_eq!(host.block_on(host.ending_of(&run.id)).unwrap(), None);
     go_on(&host, &mut events, &run.id, "add token refresh");
     assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
-    let api_pr_head = git(
-        &api_bare,
-        &["rev-parse", &format!("refs/heads/{}", draft.head)],
-    );
-    assert!(
-        git::output(
-            &api_bare,
-            &["cat-file", "-e", &format!("{api_pr_head}:refresh.rs")]
-        )
-        .status
-        .success()
-    );
+    let api_pr_head = bare_branch(&api_bare, &draft.head);
+    assert!(bare_has(&api_bare, &api_pr_head, "refresh.rs"));
 
     // Stacked fork folds into `run` across repos AND pushes to `web`'s open PR!
-    let fork = host
-        .block_on(host.fork(
-            &run.id,
-            None,
-            "add logout",
-            &ModelChoice::default(),
-        ))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &fork.id);
-    host.block_on(host.land_all_atomic(&fork.id, &[])).unwrap();
+    let fork_id =
+        fork_and_finish(&host, &mut events, &run.id, None, "add logout");
+    host.block_on(host.land_all_atomic(&fork_id, &[])).unwrap();
     assert!(matches!(
-        host.block_on(host.ending_of(&fork.id)).unwrap(),
+        host.block_on(host.ending_of(&fork_id)).unwrap(),
         Some(Ending::Landed { ref on, .. }) if on == &run.id
     ));
-    let web_pr_head = git(
-        &web_bare,
-        &[
-            "rev-parse",
-            &format!("refs/heads/{}", draft.siblings[0].head),
-        ],
-    );
-    assert!(
-        git::output(
-            &web_bare,
-            &["cat-file", "-e", &format!("{web_pr_head}:logout.ts")]
-        )
-        .status
-        .success()
-    );
+    let web_pr_head = bare_branch(&web_bare, &draft.siblings[0].head);
+    assert!(bare_has(&web_bare, &web_pr_head, "logout.ts"));
     // Local `main` STILL untouched before merge!
     assert_eq!(api_checkout.blocking().trunk().unwrap(), api_main_0);
     assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);

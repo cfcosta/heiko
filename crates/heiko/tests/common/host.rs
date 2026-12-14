@@ -293,3 +293,72 @@ pub(crate) fn finish_run(
     wait_until_done(host, run);
     seen
 }
+
+/// Starts a top-level run in [`REPO`] with `prompt` and waits for it to finish.
+pub(crate) fn start_and_finish(
+    host: &Host,
+    events: &mut UnboundedReceiver<RunEvent>,
+    prompt: &str,
+) -> RunId {
+    let id = top_level(host, prompt);
+    finish_run(host, events, &id);
+    id
+}
+
+/// Resumes `run` with `prompt` (default model choice) and waits for it to
+/// finish.
+pub(crate) fn resume_and_finish(
+    host: &Host,
+    events: &mut UnboundedReceiver<RunEvent>,
+    run: &RunId,
+    prompt: &str,
+) {
+    host.block_on(host.resume(run, prompt, &ModelChoice::default()))
+        .unwrap();
+    finish_run(host, events, run);
+}
+
+/// Forks `parent` at `turn` with `prompt` (default model choice) and waits for
+/// the fork to finish.
+pub(crate) fn fork_and_finish(
+    host: &Host,
+    events: &mut UnboundedReceiver<RunEvent>,
+    parent: &RunId,
+    turn: Option<u32>,
+    prompt: &str,
+) -> RunId {
+    let id = host
+        .block_on(host.fork(parent, turn, prompt, &ModelChoice::default()))
+        .unwrap()
+        .id;
+    finish_run(host, events, &id);
+    id
+}
+
+/// A host keeping its files in `dir` with all built-in Luau plugins enabled,
+/// `checkout` registered as [`REPO`], and an optional decider service.
+pub(crate) fn host_with_luau_plugins(
+    dir: &Path,
+    llm: ScriptedModel,
+    checkout: Checkout,
+    decide: Option<Arc<dyn heiko_decide::Decider>>,
+) -> (Host, UnboundedReceiver<RunEvent>) {
+    super::enable_all_luau_plugins(dir);
+    let (host, events) = host_in_dir(dir, llm, checkout);
+    let host = match decide {
+        Some(decide) => host.with_service(heiko_decide::Upstream(decide)),
+        None => host,
+    };
+    (host, events)
+}
+
+/// A Luau plugin's folded state in `view`, or `Value::Null` when absent.
+pub(crate) fn luau_plugin_state(
+    view: &heiko_ui_state::view::RunView,
+    plugin: &str,
+) -> serde_json::Value {
+    view.plugin_states
+        .get(heiko_luau_plugins::NAME)
+        .map(|state| state.json()["plugins"][plugin]["state"].clone())
+        .unwrap_or_default()
+}

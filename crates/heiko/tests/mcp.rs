@@ -12,12 +12,13 @@ use crate::common::{
 };
 
 const PLUGIN: &str = "heiko-mcp";
-const NAME_INPUT: &str = "plugin-input-heiko-mcp-mcp-name.global.draft";
-const ENTRY_INPUT: &str = "plugin-input-heiko-mcp-mcp-entry.global.draft";
+const NAME_INPUT: &str = "mcp-editor-name-input-global";
+const ENTRY_INPUT: &str = "mcp-editor-entry-input-global";
 const SERVER_NAME: &str = "journey-test";
 
 fn save(ui: &mut HostScreen, expected: Act, description: &str) {
     click_button(&mut ui.screen, "Save");
+    click_button(&mut ui.screen, "Confirm save");
     let outgoing = ui.screen.state_mut().take_workspace_events();
     let actual: Vec<Act> = outgoing
         .iter()
@@ -35,12 +36,26 @@ fn save(ui: &mut HostScreen, expected: Act, description: &str) {
         .collect();
     assert_eq!(actual, [expected]);
     ui.send(outgoing);
+    let edit_heading = format!("Edit server · {SERVER_NAME}");
     ui.wait_for(|screen, _| {
-        (shows_text(screen, description)
+        (shows_text(screen, SERVER_NAME)
+            && shows_text(screen, "Saved MCP server configuration.")
             && !shows_text(screen, "Add server")
-            && !shows_text(screen, "Edit server"))
+            && !shows_text(screen, &edit_heading))
         .then_some(())
     });
+    let saved = ui
+        .host
+        .host_cx()
+        .settings::<heiko_mcp::config::Settings>(PLUGIN);
+    assert_eq!(
+        saved
+            .servers
+            .get(SERVER_NAME)
+            .and_then(|entry| entry.get("description"))
+            .and_then(Value::as_str),
+        Some(description)
+    );
 }
 
 fn entry(description: &str) -> Value {
@@ -63,15 +78,15 @@ fn saving_a_new_or_edited_server_updates_the_listing() {
     ui.screen.state_mut().take_workspace_events();
 
     click_button(&mut ui.screen, "Add a server");
+    type_into(&mut ui.screen, NAME_INPUT, SERVER_NAME);
     click_button(&mut ui.screen, "Save");
     assert!(ui.screen.elements().iter().any(|el| {
         el.text
             .as_deref()
-            .is_some_and(|text| text.starts_with("The entry is not JSON"))
+            .is_some_and(|text| text.starts_with("The entry is not valid JSON"))
     }));
 
     let first = entry("First description");
-    type_into(&mut ui.screen, NAME_INPUT, SERVER_NAME);
     type_into(&mut ui.screen, ENTRY_INPUT, &first.to_string());
     save(
         &mut ui,
@@ -83,14 +98,14 @@ fn saving_a_new_or_edited_server_updates_the_listing() {
     );
     assert!(!shows_text(&ui.screen, "Add server"));
 
-    click_button(&mut ui.screen, "Edit");
-    assert!(ui.screen.elements().iter().any(|el| {
-        el.key.as_deref() == Some(ENTRY_INPUT)
-            && el
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains("First description"))
-    }));
+    click_button(&mut ui.screen, &format!("Edit {SERVER_NAME}"));
+    assert!(
+        ui.screen
+            .state()
+            .plugin_inputs
+            .values()
+            .any(|edit| edit.text.contains("First description"))
+    );
     ui.screen.click(ENTRY_INPUT).unwrap();
     ui.screen.send_key(KeyEvent {
         key: Key::Command('a'),
@@ -109,7 +124,10 @@ fn saving_a_new_or_edited_server_updates_the_listing() {
         },
         "Edited description",
     );
-    assert!(!shows_text(&ui.screen, "Edit server"));
+    assert!(!shows_text(
+        &ui.screen,
+        &format!("Edit server · {SERVER_NAME}")
+    ));
 }
 
 #[test]
@@ -147,6 +165,8 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     type_into(&mut ui.screen, ENTRY_INPUT, &original.to_string());
     assert!(ui.screen.state_mut().take_workspace_events().is_empty());
     click_button(&mut ui.screen, "Save");
+    assert!(ui.screen.state_mut().take_workspace_events().is_empty());
+    click_button(&mut ui.screen, "Confirm save");
     let outgoing = ui.screen.state_mut().take_workspace_events();
     let [
         WorkspaceEvent::PluginAct {
@@ -170,10 +190,13 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
             && id == &request
         {
             assert!(shows_text(screen, "Retry save"));
-            assert!(screen.elements().iter().any(|el| {
-                el.key.as_deref() == Some(ENTRY_INPUT)
-                    && el.text.as_deref() == Some(&original.to_string())
-            }));
+            assert!(
+                screen
+                    .state()
+                    .plugin_inputs
+                    .values()
+                    .any(|edit| edit.text == original.to_string())
+            );
             return Some(());
         }
         None

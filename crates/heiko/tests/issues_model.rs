@@ -451,10 +451,7 @@ impl Hosts {
         self.said += 1;
         let file = format!("main-{}.txt", self.said);
         let write = serde_json::json!({ "path": file, "content": "x\n" });
-        let commit = crate::common::script_call(
-            "vcs_commit",
-            &serde_json::json!({ "message": format!("feat: {file}") }),
-        );
+        let commit = crate::common::vcs_commit(&format!("feat: {file}"));
         let _ = self
             .llm
             .clone()
@@ -875,10 +872,7 @@ fn a_fork_of_a_run_with_an_issue_has_it_from_the_start() {
     let mut hosts = Hosts::new();
     book().mode = Mode::Kept;
     let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = crate::common::script_call(
-        "vcs_commit",
-        &serde_json::json!({ "message": "feat: a.txt" }),
-    );
+    let commit = crate::common::vcs_commit("feat: a.txt");
     let _ = hosts
         .llm
         .clone()
@@ -996,10 +990,7 @@ fn a_landing_tells_the_plugins_once() {
     let mut hosts = Hosts::new();
     book().mode = Mode::Kept;
     let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = crate::common::script_call(
-        "vcs_commit",
-        &serde_json::json!({ "message": "feat: a.txt" }),
-    );
+    let commit = crate::common::vcs_commit("feat: a.txt");
     let _ = hosts
         .llm
         .clone()

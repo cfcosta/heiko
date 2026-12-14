@@ -214,13 +214,13 @@ for starter in checklist row-editor; do
 done
 STARTERS
   "$joined/bin/heiko-plugin" check-root
-  "$joined/bin/heiko" --demo --luau-root --snap "$work/root.png" > "$work/start.log" 2>&1
+  "$joined/bin/heiko" --demo --snap "$work/root.png" > "$work/start.log" 2>&1
   test -s "$work/root.png"
   if rg 'native recovery after a Luau root failure' "$work/start.log"; then
     exit 1
   fi
   HEIKO_CLIENT_BUNDLE="$work/layout-heiko-client-bundle/default.bundle" \
-    "$joined/bin/heiko" --demo --luau-root --snap "$work/layout.png" > "$work/layout.log" 2>&1
+    "$joined/bin/heiko" --demo --snap "$work/layout.png" > "$work/layout.log" 2>&1
   test -s "$work/layout.png"
   if rg 'native recovery after a Luau root failure' "$work/layout.log" ||
     cmp -s "$work/root.png" "$work/layout.png"; then
@@ -234,7 +234,7 @@ STARTERS
   if HEIKO_CLIENT_BUNDLE="$work/missing.bundle" "$joined/bin/heiko-plugin" check-root; then
     exit 1
   fi
-  HEIKO_CLIENT_BUNDLE="$work/corrupt.bundle" "$joined/bin/heiko" --demo --luau-root --snap "$work/recovery.png" > "$work/recovery.log" 2>&1
+  HEIKO_CLIENT_BUNDLE="$work/corrupt.bundle" "$joined/bin/heiko" --demo --snap "$work/recovery.png" > "$work/recovery.log" 2>&1
   test -s "$work/recovery.png"
   rg 'native recovery after a Luau root failure.*digest does not match' "$work/recovery.log"
 )

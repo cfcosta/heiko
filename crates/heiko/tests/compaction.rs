@@ -20,12 +20,13 @@ use crate::common::host::{
     REPO,
     WAIT,
     checkout_of,
+    finish_run,
     host,
     host_in_dir,
     host_of,
+    resume_and_finish,
     runtime,
-    until_end,
-    wait_until_done,
+    start_and_finish,
 };
 
 /// An idle chat is compacted in its own conversation: on the connection
@@ -61,16 +62,8 @@ fn an_idle_chat_is_compacted_from_its_cache() {
     // Two turns, each longer than what compaction keeps: the first is
     // summarized, the second kept.
     let long = |word: &str| format!("{word} ").repeat(20_000);
-    let chat = host
-        .block_on(host.start(&long("first"), &ModelChoice::default(), REPO))
-        .unwrap()
-        .id;
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
-    host.block_on(host.resume(&chat, &long("second"), &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    let chat = start_and_finish(&host, &mut events, &long("first"));
+    resume_and_finish(&host, &mut events, &chat, &long("second"));
 
     let compacted = host
         .block_on(host.compact_idle(&chat))
@@ -105,10 +98,7 @@ fn an_idle_chat_is_compacted_from_its_cache() {
         });
     assert_eq!(rewritten, Some(heiko_agent::plugin::Trigger::Idle));
 
-    host.block_on(host.resume(&chat, "back", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    resume_and_finish(&host, &mut events, &chat, "back");
     let next = fake.received().last().unwrap().body.to_string();
     assert!(next.contains("Read two long texts."), "{next}");
     assert!(next.contains("second second"));
@@ -147,16 +137,8 @@ fn a_message_stops_an_idle_compaction() {
         .turn(|t| t.text("went on"));
     let (host, mut events) = host(llm.clone());
     let long = |word: &str| format!("{word} ").repeat(20_000);
-    let chat = host
-        .block_on(host.start(&long("first"), &ModelChoice::default(), REPO))
-        .unwrap()
-        .id;
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
-    host.block_on(host.resume(&chat, &long("second"), &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    let chat = start_and_finish(&host, &mut events, &long("first"));
+    resume_and_finish(&host, &mut events, &chat, &long("second"));
 
     let compacted = host.block_on(async {
         let compacting = host.compact_idle(&chat);
@@ -171,8 +153,7 @@ fn a_message_stops_an_idle_compaction() {
         tokio::join!(compacting, message).0
     });
     assert_eq!(compacted.unwrap(), None);
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    finish_run(&host, &mut events, &chat);
     let requests = llm.requests();
     assert_eq!(requests.len(), 4);
     let went_on = format!("{:?}", requests[3].transcript);
@@ -225,28 +206,12 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
 
     // More than half the window, and a last turn longer than what
     // compaction keeps.
-    let chat = host
-        .block_on(host.start(
-            &"first ".repeat(100_000),
-            &ModelChoice::default(),
-            REPO,
-        ))
-        .unwrap()
-        .id;
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    let chat = start_and_finish(&host, &mut events, &"first ".repeat(100_000));
     // The lapse counts from the connection's last use, in the turn below.
     // The test sees that turn end late under load, so it counts from
     // before the turn: a lower bound that holds however late it looks.
     let began = std::time::Instant::now();
-    host.block_on(host.resume(
-        &chat,
-        &"second ".repeat(12_000),
-        &ModelChoice::default(),
-    ))
-    .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat);
+    resume_and_finish(&host, &mut events, &chat, &"second ".repeat(12_000));
     host.watch_idle(&chat);
 
     let deadline = std::time::Instant::now() + WAIT;
@@ -313,10 +278,9 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
     let mut view = host
         .block_on(host.start("build it", &ModelChoice::default(), REPO))
         .unwrap();
-    for event in until_end(&mut events) {
+    for event in finish_run(&host, &mut events, &view.id) {
         view.apply(&event);
     }
-    wait_until_done(&host, &view.id);
     let cut_of = |view: &heiko_ui_state::view::RunView| {
         view.items.iter().find_map(|item| match item {
             Item::Tool(card) if card.tool == "codemode" => card.cut.clone(),
