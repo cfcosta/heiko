@@ -393,7 +393,6 @@ fn default_disabled_built_ins_are_listed_and_validated() {
     let expected: std::collections::BTreeSet<String> = [
         "heiko-constitution",
         "heiko-goal",
-        "heiko-plan",
         "heiko-reasoning",
         "heiko-schedule",
         "heiko-suggestions",

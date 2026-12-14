@@ -194,20 +194,20 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 	app:desktop()
 	app:open("plugins")
 	app:assert_route("Plugins")
-	t.equal(directory_button(app, "heiko-orchestrate") ~= nil, true, "heiko-orchestrate row is visible")
-	t.equal(ui.find_button(app, "Disable heiko-orchestrate") ~= nil, true, "plugin starts enabled")
+	t.equal(directory_button(app, "heiko-agents-file") ~= nil, true, "heiko-agents-file row is visible")
+	t.equal(ui.find_button(app, "Disable heiko-agents-file") ~= nil, true, "plugin starts enabled")
 	app:assert_layout_clean()
 
 	-- Clicking the toggle pill flips state without leaving Plugins.
-	ui.click_button(app, "Disable heiko-orchestrate")
+	ui.click_button(app, "Disable heiko-agents-file")
 	app:assert_route("Plugins")
-	t.equal(ui.find_button(app, "Enable heiko-orchestrate") ~= nil, true, "clicking toggle flips plugin to off")
+	t.equal(ui.find_button(app, "Enable heiko-agents-file") ~= nil, true, "clicking toggle flips plugin to off")
 	app:assert_layout_clean()
 
 	-- Clicking again restores enabled state without leaving Plugins.
-	ui.click_button(app, "Enable heiko-orchestrate")
+	ui.click_button(app, "Enable heiko-agents-file")
 	app:assert_route("Plugins")
-	t.equal(ui.find_button(app, "Disable heiko-orchestrate") ~= nil, true, "clicking toggle again flips plugin back to on")
+	t.equal(ui.find_button(app, "Disable heiko-agents-file") ~= nil, true, "clicking toggle again flips plugin back to on")
 
 	-- Verify zero horizontal overflow on narrow (720px) and phone (390px) widths.
 	app:resize(720, 900)
@@ -218,11 +218,11 @@ t.screen("plugins screen toggles a plugin without navigating away and opens plug
 
 	-- Clicking the left plugin area still opens the plugin's page.
 	app:desktop()
-	ui.click(app, directory_button(app, "heiko-orchestrate").id)
+	ui.click(app, directory_button(app, "heiko-agents-file").id)
 	t.equal(
 		string.sub(app:route(), 1, 7),
 		"Plugin ",
-		"clicking heiko-orchestrate opens its Plugin route"
+		"clicking heiko-agents-file opens its Plugin route"
 	)
 	app:assert_layout_clean()
 end)
@@ -247,7 +247,7 @@ t.screen("plugins screen opens a plugin's page when clicked", function(app)
 	app:open("plugins")
 	app:assert_layout_clean()
 
-	local btn = assert(directory_button(app, "heiko-orchestrate"), "missing heiko-orchestrate button")
+	local btn = assert(directory_button(app, "heiko-agents-file"), "missing heiko-agents-file button")
 	ui.click(app, btn.id)
 	t.equal(
 		string.sub(app:route(), 1, 7),
@@ -379,11 +379,11 @@ t.screen("native plugin status is read-only while Luau changes reach the host", 
 	end
 
 	app:take_events()
-	ui.click_button(app, "Disable heiko-orchestrate")
+	ui.click_button(app, "Disable heiko-agents-file")
 	local events = app:take_events()
 	t.equal(#events, 1)
 	t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
-	t.equal(events[1].PluginAct.action.plugin, "heiko-orchestrate")
+	t.equal(events[1].PluginAct.action.plugin, "heiko-agents-file")
 	t.equal(events[1].PluginAct.action.enabled, false)
 end)
 

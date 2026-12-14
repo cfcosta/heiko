@@ -2517,7 +2517,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
 /// instructions and tools, in the same order, so each can read the
 /// others' prompt cache: `spawn` and `vcs_land` are on every run, and
 /// say why where they do not apply. Kind-specific guidance goes in the
-/// first message instead: main's says it orchestrates.
+/// first message instead.
 #[test]
 fn main_chats_and_sub_agents_send_the_same_prefix() {
     let main_llm = ScriptedModel::new()
@@ -2564,7 +2564,6 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     let first = |request: &heiko_testing::scripted::Request| {
         format!("{:?}", request.transcript.first())
     };
-    assert!(first(main).contains("Sub-agent mechanics (`spawn`)"));
     assert!(first(main).contains("function tools.vcs_land("));
     for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
         assert_eq!(names(other), names(main), "{kind}'s tool order");

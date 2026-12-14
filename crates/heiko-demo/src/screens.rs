@@ -228,11 +228,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
             "heiko-agent",
         );
     }),
-    ("plan-first", |ws, _| plan_first_at(ws, "proposed")),
-    ("plan-first-drafting", |ws, _| plan_first_at(ws, "drafting")),
-    ("plan-first-editing", |ws, _| plan_first_at(ws, "editing")),
-    ("plan-first-edited", |ws, _| plan_first_at(ws, "edited")),
-    ("plan-first-approved", |ws, _| plan_first_at(ws, "approved")),
     ("pr", |ws, _| open_pr(ws, pull_request())),
     ("pr-opened", |ws, _| open_pr(ws, opened_pull_request())),
     // Review & ship (ADR 0082)
@@ -631,37 +626,6 @@ fn goal_at(ws: &mut HeadlessWorkspace, fixture: &str) {
     ensure_retry_after(ws);
     let run = run_id();
     apply_luau_folds(ws, &run, luau(heiko_luau_plugins::names::GOAL, fixture));
-    let _ = ws.navigate(Route::Run(run));
-}
-
-/// The retry-after run planning first (heiko-plan, ADR 0085), as its
-/// fixture `fixture` leaves it; with the editor open on the plan's text
-/// when the fixture is editing.
-fn plan_first_at(ws: &mut HeadlessWorkspace, fixture: &str) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    let records = crate::luau_fixture(heiko_luau_plugins::names::PLAN, fixture);
-    if records["state"]["editing"] == json!(true) {
-        let versions = records["state"]["plan"]["versions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let text = versions
-            .last()
-            .and_then(|v| v["text"].as_str())
-            .unwrap_or_default();
-        let _ = ws.set_plugin_draft(
-            heiko_luau_plugins::NAME,
-            heiko_ui_plugin::tree::draft_key("heiko-plan/heiko-plan-editor"),
-            text.to_owned(),
-            0,
-        );
-    }
-    apply_luau_folds(
-        ws,
-        &run,
-        crate::luau_records_of(heiko_luau_plugins::names::PLAN, &records),
-    );
     let _ = ws.navigate(Route::Run(run));
 }
 

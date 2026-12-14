@@ -2670,7 +2670,7 @@ impl AgentTool for Mystery {
 
 /// `before_tool` is told what a call does (ADR 0060's kinds): the kind a
 /// Luau plugin declares for its own tool, heiko's for its own tools, and
-/// none for a tool nobody gave one. heiko-plan's gate (ADR 0085) reads it.
+/// none for a tool nobody gave one.
 #[test]
 fn before_tool_is_told_the_kind_of_each_call() {
     let gate = r#"

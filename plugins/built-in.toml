@@ -1,6 +1,5 @@
 # The Luau plugins heiko comes with (ADR 0051), in the order they are active.
 plugins = [
-  "heiko-orchestrate",
   "heiko-agents-file",
   "heiko-issues",
   "heiko-todo",
@@ -9,7 +8,6 @@ plugins = [
   "heiko-watcher",
   "heiko-reasoning",
   "heiko-goal",
-  "heiko-plan",
   "heiko-constitution",
   "heiko-ask",
   "heiko-schedule",
@@ -34,7 +32,6 @@ libraries = ["heiko-std"]
 default_disabled = [
   "heiko-constitution",
   "heiko-goal",
-  "heiko-plan",
   "heiko-reasoning",
   "heiko-schedule",
   "heiko-suggestions",

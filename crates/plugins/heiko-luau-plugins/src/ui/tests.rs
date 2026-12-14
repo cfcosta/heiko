@@ -257,8 +257,7 @@ fn a_trees_heiko_actions_ask_the_interface() {
 }
 
 /// `heiko.draft` puts text in one of the plugin's own inputs, under its
-/// name as its trees key them, and an empty text clears it (heiko-plan's
-/// Edit, ADR 0085).
+/// name as its trees key them, and an empty text clears it.
 #[test]
 fn a_draft_action_fills_the_plugins_own_input() {
     use std::{cell::RefCell, rc::Rc};
@@ -271,14 +270,14 @@ fn a_draft_action_fills_the_plugins_own_input() {
         Rc::new(move |_, request| sink.borrow_mut().push(request)),
     );
     let decl = Declaration {
-        name: "heiko-plan".into(),
+        name: "my-plugin".into(),
         ..Declaration::default()
     };
     let caps = Some((&decl, true));
     for text in ["1. Parse the header", ""] {
         assert!(kernel_action(
             "heiko.draft",
-            &json!({ "id": "heiko-plan-editor", "text": text }),
+            &json!({ "id": "editor", "text": text }),
             None,
             caps,
             &handle
@@ -288,11 +287,11 @@ fn a_draft_action_fills_the_plugins_own_input() {
         *asked.borrow(),
         [
             Request::Ui {
-                key: "heiko-plan/heiko-plan-editor.draft".into(),
+                key: "my-plugin/editor.draft".into(),
                 value: Some(json!("1. Parse the header")),
             },
             Request::Ui {
-                key: "heiko-plan/heiko-plan-editor.draft".into(),
+                key: "my-plugin/editor.draft".into(),
                 value: None,
             },
         ]

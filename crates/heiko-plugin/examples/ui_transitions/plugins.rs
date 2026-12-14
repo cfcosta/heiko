@@ -109,7 +109,6 @@ impl Transition<'_> {
                 Some("ask") => "heiko-ask",
                 Some("goal") => "heiko-goal",
                 Some("outputs") => "heiko-outputs",
-                Some("plan") => "heiko-plan",
                 Some("scheduled") => "heiko-schedule",
                 Some("watcher") => "heiko-watcher",
                 _ => return Ok(None),
@@ -125,15 +124,8 @@ impl Transition<'_> {
             }
             let run = act["run"].as_str().unwrap_or_default();
             let correct = match caption {
-                "Approve v1" | "Approve v2" => {
-                    act["action"] == "approve"
-                        && caption == format!("Approve v{}", args["version"])
-                }
                 "pause" | "clear" | "edit" => {
                     act["action"] == "act" && args["what"] == caption
-                }
-                "Cancel" if plugin == "heiko-plan" => {
-                    act["action"] == "cancel_edit"
                 }
                 "Cancel" | "Reschedule" if plugin == "heiko-schedule" => {
                     // The compose form precedes the rows. The reschedule form
@@ -213,43 +205,5 @@ impl Transition<'_> {
             );
         }
         Ok(None)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reject_cross_run_and_stale_plan_approval() {
-        let id = "heiko-luau-plugins-heiko.run.test:button";
-        let before = json!([{"id":id,"text":"Approve v2"}]);
-        let route = json!(r#"Run(RunId("current"))"#);
-        for (run, version, ok) in [
-            ("current", 2, true),
-            ("other", 2, false),
-            ("current", 1, false),
-        ] {
-            let events = json!([{"PluginAct":{
-                "plugin":"heiko-luau-plugins",
-                "action":{"act":"action","action":"approve","plugin":"heiko-plan",
-                    "project":"heiko-agent","run":run,"args":{"version":version}}
-            }}]);
-            let edge = Transition {
-                screen: "plan-first-edited",
-                mode: "desktop",
-                from: &route,
-                to: &route,
-                before: &before,
-                after: &before,
-                events: &events,
-            };
-            let result = edge.check(id, &["PluginAct"]);
-            if ok {
-                assert_eq!(result, Ok(Some("command")));
-            } else {
-                assert!(result.is_err());
-            }
-        }
     }
 }

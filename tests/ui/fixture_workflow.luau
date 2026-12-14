@@ -7,7 +7,7 @@ local families = {
 	More = "more",
 	Runs = "runs",
 	Run = "run crew land land-repositories agent background-commands ask ask-note ask-review goal goal-met goal-stopped outputs outputs-saved "
-		.. "plan-first-drafting plan-first plan-first-editing plan-first-edited plan-first-approved run-investigating land-queue land-queued "
+		.. "run-investigating land-queue land-queued "
 		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling envrc-consent "
 		.. "skill skill-missing watcher todo watcher-open watcher-known note-open",
 	Repositories = "repositories repository-open",

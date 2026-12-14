@@ -108,11 +108,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root new-run screen integrates heiko-luau-plugins",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/new_run.rs",
-        "heiko_plan",
-        "Luau root new-run screen integrates heiko-plan",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/openrouter_account.rs",
         "heiko_openrouter",
         "Luau root OpenRouter account adapter binds heiko-openrouter settings",
@@ -141,11 +136,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-rune/src/shell/luau_root/plan_screen.rs",
         "heiko_luau_plugins",
         "Luau root plan screen routes via heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/plan_screen.rs",
-        "heiko_plan",
-        "Luau root plan screen binds heiko-plan",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/plugin_chats.rs",

@@ -103,7 +103,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 end
 
 t.screen(
-	"client_new_run keeps Plan First toggle gated on heiko-plan and isolates launches across project switch",
+	"client_new_run isolates launches across project switch",
 	function(app)
 		app:desktop()
 		app:open("client-new-run")
