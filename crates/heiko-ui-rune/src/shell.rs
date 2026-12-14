@@ -123,6 +123,25 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
                 .font(text_style(Type::BODY))
                 .color(t.text),
         );
+    let route = s.with_workspace(|ws| ws.route().clone());
+    if let Route::Pair(step) = route {
+        body = body.child(crate::pairing_controls::pairing_body(
+            s,
+            step,
+            frame.layout,
+            t,
+            false,
+        ));
+    } else if let Route::Plugin {
+        plugin,
+        page,
+        params,
+    } = route
+    {
+        body = body.child(crate::plugin_page::render_plugin_page(
+            s, &plugin, &page, &params, &frame,
+        ));
+    }
     if let Some(pending) = crate::pending_changes::section(s, t) {
         body = body.child(pending);
     }

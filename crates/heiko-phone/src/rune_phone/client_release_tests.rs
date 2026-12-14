@@ -1167,7 +1167,7 @@ return ui.contributions({
     until(&mut restarted, |phone| !shown(phone, "Matched root"));
     assert!(!shown(&restarted, "Matched status"));
     assert!(!shown(&restarted, "Matched composer"));
-    assert!(shown(&restarted, "composer-input"));
+    assert!(shown(&restarted, "recovery-shell"));
     assert_eq!(restarted.shell.composer_text(), "Keep the native draft");
     restarted.stop();
 }
@@ -1653,7 +1653,7 @@ return h.ui.contributions({
             table.insert(rows, h.ui.button(entry.title,
                 nav.go({route = "plugin", address = entry.address}), "open-paired-tasks"))
         end
-        table.insert(rows, children.page or body)
+        table.insert(rows, children.page or h.ui.stack({}))
         return h.ui.stack(rows)
     end },
 })

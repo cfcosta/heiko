@@ -17,7 +17,20 @@ use super::*;
 const ROOT: &str = r#"
 local h = require("heiko")
 local title = require("title")
-return h.ui.root({ id = "window", render = function()
+return h.ui.root({ id = "window", render = function(window, nav, _, children)
+    local pair = window.pair_flow
+    if pair then
+        if pair.step == "address" then
+            return h.ui.stack({
+                h.ui.text("Enter computer address"),
+                children["native/pairing-controls"],
+            })
+        end
+        return h.ui.stack({
+            h.ui.text("Pair with your computer"),
+            h.ui.button("Enter address", nav.pair_flow({ kind = "address" }), "address"),
+        })
+    end
     return { piece = "text", text = title }
 end })
 "#;
@@ -130,7 +143,17 @@ fn client_phone_vm_boots_and_recovers_offline_in_a_registry_free_process() {
         assert!(!visible(&runner, MARKER));
         assert!(visible(&runner, "Pair with your computer"));
         assert!(runner.overflow_boxes().is_empty());
-        runner.click("pair-address-btn").unwrap();
+        let address_key = runner
+            .elements()
+            .iter()
+            .find(|node| {
+                !node.exiting
+                    && node.role == "button"
+                    && node.label.as_deref() == Some("Enter address")
+            })
+            .and_then(|node| node.key.clone())
+            .expect("Enter address button");
+        runner.click(&address_key).unwrap();
         assert!(visible(&runner, "Enter computer address"));
         runner.click("phone-client-back").unwrap();
         assert!(visible(&runner, "Pair with your computer"));
