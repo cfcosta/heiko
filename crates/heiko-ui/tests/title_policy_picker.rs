@@ -1,9 +1,19 @@
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins::{LuauPluginsUi, NAME, Standing};
-use heiko_luau_plugins_host::{LuauPluginsHost, runtime::Manifest};
+use heiko_luau_plugins_host::{
+    LuauPluginsHost,
+    client_bundle::{pack_from_directory, standalone_contracts},
+    runtime::{Files, Manifest, PLUGIN},
+};
 use heiko_ui::host::Host;
+use heiko_ui_client::bundle::Verified;
 use heiko_ui_plugin::{
     Registry,
     compaction::COMPACTION,
@@ -21,6 +31,19 @@ use serde_json::{Value, json};
 
 const TEST: &str =
     "title_policy_picker::title_policy_picker_persists_a_real_click";
+
+fn default_root() -> &'static Verified {
+    static ROOT: OnceLock<Verified> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default");
+        let files = Files::read(&dir, PLUGIN).unwrap();
+        let contracts = standalone_contracts(&files).unwrap();
+        let bundle =
+            pack_from_directory(&dir, &files, &contracts, &[]).unwrap();
+        Verified::verify(&bundle.bytes, &bundle.digest).unwrap()
+    })
+}
 
 fn overview(host: &Host) -> heiko_luau_plugins::Overview {
     let catalog = host.block_on(host.catalog());
@@ -61,15 +84,25 @@ fn open_picker(host: &Host) -> RuneScreenRunner {
         1,
     );
     workspace.navigate(Route::Plugins);
-    RuneScreenRunner::new(
-        RuneShellState::from_workspace(workspace, 1440.0),
-        (1440.0, 900.0),
-    )
+    let mut state = RuneShellState::from_workspace(workspace, 1440.0);
+    state.install_default_luau_root(default_root()).unwrap();
+    RuneScreenRunner::new(state, (1440.0, 900.0))
 }
 
-fn click(host: &Host, key: &str, expected: Value) -> Value {
+fn click(host: &Host, label: &str, expected: Value) -> Value {
     let mut app = open_picker(host);
-    app.click(key).unwrap();
+    let button = app
+        .elements()
+        .into_iter()
+        .find(|el| {
+            !el.exiting
+                && el.role == "button"
+                && el.label.as_deref() == Some(label)
+        })
+        .unwrap_or_else(|| {
+            panic!("missing button {label:?} in Plugins directory")
+        });
+    app.click(button.key.as_deref().unwrap()).unwrap();
     let events = app.state_mut().take_workspace_events();
     let [WorkspaceEvent::PluginAct { plugin, action, .. }] = events.as_slice()
     else {
@@ -127,9 +160,15 @@ fn exercise(dir: &Path) {
         let Standing::Waiting { grown } = &entry.standing else {
             panic!("the host should wait before approving {entry:?}");
         };
+        let digest = entry.approval_digest.as_deref().unwrap_or("");
         act(
             &host,
-            json!({ "act": "allow", "plugin": name, "grown": grown }),
+            json!({
+                "act": "allow",
+                "plugin": name,
+                "digest": digest,
+                "grown": grown,
+            }),
         )
         .unwrap();
     }
@@ -148,7 +187,7 @@ fn exercise(dir: &Path) {
     };
     let choose_beta = click(
         &host,
-        "title-policy:beta",
+        "beta",
         json!({
             "act": "set_title_policy", "choice": { "kind": "select", "package": "beta" }
         }),
@@ -212,7 +251,7 @@ fn exercise(dir: &Path) {
     }
     let reset = click(
         &host,
-        "title-policy-reset",
+        "Reset to default",
         json!({
             "act": "set_title_policy", "choice": { "kind": "reset" }
         }),

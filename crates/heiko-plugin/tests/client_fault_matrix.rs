@@ -12,14 +12,23 @@
 //! package digest), replays minimized counterexamples in preview, and verifies
 //! disposable mutants and coverage/liveness gates.
 
+mod common;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
+use common::{
+    output_text,
+    pack_default_bundle,
+    plugins_dir,
+    run_heiko_plugin,
+    tests_ui_dir,
+    workspace_root,
+};
 use heiko_demo::screen_harness::{
     ScreenPlatform,
     ScreenProfile,
@@ -29,18 +38,9 @@ use heiko_demo::screen_harness::{
 };
 use heiko_luau_plugins_host::{
     built_in,
-    client_contract,
-    client_fixture::{Fixture, PIN_FILE, Package, Spec},
-    client_pins::SchemaPins,
+    client_fixture::{Fixture, Package, Spec},
     packages,
-    runtime::{
-        Files,
-        Manifest,
-        PLUGIN,
-        ScreenRunner,
-        ScreenSession,
-        preview_digest,
-    },
+    runtime::{Files, PLUGIN, ScreenRunner, ScreenSession, preview_digest},
 };
 use heiko_plugin::suite_matrix::{
     MatrixConfig,
@@ -50,12 +50,10 @@ use heiko_plugin::suite_matrix::{
     run_matrix_with_runners,
 };
 use heiko_ui_client::{
-    PackageId,
     RecordId,
     bundle::Verified,
     operation::{OperationId, Outcome},
     read::ReadState,
-    resolve::{PublishedService, Resolutions, resolve},
 };
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
@@ -75,7 +73,6 @@ use heiko_ui_state::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const HEIKO_PLUGIN: &str = env!("CARGO_BIN_EXE_heiko-plugin");
 const DEFAULT_VIEWPORT: (f32, f32) = (1440.0, 900.0);
 const FIXED_SEED: u64 = 0x5EED_0402;
 const PROJECT_ID: &str = "alpha";
@@ -166,61 +163,6 @@ return h.ui.project_page {
 }
 "#;
 
-// ---------------------------------------------------------------------------
-// Workspace & bundle helpers
-// ---------------------------------------------------------------------------
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical workspace root")
-}
-
-fn plugins_dir() -> PathBuf {
-    workspace_root().join("plugins")
-}
-
-fn tests_ui_dir() -> PathBuf {
-    workspace_root().join("tests/ui")
-}
-
-fn output_text(output: &Output) -> String {
-    format!(
-        "status={:?}\nstdout:\n{}\nstderr:\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    )
-}
-
-fn pack_default_bundle(dir: &Path) -> PathBuf {
-    let target = dir.join("default-root.bundle");
-    let source = workspace_root().join("client/default");
-    let output = Command::new(HEIKO_PLUGIN)
-        .args([
-            "pack-client",
-            source.to_str().expect("utf8 source"),
-            "--out",
-            target.to_str().expect("utf8 target"),
-        ])
-        .env("HEIKO_PLUGINS_DIR", plugins_dir())
-        .current_dir(workspace_root())
-        .output()
-        .expect("run pack-client");
-    assert!(output.status.success(), "{}", output_text(&output));
-    target
-}
-
-fn run_heiko_plugin(args: &[&str], cwd: &Path) -> Output {
-    Command::new(HEIKO_PLUGIN)
-        .args(args)
-        .env("HEIKO_PLUGINS_DIR", plugins_dir())
-        .current_dir(cwd)
-        .output()
-        .expect("run heiko-plugin")
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SeedRecord {
     id: String,
@@ -288,50 +230,14 @@ fn write_row_editor_package(
     dir: &Path,
     fixture_json: &Value,
 ) -> Result<(Files, String), String> {
-    fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
+    common::write_pinned_tasks_package(
+        dir,
+        "Fault matrix row editor package",
+        ROW_EDITOR_CONTRACT,
+        ROW_EDITOR_PAGE,
+    )?;
     fs::create_dir_all(dir.join("preview")).map_err(|e| e.to_string())?;
-    let manifest = r#"name = "checklist"
-version = "0.1.0"
-description = "Fault matrix row editor package"
-
-[client]
-api = 1
-
-[client.imports.tasks]
-service = "fixture-tasks.tasks"
-version = 1
-queries = ["list"]
-commands = ["finish"]
-"#;
-    let imports = Manifest::parse(manifest)?
-        .client
-        .ok_or("manifest missing [client]")?
-        .imports;
-    let contract = client_contract::parse(PIN_FILE, ROW_EDITOR_CONTRACT)
-        .map_err(|e| e.to_string())?;
-    let inventory = [PublishedService {
-        provider: PackageId::new("fixture-tasks"),
-        name: "fixture-tasks.tasks".to_owned(),
-        schema: contract.schema.0["tasks"].clone(),
-    }];
-    let resolved = resolve(
-        &PackageId::new("checklist"),
-        &[],
-        &inventory,
-        &BTreeMap::new(),
-        imports.clone(),
-        &Resolutions::new(),
-    )
-    .map_err(|e| format!("{}: {:?}", e.alias, e.failure))?;
-    let pins = SchemaPins::from_resolutions(&resolved);
-    pins.check(&imports)?;
-    let lock_json =
-        serde_json::to_string_pretty(&pins).map_err(|e| e.to_string())?;
-    fs::write(dir.join("heiko.toml"), manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join(PIN_FILE), lock_json).map_err(|e| e.to_string())?;
     fs::write(dir.join("src/stateful-edit.luau"), STATEFUL_EDIT_COMPONENT)
-        .map_err(|e| e.to_string())?;
-    fs::write(dir.join("src/client.luau"), ROW_EDITOR_PAGE)
         .map_err(|e| e.to_string())?;
     fs::write(
         dir.join("preview/default.json"),
@@ -800,14 +706,12 @@ fn compare_snapshots(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RootKind {
-    Native,
     Packaged,
 }
 
 impl RootKind {
     fn label(self) -> &'static str {
         match self {
-            Self::Native => "native",
             Self::Packaged => "packaged",
         }
     }
@@ -977,12 +881,6 @@ fn execute_client_workflow(
     state.window_size = DEFAULT_VIEWPORT;
 
     match root_kind {
-        RootKind::Native => {
-            assert!(
-                state.root_archive_digest().is_none(),
-                "native root must not have an archive digest"
-            );
-        }
         RootKind::Packaged => {
             let verified = verified_bundle
                 .ok_or("packaged root requires a verified default bundle")?;
@@ -1874,93 +1772,74 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
         }
     }
 
-    // Run across BOTH roots (native and packaged) under fair drain.
-    let mut outcomes = BTreeMap::new();
-    for root in [RootKind::Native, RootKind::Packaged] {
-        let outcome = execute_client_workflow(
-            root,
-            Some(&verified_bundle),
-            &pkg_dir,
-            &records,
-            &fixture_json,
-            &schedule,
-            DrainPolicy::FairDrain,
-            DisposableMutant::None,
-        )
-        .expect("execute client workflow");
+    // Run on the real bundled Luau root (`client/default`) under fair drain.
+    let outcome = execute_client_workflow(
+        RootKind::Packaged,
+        Some(&verified_bundle),
+        &pkg_dir,
+        &records,
+        &fixture_json,
+        &schedule,
+        DrainPolicy::FairDrain,
+        DisposableMutant::None,
+    )
+    .expect("execute client workflow");
 
-        let gate_failures = evaluate_gate(
-            &outcome,
-            &["read_ok", "draft_edit_local", "save_accepted"],
-            &["op_denied"],
-            DrainPolicy::FairDrain,
-        );
-        assert!(
-            gate_failures.is_empty(),
-            "root {} failed gate: {gate_failures:?}",
-            root.label()
-        );
-        assert!(outcome.asserted_liveness);
-        assert_eq!(outcome.unsettled_ops, 0);
-        assert!(
-            outcome.observation.effect_counts.faults_fired > 0,
-            "expected generated faults to fire on root {}",
-            root.label()
-        );
-        assert!(
-            outcome.clock_ms > 0,
-            "expected scripted service clock to advance on delayed faults"
-        );
-        assert!(
-            outcome.snapshot.store["mail-2"].done,
-            "accepted save must persist mail-2"
-        );
-        assert!(
-            !outcome.snapshot.store["mail-1"].done,
-            "mail-1 with same display title must remain untouched"
-        );
-        assert!(
-            !outcome.snapshot.store["invoice"].done,
-            "denied op must leave invoice unchanged"
-        );
-        assert_eq!(
-            outcome
-                .snapshot
-                .surviving_draft
-                .as_ref()
-                .map(|d| d.record_id.as_str()),
-            Some("invoice"),
-            "denied op must preserve surviving draft for invoice"
-        );
-        outcomes.insert(root.label().to_owned(), outcome);
-    }
-
-    // Both roots must converge to identical store, route, surviving draft, and
-    // visible result.
-    assert_eq!(
-        outcomes["native"].snapshot, outcomes["packaged"].snapshot,
-        "native and packaged roots must match semantically under fair drain"
+    let gate_failures = evaluate_gate(
+        &outcome,
+        &["read_ok", "draft_edit_local", "save_accepted"],
+        &["op_denied"],
+        DrainPolicy::FairDrain,
+    );
+    assert!(
+        gate_failures.is_empty(),
+        "packaged root failed gate: {gate_failures:?}",
+    );
+    assert!(outcome.asserted_liveness);
+    assert_eq!(outcome.unsettled_ops, 0);
+    assert!(
+        outcome.observation.effect_counts.faults_fired > 0,
+        "expected generated faults to fire on packaged root",
+    );
+    assert!(
+        outcome.clock_ms > 0,
+        "expected scripted service clock to advance on delayed faults"
+    );
+    assert!(
+        outcome.snapshot.store["mail-2"].done,
+        "accepted save must persist mail-2"
+    );
+    assert!(
+        !outcome.snapshot.store["mail-1"].done,
+        "mail-1 with same display title must remain untouched"
+    );
+    assert!(
+        !outcome.snapshot.store["invoice"].done,
+        "denied op must leave invoice unchanged"
     );
     assert_eq!(
-        outcomes["native"].observation.transitions,
-        outcomes["packaged"].observation.transitions,
-        "reached success and failure transitions must match across roots"
-    );
-    assert_eq!(
-        outcomes["native"].observation.effect_counts,
-        outcomes["packaged"].observation.effect_counts,
-        "effect counts must match across roots"
+        outcome
+            .snapshot
+            .surviving_draft
+            .as_ref()
+            .map(|d| d.record_id.as_str()),
+        Some("invoice"),
+        "denied op must preserve surviving draft for invoice"
     );
 
     // Run existing `fault_workflow.luau` and `launch_workflow.luau` state
-    // machines across BOTH roots using the shared fault schedule adapter.
+    // machines across both Luau root activation paths (packaged + archive)
+    // using the shared fault schedule adapter.
     let ui_pkgs = packages::chosen_for_test(
         std::slice::from_ref(&tests_ui_dir()),
         &workspace_root(),
     )
     .expect("load tests/ui");
     let rt = built_in::runtime().expect("tokio runtime");
-    let native_owner = RequestedOwner::Native {
+    let archive_owner = RequestedOwner::Luau {
+        package: verified_bundle.metadata().package.as_str().to_owned(),
+        contribution: Some("window".to_owned()),
+        digest: verified_bundle.digest().to_owned(),
         platform: "desktop".to_owned(),
     };
     let packaged_owner = RequestedOwner::Luau {
@@ -1969,8 +1848,11 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
         digest: verified_bundle.digest().to_owned(),
         platform: "desktop".to_owned(),
     };
-    let native_base = screen_runner_with(ScreenProfile {
-        root: ScreenRoot::Native,
+    let archive_base = screen_runner_with(ScreenProfile {
+        root: ScreenRoot::Archive {
+            verified: verified_bundle.clone(),
+            contribution: heiko_ui_client::ContributionId::new("window"),
+        },
         platform: ScreenPlatform::Desktop,
     });
     let packaged_base = screen_runner_with(ScreenProfile {
@@ -1990,10 +1872,10 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
             20_260_400,
         ),
     ] {
-        let native_adapter = Arc::new(ExistingMachineAdapter::new(
+        let archive_adapter = Arc::new(ExistingMachineAdapter::new(
             wf_name,
-            "native",
-            native_base.clone(),
+            "archive",
+            archive_base.clone(),
             wf_seed,
         ));
         let packaged_adapter = Arc::new(ExistingMachineAdapter::new(
@@ -2003,7 +1885,13 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
             wf_seed,
         ));
         let config = MatrixConfig {
-            roots: vec![RootSpec::Native, RootSpec::Packaged],
+            roots: vec![
+                RootSpec::Archive {
+                    path: bundle_path.clone(),
+                    contribution: Some("window".to_owned()),
+                },
+                RootSpec::Packaged,
+            ],
             platform: ScreenPlatform::Desktop,
             filter: Some(filter.to_owned()),
             seed: Some(wf_seed),
@@ -2017,9 +1905,9 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
                 &config,
                 vec![
                     (
-                        "native".to_owned(),
-                        native_owner.clone(),
-                        native_adapter.clone(),
+                        "archive".to_owned(),
+                        archive_owner.clone(),
+                        archive_adapter.clone(),
                         SelectorMap::default(),
                     ),
                     (
@@ -2037,20 +1925,20 @@ fn client_fault_matrix_replays_generated_faults_across_both_roots_with_independe
             report.failures
         );
 
-        let native_obs = native_adapter.snapshot();
+        let archive_obs = archive_adapter.snapshot();
         let packaged_obs = packaged_adapter.snapshot();
         assert_eq!(
-            native_obs.transitions, packaged_obs.transitions,
-            "{wf_name} transitions diverged between native and packaged"
+            archive_obs.transitions, packaged_obs.transitions,
+            "{wf_name} transitions diverged between archive and packaged"
         );
         assert_eq!(
-            native_obs.effect_counts, packaged_obs.effect_counts,
-            "{wf_name} effect counts diverged between native and packaged"
+            archive_obs.effect_counts, packaged_obs.effect_counts,
+            "{wf_name} effect counts diverged between archive and packaged"
         );
         assert!(
-            native_obs.effect_counts.operations > 0
-                && native_obs.effect_counts.faults_fired > 0,
-            "{wf_name} must report observed transitions and effect counts: {native_obs:?}"
+            archive_obs.effect_counts.operations > 0
+                && archive_obs.effect_counts.faults_fired > 0,
+            "{wf_name} must report observed transitions and effect counts: {archive_obs:?}"
         );
     }
 
@@ -2186,6 +2074,7 @@ end)
             "16",
         ],
         &workspace_root(),
+        None,
     );
     assert_eq!(failed.status.code(), Some(1), "{}", output_text(&failed));
     let test_json: Value =
@@ -2218,6 +2107,7 @@ end)
             "--json",
         ],
         &workspace_root(),
+        None,
     );
     assert!(replayed.status.success(), "{}", output_text(&replayed));
     let inspection: Value =
@@ -2283,7 +2173,8 @@ fn client_fault_matrix_disposable_mutants_shrink_and_fail_oracle() {
         ),
     ];
 
-    for root in [RootKind::Native, RootKind::Packaged] {
+    let root = RootKind::Packaged;
+    {
         for (label, mutant, expected_field) in mutants {
             let shrunk = shrink_counterexample(
                 "client_row_editor",
@@ -2452,7 +2343,7 @@ fn client_fault_matrix_gate_rejects_unfired_faults_missing_paths_and_respects_li
         ],
     };
     let no_success_run = execute_client_workflow(
-        RootKind::Native,
+        RootKind::Packaged,
         Some(&verified_bundle),
         &pkg_dir,
         &records,
@@ -2546,7 +2437,8 @@ fn client_fault_matrix_gate_rejects_unfired_faults_missing_paths_and_respects_li
             },
         ],
     };
-    for root in [RootKind::Native, RootKind::Packaged] {
+    let root = RootKind::Packaged;
+    {
         let drop_all_run = execute_client_workflow(
             root,
             Some(&verified_bundle),

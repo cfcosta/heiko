@@ -5,12 +5,17 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::ui_starter::{command, report, run};
+use super::{
+    common::plugins_dir,
+    ui_starter::{command, report, run},
+};
 
 fn starter(root: &Path) -> PathBuf {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    let generated =
-        run(root, &sdk, &["new", "garden", "--ui", "--in", "packages"]);
+    let generated = run(
+        root,
+        &plugins_dir(),
+        &["new", "garden", "--ui", "--in", "packages"],
+    );
     assert!(generated.status.success(), "{}", report(&generated));
     root.join("packages/garden")
 }
@@ -197,7 +202,7 @@ fn client_preview_inspector_replays_a_shrunk_conflict_without_private_values() {
     let root = tmp.path();
     let package = starter(root);
     let path = package.to_str().unwrap();
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let sdk = plugins_dir();
     let canaries = [
         "secret-draft-9bdc",
         "private-provider-row-7481",
@@ -383,7 +388,7 @@ fn client_preview_executes_validated_scripted_command_arguments() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let layout = starter(root);
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let sdk = plugins_dir();
     let path = layout.to_str().unwrap();
     let provider = root.join("fixture-tasks");
     fs::create_dir_all(provider.join("src")).unwrap();
@@ -528,7 +533,7 @@ end)
 fn client_preview_handles_editor_open_without_a_service_command() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let sdk = plugins_dir();
     let generated = run(root, &sdk, &["new", "garden", "--ui", "--row-editor"]);
     assert!(generated.status.success(), "{}", report(&generated));
     let package = root.join("garden");

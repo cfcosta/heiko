@@ -5,17 +5,13 @@
 //! target, a dropped route parameter, a duplicate dispatch, an erroneously
 //! cleared draft, or a suppressed rejection.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_luau_plugins_host::{
-    client_contract,
-    client_fixture::{Fixture, PIN_FILE, Package, Spec},
-    client_pins::SchemaPins,
-    runtime::{Files, Manifest, PLUGIN},
+    client_fixture::{Fixture, Package, Spec},
+    runtime::{Files, PLUGIN},
 };
 use heiko_ui_client::{
     ApiVersion,
@@ -25,7 +21,6 @@ use heiko_ui_client::{
     RecordId,
     operation::{OperationId, Outcome},
     read::{RawRecord, ReadState},
-    resolve::{PublishedService, Resolutions, resolve},
 };
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
@@ -794,55 +789,6 @@ struct ReplayArtifacts {
     post_nav_frame: VisualFrame,
 }
 
-fn write_checklist_package(
-    dir: &Path,
-    page_source: &str,
-) -> Result<(), String> {
-    fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
-    let manifest = r#"name = "checklist"
-version = "0.1.0"
-description = "Semantic trace checklist layout"
-
-[client]
-api = 1
-
-[client.imports.tasks]
-service = "fixture-tasks.tasks"
-version = 1
-queries = ["list"]
-commands = ["finish"]
-"#;
-    let imports = Manifest::parse(manifest)?
-        .client
-        .ok_or("manifest missing [client]")?
-        .imports;
-    let contract = client_contract::parse(PIN_FILE, TASKS_CONTRACT)
-        .map_err(|e| e.to_string())?;
-    let inventory = [PublishedService {
-        provider: PackageId::new("fixture-tasks"),
-        name: "fixture-tasks.tasks".to_owned(),
-        schema: contract.schema.0["tasks"].clone(),
-    }];
-    let resolved = resolve(
-        &PackageId::new("checklist"),
-        &[],
-        &inventory,
-        &BTreeMap::new(),
-        imports.clone(),
-        &Resolutions::new(),
-    )
-    .map_err(|e| format!("{}: {:?}", e.alias, e.failure))?;
-    let pins = SchemaPins::from_resolutions(&resolved);
-    pins.check(&imports)?;
-    let lock_json =
-        serde_json::to_string_pretty(&pins).map_err(|e| e.to_string())?;
-    fs::write(dir.join("heiko.toml"), manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join(PIN_FILE), lock_json).map_err(|e| e.to_string())?;
-    fs::write(dir.join("src/client.luau"), page_source)
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 fn visual_frame(runner: &RuneScreenRunner) -> VisualFrame {
     let mut elements: Vec<(String, String, [i32; 4])> = runner
         .elements()
@@ -989,7 +935,12 @@ fn replay_layout(
     } else {
         layout.root_source
     };
-    write_checklist_package(tmp.path(), page_source)?;
+    common::write_pinned_tasks_package(
+        tmp.path(),
+        "Semantic trace checklist layout",
+        TASKS_CONTRACT,
+        page_source,
+    )?;
     let files = Files::read(tmp.path(), PLUGIN)?;
     let package = Package::preview(&files, tmp.path())?;
 
@@ -1542,6 +1493,88 @@ fn client_semantic_trace_replays_two_layouts_and_variations_with_machine_readabl
 // plus empty observation set & missing result cannot compare equal.
 // ---------------------------------------------------------------------------
 
+impl ActiveOwner {
+    fn luau_default(surface: &str) -> Self {
+        Self {
+            root_kind: "luau".to_owned(),
+            package: "heiko-default-root".to_owned(),
+            contribution: "window".to_owned(),
+            surface: surface.to_owned(),
+        }
+    }
+
+    fn legacy_native() -> Self {
+        Self {
+            root_kind: "native_adapter".to_owned(),
+            package: "heiko-default-root".to_owned(),
+            contribution: "window".to_owned(),
+            surface: "legacy-root-body".to_owned(),
+        }
+    }
+}
+
+fn nav_step(
+    step_name: &str,
+    route: TypedRoute,
+    surface: &str,
+    status: &str,
+) -> SemanticStepTrace {
+    SemanticStepTrace {
+        step_index: 0,
+        step_name: step_name.to_owned(),
+        action: SemanticAction::Navigate {
+            target: route.clone(),
+        },
+        active_owner: ActiveOwner::luau_default(surface),
+        route,
+        route_history: Vec::new(),
+        active_project: None,
+        selected_entity: None,
+        committed_draft_version: DraftState::Active { version: 0 },
+        emitted_operations: Vec::new(),
+        replies: Vec::new(),
+        effect_counts: EffectCounts {
+            operations: 0,
+            writes: 0,
+            replies: 0,
+        },
+        visible_outcome: Some(VisibleOutcome {
+            status: status.to_owned(),
+            completed_records: Vec::new(),
+            pending_records: Vec::new(),
+        }),
+    }
+}
+
+fn single_step_trace(step: SemanticStepTrace) -> SemanticTrace {
+    SemanticTrace {
+        clock_ms: FIXED_CLOCK_MS,
+        seed: FIXED_SEED,
+        steps: vec![step],
+    }
+}
+
+fn assert_trace_diverges(
+    expected: &SemanticTrace,
+    actual: &SemanticTrace,
+    expected_step: Option<usize>,
+    expected_fields: &[&str],
+) {
+    let report =
+        serde_json::to_value(compare_traces(expected, actual)).unwrap();
+    assert_eq!(report["status"], "diverged", "{report}");
+    if let Some(step) = expected_step {
+        assert_eq!(report["first_divergent_step"], step, "{report}");
+    }
+    let fields = report["fields"].as_array().unwrap();
+    for field in expected_fields {
+        assert!(
+            fields.iter().any(|f| f["field"] == *field),
+            "expected divergence on {field}, got: {report}"
+        );
+    }
+}
+
 #[test]
 fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_missing_results()
  {
@@ -1569,20 +1602,11 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         healthy_applied.pre_submit_frame, mutated_target.pre_submit_frame,
         "mutated target must have an identical visual frame before click"
     );
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_applied,
         &mutated_target.trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 1, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "emitted_operations"),
-        "{report}"
+        Some(1),
+        &["emitted_operations"],
     );
 
     // Fault 2: Drop a route parameter (identical rendered checklist frame, missing `view`).
@@ -1599,20 +1623,11 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         healthy_applied.post_nav_frame, dropped_param.post_nav_frame,
         "dropped route parameter must still render an identical visual frame"
     );
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_applied,
         &dropped_param.trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 0, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "route"),
-        "{report}"
+        Some(0),
+        &["route"],
     );
 
     // Fault 3: Dispatch twice (identical visual frame, 2 emitted operations instead of 1).
@@ -1629,25 +1644,11 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         healthy_applied.pre_submit_frame, dispatched_twice.pre_submit_frame,
         "double dispatch must have identical visual frame"
     );
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_applied,
         &dispatched_twice.trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 1, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "effect_counts")
-            && report["fields"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|f| f["field"] == "emitted_operations"),
-        "{report}"
+        Some(1),
+        &["effect_counts", "emitted_operations"],
     );
 
     // Fault 4: Incorrectly clear a draft (on denied submission, draft must stay active).
@@ -1677,20 +1678,11 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         healthy_denied.pre_submit_frame, cleared_draft.pre_submit_frame,
         "incorrectly cleared draft must have identical visual frame"
     );
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_denied,
         &cleared_draft.trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 1, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "committed_draft_version"),
-        "{report}"
+        Some(1),
+        &["committed_draft_version"],
     );
 
     // Fault 5: Suppress a rejection (host returned Denied, trace drops reply/outcome).
@@ -1707,25 +1699,11 @@ fn client_semantic_trace_rejects_faults_with_identical_screenshots_and_empty_or_
         healthy_denied.pre_submit_frame, suppressed_rejection.pre_submit_frame,
         "suppressed rejection must have identical visual frame"
     );
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_denied,
         &suppressed_rejection.trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 1, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "replies")
-            && report["fields"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|f| f["field"] == "visible_outcome"),
-        "{report}"
+        Some(1),
+        &["replies", "visible_outcome"],
     );
 
     // Fault 6a: Empty observation set cannot compare equal (even to another empty set).
@@ -1761,62 +1739,23 @@ fn client_nav_ownership_rejects_substituted_history_body_and_dropped_fork_param(
  {
     // Negative Fault 1: substituting legacy-root-body on Route::History with
     // identical visible labels must diverge on `active_owner`.
-    let history_step = SemanticStepTrace {
-        step_index: 0,
-        step_name: "open_history".to_owned(),
-        action: SemanticAction::Navigate {
-            target: TypedRoute::from_workspace(&Route::History),
-        },
-        active_owner: ActiveOwner {
-            root_kind: "luau".to_owned(),
-            package: "heiko-default-root".to_owned(),
-            contribution: "window".to_owned(),
-            surface: "history".to_owned(),
-        },
-        route: TypedRoute::from_workspace(&Route::History),
-        route_history: vec![TypedRoute::from_workspace(&Route::Active)],
-        active_project: Some("proj-b".to_owned()),
-        selected_entity: None,
-        committed_draft_version: DraftState::Active { version: 0 },
-        emitted_operations: Vec::new(),
-        replies: Vec::new(),
-        effect_counts: EffectCounts {
-            operations: 0,
-            writes: 0,
-            replies: 0,
-        },
-        visible_outcome: Some(VisibleOutcome {
-            status: "rendered".to_owned(),
-            completed_records: Vec::new(),
-            pending_records: Vec::new(),
-        }),
-    };
-    let expected_history = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![history_step.clone()],
-    };
+    let mut history_step = nav_step(
+        "open_history",
+        TypedRoute::from_workspace(&Route::History),
+        "history",
+        "rendered",
+    );
+    history_step.route_history =
+        vec![TypedRoute::from_workspace(&Route::Active)];
+    history_step.active_project = Some("proj-b".to_owned());
+    let expected_history = single_step_trace(history_step);
     let mut substituted_history = expected_history.clone();
-    substituted_history.steps[0].active_owner = ActiveOwner {
-        root_kind: "native_adapter".to_owned(),
-        package: "heiko-default-root".to_owned(),
-        contribution: "window".to_owned(),
-        surface: "legacy-root-body".to_owned(),
-    };
-    let report = serde_json::to_value(compare_traces(
+    substituted_history.steps[0].active_owner = ActiveOwner::legacy_native();
+    assert_trace_diverges(
         &expected_history,
         &substituted_history,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 0, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected divergence on active_owner, got: {report}"
+        Some(0),
+        &["active_owner"],
     );
 
     // Negative Fault 2: Search destination carrying a `fork` route parameter
@@ -1839,61 +1778,28 @@ fn client_nav_ownership_rejects_substituted_history_body_and_dropped_fork_param(
             ("main".to_owned(), "run-main".to_owned()),
         ]),
     };
-    let search_step = SemanticStepTrace {
-        step_index: 0,
-        step_name: "search_open_fork_comparison".to_owned(),
-        action: SemanticAction::Navigate {
-            target: TypedRoute::from_workspace(&full_search_route),
-        },
-        active_owner: ActiveOwner {
-            root_kind: "luau".to_owned(),
-            package: "heiko-default-root".to_owned(),
-            contribution: "window".to_owned(),
-            surface: "search-palette".to_owned(),
-        },
-        route: TypedRoute::from_workspace(&full_search_route),
-        route_history: vec![TypedRoute::from_workspace(&Route::Active)],
-        active_project: Some("proj-b".to_owned()),
-        selected_entity: Some(SelectedEntity {
-            kind: "run".to_owned(),
-            id: "run-fork".to_owned(),
-        }),
-        committed_draft_version: DraftState::Active { version: 0 },
-        emitted_operations: Vec::new(),
-        replies: Vec::new(),
-        effect_counts: EffectCounts {
-            operations: 0,
-            writes: 0,
-            replies: 0,
-        },
-        visible_outcome: Some(VisibleOutcome {
-            status: "navigated".to_owned(),
-            completed_records: Vec::new(),
-            pending_records: Vec::new(),
-        }),
-    };
-    let expected_search = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![search_step],
-    };
+    let mut search_step = nav_step(
+        "search_open_fork_comparison",
+        TypedRoute::from_workspace(&full_search_route),
+        "search-palette",
+        "navigated",
+    );
+    search_step.route_history =
+        vec![TypedRoute::from_workspace(&Route::Active)];
+    search_step.active_project = Some("proj-b".to_owned());
+    search_step.selected_entity = Some(SelectedEntity {
+        kind: "run".to_owned(),
+        id: "run-fork".to_owned(),
+    });
+    let expected_search = single_step_trace(search_step);
     let mut dropped_fork_trace = expected_search.clone();
     dropped_fork_trace.steps[0].route =
         TypedRoute::from_workspace(&dropped_fork_route);
-    let report = serde_json::to_value(compare_traces(
+    assert_trace_diverges(
         &expected_search,
         &dropped_fork_trace,
-    ))
-    .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert_eq!(report["first_divergent_step"], 0, "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "route"),
-        "expected divergence on route, got: {report}"
+        Some(0),
+        &["route"],
     );
 }
 
@@ -1902,60 +1808,15 @@ fn client_setup_ownership_rejects_credential_leak_and_legacy_fallback() {
     // Negative Fault 1: substituting legacy-root-body on Route::Setup or
     // Route::Pair must diverge on `active_owner`.
     let setup_route = Route::Setup(heiko_ui_state::setup::SetupStep::Welcome);
-    let step = SemanticStepTrace {
-        step_index: 0,
-        step_name: "setup_welcome".to_owned(),
-        action: SemanticAction::Navigate {
-            target: TypedRoute::from_workspace(&setup_route),
-        },
-        active_owner: ActiveOwner {
-            root_kind: "luau".to_owned(),
-            package: "heiko-default-root".to_owned(),
-            contribution: "window".to_owned(),
-            surface: "setup".to_owned(),
-        },
-        route: TypedRoute::from_workspace(&setup_route),
-        route_history: Vec::new(),
-        active_project: None,
-        selected_entity: None,
-        committed_draft_version: DraftState::Active { version: 0 },
-        emitted_operations: Vec::new(),
-        replies: Vec::new(),
-        effect_counts: EffectCounts {
-            operations: 0,
-            writes: 0,
-            replies: 0,
-        },
-        visible_outcome: Some(VisibleOutcome {
-            status: "rendered".to_owned(),
-            completed_records: Vec::new(),
-            pending_records: Vec::new(),
-        }),
-    };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![step],
-    };
+    let expected = single_step_trace(nav_step(
+        "setup_welcome",
+        TypedRoute::from_workspace(&setup_route),
+        "setup",
+        "rendered",
+    ));
     let mut legacy_fallback = expected.clone();
-    legacy_fallback.steps[0].active_owner = ActiveOwner {
-        root_kind: "native_adapter".to_owned(),
-        package: "heiko-default-root".to_owned(),
-        contribution: "window".to_owned(),
-        surface: "legacy-root-body".to_owned(),
-    };
-    let report =
-        serde_json::to_value(compare_traces(&expected, &legacy_fallback))
-            .unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    assert!(
-        report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected active_owner divergence on setup legacy fallback: {report}"
-    );
+    legacy_fallback.steps[0].active_owner = ActiveOwner::legacy_native();
+    assert_trace_diverges(&expected, &legacy_fallback, None, &["active_owner"]);
 
     // Negative Fault 2: leaked provider token or pairing secret in route params
     // must be scrubbed/caught as a divergence from a clean scrubbed trace.
@@ -1983,18 +1844,7 @@ fn client_setup_ownership_rejects_credential_leak_and_legacy_fallback() {
         page: "sign-in".to_owned(),
         params: clean_params,
     };
-    let leak_report =
-        serde_json::to_value(compare_traces(&clean_trace, &leaked_trace))
-            .unwrap();
-    assert_eq!(leak_report["status"], "diverged", "{leak_report}");
-    assert!(
-        leak_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "route"),
-        "expected route divergence on leaked credential param: {leak_report}"
-    );
+    assert_trace_diverges(&clean_trace, &leaked_trace, None, &["route"]);
 }
 
 #[test]
@@ -2002,120 +1852,56 @@ fn client_issues_ownership_rejects_project_swap_late_save_and_wrong_owner() {
     let issue_route = Route::Issue {
         issue: "is-3f2a".to_owned(),
     };
-    let base_step = SemanticStepTrace {
-        step_index: 0,
-        step_name: "save_issue_after_project_swap".to_owned(),
-        action: SemanticAction::Navigate {
-            target: TypedRoute::from_workspace(&issue_route),
-        },
-        active_owner: ActiveOwner {
-            root_kind: "luau".to_owned(),
-            package: "heiko-default-root".to_owned(),
-            contribution: "window".to_owned(),
-            surface: "issue-detail".to_owned(),
-        },
-        route: TypedRoute::from_workspace(&issue_route),
-        route_history: Vec::new(),
-        active_project: Some("proj-b".to_owned()),
-        selected_entity: Some(SelectedEntity {
-            kind: "issue".to_owned(),
-            id: "is-3f2a".to_owned(),
-        }),
-        committed_draft_version: DraftState::Active { version: 1 },
-        emitted_operations: Vec::new(),
-        replies: Vec::new(),
-        effect_counts: EffectCounts {
-            operations: 0,
-            writes: 0,
-            replies: 0,
-        },
-        visible_outcome: Some(VisibleOutcome {
-            status: "rejected_stale_project".to_owned(),
-            completed_records: Vec::new(),
-            pending_records: vec!["is-3f2a".to_owned()],
-        }),
-    };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![base_step],
-    };
+    let mut base_step = nav_step(
+        "save_issue_after_project_swap",
+        TypedRoute::from_workspace(&issue_route),
+        "issue-detail",
+        "rejected_stale_project",
+    );
+    base_step.active_project = Some("proj-b".to_owned());
+    base_step.selected_entity = Some(SelectedEntity {
+        kind: "issue".to_owned(),
+        id: "is-3f2a".to_owned(),
+    });
+    base_step.committed_draft_version = DraftState::Active { version: 1 };
+    base_step.visible_outcome.as_mut().unwrap().pending_records =
+        vec!["is-3f2a".to_owned()];
+    let expected = single_step_trace(base_step);
 
     // Fault 1: late save writes across swapped project (writes == 1 & clears draft).
     let mut cross_project_write = expected.clone();
     cross_project_write.steps[0].effect_counts.writes = 1;
     cross_project_write.steps[0].committed_draft_version =
         DraftState::Cleared {};
-    let write_report =
-        serde_json::to_value(compare_traces(&expected, &cross_project_write))
-            .unwrap();
-    assert_eq!(write_report["status"], "diverged", "{write_report}");
-    let fields = write_report["fields"].as_array().unwrap();
-    assert!(
-        fields.iter().any(|f| f["field"] == "effect_counts")
-            && fields
-                .iter()
-                .any(|f| f["field"] == "committed_draft_version"),
-        "expected divergence on effect_counts and committed_draft_version: {write_report}"
+    assert_trace_diverges(
+        &expected,
+        &cross_project_write,
+        None,
+        &["effect_counts", "committed_draft_version"],
     );
 
     // Fault 2: wrong package owner on issues surface.
     let mut wrong_owner = expected.clone();
     wrong_owner.steps[0].active_owner.package = "rogue-issues-pkg".to_owned();
-    let owner_report =
-        serde_json::to_value(compare_traces(&expected, &wrong_owner)).unwrap();
-    assert_eq!(owner_report["status"], "diverged", "{owner_report}");
-    assert!(
-        owner_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected divergence on active_owner: {owner_report}"
-    );
+    assert_trace_diverges(&expected, &wrong_owner, None, &["active_owner"]);
 }
 
 #[test]
 fn client_workspace_ownership_rejects_delayed_diff_or_move_after_project_switch()
  {
-    let ws_step = SemanticStepTrace {
-        step_index: 0,
-        step_name: "delayed_workspace_move_after_project_switch".to_owned(),
-        action: SemanticAction::Navigate {
-            target: TypedRoute::from_workspace(&Route::Workspace),
-        },
-        active_owner: ActiveOwner {
-            root_kind: "luau".to_owned(),
-            package: "heiko-default-root".to_owned(),
-            contribution: "window".to_owned(),
-            surface: "workspace-rail".to_owned(),
-        },
-        route: TypedRoute::from_workspace(&Route::Workspace),
-        route_history: Vec::new(),
-        active_project: Some("proj-b".to_owned()),
-        selected_entity: Some(SelectedEntity {
-            kind: "workspace_file".to_owned(),
-            id: "api/src/lib.rs".to_owned(),
-        }),
-        committed_draft_version: DraftState::Active { version: 2 },
-        emitted_operations: Vec::new(),
-        replies: Vec::new(),
-        effect_counts: EffectCounts {
-            operations: 0,
-            writes: 0,
-            replies: 0,
-        },
-        visible_outcome: Some(VisibleOutcome {
-            status: "rejected_stale_project_revision".to_owned(),
-            completed_records: Vec::new(),
-            pending_records: Vec::new(),
-        }),
-    };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![ws_step],
-    };
+    let mut ws_step = nav_step(
+        "delayed_workspace_move_after_project_switch",
+        TypedRoute::from_workspace(&Route::Workspace),
+        "workspace-rail",
+        "rejected_stale_project_revision",
+    );
+    ws_step.active_project = Some("proj-b".to_owned());
+    ws_step.selected_entity = Some(SelectedEntity {
+        kind: "workspace_file".to_owned(),
+        id: "api/src/lib.rs".to_owned(),
+    });
+    ws_step.committed_draft_version = DraftState::Active { version: 2 };
+    let expected = single_step_trace(ws_step);
 
     // Fault 1: delayed move reply from proj-a mutates proj-b (writes == 1).
     let mut delayed_move = expected.clone();
@@ -2125,35 +1911,17 @@ fn client_workspace_ownership_rejects_delayed_diff_or_move_after_project_switch(
         completed_records: vec!["api/src/lib.rs".to_owned()],
         pending_records: Vec::new(),
     });
-    let report =
-        serde_json::to_value(compare_traces(&expected, &delayed_move)).unwrap();
-    assert_eq!(report["status"], "diverged", "{report}");
-    let fields = report["fields"].as_array().unwrap();
-    assert!(
-        fields.iter().any(|f| f["field"] == "effect_counts")
-            && fields.iter().any(|f| f["field"] == "visible_outcome"),
-        "expected divergence on delayed move after project switch: {report}"
+    assert_trace_diverges(
+        &expected,
+        &delayed_move,
+        None,
+        &["effect_counts", "visible_outcome"],
     );
 
     // Fault 2: giant serialized native workspace body (`legacy-root-body`).
     let mut legacy_ws = expected.clone();
-    legacy_ws.steps[0].active_owner = ActiveOwner {
-        root_kind: "native_adapter".to_owned(),
-        package: "heiko-default-root".to_owned(),
-        contribution: "window".to_owned(),
-        surface: "legacy-root-body".to_owned(),
-    };
-    let ws_report =
-        serde_json::to_value(compare_traces(&expected, &legacy_ws)).unwrap();
-    assert_eq!(ws_report["status"], "diverged", "{ws_report}");
-    assert!(
-        ws_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected active_owner divergence for legacy workspace body: {ws_report}"
-    );
+    legacy_ws.steps[0].active_owner = ActiveOwner::legacy_native();
+    assert_trace_diverges(&expected, &legacy_ws, None, &["active_owner"]);
 }
 
 #[test]
@@ -2170,114 +1938,67 @@ fn client_review_ownership_rejects_spoofed_ready_stale_nav_and_mismatched_branch
 
     // Fault 1: Spoofed "ready" UI while host sees outdated sibling revision ->
     // merge effect count MUST remain 0; invoking Merge diverges on effect_counts.
-    let expected_blocked = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "blocked_merge_on_outdated_sibling".to_owned(),
-            action: SemanticAction::Navigate {
-                target: pr_route.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "heiko-default-root".to_owned(),
-                contribution: "window".to_owned(),
-                surface: "review-status".to_owned(),
-            },
-            route: pr_route,
-            route_history: Vec::new(),
-            active_project: Some("heiko-agent".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "run".to_owned(),
-                id: "retry-after".to_owned(),
-            }),
-            committed_draft_version: DraftState::Active { version: 0 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 0,
-                writes: 0,
-                replies: 0,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "blocked_outdated_sibling".to_owned(),
-                completed_records: Vec::new(),
-                pending_records: vec!["heiko-plugins".to_owned()],
-            }),
-        }],
-    };
+    let mut blocked_step = nav_step(
+        "blocked_merge_on_outdated_sibling",
+        pr_route,
+        "review-status",
+        "blocked_outdated_sibling",
+    );
+    blocked_step.active_project = Some("heiko-agent".to_owned());
+    blocked_step.selected_entity = Some(SelectedEntity {
+        kind: "run".to_owned(),
+        id: "retry-after".to_owned(),
+    });
+    blocked_step
+        .visible_outcome
+        .as_mut()
+        .unwrap()
+        .pending_records = vec!["heiko-plugins".to_owned()];
+    let expected_blocked = single_step_trace(blocked_step);
     let mut spoofed_merge = expected_blocked.clone();
     spoofed_merge.steps[0].effect_counts.operations = 1;
     spoofed_merge.steps[0].effect_counts.writes = 1;
-    let merge_report =
-        serde_json::to_value(compare_traces(&expected_blocked, &spoofed_merge))
-            .unwrap();
-    assert_eq!(merge_report["status"], "diverged", "{merge_report}");
-    assert!(
-        merge_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "effect_counts"),
-        "expected effect_counts divergence on spoofed ready merge: {merge_report}"
+    assert_trace_diverges(
+        &expected_blocked,
+        &spoofed_merge,
+        None,
+        &["effect_counts"],
     );
 
     // Fault 2: Alternate button label targeting wrong branch/run ID on Compare
     // must diverge on selected_entity / route.
-    let expected_compare = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "compare_keep_fork".to_owned(),
-            action: SemanticAction::Navigate {
-                target: compare_route.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "heiko-default-root".to_owned(),
-                contribution: "window".to_owned(),
-                surface: "compare-forks".to_owned(),
-            },
-            route: compare_route,
-            route_history: Vec::new(),
-            active_project: Some("heiko-agent".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "run".to_owned(),
-                id: "backoff".to_owned(),
-            }),
-            committed_draft_version: DraftState::Active { version: 0 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 1,
-                writes: 1,
-                replies: 1,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "kept_fork".to_owned(),
-                completed_records: vec!["backoff".to_owned()],
-                pending_records: Vec::new(),
-            }),
-        }],
+    let mut compare_step = nav_step(
+        "compare_keep_fork",
+        compare_route,
+        "compare-forks",
+        "kept_fork",
+    );
+    compare_step.active_project = Some("heiko-agent".to_owned());
+    compare_step.selected_entity = Some(SelectedEntity {
+        kind: "run".to_owned(),
+        id: "backoff".to_owned(),
+    });
+    compare_step.effect_counts = EffectCounts {
+        operations: 1,
+        writes: 1,
+        replies: 1,
     };
+    compare_step
+        .visible_outcome
+        .as_mut()
+        .unwrap()
+        .completed_records = vec!["backoff".to_owned()];
+    let expected_compare = single_step_trace(compare_step);
     let mut wrong_branch = expected_compare.clone();
     wrong_branch.steps[0].selected_entity = Some(SelectedEntity {
         kind: "run".to_owned(),
         id: "retry-after".to_owned(),
     });
-    let branch_report =
-        serde_json::to_value(compare_traces(&expected_compare, &wrong_branch))
-            .unwrap();
-    assert_eq!(branch_report["status"], "diverged", "{branch_report}");
-    assert!(
-        branch_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "selected_entity"),
-        "expected selected_entity divergence on mismatched branch target: {branch_report}"
+    assert_trace_diverges(
+        &expected_compare,
+        &wrong_branch,
+        None,
+        &["selected_entity"],
     );
 }
 
@@ -2289,45 +2010,21 @@ fn client_management_ownership_rejects_stale_scope_and_substituted_settings_tree
         page: "servers".to_owned(),
         params: BTreeMap::from([("project".to_owned(), "proj-b".to_owned())]),
     };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "management_mcp_project_scope".to_owned(),
-            action: SemanticAction::Navigate {
-                target: mcp_route.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "heiko-default-root".to_owned(),
-                contribution: "window".to_owned(),
-                surface: "page:heiko-mcp/servers".to_owned(),
-            },
-            route: mcp_route,
-            route_history: vec![TypedRoute::Other {
-                debug: "Plugins".to_owned(),
-            }],
-            active_project: Some("proj-b".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "mcp_server".to_owned(),
-                id: "github".to_owned(),
-            }),
-            committed_draft_version: DraftState::Active { version: 0 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 0,
-                writes: 0,
-                replies: 0,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "rejected_stale_scope".to_owned(),
-                completed_records: Vec::new(),
-                pending_records: Vec::new(),
-            }),
-        }],
-    };
+    let mut step = nav_step(
+        "management_mcp_project_scope",
+        mcp_route,
+        "page:heiko-mcp/servers",
+        "rejected_stale_scope",
+    );
+    step.route_history = vec![TypedRoute::Other {
+        debug: "Plugins".to_owned(),
+    }];
+    step.active_project = Some("proj-b".to_owned());
+    step.selected_entity = Some(SelectedEntity {
+        kind: "mcp_server".to_owned(),
+        id: "github".to_owned(),
+    });
+    let expected = single_step_trace(step);
 
     // Fault 1: Stale success returned from another scope (proj-a) mutates writes.
     let mut stale_scope = expected.clone();
@@ -2338,36 +2035,17 @@ fn client_management_ownership_rejects_stale_scope_and_substituted_settings_tree
         completed_records: vec!["github".to_owned()],
         pending_records: Vec::new(),
     });
-    let stale_report =
-        serde_json::to_value(compare_traces(&expected, &stale_scope)).unwrap();
-    assert_eq!(stale_report["status"], "diverged", "{stale_report}");
-    let stale_fields = stale_report["fields"].as_array().unwrap();
-    assert!(
-        stale_fields.iter().any(|f| f["field"] == "active_project")
-            && stale_fields.iter().any(|f| f["field"] == "effect_counts"),
-        "expected divergence on stale scope: {stale_report}"
+    assert_trace_diverges(
+        &expected,
+        &stale_scope,
+        None,
+        &["active_project", "effect_counts"],
     );
 
     // Fault 2: Substituted legacy settings tree with matching heading diverges on active_owner.
     let mut legacy_settings = expected.clone();
-    legacy_settings.steps[0].active_owner = ActiveOwner {
-        root_kind: "native_adapter".to_owned(),
-        package: "heiko-default-root".to_owned(),
-        contribution: "window".to_owned(),
-        surface: "legacy-root-body".to_owned(),
-    };
-    let legacy_report =
-        serde_json::to_value(compare_traces(&expected, &legacy_settings))
-            .unwrap();
-    assert_eq!(legacy_report["status"], "diverged", "{legacy_report}");
-    assert!(
-        legacy_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected active_owner divergence on substituted legacy settings tree: {legacy_report}"
-    );
+    legacy_settings.steps[0].active_owner = ActiveOwner::legacy_native();
+    assert_trace_diverges(&expected, &legacy_settings, None, &["active_owner"]);
 }
 
 #[test]
@@ -2375,61 +2053,41 @@ fn client_run_ownership_rejects_hidden_native_composer_and_fake_offline_save() {
     let run_route = TypedRoute::Other {
         debug: "Run(RunId(\"run-b\"))".to_owned(),
     };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "run_composer_submit_and_offline_guard".to_owned(),
-            action: SemanticAction::Navigate {
-                target: run_route.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "custom-composer-pkg".to_owned(),
-                contribution: "composer".to_owned(),
-                surface: "ui.replace.composer".to_owned(),
-            },
-            route: run_route,
-            route_history: vec![TypedRoute::Inbox {
-                done: false,
-                item: Some("run-b".to_owned()),
-            }],
-            active_project: Some("proj-alpha".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "run".to_owned(),
-                id: "run-b".to_owned(),
-            }),
-            committed_draft_version: DraftState::Committed { version: 1 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 1,
-                writes: 0,
-                replies: 1,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "offline_save_blocked".to_owned(),
-                completed_records: Vec::new(),
-                pending_records: vec!["output-1".to_owned()],
-            }),
-        }],
+    let mut step = nav_step(
+        "run_composer_submit_and_offline_guard",
+        run_route,
+        "ui.replace.composer",
+        "offline_save_blocked",
+    );
+    step.active_owner.package = "custom-composer-pkg".to_owned();
+    step.active_owner.contribution = "composer".to_owned();
+    step.route_history = vec![TypedRoute::Inbox {
+        done: false,
+        item: Some("run-b".to_owned()),
+    }];
+    step.active_project = Some("proj-alpha".to_owned());
+    step.selected_entity = Some(SelectedEntity {
+        kind: "run".to_owned(),
+        id: "run-b".to_owned(),
+    });
+    step.committed_draft_version = DraftState::Committed { version: 1 };
+    step.effect_counts = EffectCounts {
+        operations: 1,
+        writes: 0,
+        replies: 1,
     };
+    step.visible_outcome.as_mut().unwrap().pending_records =
+        vec!["output-1".to_owned()];
+    let expected = single_step_trace(step);
 
     // Fault 1: Hidden native composer behind replacement produces 2 dispatches from 1 click.
     let mut double_dispatch = expected.clone();
     double_dispatch.steps[0].effect_counts.operations = 2;
-    let double_report =
-        serde_json::to_value(compare_traces(&expected, &double_dispatch))
-            .unwrap();
-    assert_eq!(double_report["status"], "diverged", "{double_report}");
-    assert!(
-        double_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "effect_counts"),
-        "expected effect_counts divergence for duplicate composer dispatch: {double_report}"
+    assert_trace_diverges(
+        &expected,
+        &double_dispatch,
+        None,
+        &["effect_counts"],
     );
 
     // Fault 2: Failed offline save marked successful diverges on visible_outcome and writes.
@@ -2440,14 +2098,11 @@ fn client_run_ownership_rejects_hidden_native_composer_and_fake_offline_save() {
         completed_records: vec!["output-1".to_owned()],
         pending_records: Vec::new(),
     });
-    let save_report =
-        serde_json::to_value(compare_traces(&expected, &fake_save)).unwrap();
-    assert_eq!(save_report["status"], "diverged", "{save_report}");
-    let save_fields = save_report["fields"].as_array().unwrap();
-    assert!(
-        save_fields.iter().any(|f| f["field"] == "effect_counts")
-            && save_fields.iter().any(|f| f["field"] == "visible_outcome"),
-        "expected divergence for fake offline save: {save_report}"
+    assert_trace_diverges(
+        &expected,
+        &fake_save,
+        None,
+        &["effect_counts", "visible_outcome"],
     );
 }
 
@@ -2456,43 +2111,20 @@ fn client_cards_ownership_rejects_legacy_card_and_unregistered_provider() {
     let run_route = TypedRoute::Other {
         debug: "Run(RunId(\"run-cards\"))".to_owned(),
     };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "cards_ownership_tool_output_card".to_owned(),
-            action: SemanticAction::Navigate {
-                target: run_route.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "heiko-default-root".to_owned(),
-                contribution: "window".to_owned(),
-                surface: "card:tool-output".to_owned(),
-            },
-            route: run_route,
-            route_history: Vec::new(),
-            active_project: Some("heiko".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "card_point".to_owned(),
-                id: "tool_output".to_owned(),
-            }),
-            committed_draft_version: DraftState::Active { version: 0 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 0,
-                writes: 0,
-                replies: 0,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "luau_owned".to_owned(),
-                completed_records: vec!["tool_output".to_owned()],
-                pending_records: Vec::new(),
-            }),
-        }],
-    };
+    let mut step = nav_step(
+        "cards_ownership_tool_output_card",
+        run_route,
+        "card:tool-output",
+        "luau_owned",
+    );
+    step.active_project = Some("heiko".to_owned());
+    step.selected_entity = Some(SelectedEntity {
+        kind: "card_point".to_owned(),
+        id: "tool_output".to_owned(),
+    });
+    step.visible_outcome.as_mut().unwrap().completed_records =
+        vec!["tool_output".to_owned()];
+    let expected = single_step_trace(step);
 
     // Fault 1: Replacing an owned client card with a legacy tree diverges on active_owner.
     let mut legacy_card = expected.clone();
@@ -2502,33 +2134,13 @@ fn client_cards_ownership_rejects_legacy_card_and_unregistered_provider() {
         contribution: "legacy-card".to_owned(),
         surface: "legacy-root-body".to_owned(),
     };
-    let legacy_report =
-        serde_json::to_value(compare_traces(&expected, &legacy_card)).unwrap();
-    assert_eq!(legacy_report["status"], "diverged", "{legacy_report}");
-    assert!(
-        legacy_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected active_owner divergence on legacy card substitution: {legacy_report}"
-    );
+    assert_trace_diverges(&expected, &legacy_card, None, &["active_owner"]);
 
     // Fault 2: Injecting an unregistered provider diverges on active_owner.
     let mut unregistered = expected.clone();
     unregistered.steps[0].active_owner.package =
         "unregistered-card-provider".to_owned();
-    let provider_report =
-        serde_json::to_value(compare_traces(&expected, &unregistered)).unwrap();
-    assert_eq!(provider_report["status"], "diverged", "{provider_report}");
-    assert!(
-        provider_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner"),
-        "expected active_owner divergence on unregistered provider: {provider_report}"
-    );
+    assert_trace_diverges(&expected, &unregistered, None, &["active_owner"]);
 }
 
 #[test]
@@ -2537,61 +2149,33 @@ fn client_external_inbox_rejects_bundled_swap_row_index_and_suppressed_reply() {
         done: false,
         item: Some("inbox-run-b".to_owned()),
     };
-    let expected = SemanticTrace {
-        clock_ms: FIXED_CLOCK_MS,
-        seed: FIXED_SEED,
-        steps: vec![SemanticStepTrace {
-            step_index: 0,
-            step_name: "external_inbox_reply_b".to_owned(),
-            action: SemanticAction::Navigate {
-                target: inbox_b.clone(),
-            },
-            active_owner: ActiveOwner {
-                root_kind: "luau".to_owned(),
-                package: "external-inbox-regroup-420".to_owned(),
-                contribution: "window".to_owned(),
-                surface: "inbox".to_owned(),
-            },
-            route: inbox_b,
-            route_history: vec![TypedRoute::Inbox {
-                done: false,
-                item: None,
-            }],
-            active_project: Some("garden".to_owned()),
-            selected_entity: Some(SelectedEntity {
-                kind: "run".to_owned(),
-                id: "run-b".to_owned(),
-            }),
-            committed_draft_version: DraftState::Committed { version: 1 },
-            emitted_operations: Vec::new(),
-            replies: Vec::new(),
-            effect_counts: EffectCounts {
-                operations: 1,
-                writes: 0,
-                replies: 1,
-            },
-            visible_outcome: Some(VisibleOutcome {
-                status: "replied".to_owned(),
-                completed_records: vec!["run-b".to_owned()],
-                pending_records: Vec::new(),
-            }),
-        }],
+    let mut step =
+        nav_step("external_inbox_reply_b", inbox_b, "inbox", "replied");
+    step.active_owner.package = "external-inbox-regroup-420".to_owned();
+    step.route_history = vec![TypedRoute::Inbox {
+        done: false,
+        item: None,
+    }];
+    step.active_project = Some("garden".to_owned());
+    step.selected_entity = Some(SelectedEntity {
+        kind: "run".to_owned(),
+        id: "run-b".to_owned(),
+    });
+    step.committed_draft_version = DraftState::Committed { version: 1 };
+    step.effect_counts = EffectCounts {
+        operations: 1,
+        writes: 0,
+        replies: 1,
     };
+    step.visible_outcome.as_mut().unwrap().completed_records =
+        vec!["run-b".to_owned()];
+    let expected = single_step_trace(step);
 
     // Fault 1: Swapping in bundled Inbox list must diverge on active_owner even with identical text.
     let mut bundled_swap = expected.clone();
     bundled_swap.steps[0].active_owner.package =
         "heiko-default-root".to_owned();
-    let swap_report =
-        serde_json::to_value(compare_traces(&expected, &bundled_swap)).unwrap();
-    assert_eq!(swap_report["status"], "diverged", "{swap_report}");
-    assert!(
-        swap_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "active_owner")
-    );
+    assert_trace_diverges(&expected, &bundled_swap, None, &["active_owner"]);
 
     // Fault 2: Switching from stable item ID to row index after reorder targets run-c instead of run-b.
     let mut row_index_target = expected.clone();
@@ -2599,16 +2183,11 @@ fn client_external_inbox_rejects_bundled_swap_row_index_and_suppressed_reply() {
         kind: "run".to_owned(),
         id: "run-c".to_owned(),
     });
-    let index_report =
-        serde_json::to_value(compare_traces(&expected, &row_index_target))
-            .unwrap();
-    assert_eq!(index_report["status"], "diverged", "{index_report}");
-    assert!(
-        index_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "selected_entity")
+    assert_trace_diverges(
+        &expected,
+        &row_index_target,
+        None,
+        &["selected_entity"],
     );
 
     // Fault 3: Suppressing reply (or returning a fixed screenshot with 0 host effects) must diverge on effect_counts.
@@ -2618,17 +2197,5 @@ fn client_external_inbox_rejects_bundled_swap_row_index_and_suppressed_reply() {
         writes: 0,
         replies: 0,
     };
-    let suppressed_report =
-        serde_json::to_value(compare_traces(&expected, &suppressed)).unwrap();
-    assert_eq!(
-        suppressed_report["status"], "diverged",
-        "{suppressed_report}"
-    );
-    assert!(
-        suppressed_report["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["field"] == "effect_counts")
-    );
+    assert_trace_diverges(&expected, &suppressed, None, &["effect_counts"]);
 }

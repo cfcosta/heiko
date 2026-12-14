@@ -1,31 +1,17 @@
 //! Acceptance tests for dual-root CI/nightly wiring and replay artifact
 //! verification (issue #403).
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
+mod common;
+
+use std::{fs, process::Command};
+
+use common::{
+    output_text,
+    pack_default_bundle,
+    run_heiko_plugin,
+    workspace_root,
 };
-
 use serde_json::Value;
-
-const HEIKO_PLUGIN: &str = env!("CARGO_BIN_EXE_heiko-plugin");
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical workspace root")
-}
-
-fn output_text(output: &Output) -> String {
-    format!(
-        "status={:?}\nstdout:\n{}\nstderr:\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    )
-}
 
 #[test]
 fn dual_root_artifact_verifier_rejects_all_six_negative_cases() {
@@ -45,113 +31,74 @@ fn dual_root_artifact_verifier_rejects_all_six_negative_cases() {
 }
 
 #[test]
-fn dual_root_ci_smoke_runner_verifies_pair_replays_cli_and_rejects_stale_revision()
- {
+fn packaged_luau_root_ci_smoke_verifies_fault_workflow_and_replay_cli() {
     let root = workspace_root();
     let tmp = tempfile::tempdir().expect("tempdir");
-    let out_dir = tmp.path().join("ci-artifacts");
-    let revision = "1111111122222222333333334444444455555555";
+    let bundle = pack_default_bundle(tmp.path());
+    let matrix_arg = format!("packaged,{}", bundle.display());
 
-    let run = Command::new("bash")
-        .arg(root.join("scripts/dual-root-check.sh"))
-        .args([
-            "--mode",
-            "ci",
-            "--out",
-            out_dir.to_str().expect("utf8 out_dir"),
-            "--revision",
-            revision,
+    let run = run_heiko_plugin(
+        &[
+            "test",
+            "tests/ui",
+            "--screen-root-matrix",
+            &matrix_arg,
+            "--filter",
+            "fault_workflow",
             "--seed",
             "403",
-            "--heiko-plugin",
-            HEIKO_PLUGIN,
-        ])
-        .current_dir(&root)
-        .output()
-        .expect("run dual-root-check.sh --mode ci");
+            "--cases",
+            "3",
+            "--json",
+        ],
+        &root,
+        Some(&bundle),
+    );
     assert!(run.status.success(), "{}", output_text(&run));
 
-    let manifest: Value = serde_json::from_str(
-        &fs::read_to_string(out_dir.join("artifact-manifest.json"))
-            .expect("read artifact-manifest.json"),
-    )
-    .expect("parse artifact-manifest.json");
-    assert_eq!(manifest["mode"], "ci");
-    assert_eq!(manifest["revision"], revision);
-    assert_eq!(manifest["seed"], 403);
+    let matrix: Value =
+        serde_json::from_slice(&run.stdout).expect("parse matrix report");
+    assert_eq!(matrix["passed"], true, "{matrix}");
+    assert_eq!(matrix["seed"], 403);
     assert!(
-        manifest["counts"]["selected_tests"].as_u64().unwrap_or(0) > 0,
-        "manifest must record nonzero selected tests: {manifest}"
+        matrix["accounting"]["selected_tests"].as_u64().unwrap_or(0) > 0,
+        "matrix must record nonzero selected tests: {matrix}"
     );
-    assert_eq!(
-        manifest["counts"]["roots"]["native"]["executed_cases"],
-        manifest["counts"]["roots"]["packaged"]["executed_cases"],
-        "roots must have matching nonzero case counts"
-    );
-    assert!(
-        manifest["package_digests"]["packaged"]
-            .as_str()
-            .is_some_and(|s| s.len() == 64),
-        "manifest must record packaged root SHA-256 digest: {manifest}"
-    );
-    assert!(
-        manifest["exclusions"]["total"].as_u64().is_some(),
-        "manifest must record exclusions: {manifest}"
-    );
-
-    // Confirm both roots have distinct owners in matrix-report.json.
-    let matrix: Value = serde_json::from_str(
-        &fs::read_to_string(out_dir.join("matrix-report.json"))
-            .expect("read matrix-report.json"),
-    )
-    .expect("parse matrix-report.json");
     let roots = matrix["roots"].as_array().expect("roots array");
     assert_eq!(roots.len(), 2);
-    assert_ne!(
-        roots[0]["requested_owner"]["kind"],
-        roots[1]["requested_owner"]["kind"],
-        "matrix roots must have distinct owners"
-    );
+    assert_eq!(roots[0]["executed_cases"], roots[1]["executed_cases"]);
+    assert!(roots[0]["executed_cases"].as_u64().unwrap_or(0) > 0);
+    for entry in roots {
+        assert_eq!(entry["requested_owner"]["kind"], "luau");
+        assert_eq!(entry["requested_owner"]["package"], "heiko-default-root");
+        assert_eq!(
+            entry["requested_owner"]["digest"].as_str().map(str::len),
+            Some(64)
+        );
+    }
 
-    // Confirm replay via documented CLI works.
-    let replay = Command::new("bash")
-        .arg(root.join("scripts/dual-root-check.sh"))
-        .args([
-            "--replay",
-            out_dir.to_str().expect("utf8 out_dir"),
-            "--replay-root",
+    // Confirm single-root replay via `--screen-root packaged` works.
+    let replay = run_heiko_plugin(
+        &[
+            "test",
+            "tests/ui",
+            "--screen-root",
             "packaged",
-            "--heiko-plugin",
-            HEIKO_PLUGIN,
-        ])
-        .current_dir(&root)
-        .output()
-        .expect("run dual-root-check.sh --replay");
+            "--filter",
+            "fault_workflow",
+            "--seed",
+            "403",
+            "--cases",
+            "3",
+            "--json",
+        ],
+        &root,
+        Some(&bundle),
+    );
     assert!(replay.status.success(), "{}", output_text(&replay));
-
-    // Confirm stale revision is rejected against the real generated artifact.
-    let stale = Command::new("python3")
-        .arg(root.join("scripts/verify-dual-root-artifacts.py"))
-        .args([
-            "verify",
-            "--artifact-dir",
-            out_dir.to_str().expect("utf8 out_dir"),
-            "--expected-revision",
-            "ffffffffffffffffffffffffffffffffffffffff",
-        ])
-        .current_dir(&root)
-        .output()
-        .expect("run verify with stale revision");
-    assert!(
-        !stale.status.success(),
-        "stale revision must be rejected:\n{}",
-        output_text(&stale)
-    );
-    assert!(
-        String::from_utf8_lossy(&stale.stderr).contains("stale prior artifact"),
-        "expected stale prior artifact error:\n{}",
-        output_text(&stale)
-    );
+    let replay_json: Value =
+        serde_json::from_slice(&replay.stdout).expect("parse replay json");
+    assert_eq!(replay_json[0]["tests"][0]["passed"], true);
 }
 
 #[test]

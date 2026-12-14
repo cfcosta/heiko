@@ -1,17 +1,27 @@
 //! Acceptance tests for root-matrix UI suite execution and explicit case
 //! accounting (issue #400).
 
+mod common;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
+use common::{
+    output_text,
+    pack_client_bundle,
+    pack_default_bundle,
+    plugins_dir,
+    tests_ui_dir,
+    workspace_root,
+};
 use heiko_demo::screen_harness::{
     ScreenPlatform,
     ScreenProfile,
@@ -41,50 +51,6 @@ use heiko_plugin::suite_matrix::{
     run_matrix_with_runners,
 };
 use serde_json::Value;
-
-const HEIKO_PLUGIN: &str = env!("CARGO_BIN_EXE_heiko-plugin");
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical workspace root")
-}
-
-fn plugins_dir() -> PathBuf {
-    workspace_root().join("plugins")
-}
-
-fn tests_ui_dir() -> PathBuf {
-    workspace_root().join("tests/ui")
-}
-
-fn output_text(output: &Output) -> String {
-    format!(
-        "status={:?}\nstdout:\n{}\nstderr:\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    )
-}
-
-fn pack_default_bundle(dir: &Path) -> PathBuf {
-    let target = dir.join("default-root.bundle");
-    let source = workspace_root().join("client/default");
-    let output = Command::new(HEIKO_PLUGIN)
-        .args([
-            "pack-client",
-            source.to_str().expect("utf8 source"),
-            "--out",
-            target.to_str().expect("utf8 target"),
-        ])
-        .env("HEIKO_PLUGINS_DIR", plugins_dir())
-        .current_dir(workspace_root())
-        .output()
-        .expect("run pack-client");
-    assert!(output.status.success(), "{}", output_text(&output));
-    target
-}
 
 fn pack_custom_root_bundle(
     dir: &Path,
@@ -117,31 +83,11 @@ return ui.root {{
         ),
     )
     .expect("write src/client.luau");
-    let target = dir.join(format!("{name}.bundle"));
-    let output = Command::new(HEIKO_PLUGIN)
-        .args([
-            "pack-client",
-            folder.to_str().expect("utf8 folder"),
-            "--out",
-            target.to_str().expect("utf8 target"),
-        ])
-        .env("HEIKO_PLUGINS_DIR", plugins_dir())
-        .current_dir(workspace_root())
-        .output()
-        .expect("pack custom root");
-    assert!(output.status.success(), "{}", output_text(&output));
-    target
+    pack_client_bundle(&folder, &dir.join(format!("{name}.bundle")))
 }
 
 fn run_heiko_plugin(args: &[&str], bundle: Option<&Path>) -> Output {
-    let mut cmd = Command::new(HEIKO_PLUGIN);
-    cmd.args(args)
-        .env("HEIKO_PLUGINS_DIR", plugins_dir())
-        .current_dir(workspace_root());
-    if let Some(bundle) = bundle {
-        cmd.env("HEIKO_CLIENT_BUNDLE", bundle);
-    }
-    cmd.output().expect("run heiko-plugin")
+    common::run_heiko_plugin(args, &workspace_root(), bundle)
 }
 
 /// 1a. Enumerates the registered `tests/ui` suite once with full case
@@ -153,15 +99,17 @@ fn client_suite_matrix_enumerates_ui_suite_runs_both_roots_and_preserves_single_
  {
     let dir = tempfile::tempdir().expect("tempdir");
     let bundle = pack_default_bundle(dir.path());
+    let matrix_arg = format!("packaged,{}", bundle.display());
 
     // Run matrix CLI on the registered `tests/ui` suite filtered to a portable
-    // onboarding property that exercises desktop and phone viewports.
+    // onboarding property that exercises desktop and phone viewports across
+    // both packaged and archive Luau root activation paths.
     let matrix_out = run_heiko_plugin(
         &[
             "test",
             "tests/ui",
             "--screen-root-matrix",
-            "native,packaged",
+            &matrix_arg,
             "--filter",
             "onboarding workflow",
             "--seed",
@@ -199,60 +147,55 @@ fn client_suite_matrix_enumerates_ui_suite_runs_both_roots_and_preserves_single_
     );
     assert_eq!(report.roots.len(), 2);
 
-    let native = &report.roots[0];
-    let packaged = &report.roots[1];
-    assert_eq!(native.root, "native");
+    let packaged = &report.roots[0];
+    let archive = &report.roots[1];
     assert_eq!(packaged.root, "packaged");
-    assert!(matches!(
-        native.requested_owner,
-        RequestedOwner::Native { .. }
-    ));
+    assert_eq!(archive.root, bundle.display().to_string());
     assert!(matches!(
         &packaged.requested_owner,
         RequestedOwner::Luau { package, .. } if package == "heiko-default-root"
     ));
-    assert_eq!(native.executed_tests, 1);
+    assert!(matches!(
+        &archive.requested_owner,
+        RequestedOwner::Luau { package, .. } if package == "heiko-default-root"
+    ));
     assert_eq!(packaged.executed_tests, 1);
-    assert_eq!(native.passed_tests, 1);
+    assert_eq!(archive.executed_tests, 1);
     assert_eq!(packaged.passed_tests, 1);
-    assert_eq!(native.executed_cases, 4);
+    assert_eq!(archive.passed_tests, 1);
     assert_eq!(packaged.executed_cases, 4);
+    assert_eq!(archive.executed_cases, 4);
     assert_eq!(
-        native.results[0].trace.portable_projection(),
-        packaged.results[0].trace.portable_projection()
+        packaged.results[0].trace.portable_projection(),
+        archive.results[0].trace.portable_projection()
     );
     assert!(
-        native.results[0]
+        packaged.results[0]
             .trace
             .viewports
             .iter()
             .any(|v| v == "desktop")
     );
     assert!(
-        native.results[0]
+        packaged.results[0]
             .trace
             .viewports
             .iter()
             .any(|v| v == "phone")
     );
-    assert!(
-        native.results[0]
-            .trace
-            .observed_owners
-            .iter()
-            .all(|o| o.kind == "native")
-    );
-    assert!(
-        packaged.results[0]
-            .trace
-            .observed_owners
-            .iter()
-            .all(|o| o.kind == "luau"
-                && o.package.as_deref() == Some("heiko-default-root"))
-    );
+    for root in [&packaged, &archive] {
+        assert!(
+            root.results[0]
+                .trace
+                .observed_owners
+                .iter()
+                .all(|o| o.kind == "luau"
+                    && o.package.as_deref() == Some("heiko-default-root"))
+        );
+    }
 
     // Also exercise desktop, phone, and preview in one portable screen journey
-    // across both roots.
+    // across both Luau root activation paths.
     let preview_suite = dir.path().join("preview_suite");
     fs::create_dir_all(&preview_suite).expect("create preview suite dir");
     fs::write(
@@ -278,7 +221,7 @@ end)
             "test",
             preview_suite.to_str().expect("utf8 suite"),
             "--screen-root-matrix",
-            "native,packaged",
+            &matrix_arg,
             "--seed",
             "42",
             "--json",
@@ -306,32 +249,6 @@ end)
     }
 
     // Verify normal single-root commands keep working identically.
-    let single_native = run_heiko_plugin(
-        &[
-            "test",
-            "tests/ui",
-            "--filter",
-            "onboarding workflow",
-            "--seed",
-            "42",
-            "--cases",
-            "2",
-            "--screen-root",
-            "native",
-            "--json",
-        ],
-        None,
-    );
-    assert!(
-        single_native.status.success(),
-        "{}",
-        output_text(&single_native)
-    );
-    let single_json: Value =
-        serde_json::from_slice(&single_native.stdout).expect("single json");
-    assert_eq!(single_json[0]["tests"][0]["passed"], true);
-    assert_eq!(single_json[0]["tests"][0]["cases"], 2);
-
     let single_packaged = run_heiko_plugin(
         &[
             "test",
@@ -360,13 +277,14 @@ end)
 }
 
 /// 1b. Replays a filtered `t.screen_machine` from `tests/ui` with a known seed
-/// across both roots and verifies identical names, cases, semantic traces,
-/// requested owners, and deterministic replay.
+/// across both Luau root activation paths and verifies identical names, cases,
+/// semantic traces, requested owners, and deterministic replay.
 #[test]
 fn client_suite_matrix_replays_filtered_state_machine_with_known_seed_across_both_roots()
  {
     let dir = tempfile::tempdir().expect("tempdir");
     let bundle = pack_default_bundle(dir.path());
+    let matrix_arg = format!("packaged,{}", bundle.display());
 
     let run_once = || {
         let out = run_heiko_plugin(
@@ -374,7 +292,7 @@ fn client_suite_matrix_replays_filtered_state_machine_with_known_seed_across_bot
                 "test",
                 "tests/ui",
                 "--screen-root-matrix",
-                "native,packaged",
+                &matrix_arg,
                 "--filter",
                 "launch workflow preserves intent",
                 "--seed",
@@ -398,17 +316,17 @@ fn client_suite_matrix_replays_filtered_state_machine_with_known_seed_across_bot
     assert_eq!(first.accounting.selected_tests, 1);
     assert_eq!(first.accounting.selected[0].id.kind, TestKind::Machine);
 
-    let native = &first.roots[0];
-    let packaged = &first.roots[1];
-    assert_eq!(native.results[0].id, packaged.results[0].id);
-    assert_eq!(native.results[0].cases, Some(4));
+    let packaged = &first.roots[0];
+    let archive = &first.roots[1];
+    assert_eq!(packaged.results[0].id, archive.results[0].id);
     assert_eq!(packaged.results[0].cases, Some(4));
+    assert_eq!(archive.results[0].cases, Some(4));
     assert_eq!(
-        native.results[0].trace.portable_projection(),
-        packaged.results[0].trace.portable_projection()
+        packaged.results[0].trace.portable_projection(),
+        archive.results[0].trace.portable_projection()
     );
     assert!(
-        !native.results[0].trace.events.is_empty(),
+        !packaged.results[0].trace.events.is_empty(),
         "state machine must record semantic events"
     );
     // Deterministic replay with the same known seed yields the exact same
@@ -471,7 +389,10 @@ end, { cases = 2 })
         digest: verified.digest().to_owned(),
         platform: "desktop".to_owned(),
     };
-    let native_owner = RequestedOwner::Native {
+    let archive_owner = RequestedOwner::Luau {
+        package: verified.metadata().package.as_str().to_owned(),
+        contribution: Some("window".to_owned()),
+        digest: verified.digest().to_owned(),
         platform: "desktop".to_owned(),
     };
 
@@ -480,13 +401,26 @@ end, { cases = 2 })
         platform: ScreenPlatform::Desktop,
     });
     let packaged_runner = screen_runner_with(ScreenProfile {
-        root: ScreenRoot::Packaged(verified),
+        root: ScreenRoot::Packaged(verified.clone()),
+        platform: ScreenPlatform::Desktop,
+    });
+    let archive_runner = screen_runner_with(ScreenProfile {
+        root: ScreenRoot::Archive {
+            verified,
+            contribution: heiko_ui_client::ContributionId::new("window"),
+        },
         platform: ScreenPlatform::Desktop,
     });
 
-    // Baseline passing run across both roots.
+    // Baseline passing run across both Luau root activation paths.
     let config = MatrixConfig {
-        roots: vec![RootSpec::Native, RootSpec::Packaged],
+        roots: vec![
+            RootSpec::Packaged,
+            RootSpec::Archive {
+                path: bundle.clone(),
+                contribution: Some("window".to_owned()),
+            },
+        ],
         platform: ScreenPlatform::Desktop,
         seed: Some(99),
         cases: Some(2),
@@ -499,9 +433,9 @@ end, { cases = 2 })
             &config,
             vec![
                 (
-                    "native".to_owned(),
-                    native_owner.clone(),
-                    native_runner.clone(),
+                    "archive".to_owned(),
+                    archive_owner.clone(),
+                    archive_runner.clone(),
                     SelectorMap::default(),
                 ),
                 (
@@ -533,8 +467,8 @@ end, { cases = 2 })
         "expected MissingTestRegistration, got {dropped_failures:?}"
     );
 
-    // (b) Substitute the old (native) root for ONE window in the packaged pass
-    // -> MUST fail with OwnerMismatch naming that window.
+    // (b) Substitute the recovery (native) root for ONE window in the packaged
+    // pass -> MUST fail with OwnerMismatch naming that window.
     struct SubstituteOneWindowRunner {
         primary: Arc<dyn ScreenRunner>,
         fallback: Arc<dyn ScreenRunner>,
@@ -555,7 +489,7 @@ end, { cases = 2 })
     let sabotaged_runner: Arc<dyn ScreenRunner> =
         Arc::new(SubstituteOneWindowRunner {
             primary: packaged_runner.clone(),
-            fallback: native_runner.clone(),
+            fallback: native_runner,
             substitute_on_call: 1, // window #0 is packaged, window #1 is native!
             calls: AtomicUsize::new(0),
         });
@@ -565,9 +499,9 @@ end, { cases = 2 })
             &config,
             vec![
                 (
-                    "native".to_owned(),
-                    native_owner,
-                    native_runner,
+                    "archive".to_owned(),
+                    archive_owner,
+                    archive_runner,
                     SelectorMap::default(),
                 ),
                 (
@@ -873,12 +807,24 @@ end)
             },
             vec![
                 (
-                    "native".to_owned(),
-                    RequestedOwner::Native {
+                    "archive".to_owned(),
+                    RequestedOwner::Luau {
+                        package: verified
+                            .metadata()
+                            .package
+                            .as_str()
+                            .to_owned(),
+                        contribution: Some("window".to_owned()),
+                        digest: verified.digest().to_owned(),
                         platform: "desktop".to_owned(),
                     },
                     screen_runner_with(ScreenProfile {
-                        root: ScreenRoot::Native,
+                        root: ScreenRoot::Archive {
+                            verified: verified.clone(),
+                            contribution: heiko_ui_client::ContributionId::new(
+                                "window",
+                            ),
+                        },
                         platform: ScreenPlatform::Desktop,
                     }),
                     SelectorMap::default(),
@@ -913,58 +859,12 @@ end)
 
 #[test]
 fn client_nav_ownership_matrix_matches_both_roots() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let bundle = pack_default_bundle(dir.path());
-
-    let matrix_out = run_heiko_plugin(
-        &[
-            "test",
-            "tests/ui",
-            "--screen-root-matrix",
-            "native,packaged",
-            "--filter",
-            "client_nav_ownership",
-            "--seed",
-            "20260404",
-            "--json",
-        ],
-        Some(&bundle),
+    assert_gate_matrix_matches_both_roots_with_seed(
+        "client_nav_ownership",
+        "20260404",
+        1,
+        "navigation/discovery ownership",
     );
-    assert!(matrix_out.status.success(), "{}", output_text(&matrix_out));
-    let report: MatrixReport =
-        serde_json::from_slice(&matrix_out.stdout).expect("parse MatrixReport");
-
-    assert!(report.passed, "failures: {:?}", report.failures);
-    assert_eq!(report.accounting.selected_tests, 1);
-    assert_eq!(report.roots.len(), 2);
-
-    let native = &report.roots[0];
-    let packaged = &report.roots[1];
-    assert_eq!(native.root, "native");
-    assert_eq!(packaged.root, "packaged");
-    assert_eq!(native.passed_tests, 1);
-    assert_eq!(packaged.passed_tests, 1);
-    assert_eq!(
-        native.results[0].trace.portable_projection(),
-        packaged.results[0].trace.portable_projection()
-    );
-    assert!(
-        !packaged.results[0].trace.observed_owners.is_empty(),
-        "packaged root must record observed owners"
-    );
-    for owner in &packaged.results[0].trace.observed_owners {
-        assert_eq!(owner.kind, "luau", "expected luau owner, got {owner:?}");
-        assert_eq!(
-            owner.package.as_deref(),
-            Some("heiko-default-root"),
-            "expected heiko-default-root package, got {owner:?}"
-        );
-        assert_eq!(
-            owner.body_adapter,
-            Some(false),
-            "navigation/discovery journey must never use legacy-root-body, got {owner:?}"
-        );
-    }
 }
 
 fn assert_gate_matrix_matches_both_roots(
@@ -972,19 +872,34 @@ fn assert_gate_matrix_matches_both_roots(
     expected_tests: usize,
     gate_label: &str,
 ) {
+    assert_gate_matrix_matches_both_roots_with_seed(
+        filter,
+        "20261212",
+        expected_tests,
+        gate_label,
+    );
+}
+
+fn assert_gate_matrix_matches_both_roots_with_seed(
+    filter: &str,
+    seed: &str,
+    expected_tests: usize,
+    gate_label: &str,
+) {
     let dir = tempfile::tempdir().expect("tempdir");
     let bundle = pack_default_bundle(dir.path());
+    let matrix_arg = format!("packaged,{}", bundle.display());
 
     let matrix_out = run_heiko_plugin(
         &[
             "test",
             "tests/ui",
             "--screen-root-matrix",
-            "native,packaged",
+            &matrix_arg,
             "--filter",
             filter,
             "--seed",
-            "20261212",
+            seed,
             "--json",
         ],
         Some(&bundle),
@@ -1004,37 +919,40 @@ fn assert_gate_matrix_matches_both_roots(
     );
     assert_eq!(report.roots.len(), 2);
 
-    let native = &report.roots[0];
-    let packaged = &report.roots[1];
-    assert_eq!(native.root, "native");
+    let packaged = &report.roots[0];
+    let archive = &report.roots[1];
     assert_eq!(packaged.root, "packaged");
-    assert_eq!(native.passed_tests, expected_tests);
+    assert_eq!(archive.root, bundle.display().to_string());
     assert_eq!(packaged.passed_tests, expected_tests);
+    assert_eq!(archive.passed_tests, expected_tests);
     for idx in 0..expected_tests {
         assert_eq!(
-            native.results[idx].trace.portable_projection(),
             packaged.results[idx].trace.portable_projection(),
+            archive.results[idx].trace.portable_projection(),
             "{gate_label}: portable trace diverged on test {idx}"
         );
-        assert!(
-            !packaged.results[idx].trace.observed_owners.is_empty(),
-            "{gate_label}: packaged root must record observed owners"
-        );
-        for owner in &packaged.results[idx].trace.observed_owners {
-            assert_eq!(
-                owner.kind, "luau",
-                "{gate_label}: expected luau owner, got {owner:?}"
+        for root in [packaged, archive] {
+            assert!(
+                !root.results[idx].trace.observed_owners.is_empty(),
+                "{gate_label}: {} root must record observed owners",
+                root.root
             );
-            assert_eq!(
-                owner.package.as_deref(),
-                Some("heiko-default-root"),
-                "{gate_label}: expected heiko-default-root package, got {owner:?}"
-            );
-            assert_eq!(
-                owner.body_adapter,
-                Some(false),
-                "{gate_label}: journey must never use legacy-root-body, got {owner:?}"
-            );
+            for owner in &root.results[idx].trace.observed_owners {
+                assert_eq!(
+                    owner.kind, "luau",
+                    "{gate_label}: expected luau owner, got {owner:?}"
+                );
+                assert_eq!(
+                    owner.package.as_deref(),
+                    Some("heiko-default-root"),
+                    "{gate_label}: expected heiko-default-root package, got {owner:?}"
+                );
+                assert_eq!(
+                    owner.body_adapter,
+                    Some(false),
+                    "{gate_label}: journey must never use legacy-root-body, got {owner:?}"
+                );
+            }
         }
     }
 }

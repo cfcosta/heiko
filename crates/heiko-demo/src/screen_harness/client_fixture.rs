@@ -36,7 +36,19 @@ use delivery::Delivery;
 
 const FIXTURE_ROOT: &str = r#"
 local ui = require("heiko").ui
-return ui.root { id = "root", render = function(_, _, body) return ui.stack({body}) end }
+return ui.root {
+    id = "root",
+    render = function(window, _, body)
+        local content = ui.stack({ body })
+        if window.search then
+            return ui.window(content, {}, {
+                header = ui.text("Search"),
+                results = ui.stack({}),
+            })
+        end
+        return content
+    end,
+}
 "#;
 
 pub(super) struct ClientScreen {

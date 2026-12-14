@@ -8,7 +8,11 @@ use std::{
     process::{Command, Output},
 };
 
-const HEIKO_PLUGIN: &str = env!("CARGO_BIN_EXE_heiko-plugin");
+use crate::common::{
+    HEIKO_PLUGIN,
+    combined_output as text,
+    plugins_dir as source,
+};
 
 /// Copies `from` into `to`, and all under it.
 fn copy(from: &Path, to: &Path) {
@@ -22,10 +26,6 @@ fn copy(from: &Path, to: &Path) {
             fs::copy(&path, to.join(entry.file_name())).unwrap();
         }
     }
-}
-
-fn source() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins")
 }
 
 /// `heiko-plugin` with `args`, run where no package is, so with no folder
@@ -42,14 +42,6 @@ fn heiko_plugin(args: &[&str], plugins: &Path) -> Output {
 
 fn check(dir: &Path) -> Output {
     heiko_plugin(&["check"], dir)
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
 }
 
 #[test]
@@ -1661,11 +1653,10 @@ fn client_harness_root_uses_verified_archives_and_reports_the_actual_owner() {
     let files = dir.path().join("tests");
     fs::create_dir(&files).unwrap();
 
-    let archive = |name: &str, body: bool| {
+    let archive = |name: &str| {
         let folder = dir.path().join(name);
         fs::create_dir_all(folder.join("src")).unwrap();
         fs::write(folder.join("heiko.toml"), format!("name = {name:?}\nversion = \"0.1.0\"\ndescription = \"Test root\"\n\n[client]\napi = 1\n")).unwrap();
-        let child = if body { ", body" } else { "" };
         fs::write(
             folder.join("src/client.luau"),
             format!(
@@ -1673,8 +1664,8 @@ fn client_harness_root_uses_verified_archives_and_reports_the_actual_owner() {
 local ui = require("heiko").ui
 return ui.root {{
     id = "window",
-    render = function(_, _, body)
-        return ui.stack({{ {{ piece = "text", text = {name:?} }}{child} }})
+    render = function(_, _)
+        return ui.stack({{ {{ piece = "text", text = {name:?} }} }})
     end,
 }}
 "#
@@ -1694,8 +1685,8 @@ return ui.root {{
         assert!(pack.status.success(), "{}", text(&pack));
         target
     };
-    let red = archive("root-red", true);
-    let blue = archive("root-blue", false);
+    let red = archive("root-red");
+    let blue = archive("root-blue");
     let open = |path: &Path| {
         let verified =
             heiko_ui_rune::shell::packaged_root::read_archive(path).unwrap();
@@ -1719,24 +1710,27 @@ return ui.root {{
     ] {
         r.call(op.clone()).unwrap();
         b.call(op).unwrap();
-        for (session, owner, digest, body) in [
-            (&mut r, &red_owner, &red_digest, true),
-            (&mut b, &blue_owner, &blue_digest, false),
+        for (session, owner, digest) in [
+            (&mut r, &red_owner, &red_digest),
+            (&mut b, &blue_owner, &blue_digest),
         ] {
             let root = session.call(serde_json::json!({"op":"root"})).unwrap();
             assert_eq!(root["kind"], "luau");
             assert_eq!(root["owner"]["package"], *owner);
             assert_eq!(root["owner"]["contribution"], "window");
             assert_eq!(root["digest"], *digest);
-            assert_eq!(root["body_adapter"], body);
+            assert_eq!(root["body_adapter"], false);
             assert_eq!(root["platform"], "desktop");
         }
     }
-    let native = screen_runner_with(ScreenProfile::default())
-        .start()
-        .unwrap()
-        .call(serde_json::json!({"op":"root"}))
-        .unwrap();
+    let native = screen_runner_with(ScreenProfile {
+        root: ScreenRoot::Native,
+        platform: ScreenPlatform::Desktop,
+    })
+    .start()
+    .unwrap()
+    .call(serde_json::json!({"op":"root"}))
+    .unwrap();
     assert_eq!(native["kind"], "native");
     assert!(native["owner"].is_null());
     assert!(!native["body_adapter"].as_bool().unwrap());
@@ -1759,13 +1753,13 @@ t.screen("client_harness_root cold phone", function(app)
         local root = app:root()
         assert(root.kind == "luau" and root.platform == "phone", "a registry-free phone must mount its selected root")
         assert(root.owner.package == {red_owner:?} and root.owner.contribution == "window", "the screen mounted the wrong owner")
-        assert(root.digest == {red_digest:?} and root.body_adapter, "the selected digest or native body was missing")
+        assert(root.digest == {red_digest:?} and not root.body_adapter, "the selected digest was missing or used legacy body")
     end
     check()
     app:reset()
     check()
     app:fresh()
-    assert(app:root().kind == "native" and app:root().selected_owner.package == {red_owner:?})
+    check()
     app:open("inbox")
     check()
 end)
@@ -1835,7 +1829,7 @@ t.screen("client_harness_root selects the bundled package", function(app)
     local root = app:root()
     assert(root.kind == "luau")
     assert(root.owner.package == "heiko-default-root")
-    assert(root.digest == {:?} and root.body_adapter)
+    assert(root.digest == {:?} and not root.body_adapter)
 end)
 "#,
             expected_digest.trim()
@@ -3244,6 +3238,23 @@ api = 1
 
 struct ExampleProcess(std::process::Child);
 
+impl ExampleProcess {
+    fn stdout_lines(&mut self) -> std::sync::mpsc::Receiver<String> {
+        use std::io::{BufRead, BufReader};
+
+        let stdout = self.0.stdout.take().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        receive
+    }
+}
+
 impl Drop for ExampleProcess {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -3364,12 +3375,7 @@ fn client_sdk_examples_client_editor_imports_resolve_original_source_and_contrac
 
 #[test]
 fn client_sdk_examples_watches_a_helper_edit_without_rebuilding() {
-    use std::{
-        io::{BufRead, BufReader},
-        process::Stdio,
-        sync::mpsc,
-        time::Duration,
-    };
+    use std::{process::Stdio, time::Duration};
 
     let dir = tempfile::tempdir().unwrap();
     let starter = create_example_starter(dir.path());
@@ -3391,15 +3397,7 @@ fn client_sdk_examples_watches_a_helper_edit_without_rebuilding() {
             .spawn()
             .unwrap(),
     );
-    let stdout = process.0.stdout.take().unwrap();
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    let receive = process.stdout_lines();
     let frame = || receive.recv_timeout(Duration::from_secs(12)).unwrap();
     assert!(frame().contains("Finish Invoice"));
     fs::write(&caption, "return { verb = 'Review ' }").unwrap();
@@ -3413,12 +3411,7 @@ fn client_sdk_examples_watches_a_helper_edit_without_rebuilding() {
 
 #[test]
 fn client_preview_root_keeps_the_last_good_frame_on_a_broken_reload() {
-    use std::{
-        io::{BufRead, BufReader},
-        process::Stdio,
-        sync::mpsc,
-        time::Duration,
-    };
+    use std::{process::Stdio, time::Duration};
 
     use serde_json::Value;
 
@@ -3439,7 +3432,8 @@ fn client_preview_root_keeps_the_last_good_frame_on_a_broken_reload() {
     assert_example_ok(&source);
     let source = String::from_utf8(source.stdout).unwrap()
         .replace("local ui = heiko.ui", "local ui = heiko.ui\nlocal caption = require('caption')")
-        .replace("        if children.page then", "        table.insert(items, ui.text(caption))\n        if children.page then");
+        .replace("        if children.page then", "        table.insert(items, ui.text(caption))\n        if children.page then")
+        .replace("table.insert(items, body)", "table.insert(items, ui.text('root body'))");
     fs::write(dir.join("src/client.luau"), source).unwrap();
     let caption = dir.join("src/caption.luau");
     fs::write(&caption, "return 'Preview of this actual root'").unwrap();
@@ -3450,15 +3444,7 @@ fn client_preview_root_keeps_the_last_good_frame_on_a_broken_reload() {
             .spawn()
             .unwrap(),
     );
-    let stdout = child.0.stdout.take().unwrap();
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    let receive = child.stdout_lines();
     let next = || {
         let json = receive.recv_timeout(Duration::from_secs(12)).unwrap();
         serde_json::from_str::<Value>(&json).unwrap()

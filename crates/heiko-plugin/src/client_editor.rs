@@ -764,9 +764,11 @@ h.test.case("works", function() h.test.equal(1, 1) end)
         let replacement = Project::read(root).unwrap();
         replacement.write(&out).unwrap();
         let types = fs::read_to_string(out.join("heiko-client.luau")).unwrap();
-        assert!(types.contains("read summary: string"));
+        let (_, generated_services) =
+            types.split_once(r#"read ["$heiko.service"]:"#).unwrap();
+        assert!(generated_services.contains("read summary: string"));
         assert!(
-            !types
+            !generated_services
                 .lines()
                 .any(|line| line.trim() == "read title: string,")
         );

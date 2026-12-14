@@ -6,6 +6,9 @@ use std::{
     process::{Command, Output},
 };
 
+pub(super) use crate::common::combined_output as report;
+use crate::common::{HEIKO_PLUGIN, plugins_dir};
+
 const CHECKLIST: &str = "finish one checklist record";
 
 pub(super) fn command(sandbox: &Path, args: &[&str]) -> Output {
@@ -13,7 +16,7 @@ pub(super) fn command(sandbox: &Path, args: &[&str]) -> Output {
 }
 
 pub(super) fn run(sandbox: &Path, plugins: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_heiko-plugin"))
+    Command::new(HEIKO_PLUGIN)
         .args(args)
         .current_dir(sandbox)
         .env("HEIKO_PLUGINS_DIR", plugins)
@@ -29,14 +32,6 @@ pub(super) fn run(sandbox: &Path, plugins: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-pub(super) fn report(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
 fn success(sandbox: &Path, args: &[&str]) -> Output {
     let result = command(sandbox, args);
     assert!(result.status.success(), "{}", report(&result));
@@ -47,7 +42,7 @@ fn success(sandbox: &Path, args: &[&str]) -> Output {
 fn client_ui_starter_runs_offline_without_installing() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
-    let built_ins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let built_ins = plugins_dir();
     let sdk = root.join("sdk");
     fs::create_dir_all(sdk.join("heiko-std/src")).unwrap();
     for entry in fs::read_dir(built_ins.join("heiko-std/src")).unwrap() {
@@ -150,7 +145,7 @@ fn client_check_without_host_identifies_a_layout_through_each_discovery_path() {
 
     let sandbox = tempfile::tempdir().unwrap();
     let root = sandbox.path();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let source = plugins_dir();
     let parent = root.join("packages");
     let layout = parent.join("check-status");
     fs::create_dir_all(layout.join("src")).unwrap();
@@ -261,7 +256,10 @@ t.case("layout test discovered", function() t.equal(true, true) end)
 
     fs::write(
         &client,
-        format!("error(\"client-was-evaluated\")\n{layout_source}"),
+        layout_source.replace(
+            "return body",
+            "error(\"client-was-evaluated\"); return body",
+        ),
     )
     .unwrap();
     let static_only = summaries(&layout);
@@ -338,7 +336,7 @@ mod editor {
 
     impl Editor {
         fn start(root: &Path) -> Self {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_heiko-plugin"))
+            let mut child = Command::new(HEIKO_PLUGIN)
                 .args(["editor", root.to_str().unwrap()])
                 .current_dir(root)
                 .env("HTTPS_PROXY", "http://127.0.0.1:1")
@@ -522,8 +520,7 @@ mod editor {
             .tempdir()
             .unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let built_in =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let built_in = plugins_dir();
         let generated = run(&root, &built_in, &["new", "garden", "--ui"]);
         assert!(generated.status.success(), "{}", report(&generated));
         let package = root.join("garden");

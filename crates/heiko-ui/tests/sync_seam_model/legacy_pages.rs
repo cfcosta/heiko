@@ -5,17 +5,32 @@ use std::{
 
 use heiko_remote::{outbox::ClientScope, wire::ClientServices};
 use heiko_ui::mirror::Mirror;
+use heiko_ui_client::{
+    ApiVersion,
+    ClientContribution,
+    ContributionId,
+    PackageId,
+};
 use heiko_ui_plugin::{
+    Declaration,
+    Manifest,
+    Page,
     PluginValue,
     Registry,
     UiPlugin,
+    ViewCx,
     app::{App, ClientOrigin, ClientUp, Commit},
+    tree::{ButtonSize, Kind, Node},
     wire::{
         View,
         legacy_page::{Answer as PageAnswer, HANDLE_ACTION, Reply, Request},
     },
 };
-use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
+use heiko_ui_rune::{
+    RuneScreenRunner,
+    RuneShellState,
+    shell::root::{Catalog as Roots, Choice},
+};
 use heiko_ui_state::route::Route;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,6 +38,88 @@ use serde_json::{Value, json};
 use super::*;
 
 const TEST: &str = "sync_seam_model::legacy_pages::client_legacy_page_actions_are_bound_to_the_rendered_session";
+const LEGACY_PLUGIN: &str = "test-legacy-notes";
+const LEGACY_PAGE: &str = "notes";
+const LEGACY_ROOT: &str = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, _, body)
+    return ui.stack({ body })
+end }
+"#;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct LegacyNote {
+    id: String,
+    text: String,
+}
+
+struct LegacyNotesPlugin;
+
+impl UiPlugin for LegacyNotesPlugin {
+    type State = ();
+    type Data = Vec<LegacyNote>;
+    type ProjectData = ();
+    type Settings = ();
+
+    fn name(&self) -> &'static str {
+        LEGACY_PLUGIN
+    }
+
+    fn declaration(&self) -> Declaration {
+        Declaration::new()
+    }
+
+    fn manifest(&self) -> Manifest<Self> {
+        Manifest::new().page(
+            Page::new(LEGACY_PAGE, |view: &mut ViewCx<'_, Self>| Node::Stack {
+                children: view
+                    .data
+                    .iter()
+                    .map(|note| Node::Stack {
+                        children: vec![
+                            Node::text(note.text.clone()),
+                            Node::button(
+                                "Dismiss",
+                                Kind::Ghost,
+                                ButtonSize::default(),
+                                "dismiss",
+                                json!({"act": "dismiss", "notice": note.id}),
+                            ),
+                        ],
+                    })
+                    .collect(),
+            })
+            .phone_read(|_| true),
+        )
+    }
+
+    fn on_action(
+        &self,
+        action: &str,
+        args: &Value,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        if action == "dismiss" {
+            view.handle.act(args.clone());
+        }
+    }
+
+    fn bound_phone_page_action(
+        &self,
+        page: &str,
+        action: &str,
+        args: &Value,
+    ) -> Option<Value> {
+        (page == LEGACY_PAGE
+            && action == "dismiss"
+            && self.requires_phone_page_binding(args))
+        .then(|| args.clone())
+    }
+
+    fn requires_phone_page_binding(&self, intent: &Value) -> bool {
+        intent.get("act").and_then(Value::as_str) == Some("dismiss")
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 enum Input {
@@ -44,22 +141,19 @@ struct Report {
 }
 
 fn host() {
-    let registry = Registry::new().with(heiko_agents::AgentsUi);
-    let plugin = heiko_agents::AgentsUi.name();
+    let registry = Registry::new().with(LegacyNotesPlugin);
+    let plugin = LegacyNotesPlugin.name();
     heiko_ui_state::plugins::install(registry);
-    let mut agents = heiko_agents::Overview {
-        agents: vec![serde_json::from_value(json!({
-            "name": "notes", "purpose": "Test notes",
-            "status": { "state": "waiting" }, "triggers": [], "versions": [],
-            "used_today": 0, "cap_today": 1, "queued": 0,
-            "model": "model", "effort": "low",
-            "notices": [
-                {"id": "row-a", "at": 1, "text": "First test note"},
-                {"id": "row-b", "at": 2, "text": "Second test note"}
-            ]
-        })).unwrap()],
-        ..Default::default()
-    };
+    let mut notes = vec![
+        LegacyNote {
+            id: "row-a".into(),
+            text: "First test note".into(),
+        },
+        LegacyNote {
+            id: "row-b".into(),
+            text: "Second test note".into(),
+        },
+    ];
     let (app, mut inbound) = Mirror::new();
     let mut reactor = MirrorReactor::new();
     reactor.set_mirrored(true);
@@ -67,7 +161,7 @@ fn host() {
     synced
         .catalog
         .plugin_data
-        .insert(plugin.to_owned(), PluginValue::typed(agents.clone()));
+        .insert(plugin.to_owned(), PluginValue::typed(notes.clone()));
     let mut flows = RunFlows::default();
     let mut hlc = HlcClock::new(ReplicaId::from_bytes([3; 16]));
     let runtime = crate::common::current_thread_runtime(false);
@@ -129,17 +223,8 @@ fn host() {
                     panic!("unexpected host event {event:?}");
                 };
                 assert_eq!(acting, plugin);
-                let heiko_agents::Act::Dismiss { agent, notice } =
-                    serde_json::from_value(action.clone()).unwrap()
-                else {
-                    panic!("expected a dismiss");
-                };
-                let notes = &mut agents
-                    .agents
-                    .iter_mut()
-                    .find(|entry| entry.name == agent)
-                    .unwrap()
-                    .notices;
+                assert_eq!(action["act"], "dismiss");
+                let notice = action["notice"].as_str().unwrap();
                 let prior = notes.len();
                 notes.retain(|note| note.id != notice);
                 assert_eq!(notes.len() + 1, prior, "the same action ran twice");
@@ -147,7 +232,7 @@ fn host() {
                 let mut next = synced.catalog.clone();
                 next.plugin_data.insert(
                     plugin.to_owned(),
-                    PluginValue::typed(agents.clone()),
+                    PluginValue::typed(notes.clone()),
                 );
                 let (feeds, _) = reactor.apply_update(
                     &mut synced,
@@ -380,17 +465,37 @@ fn client_legacy_page_actions_are_bound_to_the_rendered_session() {
     }
 
     assert_eq!(heiko_ui_state::plugins::registry().plugins().count(), 0);
-    let name = heiko_agents::AgentsUi.name();
+    let name = LEGACY_PLUGIN;
     let mut host = HostChild::start();
     let mut shell = RuneShellState::new_workspace(390.);
     shell.use_remote_legacy_pages();
     shell.set_legacy_page_connection(true);
     shell.navigate_workspace(Route::Plugin {
         plugin: name.into(),
-        page: "agents".into(),
+        page: LEGACY_PAGE.into(),
         params: [("project".into(), "keep-this-project".into())].into(),
     });
-    let mut runner = RuneScreenRunner::new(shell, (390., 860.));
+    let root_id = ClientContribution {
+        api: ApiVersion::V1,
+        package: PackageId::new("test-legacy-root"),
+        contribution: ContributionId::new("window"),
+    };
+    let mut roots = Roots::default();
+    roots
+        .register_luau(
+            root_id.clone(),
+            1,
+            [("client".to_owned(), LEGACY_ROOT.to_owned())].into(),
+            "client".to_owned(),
+        )
+        .unwrap();
+    let mut runner = RuneScreenRunner::with_root(
+        shell,
+        (390., 860.),
+        &roots,
+        &Choice::Installed(root_id),
+    )
+    .unwrap();
     let events = runner.state_mut().take_workspace_events();
     let keys = events
         .into_iter()
@@ -488,7 +593,7 @@ fn client_legacy_page_actions_are_bound_to_the_rendered_session() {
     assert!(blocked.actions.is_empty());
     let raw = WorkspaceEvent::PluginAct {
         plugin: name.to_owned(),
-        action: json!({"act":"dismiss","agent":"notes","notice":"row-b"}),
+        action: json!({"act":"dismiss","notice":"row-b"}),
         asker: None,
         setup_scope: None,
         request: None,
@@ -514,7 +619,7 @@ fn client_legacy_page_actions_are_bound_to_the_rendered_session() {
     );
     assert_eq!(
         accepted.actions,
-        [json!({"act":"dismiss","agent":"notes","notice":"row-a"})]
+        [json!({"act":"dismiss","notice":"row-a"})]
     );
     assert_eq!(report_reply(&accepted).answer, PageAnswer::Accepted);
     apply_reply(&mut runner, &mut phone, &accepted);
