@@ -26,9 +26,12 @@ local function render(
 		}
 	end
 
+	local breadcrumb = if chrome.project ~= nil and chrome.project ~= ""
+		then chrome.project
+		else chrome.branch
 	local title_parts: { heiko.Piece } = {}
-	if chrome.branch ~= "" then
-		table.insert(title_parts, ui.style(ui.text(chrome.branch), { text = "caption" }))
+	if breadcrumb ~= "" then
+		table.insert(title_parts, ui.style(ui.text(breadcrumb), { text = "caption" }))
 		table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
 	end
 	table.insert(title_parts, ui.style(ui.text(chrome.title), { text = "body" }))
@@ -40,14 +43,42 @@ local function render(
 	end
 	local review = chrome.review
 	if review ~= nil then
+		local push_style: heiko.Style = { variant = "primary" }
+		if review.unpushed ~= nil and review.unpushed > 0 then
+			push_style.badge = tostring(review.unpushed)
+		elseif review.stage ~= "" then
+			push_style.badge = review.stage
+		end
 		table.insert(
 			action_parts,
 			ui.style(
-				ui.button("Review & ship", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
-				{ variant = "primary" }
+				ui.button("Push", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
+				push_style
 			)
 		)
-		table.insert(action_parts, ui.style(ui.text(review.stage), { text = "caption" }))
+	end
+	table.insert(
+		action_parts,
+		ui.style(
+			ui.button("Fork", navigation.run_header({ kind = "fork" }), "btn-fork"),
+			{ variant = "ghost" }
+		)
+	)
+	if chrome.can_cancel then
+		if chrome.cancelling then
+			table.insert(
+				action_parts,
+				ui.style(ui.text("Cancelling…"), { text = "caption" })
+			)
+		else
+			table.insert(
+				action_parts,
+				ui.style(
+					ui.button("Cancel the run", navigation.run_header({ kind = "cancel" }), "run-stop-btn"),
+					{ variant = "ghost" }
+				)
+			)
+		end
 	end
 
 	local header_row: { heiko.Piece } = { title_block }

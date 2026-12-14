@@ -152,3 +152,169 @@ fn client_sidebar_rejects_stale_local_actions_and_excludes_transcript_and_unsele
     assert!(!runner.state().route_debug().starts_with("Run("));
     assert!(runner.state_mut().take_workspace_events().is_empty());
 }
+
+#[test]
+fn client_sidebar_pins_footer_rows_below_scrollable_list_and_binds_footer_actions()
+ {
+    let mut runner = fixture(201);
+    let live = live_root(&runner);
+    let (footer_labels, history_id) = {
+        let live = live.lock().unwrap();
+        let view = live.input.as_ref().unwrap().sidebar.as_ref().unwrap();
+        let row_labels: Vec<&str> =
+            view.rows.iter().map(|row| row.label.as_str()).collect();
+        let footer_labels: Vec<String> = view
+            .footer_rows
+            .iter()
+            .map(|row| row.label.clone())
+            .collect();
+        for expected in ["Plugins", "History", "Phones", "Models and accounts"]
+        {
+            assert!(
+                footer_labels.iter().any(|label| label == expected),
+                "expected {expected} in footer_rows: {footer_labels:?}"
+            );
+            assert!(
+                !row_labels.contains(&expected),
+                "expected {expected} not in scrollable rows"
+            );
+        }
+        let history = view
+            .footer_rows
+            .iter()
+            .find(|row| row.label == "History")
+            .unwrap();
+        assert!(
+            view.bind(Action::Open {
+                row: history.id.clone(),
+            })
+            .is_some(),
+            "Sidebar::bind must accept footer row ids"
+        );
+        (footer_labels, history.id.clone())
+    };
+    assert!(!history_id.is_empty());
+    assert!(footer_labels.len() >= 4);
+
+    let scroll = runner
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(SCROLLER))
+        .expect("sidebar scroll box");
+    for expected in ["Plugins", "History", "Phones", "Models and accounts"] {
+        let btn = button(&runner, expected);
+        assert!(
+            btn.rect[1] >= scroll.rect[1] + scroll.rect[3] - 1.0,
+            "expected footer button {expected:?} (y={}) below scroller bottom ({})",
+            btn.rect[1],
+            scroll.rect[1] + scroll.rect[3]
+        );
+    }
+
+    let history_key = button(&runner, "History").key.unwrap();
+    runner.click(&history_key).unwrap();
+    assert_eq!(runner.state().route_debug(), "History");
+
+    let plugins_key = button(&runner, "Plugins").key.unwrap();
+    runner.click(&plugins_key).unwrap();
+    assert_eq!(runner.state().route_debug(), "Plugins");
+
+    let models_key = button(&runner, "Models and accounts").key.unwrap();
+    runner.click(&models_key).unwrap();
+    assert_eq!(runner.state().route_debug(), "Models");
+}
+
+#[test]
+fn client_inbox_list_projects_and_renders_row_marks_and_timestamps() {
+    use heiko_agent::event::StopReason;
+    use heiko_ui_state::view::RunStatus as ViewRunStatus;
+
+    const INBOX_ROOT: &str = r#"
+local ui = require("heiko").ui
+local inbox_list = require("inbox-list")
+return ui.root { id = "window", render = function(window, nav, _, children)
+    if window.inbox then
+        return inbox_list.render(window.inbox, window, nav, children)
+    end
+    return ui.text("No inbox")
+end }
+"#;
+
+    let mut state = workspace(1120.);
+    let mut failed_run = RunView::new(
+        RunId("run-failed".into()),
+        "lane-audit",
+        "coder",
+        "model",
+    )
+    .in_project("work", "work")
+    .started("11:47");
+    failed_run.status = ViewRunStatus::Finished(StopReason::Stop);
+    failed_run.main_conflicts = Some(heiko_ui_state::queue::MainConflicts {
+        files: vec!["fixture.txt".into()],
+        ..Default::default()
+    });
+    let mut done_run = RunView::new(
+        RunId("run-done".into()),
+        "mutants-triage",
+        "coder",
+        "model",
+    )
+    .in_project("work", "work")
+    .started("19:02");
+    done_run.status = ViewRunStatus::Finished(StopReason::Stop);
+
+    state.apply_host_update(&HostUpdate::History(vec![done_run]), 0);
+    state.apply_host_update(&HostUpdate::Run(Box::new(failed_run)), 1);
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+    install_package_root_with(
+        &mut state,
+        "inbox-list-fixture",
+        INBOX_ROOT,
+        &["inbox-list"],
+    );
+    let mut runner = RuneScreenRunner::new(state, (1120., 680.));
+    let live = live_root(&runner);
+
+    {
+        let live = live.lock().unwrap();
+        let page = live.input.as_ref().unwrap().inbox.as_ref().unwrap();
+        let failed = page
+            .view
+            .rows
+            .iter()
+            .find(|row| row.title == "lane-audit")
+            .expect("failed inbox row");
+        assert_eq!(failed.mark.as_deref(), Some("failed"));
+        assert_eq!(failed.timestamp.as_deref(), Some("11:47"));
+    }
+
+    let title_btn = button(&runner, "lane-audit");
+    let ts_el = runner
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.text.as_deref() == Some("11:47"))
+        .expect("timestamp text 11:47 rendered in inbox row");
+    assert!(
+        ts_el.rect[0] > title_btn.rect[0],
+        "expected timestamp (x={}) right of title (x={})",
+        ts_el.rect[0],
+        title_btn.rect[0]
+    );
+
+    let done_tab = button(&runner, "Done").key.unwrap();
+    runner.click(&done_tab).unwrap();
+    {
+        let live = live.lock().unwrap();
+        let page = live.input.as_ref().unwrap().inbox.as_ref().unwrap();
+        let done_row = page
+            .view
+            .rows
+            .iter()
+            .find(|row| row.title == "mutants-triage")
+            .expect("done inbox row");
+        assert_eq!(done_row.mark.as_deref(), Some("done"));
+        assert_eq!(done_row.timestamp.as_deref(), Some("19:02"));
+    }
+}

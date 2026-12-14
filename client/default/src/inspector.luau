@@ -130,6 +130,21 @@ local function detail_rows(
 				meter = context_meter(details.tokens),
 			}),
 		})
+		if details.limits ~= nil and #details.limits > 0 then
+			table.insert(rows, {
+				id = "limits-heading",
+				content = ui.style(ui.text("Limits"), { text = "caption" }),
+			})
+			for idx, limit in details.limits do
+				table.insert(rows, {
+					id = "limit-" .. tostring(idx),
+					content = ui.style(ui.text(limit.label .. "  " .. limit.value), {
+						text = "caption",
+						meter = limit.meter,
+					}),
+				})
+			end
+		end
 	end
 
 	table.insert(rows, {
@@ -194,37 +209,43 @@ local function render_panel(
 		)
 	end
 
-	local tab_buttons: { heiko.Piece } = {
-		ui.style(
-			ui.button(
-				"Details",
-				nav.inspector({ kind = "select", section = "details" }),
-				"inspector-tab-details"
-			),
-			{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
-		),
-	}
-	for _, tab in insp.tabs do
-		table.insert(
-			tab_buttons,
+	local header_row = ui.style(ui.row(header_controls), { justify = "between", align = "center", spacing = "small" })
+	local header: heiko.Piece
+	if #insp.tabs > 0 then
+		local tab_buttons: { heiko.Piece } = {
 			ui.style(
 				ui.button(
-					tab.title,
-					nav.inspector({ kind = "select", section = tab.id }),
-					"inspector-tab-" .. tab.id
+					"Details",
+					nav.inspector({ kind = "select", section = "details" }),
+					"inspector-tab-details"
 				),
-				{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
+				{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
+			),
+		}
+		for _, tab in insp.tabs do
+			table.insert(
+				tab_buttons,
+				ui.style(
+					ui.button(
+						tab.title,
+						nav.inspector({ kind = "select", section = tab.id }),
+						"inspector-tab-" .. tab.id
+					),
+					{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
+				)
 			)
-		)
-	end
+		end
 
-	local header = ui.style(
-		ui.stack({
-			ui.style(ui.row(header_controls), { justify = "between", align = "center", spacing = "small" }),
-			ui.style(ui.row(tab_buttons), { spacing = "small" }),
-		}),
-		{ spacing = "small" }
-	)
+		header = ui.style(
+			ui.stack({
+				header_row,
+				ui.style(ui.row(tab_buttons), { spacing = "small" }),
+			}),
+			{ spacing = "small" }
+		)
+	else
+		header = header_row
+	end
 
 	local body: heiko.Piece
 	if insp.selected == "details" then

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use heiko_agent::event::StopReason;
 use heiko_ui_client::issues_board::{
     Action,
     Binding,
@@ -12,11 +13,18 @@ use heiko_ui_client::issues_board::{
     Mode,
     View,
 };
+use heiko_ui_kit_rune::assets::State;
 use heiko_ui_plugin::points::{self, AtProject, IssueHead, ProposedMove};
-use heiko_ui_state::route::{IssuesView, PROJECT_PARAM, Route};
+use heiko_ui_state::{
+    attention::Attention,
+    launch::LaunchState,
+    route::{IssuesView, PROJECT_PARAM, Route},
+    view::{RunStatus as ViewRunStatus, RunView},
+    workspace::headless::run_attention,
+};
 
 use super::{canonical_digest as digest, display_capped as display};
-use crate::{RuneShellState, plugins::contributions_by};
+use crate::{RuneShellState, format::run_state, plugins::contributions_by};
 
 pub(super) const MOVES_SLOT: &str = "native/issues-proposed-moves";
 
@@ -28,6 +36,43 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
     }
 }
 
+fn run_view_status_mark(run: &RunView) -> &'static str {
+    match run_attention(run) {
+        Attention::Working { .. } => "working",
+        Attention::Asks { .. }
+        | Attention::WouldConflict { .. }
+        | Attention::ConflictsOnMain { .. }
+        | Attention::Queued(_) => "asks",
+        Attention::ReadyToLand { .. } => "ready_to_land",
+        Attention::Failed => "failed",
+        Attention::Landed => "done",
+        Attention::Interrupted | Attention::Dropped => "stopped",
+        Attention::Idle => match &run.status {
+            ViewRunStatus::Planning | ViewRunStatus::Running => "working",
+            ViewRunStatus::Finished(StopReason::Stop) => "done",
+            ViewRunStatus::Finished(StopReason::Error(_)) => "failed",
+            ViewRunStatus::Interrupted
+            | ViewRunStatus::Finished(
+                StopReason::Cancelled | StopReason::Limit(_),
+            ) => "stopped",
+        },
+    }
+}
+
+fn state_mark(state: State) -> &'static str {
+    match state {
+        State::Working => "working",
+        State::Asks => "asks",
+        State::Failing => "failed",
+        State::ReadyToLand => "ready_to_land",
+        State::Met => "done",
+        State::Idle | State::Limit | State::Cap => "stopped",
+        State::Held => "held",
+        State::Flagged => "flagged",
+        State::Goal => "goal",
+    }
+}
+
 #[derive(PartialEq)]
 pub(super) struct IssuesBoard {
     pub(super) view: View,
@@ -36,12 +81,13 @@ pub(super) struct IssuesBoard {
     route_column: Option<String>,
     route_filters: BTreeSet<String>,
     view_routes: BTreeMap<String, Route>,
+    issue_titles: BTreeMap<String, String>,
     moves: Option<(&'static str, Vec<ProposedMove>)>,
 }
 
 impl IssuesBoard {
     pub(super) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (route_view, route_column, route_filters, project) = state
+        let (route_view, route_column, route_filters, project, ws_runs) = state
             .with_workspace(|workspace| {
                 let Route::Issues {
                     view,
@@ -51,6 +97,18 @@ impl IssuesBoard {
                 else {
                     return None;
                 };
+                let ws_runs: BTreeMap<String, (String, &'static str)> =
+                    workspace
+                        .synced
+                        .runs
+                        .iter()
+                        .map(|run| {
+                            let id = run.id.0.to_string();
+                            let title = label_or(&run.title, &id, 180);
+                            let status = run_view_status_mark(run);
+                            (id, (title, status))
+                        })
+                        .collect();
                 Some((
                     *view,
                     column.clone(),
@@ -59,6 +117,7 @@ impl IssuesBoard {
                         .active_project_id()
                         .map(|id| id.0)
                         .unwrap_or_default(),
+                    ws_runs,
                 ))
             })?;
 
@@ -92,6 +151,7 @@ impl IssuesBoard {
                     mode,
                     has_book: false,
                     has_moves: false,
+                    can_create_issue: false,
                     total_count: 0,
                     filtered_count: 0,
                     selected_column: None,
@@ -105,6 +165,7 @@ impl IssuesBoard {
                 route_column,
                 route_filters,
                 view_routes: BTreeMap::new(),
+                issue_titles: BTreeMap::new(),
                 moves: None,
             });
         };
@@ -250,6 +311,8 @@ impl IssuesBoard {
             });
         }
 
+        let can_create_issue = book.save.is_some() && !project.is_empty();
+
         let col_ids: Vec<&str> =
             columns.iter().map(|c| c.id.as_str()).collect();
         let filter_ids: Vec<&str> =
@@ -263,8 +326,25 @@ impl IssuesBoard {
             &col_ids,
             &filter_ids,
             &view_ids,
+            can_create_issue,
         ));
 
+        let pending_issue_launches: BTreeSet<String> =
+            state.with_workspace(|ws| {
+                visible_issues
+                    .iter()
+                    .filter(|issue| {
+                        matches!(
+                            ws.issue_launch(&issue.id)
+                                .map(|launch| &launch.state),
+                            Some(LaunchState::Pending)
+                        )
+                    })
+                    .map(|issue| issue.id.clone())
+                    .collect()
+            });
+
+        let mut issue_titles = BTreeMap::new();
         let issues: Vec<IssueItem> = visible_issues
             .iter()
             .map(|issue| {
@@ -280,21 +360,80 @@ impl IssuesBoard {
                     .cloned()
                     .unwrap_or_else(|| issue.column.clone());
                 let title = label_or(&issue.title, &issue.id, 180);
+                issue_titles.insert(
+                    issue.id.clone(),
+                    if issue.title.is_empty() {
+                        issue.id.clone()
+                    } else {
+                        issue.title.clone()
+                    },
+                );
+
+                let (run_title, run_status) = if let Some(last_run) =
+                    issue.runs.last()
+                {
+                    let rid = last_run.0.as_ref();
+                    if let Some((r_title, r_status)) = ws_runs.get(rid) {
+                        (Some(r_title.clone()), Some((*r_status).to_owned()))
+                    } else if let Some(summary) =
+                        state.runs.iter().find(|r| r.id == rid)
+                    {
+                        (
+                            Some(label_or(&summary.title, &summary.id, 180)),
+                            Some(state_mark(run_state(summary)).to_owned()),
+                        )
+                    } else {
+                        (Some(display(rid, 180)), None)
+                    }
+                } else {
+                    (None, None)
+                };
+
+                let blocked_by = issue
+                    .waits_on
+                    .first()
+                    .map(|dep| display(&dep.id, 64))
+                    .filter(|id| !id.is_empty());
+
+                let can_start_run = !project.is_empty()
+                    && !pending_issue_launches.contains(&issue.id)
+                    && issue.runs.is_empty()
+                    && issue.waits_on.is_empty()
+                    && column == "ready";
+
                 IssueItem {
                     id: issue.id.clone(),
-                    revision: digest((&controls_revision, &issue.id, &column)),
+                    revision: digest((
+                        &controls_revision,
+                        &issue.id,
+                        &column,
+                        can_start_run,
+                    )),
                     title,
                     column,
                     column_title,
                     priority: display(&issue.priority, 32),
                     runs: issue.runs.len(),
+                    run_title,
+                    run_status,
+                    blocked_by,
+                    can_start_run,
                 }
             })
             .collect();
 
-        let issue_sig: Vec<(&str, &str)> = issues
+        let issue_sig: Vec<_> = issues
             .iter()
-            .map(|item| (item.id.as_str(), item.column.as_str()))
+            .map(|item| {
+                (
+                    item.id.as_str(),
+                    item.column.as_str(),
+                    item.can_start_run,
+                    item.run_title.as_deref(),
+                    item.run_status.as_deref(),
+                    item.blocked_by.as_deref(),
+                )
+            })
             .collect();
         let revision = digest((&controls_revision, &issue_sig));
         let has_moves = !book.moves.is_empty();
@@ -308,6 +447,7 @@ impl IssuesBoard {
                 mode,
                 has_book: true,
                 has_moves,
+                can_create_issue,
                 total_count: book.issues.len(),
                 filtered_count: issues.len(),
                 selected_column,
@@ -321,6 +461,7 @@ impl IssuesBoard {
             route_column,
             route_filters,
             view_routes,
+            issue_titles,
             moves,
         })
     }
@@ -380,6 +521,37 @@ impl IssuesBoard {
             }
             Action::OpenIssue { issue } => {
                 state.navigate_workspace(Route::issue(issue.clone()));
+            }
+            Action::StartRun { id } => {
+                let Some(title) = self.issue_titles.get(id).cloned() else {
+                    return;
+                };
+                let mut model = state.with_workspace(|ws| {
+                    let agent = if ws.synced.catalog.agent.is_empty() {
+                        "coder"
+                    } else {
+                        ws.synced.catalog.agent.as_str()
+                    };
+                    let mut choice =
+                        ws.synced.catalog.models.default_for(agent);
+                    if choice.model.is_empty()
+                        && let Some(first) =
+                            ws.synced.catalog.models.options.first()
+                    {
+                        choice.model = first.id.clone();
+                    }
+                    choice
+                });
+                model.effort = state.selected_effort;
+                model.speed = state.selected_speed;
+                let now = heiko_ui_state::class_a::now_nanos();
+                let start_issue_id = id.clone();
+                state.update_workspace(|ws| {
+                    ((), ws.launch_issue(start_issue_id, title, model, now))
+                });
+            }
+            Action::NewIssue => {
+                state.navigate_workspace(Route::NewRun);
             }
         }
     }

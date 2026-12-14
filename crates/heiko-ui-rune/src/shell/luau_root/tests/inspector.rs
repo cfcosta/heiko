@@ -639,3 +639,56 @@ fn client_inspector_removed_panel_run_switch_and_broken_panel_recovery() {
         "Back must dismiss drawer even when a broken panel is selected"
     );
 }
+
+#[test]
+fn client_inspector_hides_duplicate_details_tab_and_renders_limits_meters() {
+    install_test_plugins(false, false);
+    let mut state = inspector_state(1440.0);
+    state.update_workspace(|ws| {
+        let run = ws
+            .synced
+            .runs
+            .iter_mut()
+            .find(|r| r.id.0.as_ref() == "run-1")
+            .unwrap();
+        run.turn = 5;
+        run.usage.tokens = 81_000;
+        run.limits = heiko_ui_state::view::Limits {
+            max_turns: Some(20),
+            max_tokens: Some(1_000_000),
+            timeout: Some(std::time::Duration::from_secs(600)),
+            elapsed: std::time::Duration::from_secs(0),
+        };
+        ((), vec![])
+    });
+    let runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    let live = live_root(&runner);
+
+    // No plugin tabs => no redundant "Details" tab pill inside the inspector panel.
+    {
+        let guard = live.lock().unwrap();
+        let insp = guard.input.as_ref().unwrap().inspector.as_ref().unwrap();
+        assert!(insp.view.tabs.is_empty());
+        let details = insp.view.details.as_ref().expect("details projected");
+        assert_eq!(details.limits.len(), 3);
+        assert_eq!(details.limits[0].label, "Turns");
+        assert_eq!(details.limits[0].value, "5 / 20");
+        assert_eq!(details.limits[0].meter, "6/24");
+        assert_eq!(details.limits[1].label, "Tokens");
+        assert_eq!(details.limits[1].value, "81k / 1.0M");
+        assert_eq!(details.limits[1].meter, "2/24");
+        assert_eq!(details.limits[2].label, "Time");
+        assert_eq!(details.limits[2].value, "0:00 / 10:00");
+        assert_eq!(details.limits[2].meter, "0/24");
+    }
+    assert!(
+        !runner.elements().iter().any(|el| {
+            !el.exiting && el.key.as_deref() == Some("inspector-tab-details")
+        }),
+        "single-tab inspector must not render duplicate Details pill tab"
+    );
+    assert!(has_text(&runner, "Limits"));
+    assert!(has_text(&runner, "Turns  5 / 20"));
+    assert!(has_text(&runner, "Tokens  81k / 1.0M"));
+    assert!(has_text(&runner, "Time  0:00 / 10:00"));
+}

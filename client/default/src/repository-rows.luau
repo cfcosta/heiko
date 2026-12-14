@@ -18,16 +18,13 @@ local function caption(text: string): heiko.Piece
 end
 
 local function table_header(): heiko.Piece
-	local left = ui.style(
-		ui.row({
-			caption("Repository"),
-			caption("Branch"),
-		}),
-		{grow = true, spacing = "large", align = "center"}
-	)
+	local repo_col = ui.style(ui.row({caption("Repository")}), {max_width = 220, align = "center"})
+	local branch_col = ui.style(ui.row({caption("Branch")}), {max_width = 110, align = "center"})
+	local runs_col = ui.style(ui.row({caption("Runs working in it")}), {grow = true, align = "center"})
+	local pushed_col = ui.style(ui.row({caption("Not pushed")}), {justify = "end", max_width = 140, align = "center"})
 	return ui.style(
-		ui.row({left, caption("Status / Runs")}),
-		{surface = "table_head", justify = "between", spacing = "normal", align = "center"}
+		ui.row({repo_col, branch_col, runs_col, pushed_col}),
+		{surface = "table_head", spacing = "normal", align = "center"}
 	)
 end
 
@@ -37,37 +34,63 @@ local function repository_row(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local reviews = if repo.open_prs == 0 then "No open pull requests"
-		elseif repo.open_prs == 1 then "1 open pull request"
-		else tostring(repo.open_prs) .. " open pull requests"
-	local status_piece: heiko.Piece = if repo.error
+	local unpushed: number = (repo :: any).unpushed or 0
+	local status_piece: heiko.Piece? = if repo.error
 		then ui.style(ui.text(repo.error), {text = "caption", tone = "bad"})
 		elseif repo.pending then caption(repo.pending)
-		else caption(reviews)
+		elseif unpushed > 0 then ui.badge(tostring(unpushed), true)
+		elseif repo.open_prs == 1 then caption("1 open PR")
+		elseif repo.open_prs > 1 then caption(tostring(repo.open_prs) .. " open PRs")
+		else nil
 	local open = nav.repository_rows({kind = "toggle", repository = repo.id})
 	local label = ui.style(
 		ui.button(repo.name, open, "open"),
 		{selected = selected_id == repo.id, icon = "repo", variant = "ghost"}
 	)
+	local run_items: {heiko.Piece} = {}
+	local runs: { { title: string, status: string } }? = (repo :: any).runs
+	if runs then
+		local max_runs = 5
+		for i, run in runs do
+			if i > max_runs then
+				table.insert(run_items, caption("+" .. tostring(#runs - max_runs)))
+				break
+			end
+			table.insert(run_items, ui.style(ui.text(run.title), {text = "body", mark = run.status}))
+		end
+	end
 	if compact then
+		local rows: {heiko.Piece} = {label}
 		local meta: {heiko.Piece} = {}
 		if repo.branch ~= "" then
 			table.insert(meta, ui.style(ui.text(repo.branch), {text = "mono"}))
 		end
-		table.insert(meta, status_piece)
-		return ui.style(
-			ui.stack({label, ui.style(ui.row(meta), {spacing = "small", align = "center"})}),
-			{spacing = "none"}
-		)
+		if status_piece then
+			table.insert(meta, status_piece)
+		end
+		if #meta > 0 then
+			table.insert(rows, ui.style(ui.row(meta), {spacing = "small", align = "center"}))
+		end
+		if #run_items > 0 then
+			table.insert(rows, ui.style(ui.row(run_items), {spacing = "small", align = "center"}))
+		end
+		return ui.style(ui.stack(rows), {spacing = "none", surface = "inset"})
 	end
-	local left_items: {heiko.Piece} = {label}
+	local repo_col = ui.style(ui.row({label}), {max_width = 220, align = "center"})
+	local branch_items: {heiko.Piece} = {}
 	if repo.branch ~= "" then
-		table.insert(left_items, ui.style(ui.text(repo.branch), {text = "mono"}))
+		table.insert(branch_items, ui.style(ui.text(repo.branch), {text = "mono"}))
 	end
-	local left = ui.style(ui.row(left_items), {grow = true, spacing = "large", align = "center"})
+	local branch_col = ui.style(ui.row(branch_items), {max_width = 110, align = "center"})
+	local runs_col = ui.style(ui.row(run_items), {grow = true, spacing = "normal", align = "center"})
+	local pushed_items: {heiko.Piece} = {}
+	if status_piece then
+		table.insert(pushed_items, status_piece)
+	end
+	local pushed_col = ui.style(ui.row(pushed_items), {justify = "end", max_width = 140, align = "center"})
 	return ui.style(
-		ui.row({left, status_piece}),
-		{justify = "between", spacing = "normal", align = "center"}
+		ui.row({repo_col, branch_col, runs_col, pushed_col}),
+		{surface = "inset", spacing = "normal", align = "center"}
 	)
 end
 

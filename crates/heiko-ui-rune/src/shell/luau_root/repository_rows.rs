@@ -2,15 +2,30 @@
 
 use std::collections::BTreeMap;
 
+use heiko_agent::event::StopReason;
 use heiko_ui_client::{
     plan::{VirtualViewport, virtual_window},
-    repository_rows::{Action, Binding, Destinations, Project, Row, View},
+    repository_rows::{
+        Action,
+        Binding,
+        Destinations,
+        Project,
+        RepoRun,
+        Row,
+        View,
+    },
 };
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
+    attention::Attention,
     catalog::{Catalog, CheckoutStatus, Repo},
     route::Route,
-    workspace::{RepoOperation, WorkspaceEvent, headless::HeadlessWorkspace},
+    view::{Item, Origin, RunStatus, RunView},
+    workspace::{
+        RepoOperation,
+        WorkspaceEvent,
+        headless::{HeadlessWorkspace, run_attention},
+    },
 };
 
 use super::{canonical_digest as digest, display_capped as capped};
@@ -146,6 +161,8 @@ pub(super) fn capture(
             .project(&repo.project)
             .map_or_else(String::new, |project| capped(&project.name, 120)),
         open_prs: repo.open_prs,
+        runs: repo_runs(workspace, repo),
+        unpushed: repo_unpushed(workspace, repo),
         pending: operations.pending(catalog, repo).map(str::to_owned),
         error: operations.error(repo),
     };
@@ -323,4 +340,76 @@ impl Operations {
 
 fn row_revision(repo: &Repo) -> String {
     digest((&repo.id, &repo.project, &repo.name))
+}
+
+fn repo_runs(workspace: &HeadlessWorkspace, repo: &Repo) -> Vec<RepoRun> {
+    workspace
+        .synced
+        .runs
+        .iter()
+        .filter(|run| {
+            !workspace.synced.closed.contains(&run.id)
+                && run.ending.is_none()
+                && !matches!(run.origin, Origin::SubAgent { .. })
+                && run.repos.contains(&repo.id)
+                && run
+                    .landings
+                    .iter()
+                    .find(|landing| landing.repo == repo.id)
+                    .is_none_or(|landing| landing.landed.is_none())
+        })
+        .map(|run| RepoRun {
+            title: capped(&run.title, 80),
+            status: run_status_mark(run).to_owned(),
+        })
+        .collect()
+}
+
+fn run_status_mark(run: &RunView) -> &'static str {
+    match run_attention(run) {
+        Attention::Working { .. } => "running",
+        Attention::Asks { .. } => "waiting",
+        Attention::ReadyToLand { .. } => "ready",
+        Attention::WouldConflict { .. } | Attention::ConflictsOnMain { .. } => {
+            "flagged"
+        }
+        Attention::Queued(_) => "held",
+        Attention::Failed => "failed",
+        Attention::Interrupted | Attention::Dropped => "stopped",
+        Attention::Landed => "landed",
+        Attention::Idle => match &run.status {
+            RunStatus::Planning | RunStatus::Running => "running",
+            RunStatus::Interrupted => "stopped",
+            RunStatus::Finished(StopReason::Stop) => "done",
+            RunStatus::Finished(StopReason::Error(_)) => "failed",
+            RunStatus::Finished(
+                StopReason::Cancelled | StopReason::Limit(_),
+            ) => "stopped",
+        },
+    }
+}
+
+fn repo_unpushed(workspace: &HeadlessWorkspace, repo: &Repo) -> usize {
+    workspace
+        .synced
+        .runs
+        .iter()
+        .map(|run| {
+            if let Some(landing) =
+                run.landings.iter().find(|landing| landing.repo == repo.id)
+            {
+                landing.landed.unwrap_or(0)
+            } else if run.repos.first() == Some(&repo.id) {
+                run.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Landed(card) => Some(card.changes.len()),
+                        _ => None,
+                    })
+                    .sum()
+            } else {
+                0
+            }
+        })
+        .sum()
 }

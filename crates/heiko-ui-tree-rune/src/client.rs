@@ -612,7 +612,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let label_text = if is_ghost
                     && matches!(chrome, Chrome::Main | Chrome::MainAligned)
                 {
-                    text_wrapped(label.clone(), Type::LABEL, ink)
+                    let t = text_wrapped(label.clone(), Type::LABEL, ink);
+                    if style.grow == Some(true) {
+                        t.w_full().min_w(0.0)
+                    } else {
+                        t
+                    }
                 } else {
                     text_styled(label.clone(), Type::LABEL, ink).truncate()
                 };
@@ -809,11 +814,22 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .justify_start()
                         .radius(radius::CONTROL);
                 } else if is_ghost {
-                    button = button
-                        .px(sp(2.0))
-                        .center()
-                        .shrink_by(0.0)
-                        .radius(radius::CONTROL);
+                    if style.grow == Some(true) {
+                        button = button
+                            .px(sp(0.0))
+                            .center_y()
+                            .justify_start()
+                            .grow(1.0)
+                            .w(0.0)
+                            .min_w(0.0)
+                            .radius(radius::CONTROL);
+                    } else {
+                        button = button
+                            .px(sp(2.0))
+                            .center()
+                            .shrink_by(0.0)
+                            .radius(radius::CONTROL);
+                    }
                 } else {
                     button = match chrome {
                         Chrome::Rail => {

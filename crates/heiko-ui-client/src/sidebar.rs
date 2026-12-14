@@ -11,6 +11,8 @@ pub struct Sidebar {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_index: Option<usize>,
     pub rows: Vec<Row>,
+    #[serde(default)]
+    pub footer_rows: Vec<Row>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,11 +50,12 @@ pub type Binding = crate::RevisionBinding<Action>;
 
 impl Sidebar {
     pub fn bind(&self, action: Action) -> Option<Binding> {
+        let mut all_rows = self.rows.iter().chain(self.footer_rows.iter());
         let valid = match &action {
-            Action::Open { row } => self.rows.iter().any(|candidate| {
+            Action::Open { row } => all_rows.any(|candidate| {
                 candidate.id == *row && candidate.kind != Kind::Heading
             }),
-            Action::ToggleGroup { row } => self.rows.iter().any(|candidate| {
+            Action::ToggleGroup { row } => all_rows.any(|candidate| {
                 candidate.id == *row
                     && matches!(
                         candidate.kind,

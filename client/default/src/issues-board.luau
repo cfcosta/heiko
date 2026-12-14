@@ -71,7 +71,7 @@ local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, na
 
 	local open = ui.style(
 		ui.button(item.title, nav.issues_board({ kind = "open_issue", issue = item.id }), "issue-" .. item.id),
-		{ accessible_name = item.title, variant = "ghost" }
+		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
 
 	local card_items: { heiko.Piece } = {
@@ -79,7 +79,35 @@ local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, na
 		ui.style(ui.row({ open }), { spacing = "none", align = "center" }),
 	}
 
-	if item.runs > 0 then
+	if item.can_start_run then
+		table.insert(
+			card_items,
+			ui.style(
+				ui.row({
+					ui.style(
+						ui.button(
+							"Start a run",
+							nav.issues_board({ kind = "start_run", id = item.id }),
+							"issue-start-run-" .. item.id
+						),
+						{ variant = "secondary" }
+					),
+				}),
+				{ justify = "end", align = "center" }
+			)
+		)
+	elseif item.run_title ~= nil and item.run_title ~= "" then
+		local status_mark = if item.run_status ~= nil and item.run_status ~= ""
+			then item.run_status
+			else run_status_mark(item.column)
+		table.insert(
+			card_items,
+			ui.style(ui.text(item.run_title), {
+				text = "caption",
+				mark = status_mark,
+			})
+		)
+	elseif item.runs > 0 then
 		local run_label = if item.runs == 1 then "1 run" else string.format("%d runs", item.runs)
 		table.insert(
 			card_items,
@@ -87,6 +115,17 @@ local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, na
 				text = "caption",
 				mark = run_status_mark(item.column),
 			})
+		)
+	elseif item.blocked_by ~= nil and item.blocked_by ~= "" then
+		table.insert(
+			card_items,
+			ui.style(
+				ui.row({
+					ui.style(ui.text("Waits on"), { text = "caption" }),
+					ui.style(ui.text(item.blocked_by), { text = "mono" }),
+				}),
+				{ spacing = "small", align = "center" }
+			)
 		)
 	end
 
@@ -172,6 +211,13 @@ local function render(
 		)
 	end
 
+	local new_issue_btn: heiko.Piece? = if board.can_create_issue
+		then ui.style(
+			ui.button("New issue", nav.issues_board({ kind = "new_issue" }), "issues-new-issue"),
+			{ variant = "secondary", icon = "plus" }
+		)
+		else nil
+
 	local header_items: { heiko.Piece } = {}
 	local buttons_per_row = math.clamp(math.floor(available / 100), 2, 8)
 
@@ -186,8 +232,17 @@ local function render(
 			table.insert(left_items, btn)
 		end
 		local left_row = ui.style(ui.row(left_items), { spacing = "small", align = "center" })
-		if #filter_buttons > 0 then
-			local right_row = ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" })
+
+		local right_items: { heiko.Piece } = {}
+		for _, btn in filter_buttons do
+			table.insert(right_items, btn)
+		end
+		if new_issue_btn ~= nil then
+			table.insert(right_items, new_issue_btn)
+		end
+
+		if #right_items > 0 then
+			local right_row = ui.style(ui.row(right_items), { spacing = "small", align = "center" })
 			table.insert(
 				header_items,
 				ui.style(ui.row({ left_row, right_row }), { spacing = "normal", justify = "between", align = "center" })
@@ -196,11 +251,19 @@ local function render(
 			table.insert(header_items, left_row)
 		end
 	else
-		local title_items: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
+		local title_left: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
 		if board.has_book then
-			table.insert(title_items, ui.style(ui.text(tostring(board.filtered_count)), { text = "caption" }))
+			table.insert(title_left, ui.style(ui.text(tostring(board.filtered_count)), { text = "caption" }))
 		end
-		table.insert(header_items, ui.style(ui.row(title_items), { spacing = "small", align = "center" }))
+		local title_left_row = ui.style(ui.row(title_left), { spacing = "small", align = "center" })
+		if new_issue_btn ~= nil then
+			table.insert(
+				header_items,
+				ui.style(ui.row({ title_left_row, new_issue_btn }), { spacing = "small", justify = "between", align = "center" })
+			)
+		else
+			table.insert(header_items, title_left_row)
+		end
 		for _, line in chunk_rows(view_buttons, buttons_per_row, "small") do
 			table.insert(header_items, line)
 		end

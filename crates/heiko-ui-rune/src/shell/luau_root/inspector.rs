@@ -11,6 +11,7 @@ use heiko_ui_client::inspector::{
     DETAILS_SECTION,
     Details,
     EventSummary,
+    LimitMeter,
     MAX_EVENTS,
     MAX_PANELS,
     MAX_REPOS,
@@ -254,6 +255,15 @@ impl Inspector {
                 let tokens_used = active_ui_run
                     .map(|run| run.tokens_used)
                     .unwrap_or(live_run.usage.tokens);
+                let limits = live_run
+                    .meters()
+                    .into_iter()
+                    .map(|meter| LimitMeter {
+                        label: meter.label.to_owned(),
+                        value: capped(&meter.value, 64),
+                        meter: format_meter_ratio(meter.share),
+                    })
+                    .collect();
                 details = Some(Details {
                     status,
                     turns,
@@ -266,6 +276,7 @@ impl Inspector {
                         .map(|repo| capped(&repo, 128))
                         .collect(),
                     tokens: format_tokens(tokens_used),
+                    limits,
                 });
 
                 if events_open {
@@ -451,6 +462,22 @@ fn collect_events(
             }
         })
         .collect()
+}
+
+const METER_TICKS: usize = 24;
+
+fn format_meter_ratio(share: f32) -> String {
+    let clamped = if share.is_finite() {
+        share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let filled = if clamped <= 0.0 {
+        0
+    } else {
+        ((clamped * METER_TICKS as f32).round() as usize).clamp(1, METER_TICKS)
+    };
+    format!("{filled}/{METER_TICKS}")
 }
 
 fn live_status_label(status: &ViewRunStatus) -> &'static str {

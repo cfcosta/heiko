@@ -59,6 +59,7 @@ impl Target {
 
 pub(super) struct Index {
     rows: Vec<(Row, Option<Target>)>,
+    footer_rows: Vec<(Row, Option<Target>)>,
     ids: HashSet<String>,
     revision: String,
 }
@@ -67,6 +68,7 @@ impl Index {
     fn empty() -> Self {
         Self {
             rows: Vec::new(),
+            footer_rows: Vec::new(),
             ids: HashSet::new(),
             revision: String::new(),
         }
@@ -206,21 +208,33 @@ impl Index {
             );
         }
 
-        index.shell(state, "nav-plugins", "Plugins", None, ShellRoute::Plugins);
-        index.shell(state, "nav-history", "History", None, ShellRoute::History);
+        index.footer_shell(
+            state,
+            "nav-plugins",
+            "Plugins",
+            None,
+            ShellRoute::Plugins,
+        );
+        index.footer_shell(
+            state,
+            "nav-history",
+            "History",
+            None,
+            ShellRoute::History,
+        );
         if !compact
             && heiko_ui_state::plugins::registry()
                 .get("heiko-phones")
                 .is_some()
         {
             let page = "phones".to_owned();
-            index.link("nav-pairing", "Phones", None, matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones"), Target::Workspace(Route::Plugin {
+            index.footer_link("nav-pairing", "Phones", None, matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones"), Target::Workspace(Route::Plugin {
                 plugin: "heiko-phones".into(),
                 page,
                 params: Default::default(),
             }));
         } else {
-            index.shell(
+            index.footer_shell(
                 state,
                 "nav-pairing",
                 "Phones",
@@ -228,7 +242,7 @@ impl Index {
                 ShellRoute::Pairing,
             );
         }
-        index.shell(
+        index.footer_shell(
             state,
             "nav-models",
             "Models and accounts",
@@ -240,7 +254,7 @@ impl Index {
         {
             if !entry.label.eq_ignore_ascii_case("Phones") {
                 let target = link_to_route(state, plugin, entry.to);
-                index.link(
+                index.footer_link(
                     &address_id(
                         "nav-app",
                         (plugin, heiko_ui_client::route::Route::from(&target)),
@@ -355,6 +369,7 @@ impl Index {
         let identity: Vec<_> = self
             .rows
             .iter()
+            .chain(self.footer_rows.iter())
             .map(|(row, target)| {
                 let install = match target {
                     Some(Target::Listed(entry)) => {
@@ -383,6 +398,11 @@ impl Index {
                 .iter()
                 .map(|(row, _)| row.clone())
                 .collect(),
+            footer_rows: self
+                .footer_rows
+                .iter()
+                .map(|(row, _)| row.clone())
+                .collect(),
         }
     }
 
@@ -394,13 +414,15 @@ impl Index {
             Action::Open { row } => (row, false),
             Action::ToggleGroup { row } => (row, true),
         };
-        self.rows.into_iter().find_map(|(row, target)| {
-            let target = target?;
-            (row.id == *id
-                && (!toggle
-                    || matches!(target, Target::Run { grouped: true, .. })))
-            .then_some((target, toggle))
-        })
+        self.rows.into_iter().chain(self.footer_rows).find_map(
+            |(row, target)| {
+                let target = target?;
+                (row.id == *id
+                    && (!toggle
+                        || matches!(target, Target::Run { grouped: true, .. })))
+                .then_some((target, toggle))
+            },
+        )
     }
 
     fn runs(&mut self, state: &RuneShellState, project: Option<&str>) {
@@ -516,6 +538,49 @@ impl Index {
     fn push(&mut self, row: Row, target: Option<Target>) {
         if self.ids.insert(row.id.clone()) {
             self.rows.push((row, target));
+        }
+    }
+
+    fn footer_shell(
+        &mut self,
+        state: &RuneShellState,
+        id: &str,
+        label: &str,
+        detail: Option<String>,
+        route: ShellRoute,
+    ) {
+        self.footer_link(
+            id,
+            label,
+            detail,
+            state.route == route,
+            Target::Shell(route),
+        );
+    }
+
+    fn footer_link(
+        &mut self,
+        id: &str,
+        label: &str,
+        detail: Option<String>,
+        selected: bool,
+        target: Target,
+    ) {
+        self.push_footer(
+            Row {
+                id: id.into(),
+                label: label.into(),
+                detail,
+                selected,
+                kind: Kind::Link,
+            },
+            Some(target),
+        );
+    }
+
+    fn push_footer(&mut self, row: Row, target: Option<Target>) {
+        if self.ids.insert(row.id.clone()) {
+            self.footer_rows.push((row, target));
         }
     }
 }

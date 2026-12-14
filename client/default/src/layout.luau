@@ -13,7 +13,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 		return require("models-page").render(window.models_page, window, navigation, children)
 	end
 	if window.plugin_directory then
-		return require("plugin-directory").render(window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"])
+		return require("plugin-directory").render(window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"], window, children)
 	end
 	if window.phone_list then
 		return require("phone-lists").render(window, navigation)

@@ -20,6 +20,13 @@ pub struct View {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct RepoRun {
+    pub title: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Row {
     pub id: String,
     pub revision: String,
@@ -27,6 +34,10 @@ pub struct Row {
     pub branch: String,
     pub project: String,
     pub open_prs: u32,
+    #[serde(default)]
+    pub runs: Vec<RepoRun>,
+    #[serde(default)]
+    pub unpushed: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,5 +118,53 @@ impl View {
             }
         };
         crate::common::bind_revision(allowed, &row.revision, action)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_rows_row_defaults_runs_and_unpushed() {
+        let json = serde_json::json!({
+            "id": "heiko-agent",
+            "revision": "rev-1",
+            "name": "heiko-agent",
+            "branch": "main",
+            "project": "heiko-agent",
+            "open_prs": 2
+        });
+        let row: Row = serde_json::from_value(json).unwrap();
+        assert!(row.runs.is_empty());
+        assert_eq!(row.unpushed, 0);
+    }
+
+    #[test]
+    fn repository_rows_row_roundtrips_runs_and_unpushed() {
+        let row = Row {
+            id: "heiko-agent".into(),
+            revision: "rev-1".into(),
+            name: "heiko-agent".into(),
+            branch: "main".into(),
+            project: "heiko-agent".into(),
+            open_prs: 2,
+            runs: vec![
+                RepoRun {
+                    title: "retry-after".into(),
+                    status: "running".into(),
+                },
+                RepoRun {
+                    title: "rotation-jitter".into(),
+                    status: "ready".into(),
+                },
+            ],
+            unpushed: 3,
+            pending: None,
+            error: None,
+        };
+        let encoded = serde_json::to_value(&row).unwrap();
+        let decoded: Row = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, row);
     }
 }

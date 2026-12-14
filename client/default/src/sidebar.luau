@@ -3,7 +3,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) -> heiko.Action): heiko.Piece
+local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) -> heiko.Action, key_prefix: string?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
 		return ui.style(ui.text(entry.label), {text = "heading"})
@@ -33,7 +33,8 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 		style.badge = trailing_detail
 		trailing_detail = nil
 	end
-	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), "open"), style)
+	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
+	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), open_key), style)
 	local pieces: {heiko.Piece} = {open}
 	if kind.kind == "run" then
 		if kind.child then
@@ -42,7 +43,8 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 		if kind.collapsed ~= nil then
 			local verb = if kind.collapsed then "Expand" else "Collapse"
 			local glyph = if kind.collapsed then "▸" else "▾"
-			table.insert(pieces, ui.style(ui.button(glyph, bind({kind = "toggle_group", row = entry.id}), "toggle"), {
+			local toggle_key = if key_prefix then key_prefix .. "-toggle-" .. entry.id else "toggle"
+			table.insert(pieces, ui.style(ui.button(glyph, bind({kind = "toggle_group", row = entry.id}), toggle_key), {
 				accessible_name = verb .. " runs under " .. entry.label,
 				variant = "ghost",
 			}))
@@ -53,7 +55,19 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	return ui.style(ui.row(pieces), {spacing = "small"})
 end
 
-local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
+local function footer_piece(sidebar: heiko.Sidebar, bind: (heiko.SidebarAction) -> heiko.Action): heiko.Piece?
+	local footer_rows = sidebar.footer_rows
+	if not footer_rows or #footer_rows == 0 then
+		return nil
+	end
+	local items: {heiko.Piece} = {}
+	for _, entry in footer_rows do
+		table.insert(items, row_piece(entry, bind, "footer"))
+	end
+	return ui.style(ui.stack(items), {spacing = "none", align = "start"})
+end
+
+local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
 	local source: heiko.VirtualSource = {
 		key = key,
 		count = sidebar.count,
@@ -74,6 +88,15 @@ local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bi
 	return ui.virtual_list(source, viewport)
 end
 
+local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
+	local list = virtual_rows(sidebar, viewport, bind, key, row_height)
+	local footer = footer_piece(sidebar, bind)
+	if footer then
+		return ui.with_footer(list, footer)
+	end
+	return list
+end
+
 local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, mcp_entry: heiko.Piece?): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
@@ -84,11 +107,16 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if project_picker then
 		table.insert(pieces, project_picker)
 	end
-	table.insert(pieces, rows(sidebar, viewport, navigation.sidebar, "desktop-sidebar"))
+	table.insert(pieces, virtual_rows(sidebar, viewport, navigation.sidebar, "desktop-sidebar"))
 	if mcp_entry then
 		table.insert(pieces, mcp_entry)
 	end
-	return ui.style(ui.stack(pieces), {spacing = "none"})
+	local main_sidebar = ui.style(ui.stack(pieces), {spacing = "none"})
+	local footer = footer_piece(sidebar, navigation.sidebar)
+	if footer then
+		return ui.with_footer(main_sidebar, footer)
+	end
+	return main_sidebar
 end
 
 return table.freeze({render = render, rows = rows})

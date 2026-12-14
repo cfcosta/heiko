@@ -29,6 +29,10 @@ pub const LUAU_TYPES: &str = concat!(
     "    read column_title: string,\n",
     "    read priority: string,\n",
     "    read runs: number,\n",
+    "    read run_title: string?,\n",
+    "    read run_status: string?,\n",
+    "    read blocked_by: string?,\n",
+    "    read can_start_run: boolean,\n",
     "}\n",
     "export type IssuesBoard = {\n",
     "    read revision: string,\n",
@@ -37,6 +41,7 @@ pub const LUAU_TYPES: &str = concat!(
     "    read mode: IssuesBoardMode,\n",
     "    read has_book: boolean,\n",
     "    read has_moves: boolean,\n",
+    "    read can_create_issue: boolean,\n",
     "    read total_count: number,\n",
     "    read filtered_count: number,\n",
     "    read selected_column: string?,\n",
@@ -51,6 +56,8 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"filter\", read filter: string }\n",
     "    | { read kind: \"open_view\", read view: string }\n",
     "    | { read kind: \"open_issue\", read issue: string }\n",
+    "    | { read kind: \"start_run\", read id: string }\n",
+    "    | { read kind: \"new_issue\" }\n",
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +102,14 @@ pub struct IssueItem {
     pub column_title: String,
     pub priority: String,
     pub runs: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
+    #[serde(default)]
+    pub can_start_run: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +121,8 @@ pub struct View {
     pub mode: Mode,
     pub has_book: bool,
     pub has_moves: bool,
+    #[serde(default)]
+    pub can_create_issue: bool,
     pub total_count: usize,
     pub filtered_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +141,8 @@ pub enum Action {
     Filter { filter: String },
     OpenView { view: String },
     OpenIssue { issue: String },
+    StartRun { id: String },
+    NewIssue,
 }
 
 pub type Binding = crate::RevisionBinding<Action>;
@@ -151,6 +170,19 @@ impl View {
                     .find(|entry| entry.id == *issue)?
                     .revision
             }
+            Action::StartRun { id } => {
+                let entry = self.issues.iter().find(|entry| entry.id == *id)?;
+                if !entry.can_start_run {
+                    return None;
+                }
+                &entry.revision
+            }
+            Action::NewIssue => {
+                if !self.can_create_issue {
+                    return None;
+                }
+                &self.controls_revision
+            }
         };
         Some(Binding {
             action,
@@ -174,6 +206,7 @@ mod tests {
             mode: Mode::Board,
             has_book: true,
             has_moves: false,
+            can_create_issue: true,
             total_count: 2,
             filtered_count: 2,
             selected_column: Some("ready".into()),
@@ -201,15 +234,34 @@ mod tests {
                 label: "Graph".into(),
                 selected: false,
             }],
-            issues: vec![IssueItem {
-                id: "is-1".into(),
-                revision: "item-1".into(),
-                title: "First issue".into(),
-                column: "ready".into(),
-                column_title: "Ready".into(),
-                priority: "P0".into(),
-                runs: 0,
-            }],
+            issues: vec![
+                IssueItem {
+                    id: "is-1".into(),
+                    revision: "item-1".into(),
+                    title: "First issue".into(),
+                    column: "ready".into(),
+                    column_title: "Ready".into(),
+                    priority: "P0".into(),
+                    runs: 0,
+                    run_title: None,
+                    run_status: None,
+                    blocked_by: None,
+                    can_start_run: true,
+                },
+                IssueItem {
+                    id: "is-2".into(),
+                    revision: "item-2".into(),
+                    title: "Active issue".into(),
+                    column: "in_progress".into(),
+                    column_title: "In progress".into(),
+                    priority: "P1".into(),
+                    runs: 1,
+                    run_title: Some("backoff, fork".into()),
+                    run_status: Some("done".into()),
+                    blocked_by: None,
+                    can_start_run: false,
+                },
+            ],
         }
     }
 
@@ -249,6 +301,16 @@ mod tests {
             },
             "item-1",
         );
+        let start_run = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::StartRun { id: "is-1".into() },
+            "item-1",
+        );
+        let new_issue = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::NewIssue,
+            "ctrl-1",
+        );
 
         assert!(
             view.bind(Action::Column {
@@ -274,15 +336,35 @@ mod tests {
             })
             .is_none()
         );
+        assert!(
+            view.bind(Action::StartRun { id: "is-2".into() }).is_none(),
+            "StartRun rejected when can_start_run is false"
+        );
+        assert!(
+            view.bind(Action::StartRun {
+                id: "missing".into()
+            })
+            .is_none()
+        );
 
         let mut withdrawn = view.clone();
         withdrawn.controls_revision = "ctrl-2".into();
         withdrawn.views.clear();
+        withdrawn.can_create_issue = false;
         assert!(!withdrawn.admits(&contrib));
         assert!(!withdrawn.admits(&mode));
+        assert!(!withdrawn.admits(&new_issue));
+        assert!(withdrawn.bind(Action::NewIssue).is_none());
 
         let mut changed_issue = view;
-        changed_issue.issues[0].revision = "item-2".into();
+        changed_issue.issues[0].revision = "item-1b".into();
+        changed_issue.issues[0].can_start_run = false;
         assert!(!changed_issue.admits(&issue));
+        assert!(!changed_issue.admits(&start_run));
+        assert!(
+            changed_issue
+                .bind(Action::StartRun { id: "is-1".into() })
+                .is_none()
+        );
     }
 }

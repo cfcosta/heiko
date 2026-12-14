@@ -134,9 +134,11 @@ export type RepositoryAdd = {
 export type RepositoryRowsAction =
     | { read kind: "toggle" | "update" | "open_picker" | "close_picker" | "remove", read repository: string }
     | { read kind: "move", read repository: string, read project: string }
+export type RepositoryRun = { read title: string, read status: string }
 export type RepositoryRow = {
     read id: string, read revision: string, read name: string, read branch: string, read project: string,
     read open_prs: number, read pending: string?, read error: string?,
+    read runs: { read [number]: RepositoryRun }, read unpushed: number,
 }
 export type RepositoryDestinations = {
     read revision: string, read count: number, read start: number, read anchor_index: number?,
@@ -157,6 +159,7 @@ export type InboxList = {
     read rows: { read [number]: {
         read id: string, read revision: string, read title: string, read caption: string,
         read selected: boolean, read selectable: boolean,
+        read mark: string?, read timestamp: string?,
     } },
 }
 export type InboxPreviewAction = {
@@ -311,6 +314,7 @@ export type SidebarRow = {
 export type Sidebar = {
     read revision: string, read count: number, read start: number,
     read anchor_index: number?, read rows: { read [number]: SidebarRow },
+    read footer_rows: { read [number]: SidebarRow },
 }
 export type SidebarAction = { kind: "open", row: string } | { kind: "toggle_group", row: string }
 export type Search = {
@@ -321,7 +325,7 @@ export type SearchAction = { kind: "open", row: string } | { kind: "close" }
 export type DirectoryPackage = {
     read kind: "package", read name: string, read description: string, read status: string?,
     read enabled: boolean, read can_open: boolean, read can_toggle: boolean,
-    read revision: string,
+    read revision: string, read selected: boolean, read group: string?,
 }
 export type DirectoryItem = DirectoryPackage
     | { read kind: "heading", read label: string } | { read kind: "message", read text: string }
@@ -331,7 +335,7 @@ export type DirectoryItem = DirectoryPackage
 export type PluginDirectory = {
     read revision: string, read count: number, read start: number, read anchor_index: number?,
     read rows: { read [number]: { read id: string, read item: DirectoryItem } },
-    read can_write: boolean,
+    read can_write: boolean, read built_in_count: number, read user_count: number, read compact: boolean,
 }
 export type PluginDirectoryAction =
     { kind: "open", package: string } | { kind: "set_enabled", package: string, enabled: boolean }

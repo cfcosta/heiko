@@ -41,6 +41,14 @@ pub struct EventSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct LimitMeter {
+    pub label: String,
+    pub value: String,
+    pub meter: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Details {
     pub status: String,
     pub turns: usize,
@@ -51,6 +59,8 @@ pub struct Details {
     pub error: Option<String>,
     pub repositories: Vec<String>,
     pub tokens: String,
+    #[serde(default)]
+    pub limits: Vec<LimitMeter>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +136,11 @@ export type InspectorEventSummary = {
     read id: string,
     read text: string,
 }
+export type InspectorLimit = {
+    read label: string,
+    read value: string,
+    read meter: string,
+}
 export type InspectorDetails = {
     read status: string,
     read turns: number,
@@ -135,6 +150,7 @@ export type InspectorDetails = {
     read error: string?,
     read repositories: { read [number]: string },
     read tokens: string,
+    read limits: { read [number]: InspectorLimit },
 }
 export type Inspector = {
     read revision: string,
@@ -191,6 +207,11 @@ mod tests {
                 error: None,
                 repositories: vec!["demo".into()],
                 tokens: "1.2k".into(),
+                limits: vec![LimitMeter {
+                    label: "Turns".into(),
+                    value: "2 / 20".into(),
+                    meter: "2/24".into(),
+                }],
             }),
             events_open: false,
             event_count: 3,

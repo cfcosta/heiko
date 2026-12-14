@@ -151,3 +151,162 @@ end }
         );
     });
 }
+
+#[test]
+fn client_plugins_directory_renders_desktop_two_pane_split_with_groups_and_counts()
+ {
+    let mut catalog = Catalog {
+        projects: vec![Project::new("work", "Work layout", [])],
+        slots: vec![SlotInfo {
+            name: "heiko.provider".into(),
+            candidates: vec!["heiko-chatgpt".into(), "heiko-google".into()],
+        }],
+        plugins: vec![
+            heiko_ui_plugin::PluginInfo {
+                name: "heiko-agents".into(),
+                description: "Agents, each a conversation of its own".into(),
+                group: heiko_ui_plugin::Group::Tools,
+                ..Default::default()
+            },
+            heiko_ui_plugin::PluginInfo {
+                name: "heiko-direnv".into(),
+                description: "Loads project direnv environments".into(),
+                group: heiko_ui_plugin::Group::Environment,
+                ..Default::default()
+            },
+            heiko_ui_plugin::PluginInfo {
+                name: "heiko-decide".into(),
+                description: "Decision helper".into(),
+                group: heiko_ui_plugin::Group::App,
+                ..Default::default()
+            },
+        ],
+        ..Catalog::default()
+    };
+    catalog.plugin_data.insert(
+        "heiko-luau-plugins".into(),
+        heiko_ui_plugin::PluginValue::from_json(json!({
+            "plugins": [
+                {
+                    "name": "my-helper",
+                    "description": "Custom helper",
+                    "version": "1.0.0",
+                    "approval_digest": "digest-1",
+                    "standing": { "state": "active" }
+                }
+            ]
+        })),
+    );
+
+    let root = Root::load(
+        heiko_ui_client_luau::Program::v1(
+            PackageId::new("directory-split-fixture"),
+            [
+                (
+                    "client".into(),
+                    r#"
+local ui = require("heiko").ui
+local directory = require("plugin-directory")
+return ui.root { id = "window", render = function(window, nav, body, children)
+    if not window.plugin_directory then return body end
+    return directory.render(window.plugin_directory, window.virtual_lists["plugin-directory"], nav, nil, window, children)
+end }
+"#
+                    .into(),
+                ),
+                (
+                    "plugin-directory".into(),
+                    include_str!("../../../../../../client/default/src/plugin-directory.luau")
+                        .into(),
+                ),
+            ]
+            .into(),
+        ),
+        "client".into(),
+    )
+    .unwrap();
+
+    let mut state = workspace(1440.0);
+    state.window_size = (1440.0, 900.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+    state.apply(ShellAction::Navigate(crate::ShellRoute::Plugins));
+
+    let view = state
+        .with_workspace(|ws| {
+            super::super::plugin_directory::Index::capture(&state, ws)
+                .map(|index| index.view(None))
+        })
+        .expect("plugin directory view");
+    assert_eq!(view.built_in_count, 3);
+    assert_eq!(view.user_count, 1);
+    assert!(!view.compact);
+
+    let headings: Vec<&str> = view
+        .rows
+        .iter()
+        .filter_map(|row| match &row.item {
+            heiko_ui_client::plugin_directory::Item::Heading { label } => {
+                Some(label.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        headings,
+        vec![
+            "Roles",
+            "heiko.provider",
+            "Tools",
+            "Environment",
+            "App",
+            "Luau plugins"
+        ]
+    );
+
+    let selected_packages: Vec<&str> = view
+        .rows
+        .iter()
+        .filter_map(|row| match &row.item {
+            heiko_ui_client::plugin_directory::Item::Package {
+                name,
+                selected: true,
+                ..
+            } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(selected_packages, vec!["heiko-agents"]);
+
+    state.install_local_root(root).unwrap();
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+
+    for expected in [
+        "Plugins",
+        "Built in",
+        "3",
+        "Your own",
+        "Roles",
+        "heiko.provider",
+        "Tools",
+        "Environment",
+        "App",
+        "Luau plugins",
+        "heiko-agents",
+        "Agents, each a conversation of its own",
+        "Select a plugin to view its settings.",
+        "Write a plugin",
+    ] {
+        assert!(
+            has_text_substr(&runner, expected),
+            "expected desktop 2-pane split to render {expected:?}"
+        );
+    }
+
+    // Compact viewport drops the desktop rail header and switches to compact single-column layout.
+    runner.resize(390.0, 844.0);
+    runner.settle();
+    assert!(!has_text_substr(&runner, "Built in"));
+    assert!(has_text_substr(&runner, "heiko-agents"));
+    assert!(has_text_substr(&runner, "Write a plugin"));
+}

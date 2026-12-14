@@ -109,11 +109,31 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
 				local entry = inbox.rows[index - inbox.start + 1]
+				local name_style: heiko.Style = if entry.selectable
+					then {selected = entry.selected}
+					else {}
+				if entry.mark then
+					if entry.mark == "repo" or entry.mark == "issues" or entry.mark == "plug" then
+						name_style.icon = entry.mark
+					else
+						name_style.mark = entry.mark
+					end
+				end
 				local name: heiko.Piece = if entry.selectable
-					then ui.style(ui.button(entry.title, nav.inbox({kind = "select", row = entry.id}), "open"), {selected = entry.selected})
+					then ui.style(ui.button(entry.title, nav.inbox({kind = "select", row = entry.id}), "open"), name_style)
+					elseif entry.mark then ui.style(ui.text(entry.title), name_style)
 					else ui.text(entry.title)
-				local heading: heiko.Piece = if compact and entry.selectable
-					then ui.row({name, ui.button("Preview", nav.inbox({kind = "preview", row = entry.id}), "preview")})
+				local ts: heiko.Piece? = if entry.timestamp and entry.timestamp ~= ""
+					then ui.style(ui.text(entry.timestamp), {text = "caption"})
+					else nil
+				local preview_btn: heiko.Piece? = if compact and entry.selectable
+					then ui.button("Preview", nav.inbox({kind = "preview", row = entry.id}), "preview")
+					else nil
+				local trailing: heiko.Piece? = if ts and preview_btn
+					then ui.style(ui.row({ts, preview_btn}), {spacing = "small"})
+					else ts or preview_btn
+				local heading: heiko.Piece = if trailing
+					then ui.style(ui.row({name, trailing}), {justify = "between", spacing = "small"})
 					else name
 				local item = ui.style(ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}), {spacing = "small"})
 				table.insert(rows, {id = entry.id, content = item})

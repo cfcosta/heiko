@@ -1,8 +1,9 @@
 use heiko_agent::event::StopReason;
 use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_state::{
-    pull_request::{PrState, PullRequest},
+    pull_request::{PrCommit, PrState, PullRequest},
     view::{Item, Origin, RunStatus},
+    workspace::WorkspaceEvent,
 };
 
 use super::{harness::*, *};
@@ -153,10 +154,12 @@ fn client_run_header_updates_title_review_and_isolates_unrelated_runs() {
                 && id.contribution.as_str() == "window"
     ));
 
-    // Exact branch and title rendered once (no duplicate header from body).
-    assert_eq!(count_text(&runner, "feat/run-header-port"), 1);
+    // Exact project breadcrumb and title rendered once (no duplicate header from body).
+    assert_eq!(count_text(&runner, "Work"), 1);
     assert_eq!(count_text(&runner, "Initial title"), 1);
-    assert!(!has_text(&runner, "Review & ship"));
+    assert!(!has_text(&runner, "Push"));
+    assert!(has_text(&runner, "Fork"));
+    assert!(has_text(&runner, "Cancel the run"));
 
     // Confirm run_chrome props never include transcript lines.
     {
@@ -238,25 +241,45 @@ fn client_run_header_updates_title_review_and_isolates_unrelated_runs() {
         run.status = RunStatus::Finished(StopReason::Stop);
         ((), vec![])
     });
+    let mut pr = draft_pr("Port run header", "feat/run-header-port");
+    pr.commits = vec![
+        PrCommit {
+            title: "feat: one".into(),
+            added: 10,
+            removed: 2,
+        },
+        PrCommit {
+            title: "feat: two".into(),
+            added: 5,
+            removed: 1,
+        },
+        PrCommit {
+            title: "test: three".into(),
+            added: 8,
+            removed: 0,
+        },
+    ];
     runner.state_mut().apply_host_update(
         &HostUpdate::PullRequest {
             run: RunId("run-a".into()),
-            pr: draft_pr("Port run header", "feat/run-header-port"),
+            pr,
         },
         5,
     );
     runner.invalidate();
     runner.settle();
 
-    assert_eq!(count_text(&runner, "feat/run-header-port"), 1);
+    assert_eq!(count_text(&runner, "Work"), 1);
     assert_eq!(count_text(&runner, "Updated header title"), 1);
     assert!(!has_text(&runner, "Initial title"));
-    assert!(has_text(&runner, "Review & ship"));
-    assert!(has_text(&runner, "Draft"));
+    assert!(has_text(&runner, "Push"));
+    assert!(has_text(&runner, "3"));
+    assert!(has_text(&runner, "Fork"));
+    assert!(!has_text(&runner, "Cancel the run"));
 
-    // Activate Review & ship -> navigates to exact PullRequest(run-a) with no stray events.
+    // Activate Push -> navigates to exact PullRequest(run-a) with no stray events.
     runner.state_mut().take_workspace_events();
-    let review_key = button(&runner, "Review & ship").key.unwrap();
+    let review_key = button(&runner, "Push").key.unwrap();
     runner.click(&review_key).unwrap();
     assert_eq!(
         route(runner.state()),
@@ -295,7 +318,7 @@ fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broke
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
     assert!(has_text(&runner, "Forked from turn 4"));
     assert!(has_text(&runner, "CI green"));
-    assert!(has_text(&runner, "Review & ship"));
+    assert!(has_text(&runner, "Push"));
     let stale_review = review_handle(&runner);
 
     // Delete the run while the review control is visible.
@@ -319,7 +342,7 @@ fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broke
     runner.invalidate();
     runner.settle();
     assert!(!has_text(&runner, "Initial title"));
-    assert!(!has_text(&runner, "Review & ship"));
+    assert!(!has_text(&runner, "Push"));
     assert!(has_text(&runner, "Run not found"));
     assert!(has_text(
         &runner,
@@ -349,7 +372,7 @@ fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broke
     runner.settle();
 
     assert!(has_text(&runner, "Broken status run"));
-    assert!(has_text(&runner, "Review & ship"));
+    assert!(has_text(&runner, "Push"));
     assert!(runner.elements().iter().any(|el| {
         el.text.as_deref().is_some_and(|message| {
             message.contains("status-ext") && message.contains("(View)")
@@ -394,4 +417,29 @@ fn client_run_header_dismisses_alert_and_keeps_legacy_opt_in_boundary() {
         ActiveRoot::Bundled
     ));
     assert!(has_key(&native_runner, "recovery-shell"));
+}
+
+#[test]
+fn client_run_header_cancel_and_fork_actions_dispatch_cleanly() {
+    let state = seeded_state();
+    let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
+    runner.state_mut().take_workspace_events();
+
+    let cancel_key = button(&runner, "Cancel the run").key.unwrap();
+    runner.click(&cancel_key).unwrap();
+    let events = runner.state_mut().take_workspace_events();
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        WorkspaceEvent::Cancel { run } if run.0.as_ref() == "run-a"
+    )));
+    assert!(has_text(&runner, "Cancelling…"));
+    assert!(!has_text(&runner, "Cancel the run"));
+
+    let fork_key = button(&runner, "Fork").key.unwrap();
+    runner.click(&fork_key).unwrap();
+    let fork_events = runner.state_mut().take_workspace_events();
+    assert!(fork_events.iter().any(|ev| matches!(
+        ev,
+        WorkspaceEvent::Fork { run, .. } if run.0.as_ref() == "run-a"
+    )));
 }

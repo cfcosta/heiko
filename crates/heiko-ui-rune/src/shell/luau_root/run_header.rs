@@ -57,8 +57,11 @@ impl RunHeader {
                         project_id,
                     )),
                     available: false,
+                    project: String::new(),
                     branch: String::new(),
                     title: String::new(),
+                    can_cancel: false,
+                    cancelling: false,
                     fork_origin: None,
                     review: None,
                     alert: None,
@@ -67,6 +70,27 @@ impl RunHeader {
                 run_id: None,
             });
         };
+        let project_label = (!run.project.0.is_empty())
+            .then_some(run.project.0.as_ref())
+            .or(project_id)
+            .map(|id| {
+                workspace
+                    .synced
+                    .catalog
+                    .projects
+                    .iter()
+                    .find(|entry| entry.id.0.as_str() == id)
+                    .map(|entry| entry.name.clone())
+                    .or_else(|| {
+                        state
+                            .projects
+                            .iter()
+                            .find(|entry| entry.id == id)
+                            .map(|entry| entry.name.clone())
+                    })
+                    .unwrap_or_else(|| id.to_owned())
+            })
+            .unwrap_or_default();
         let branch = state
             .runs
             .iter()
@@ -74,6 +98,9 @@ impl RunHeader {
             .map(|entry| entry.branch.clone())
             .unwrap_or_else(|| "main".to_owned());
         let title = run.title.clone();
+        let can_cancel = run.status.is_live();
+        let cancelling =
+            can_cancel && state.cancelling_runs.contains(run.id.0.as_ref());
         let fork_origin = match &run.origin {
             Origin::Fork { turn, .. } => Some(*turn),
             Origin::Root | Origin::SubAgent { .. } => None,
@@ -81,8 +108,24 @@ impl RunHeader {
         let pr = workspace.synced.pull_requests.get(&run.id);
         let review = offers_review(run, pr).then(|| {
             let ship = review_ship(Some(run), pr, workspace.ship.get(&run.id));
+            let unpushed = pr
+                .map(|pr| {
+                    if !pr.is_open() {
+                        pr.commits.len()
+                            + pr.siblings
+                                .iter()
+                                .map(|sib| sib.commits.len())
+                                .sum::<usize>()
+                    } else {
+                        ship.behind.len()
+                    }
+                })
+                .unwrap_or(0)
+                .try_into()
+                .unwrap_or(u32::MAX);
             ReviewOffer {
                 stage: ship.stage.label().to_owned(),
+                unpushed,
             }
         });
         let alert = state
@@ -105,9 +148,12 @@ impl RunHeader {
             });
         let revision = digest((
             project_id,
+            &project_label,
             run.id.0.as_ref(),
             &branch,
             &title,
+            can_cancel,
+            cancelling,
             fork_origin,
             &review,
             &alert,
@@ -117,8 +163,11 @@ impl RunHeader {
             chrome: Chrome {
                 revision,
                 available: true,
+                project: project_label,
                 branch,
                 title,
+                can_cancel,
+                cancelling,
                 fork_origin,
                 review,
                 alert,
@@ -182,6 +231,12 @@ impl RunHeader {
         match &binding.action {
             Action::OpenReview {} => {
                 state.navigate_workspace(Route::PullRequest(run_id));
+            }
+            Action::Fork {} => {
+                state.apply(crate::ShellAction::ForkActiveRun);
+            }
+            Action::Cancel {} => {
+                state.stop_run(&run_id);
             }
             Action::DismissAlert {} => {
                 state.dismiss_run_alert();

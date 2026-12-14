@@ -25,14 +25,17 @@ macro_rules! statuses {
             "export type RunHeaderStatus = never", $(" | \"", $text, "\""),+,
             "\nexport type RunHeader = { read project: string, read id: string, read title: string, read status: RunHeaderStatus, read revision: string }\n",
             "export type RunHeaderRead = { read state: \"ready\" | \"stale\", read header: RunHeader } | { read state: \"unavailable\" }\n",
-            "export type RunReviewOffer = { read stage: string }\n",
+            "export type RunReviewOffer = { read stage: string, read unpushed: number }\n",
             "export type RunAlert = { read title: string, read message: string }\n",
             "export type RunForkFailure = { read error: string, read prompt: string, read can_edit: boolean }\n",
             "export type RunChrome = {\n",
             "    read revision: string,\n",
             "    read available: boolean,\n",
+            "    read project: string,\n",
             "    read branch: string,\n",
             "    read title: string,\n",
+            "    read can_cancel: boolean,\n",
+            "    read cancelling: boolean,\n",
             "    read fork_origin: number?,\n",
             "    read review: RunReviewOffer?,\n",
             "    read alert: RunAlert?,\n",
@@ -40,6 +43,8 @@ macro_rules! statuses {
             "}\n",
             "export type RunHeaderAction =\n",
             "    | { read kind: \"open_review\" }\n",
+            "    | { read kind: \"fork\" }\n",
+            "    | { read kind: \"cancel\" }\n",
             "    | { read kind: \"dismiss_alert\" }\n",
             "    | { read kind: \"retry_fork\" }\n",
             "    | { read kind: \"edit_fork\" }\n",
@@ -76,6 +81,8 @@ pub enum Read {
 #[serde(deny_unknown_fields)]
 pub struct ReviewOffer {
     pub stage: String,
+    #[serde(default)]
+    pub unpushed: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,8 +105,14 @@ pub struct ForkFailure {
 pub struct Chrome {
     pub revision: String,
     pub available: bool,
+    #[serde(default)]
+    pub project: String,
     pub branch: String,
     pub title: String,
+    #[serde(default)]
+    pub can_cancel: bool,
+    #[serde(default)]
+    pub cancelling: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_origin: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +127,8 @@ pub struct Chrome {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     OpenReview {},
+    Fork {},
+    Cancel {},
     DismissAlert {},
     RetryFork {},
     EditFork {},
@@ -129,6 +144,8 @@ impl Chrome {
         }
         let allowed = match &action {
             Action::OpenReview {} => self.review.is_some(),
+            Action::Fork {} => true,
+            Action::Cancel {} => self.can_cancel && !self.cancelling,
             Action::DismissAlert {} => self.alert.is_some(),
             Action::RetryFork {} => self.fork_failure.is_some(),
             Action::EditFork {} => self
@@ -156,11 +173,15 @@ mod tests {
         Chrome {
             revision: "rev-1".into(),
             available: true,
+            project: "heiko-agent".into(),
             branch: "feat/header".into(),
             title: "Port header".into(),
+            can_cancel: true,
+            cancelling: false,
             fork_origin: Some(3),
             review: Some(ReviewOffer {
                 stage: "Ready for review".into(),
+                unpushed: 3,
             }),
             alert: Some(Alert {
                 title: "Send failed".into(),
@@ -178,11 +199,25 @@ mod tests {
     fn chrome_binds_only_eligible_actions_and_rejects_stale_revisions() {
         let chrome = ready_chrome();
         let review = chrome.bind(Action::OpenReview {}).expect("eligible");
+        let fork = chrome.bind(Action::Fork {}).expect("fork eligible");
+        let cancel = chrome.bind(Action::Cancel {}).expect("cancel eligible");
         assert!(chrome.admits(&review));
+        assert!(chrome.admits(&fork));
+        assert!(chrome.admits(&cancel));
 
         let mut changed = chrome.clone();
         changed.revision = "rev-2".into();
         assert!(!changed.admits(&review));
+        assert!(!changed.admits(&fork));
+        assert!(!changed.admits(&cancel));
+
+        let mut cancelling = chrome.clone();
+        cancelling.cancelling = true;
+        assert!(cancelling.bind(Action::Cancel {}).is_none());
+
+        let mut inactive = chrome.clone();
+        inactive.can_cancel = false;
+        assert!(inactive.bind(Action::Cancel {}).is_none());
 
         let mut ineligible = chrome.clone();
         ineligible.review = None;
@@ -192,6 +227,8 @@ mod tests {
         let mut unavailable = chrome.clone();
         unavailable.available = false;
         assert!(unavailable.bind(Action::OpenReview {}).is_none());
+        assert!(unavailable.bind(Action::Fork {}).is_none());
+        assert!(unavailable.bind(Action::Cancel {}).is_none());
         assert!(unavailable.bind(Action::DismissAlert {}).is_none());
         assert!(!unavailable.admits(&review));
 

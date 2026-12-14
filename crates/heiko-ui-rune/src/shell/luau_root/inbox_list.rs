@@ -7,10 +7,14 @@ use heiko_ui_client::{
     plan::{VirtualViewport, virtual_window},
 };
 use heiko_ui_plugin::points::InboxItem as PluginItem;
-use heiko_ui_state::route::Route;
+use heiko_ui_state::{
+    attention::Attention,
+    route::Route,
+    workspace::headless::run_attention,
+};
 
 use super::{canonical_digest as digest, display_capped as display};
-use crate::{RuneShellState, ShellAction, ShellRoute};
+use crate::{RuneShellState, ShellAction, ShellRoute, state::RunStatus};
 
 pub(super) const WAITING: &str = "inbox-waiting";
 pub(super) const DONE: &str = "inbox-done";
@@ -37,16 +41,44 @@ impl Page {
         compact: bool,
         viewport: impl FnOnce(&str) -> Option<&'a VirtualViewport>,
     ) -> Option<Self> {
-        let (done, item, project, loaded) =
+        let (done, item, project, loaded, run_meta) =
             state.with_workspace(|workspace| {
                 let Route::Inbox { done, item } = workspace.route() else {
                     return None;
                 };
+                let run_meta: BTreeMap<
+                    String,
+                    (Option<String>, Option<&'static str>),
+                > = workspace
+                    .synced
+                    .runs
+                    .iter()
+                    .map(|run| {
+                        let started = run.started.trim();
+                        let timestamp =
+                            (!started.is_empty()).then(|| display(started, 32));
+                        let mark = match run_attention(run) {
+                            Attention::Asks { .. } => Some("ask"),
+                            Attention::ReadyToLand { .. }
+                            | Attention::Queued(_)
+                            | Attention::Landed => Some("landed"),
+                            Attention::WouldConflict { .. }
+                            | Attention::ConflictsOnMain { .. }
+                            | Attention::Failed => Some("failed"),
+                            Attention::Working { .. } => Some("running"),
+                            Attention::Interrupted
+                            | Attention::Dropped
+                            | Attention::Idle => None,
+                        };
+                        (run.id.0.to_string(), (timestamp, mark))
+                    })
+                    .collect();
                 Some((
                     *done,
                     item.clone(),
                     workspace.active_project_id(),
                     workspace.inbox_history_available(),
+                    run_meta,
                 ))
             })?;
         let project = project.map(|id| id.0).unwrap_or_default();
@@ -110,21 +142,39 @@ impl Page {
             .range
             .map(|index| {
                 let key = &run_ids[index];
-                let (item, run, title, caption) = if done {
+                let (item, run, title, caption, mark, timestamp) = if done {
                     let entry = &resolved[index];
                     let caption = if entry.resolution.is_empty() {
                         &entry.summary
                     } else {
                         &entry.resolution
                     };
-                    (&entry.id, entry.run_id.as_ref(), &entry.title, caption)
+                    let timestamp = entry.run_id.as_deref().and_then(|id| {
+                        run_meta.get(id).and_then(|(ts, _)| ts.clone())
+                    });
+                    (
+                        &entry.id,
+                        entry.run_id.as_ref(),
+                        &entry.title,
+                        caption,
+                        Some("done".to_owned()),
+                        timestamp,
+                    )
                 } else {
                     let entry = wait[index];
+                    let meta = run_meta.get(entry.run_id.as_str());
+                    let mark = meta
+                        .and_then(|(_, mark)| *mark)
+                        .unwrap_or_else(|| run_status_mark(entry.status))
+                        .to_owned();
+                    let timestamp = meta.and_then(|(ts, _)| ts.clone());
                     (
                         &entry.id,
                         Some(&entry.run_id),
                         &entry.title,
                         &entry.summary,
+                        Some(mark),
+                        timestamp,
                     )
                 };
                 run_rows.insert(
@@ -141,6 +191,8 @@ impl Page {
                     caption: display(caption, 190),
                     selected: selected == Some(item.as_str()),
                     selectable: !compact || run.is_some(),
+                    mark,
+                    timestamp,
                 }
             })
             .collect();
@@ -233,5 +285,15 @@ impl Page {
                 }
             }
         }
+    }
+}
+
+fn run_status_mark(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Running => "running",
+        RunStatus::Waiting => "ask",
+        RunStatus::Failed => "failed",
+        RunStatus::Done => "landed",
+        RunStatus::Stopped => "stopped",
     }
 }

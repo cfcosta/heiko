@@ -12,6 +12,12 @@ pub struct View {
     pub anchor_index: Option<usize>,
     pub rows: Vec<Row>,
     pub can_write: bool,
+    #[serde(default)]
+    pub built_in_count: usize,
+    #[serde(default)]
+    pub user_count: usize,
+    #[serde(default)]
+    pub compact: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +44,10 @@ pub enum Item {
         enabled: bool,
         can_open: bool,
         can_toggle: bool,
+        #[serde(default)]
+        selected: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
         revision: String,
     },
     RoleChoice {
