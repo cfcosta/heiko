@@ -125,12 +125,14 @@ impl RunView {
                     body,
                     tokens,
                     idle,
+                    model_edited,
                 } => {
                     view.items.push(Item::Rewrite {
                         plugin: plugin.clone(),
                         tokens: *tokens,
                         key: None,
                         idle: *idle,
+                        model_edited: *model_edited,
                     });
                     rewrites.push((plugin, body));
                 }

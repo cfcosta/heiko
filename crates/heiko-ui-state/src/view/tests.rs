@@ -904,6 +904,7 @@ mod cases {
             tokens: Some((5_000, 100)),
             key: None,
             idle: false,
+            model_edited: false,
         });
         view.items.push(Item::Text("z".repeat(800)));
         view.context.used = 100;
@@ -930,7 +931,29 @@ mod cases {
             tokens: None,
             key: None,
             idle: false,
+            model_edited: false,
         }
+    }
+
+    #[test]
+    fn model_context_rewrite_sets_model_edited_flag() {
+        let mut view = RunView::new(RunId("r".into()), "t", "a", "m");
+        view.apply(&RunEvent::ContextRewritten {
+            run: RunId("r".into()),
+            plugin: "context-mirror".into(),
+            tokens_before: 20_000,
+            tokens_after: 5_800,
+            trigger: Trigger::Model,
+        });
+        assert!(matches!(
+            view.items.last(),
+            Some(Item::Rewrite {
+                tokens: Some((20_000, 5_800)),
+                idle: false,
+                model_edited: true,
+                ..
+            })
+        ));
     }
 
     /// History placed `rewrites` of the plugin among another's, then

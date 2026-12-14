@@ -265,9 +265,34 @@ fn project_row_kind(
         Item::ForkReady { fork } => RowKind::Other {
             label: capped(&format!("Fork ready: {}", fork.0), MAX_LABEL_BYTES),
         },
-        Item::Rewrite { .. } => RowKind::Other {
-            label: "Context compacted".to_owned(),
-        },
+        Item::Rewrite {
+            tokens,
+            idle,
+            model_edited,
+            ..
+        } => {
+            let head = if *model_edited {
+                "Context edited"
+            } else if *idle {
+                "Context compacted while idle"
+            } else {
+                "Context compacted"
+            };
+            let label = match tokens {
+                Some((before, after)) if *before > *after => {
+                    let saved = before - after;
+                    if saved >= 1_000 {
+                        format!("{head} · −{:.1}K tok", saved as f64 / 1_000.0)
+                    } else {
+                        format!("{head} · −{saved} tok")
+                    }
+                }
+                _ => head.to_owned(),
+            };
+            RowKind::Other {
+                label: capped(&label, MAX_LABEL_BYTES),
+            }
+        }
     }
 }
 

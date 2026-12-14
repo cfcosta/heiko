@@ -184,6 +184,7 @@ impl RunView {
                     tokens: Some((*tokens_before, *tokens_after)),
                     key: self.pending_rewrites.remove(&**plugin),
                     idle: *trigger == Trigger::Idle,
+                    model_edited: *trigger == Trigger::Model,
                 });
             }
             RunEvent::Retry {

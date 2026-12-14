@@ -203,6 +203,8 @@ pub enum Item {
         tokens: Option<(u64, u64)>,
         key: Option<String>,
         idle: bool,
+        #[serde(default)]
+        model_edited: bool,
     },
     Retry {
         attempt: u32,
@@ -609,6 +611,7 @@ pub enum Stored {
         body: Value,
         tokens: Option<(u64, u64)>,
         idle: bool,
+        model_edited: bool,
     },
 }
 
