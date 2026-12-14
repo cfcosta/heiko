@@ -29,7 +29,6 @@ pub(crate) mod client_fields;
 pub mod client_page;
 pub(crate) mod desktop_layout;
 mod frame;
-pub mod legacy_child;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{
     issue_triage::finish_action as finish_issue_triage,
@@ -61,41 +60,11 @@ pub use secret_entry::Submission as SecretEntrySubmission;
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     frame::render(s, cx, |state, frame| match &state.window_root {
-        root::ActiveRoot::Installed { render, .. }
-            if !uses_native_route(state) =>
-        {
-            render(state, frame)
-        }
-        _ => {
+        root::ActiveRoot::Installed { render, .. } => render(state, frame),
+        root::ActiveRoot::Bundled => {
             luau_root::suspend_overlays(state);
             recovery_shell(state, frame)
         }
-    })
-}
-
-fn uses_native_route(state: &RuneShellState) -> bool {
-    state.with_workspace(|ws| match ws.route() {
-        Route::Setup(step) => {
-            matches!(step, heiko_ui_state::setup::SetupStep::Repos)
-                && !ws.project_add_clones.is_empty()
-                && !ws.scoped_project_clones()
-                || !matches!(
-                    &state.window_root,
-                    root::ActiveRoot::Installed {
-                        client: Some(_),
-                        ..
-                    }
-                )
-        }
-
-        Route::Pair(_) => !matches!(
-            &state.window_root,
-            root::ActiveRoot::Installed {
-                client: Some(_),
-                ..
-            }
-        ),
-        _ => false,
     })
 }
 

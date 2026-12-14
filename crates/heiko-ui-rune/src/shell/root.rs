@@ -480,13 +480,10 @@ impl RuneShellState {
 
     /// The exact root that this window's frame draws.
     pub(crate) fn root(&self) -> Choice {
-        if super::uses_native_route(self) {
-            return Choice::Bundled;
-        }
         self.selected_root()
     }
 
-    /// The window's selected root, including while native setup is visible.
+    /// The window's selected root.
     pub fn selected_root(&self) -> Choice {
         match &self.window_root {
             ActiveRoot::Bundled => Choice::Bundled,

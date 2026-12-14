@@ -5,20 +5,15 @@ use heiko_ui_state::project_workspace::{
     ProjectWorkspaceViewState,
 };
 
-use crate::state::{RuneShellState, resolve_workspace_project_id};
+use crate::state::RuneShellState;
 
 pub(crate) fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
     s.with_workspace(|ws| {
-        let Some(proj_id) = resolve_workspace_project_id(ws) else {
+        let Some(proj_id) = ws.active_project_id() else {
             return ProjectWorkspaceViewState::default().view_model(None);
         };
-        if let Some(snap) = ws.project_workspace(&proj_id) {
-            match ws.project_workspace_view(&proj_id) {
-                Some(view) => view.view_model(Some(snap)),
-                None => {
-                    ProjectWorkspaceViewState::default().view_model(Some(snap))
-                }
-            }
+        if ws.project_workspace(&proj_id).is_some() {
+            ws.project_workspace_view_model(&proj_id)
         } else {
             // Before the first backend snapshot arrives, derive repo names
             // from the project catalog so the screen never flashes empty

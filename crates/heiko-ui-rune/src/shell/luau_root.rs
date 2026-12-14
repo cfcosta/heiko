@@ -670,7 +670,6 @@ struct Input {
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
     project_pages: Vec<PageEntry>,
-    legacy_slots: BTreeMap<String, MountId>,
     public_slots: Vec<Slot>,
     viewport: (f32, f32),
     fields: Option<Context>,
@@ -844,7 +843,6 @@ impl Input {
             review_open,
             active_work,
             project_pages,
-            legacy_slots,
             public_slots,
             fields,
             status_input,
@@ -926,10 +924,6 @@ impl Input {
                         issue: run.issue.clone(),
                     },
                 });
-            let slots = state.legacy_child_slots(
-                workspace.route(),
-                navigation.project.as_deref(),
-            );
             let native_diff =
                 native_diff::Projection::capture(state, workspace);
             let review_status = review_status::ReviewStatus::capture(
@@ -963,7 +957,6 @@ impl Input {
                 review_open,
                 active_work,
                 pages,
-                slots,
                 public_slots,
                 fields,
                 status_input,
@@ -1269,7 +1262,6 @@ impl Input {
                 }),
                 native_diff,
                 project_pages,
-                legacy_slots,
                 public_slots,
                 viewport,
                 fields,
@@ -1283,7 +1275,7 @@ impl Input {
         native: Option<&native_diff::Mounted>,
         slot_mounts: &mut SliceMounts,
     ) -> BTreeMap<String, MountId> {
-        let mut mounts = self.legacy_slots.clone();
+        let mut mounts = BTreeMap::new();
         mounts.extend(
             self.public_slots
                 .iter()
@@ -2070,55 +2062,9 @@ impl Live {
                     self.root.validation_summary(),
                 ));
             }
-            let owned_by_legacy: &[(&[&'static str], &str)] = &[
-                (
-                    &[
-                        inbox_preview::BODY,
-                        inbox_preview::REPLY,
-                        inbox_list::PLUGIN_ROWS,
-                    ],
-                    "the legacy body already owns the Inbox",
-                ),
-                (
-                    &[models_page::ACCOUNTS],
-                    "the legacy body already owns the model account panels",
-                ),
-                (
-                    &[
-                        setup::SLOT,
-                        setup_repos::NAME,
-                        setup_repos::FILTER,
-                        setup_ready::TASK,
-                        pair_flow::CONTROLS,
-                    ],
-                    "the legacy body already owns these native controls",
-                ),
-                (
-                    &[settings::SLOT],
-                    "the legacy body already owns this settings page",
-                ),
-                (
-                    &[plugin_directory::RELEASES],
-                    "the legacy Plugins page already owns client releases",
-                ),
-                (
-                    &[review_status::CONTROLS_SLOT],
-                    "the legacy body already owns Review & ship controls",
-                ),
-            ];
-            for (slots, message) in owned_by_legacy {
-                if self.mounts.native.contains_any(&frame, slots) {
-                    return Err(format!(
-                        "{} · {message}",
-                        self.root.validation_summary()
-                    ));
-                }
-            }
-            if self.native_diff.as_ref().is_some_and(|native| {
-                frame.children.values().any(|mount| *mount == native.id)
-            }) {
+            if self.mounts.native.contains_any(&frame, &[settings::SLOT]) {
                 return Err(format!(
-                    "{} · the legacy workspace body already owns its diff",
+                    "{} · the legacy body already owns this settings page",
                     self.root.validation_summary()
                 ));
             }
@@ -2884,12 +2830,7 @@ impl Live {
                             &self.status_cache,
                         ));
                     }
-                    Some(state.draw_legacy_child(
-                        *mount,
-                        self.installation,
-                        placement,
-                        &child_frame,
-                    ))
+                    None
                 }
             },
             compact: frame.layout.is_phone(),
@@ -4227,7 +4168,6 @@ impl Live {
                 .is_none_or(|owner| owner.peer == state.client_scope)
             && state.client_consent.offer.is_none()
             && !state.secret_entry_active()
-            && !super::uses_native_route(state)
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())

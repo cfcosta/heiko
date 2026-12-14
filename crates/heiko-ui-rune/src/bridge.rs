@@ -32,6 +32,7 @@ use crate::state::{
     PluginEntry,
     ProjectSummary,
     RepoEntry,
+    ResolvedInboxItem,
     RunStatus,
     RunSummary,
     RuneShellState,
@@ -40,6 +41,15 @@ use crate::state::{
     SpineStepState,
     TranscriptItem,
 };
+
+/// Returns the active default agent name from the catalog, falling back to `"coder"`.
+pub(crate) fn default_agent(catalog: &Catalog) -> &str {
+    if catalog.agent.is_empty() {
+        "coder"
+    } else {
+        catalog.agent.as_str()
+    }
+}
 
 /// The choices a plugin directory can show for a contested host slot.
 pub(crate) struct PluginRole {
@@ -186,12 +196,7 @@ pub(crate) fn project_workspace_into_shell(
         shell.repo_row_menu = None;
     }
 
-    let default_agent = if catalog.agent.is_empty() {
-        "coder"
-    } else {
-        catalog.agent.as_str()
-    };
-    let default_choice = catalog.models.default_for(default_agent);
+    let default_choice = catalog.models.default_for(default_agent(catalog));
     let active_model = default_choice.model;
     shell.selected_effort = match default_choice.effort {
         Effort::Auto => Effort::Medium,
@@ -245,7 +250,6 @@ pub(crate) fn project_workspace_into_shell(
     };
 
     let mut inbox = Vec::new();
-    let mut inbox_done_items = Vec::new();
     shell.runs = workspace
         .synced
         .runs
@@ -292,15 +296,6 @@ pub(crate) fn project_workspace_into_shell(
                     summary: attention_summary(&attention, unread),
                     status,
                 });
-            } else if workspace.run_in_inbox_done(run) {
-                inbox_done_items.push(InboxItem {
-                    id: format!("inbox-done-{}", run.id.0),
-                    run_id: run.id.0.to_string(),
-                    project_id: project_id.clone(),
-                    title: run.title.clone(),
-                    summary: attention_summary(&attention, 0),
-                    status,
-                });
             }
 
             RunSummary {
@@ -320,7 +315,6 @@ pub(crate) fn project_workspace_into_shell(
         })
         .collect();
     shell.inbox = inbox;
-    shell.inbox_done_items = inbox_done_items;
     shell.cancelling_runs.retain(|run_id| {
         workspace
             .synced
@@ -332,6 +326,32 @@ pub(crate) fn project_workspace_into_shell(
         workspace.composer_draft_key(),
         workspace.fields.composer.text(),
     );
+}
+
+/// Projects resolved (Done tab) inbox runs directly from [`HeadlessWorkspace`] on demand.
+pub(crate) fn project_done_inbox_items(
+    workspace: &HeadlessWorkspace,
+) -> Vec<ResolvedInboxItem> {
+    workspace
+        .synced
+        .runs
+        .iter()
+        .filter(|run| {
+            !workspace.run_in_inbox(run) && workspace.run_in_inbox_done(run)
+        })
+        .map(|run| {
+            let attention = run_attention(run);
+            let status = project_run_status(&run.status, &attention);
+            ResolvedInboxItem {
+                id: format!("inbox-done-{}", run.id.0),
+                project_id: workspace.project_of(run).0,
+                run_id: Some(run.id.0.to_string()),
+                title: run.title.clone(),
+                summary: attention_summary(&attention, 0),
+                resolution: status.label().to_owned(),
+            }
+        })
+        .collect()
 }
 
 /// Projects a toolkit-free [`Route`] into a [`ShellRoute`].

@@ -719,7 +719,6 @@ pub struct RuneShellState {
     >,
     pub(crate) release_project_pages:
         Option<crate::shell::client_page::ReleasePages>,
-    pub(crate) legacy_children: crate::shell::legacy_child::Children,
     pub(crate) public_children: crate::shell::client_children::Children,
     pub(crate) desktop_layouts:
         Option<crate::shell::desktop_layout::DesktopLayouts>,
@@ -805,10 +804,8 @@ pub struct RuneShellState {
     pub setup_repo_filter: SyncedEdit,
     pub setup_first_task: SyncedEdit,
     pub workspace_commit_title: SyncedEdit,
-    pub model_search: TextEdit,
     pub pair_address: SyncedEdit,
     pub pair_code: TextEdit,
-    pub phone_name: TextEdit,
     pub(crate) local_plugin_ui: HashMap<
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -853,7 +850,6 @@ pub struct RuneShellState {
     pub projects: Vec<ProjectSummary>,
     pub runs: Vec<RunSummary>,
     pub inbox: Vec<InboxItem>,
-    pub inbox_done_items: Vec<InboxItem>,
     pub resolved_inbox: Vec<ResolvedInboxItem>,
     pub models: Vec<ModelEntry>,
     pub plugins: Vec<PluginEntry>,
@@ -904,7 +900,6 @@ impl RuneShellState {
             remote_legacy_pages: None,
             client_pages: BTreeMap::new(),
             release_project_pages: None,
-            legacy_children: Default::default(),
             public_children: Default::default(),
             desktop_layouts: None,
             #[cfg(test)]
@@ -956,10 +951,8 @@ impl RuneShellState {
             setup_repo_filter: SyncedEdit::default(),
             setup_first_task: SyncedEdit::default(),
             workspace_commit_title: SyncedEdit::default(),
-            model_search: TextEdit::default(),
             pair_address: SyncedEdit::default(),
             pair_code: TextEdit::new("").secure(),
-            phone_name: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
             transient_plugin_ui: HashMap::new(),
             transient_plugin_settings: HashMap::new(),
@@ -982,7 +975,6 @@ impl RuneShellState {
             projects: Vec::new(),
             runs: Vec::new(),
             inbox: Vec::new(),
-            inbox_done_items: Vec::new(),
             resolved_inbox: Vec::new(),
             models: Vec::new(),
             plugins: Vec::new(),
@@ -1165,16 +1157,31 @@ impl RuneShellState {
         cleared_draft || cleared_legacy
     }
 
+    fn lock_workspace(&self) -> std::sync::MutexGuard<'_, HeadlessWorkspace> {
+        self.workspace
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn emit_workspace_event(
+        &mut self,
+        f: impl FnOnce(&mut HeadlessWorkspace) -> Option<WorkspaceEvent>,
+    ) {
+        let event = {
+            let mut ws = self.lock_workspace();
+            f(&mut ws)
+        };
+        if let Some(ev) = event {
+            self.pending_workspace_events.push(ev);
+        }
+    }
+
     /// Runs `f` with a read lock on the underlying [`HeadlessWorkspace`].
     pub fn with_workspace<R>(
         &self,
         f: impl FnOnce(&HeadlessWorkspace) -> R,
     ) -> R {
-        let ws = self
-            .workspace
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        f(&ws)
+        f(&self.lock_workspace())
     }
 
     /// Runs `f` with a write lock on the underlying [`HeadlessWorkspace`] and
@@ -1184,8 +1191,8 @@ impl RuneShellState {
         f: impl FnOnce(&mut HeadlessWorkspace) -> (R, Vec<WorkspaceEvent>),
     ) -> R {
         let (out, events) = {
-            let mut ws = self
-                .workspace
+            let ws_arc = Arc::clone(&self.workspace);
+            let mut ws = ws_arc
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             // Push any local Rune TextEdit edits into `ws.fields` before
@@ -1199,7 +1206,7 @@ impl RuneShellState {
                 .push_to_workspace(|v| ws.edit_first_task(v));
             self.pair_address
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
-            if let Some(proj_id) = resolve_workspace_project_id(&ws) {
+            if let Some(proj_id) = ws.active_project_id() {
                 self.workspace_commit_title.push_to_workspace(|v| {
                     let _ = ws.project_workspace_intent(
                         proj_id,
@@ -1262,8 +1269,8 @@ impl RuneShellState {
             crate::shell::repository_folder::finish(self, request, result);
         }
         let (mut events, derived) = {
-            let mut ws = self
-                .workspace
+            let ws_arc = Arc::clone(&self.workspace);
+            let mut ws = ws_arc
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let has_draft_media =
@@ -1278,151 +1285,112 @@ impl RuneShellState {
             let applied = ws.apply(update, now_nanos);
             (applied.events, applied.mirror_updates)
         };
-        // If the forge just signed in during a BeforeRepositories plugin step,
-        // advance onboarding to the Repos step automatically.
-        if matches!(update, HostUpdate::Catalog(_)) {
-            let steps = crate::plugins::plugin_setup_meta(self);
-            let forge_events = {
-                let mut ws = self
-                    .workspace
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if ws.synced.catalog.pull_requests {
-                    ws.forge_signed_in(&steps)
-                } else {
-                    Vec::new()
-                }
-            };
-            events.extend(forge_events);
-        }
-        if let HostUpdate::PluginReply {
-            plugin,
-            reply,
-            setup_scope,
-            ..
-        } = update
-            && setup_scope.as_deref().is_none_or(|scope| {
-                crate::shell::accepts_setup_reply(self, plugin, scope)
-            })
-        {
-            crate::plugins::dispatch_plugin_reply(
-                self,
-                plugin,
-                reply.clone(),
-                setup_scope.as_deref(),
-            );
-        }
-        if let HostUpdate::PluginActionFinished {
-            plugin,
-            request,
-            error,
-        } = update
-        {
-            self.finish_composer_save(plugin, request, error.as_deref());
-            crate::plugins::finish_plugin_save(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::issue_controls::finish_issue_edit(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::finish_issue_triage(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::luau_root::outputs_destination::finish_save(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::luau_root::mcp_editor::finish_save(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::luau_root::agents_notices::finish_action(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::luau_root::agent_wakes::finish_action(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-            crate::shell::luau_root::codemode_decisions::finish_action(
-                self,
-                plugin,
-                request,
-                error.as_deref(),
-            );
-        }
-        if let HostUpdate::PluginFetched { plugin, key, reply } = update
-            && self.accepts_legacy_child_fetch(plugin, key)
-            && crate::shell::accepts_scoped_plugin_fetch(self, plugin, key)
-        {
-            let decoded = if let Some(err) =
-                reply.get("error").and_then(serde_json::Value::as_str)
-            {
-                Err(err.to_owned())
-            } else if let Some(tree) = reply.get("tree") {
-                Ok(Arc::new(heiko_ui_plugin::tree::Node::read(tree)))
-            } else {
-                Ok(Arc::new(heiko_ui_plugin::tree::Node::read(reply)))
-            };
-            if let Ok(mut cache) = self.fetched_trees.lock() {
-                cache.insert((plugin.clone(), key.clone()), Some(decoded));
-            }
-        }
-        if let HostUpdate::ProjectWorkspace(snap) = update
-            && snap.dependency_block.is_some()
-            && self.pending_open_fork.as_ref().is_some_and(
-                |(source, project, _)| {
-                    *source == Route::Workspace
-                        && project.as_ref() == Some(&snap.project)
-                },
-            )
-        {
-            self.pending_open_fork = None;
-        }
-        if let HostUpdate::Alert { title, .. } = update
-            && title == "Could not fork from the sibling run"
-            && self
-                .pending_open_fork
-                .as_ref()
-                .is_some_and(|(source, _, _)| *source == Route::Workspace)
-        {
-            self.pending_open_fork = None;
-        }
-        if let HostUpdate::ProjectWorkspaceRejected {
-            project,
-            operation:
-                heiko_ui_state::project_workspace::WorkspaceOperation::Extract,
-            request,
-            ..
-        } = update
-            && self.pending_open_fork.as_ref().is_some_and(
-                |(source, active_project, id)| {
-                    *source == Route::Workspace
-                        && active_project.as_ref() == Some(project)
-                        && id == request
-                },
-            )
-        {
-            self.pending_open_fork = None;
-        }
         match update {
+            // If the forge just signed in during a BeforeRepositories plugin
+            // step, advance onboarding to the Repos step automatically.
+            HostUpdate::Catalog(_) => {
+                let steps = crate::plugins::plugin_setup_meta(self);
+                let forge_events = {
+                    let mut ws = self.lock_workspace();
+                    if ws.synced.catalog.pull_requests {
+                        ws.forge_signed_in(&steps)
+                    } else {
+                        Vec::new()
+                    }
+                };
+                events.extend(forge_events);
+            }
+            HostUpdate::PluginReply {
+                plugin,
+                reply,
+                setup_scope,
+                ..
+            } if setup_scope.as_deref().is_none_or(|scope| {
+                crate::shell::accepts_setup_reply(self, plugin, scope)
+            }) =>
+            {
+                crate::plugins::dispatch_plugin_reply(
+                    self,
+                    plugin,
+                    reply.clone(),
+                    setup_scope.as_deref(),
+                );
+            }
+            HostUpdate::PluginActionFinished {
+                plugin,
+                request,
+                error,
+            } => {
+                let err = error.as_deref();
+                self.finish_composer_save(plugin, request, err);
+                crate::plugins::finish_plugin_save(self, plugin, request, err);
+                crate::issue_controls::finish_issue_edit(
+                    self, plugin, request, err,
+                );
+                crate::shell::finish_issue_triage(self, plugin, request, err);
+                crate::shell::luau_root::outputs_destination::finish_save(
+                    self, plugin, request, err,
+                );
+                crate::shell::luau_root::mcp_editor::finish_save(
+                    self, plugin, request, err,
+                );
+                crate::shell::luau_root::agents_notices::finish_action(
+                    self, plugin, request, err,
+                );
+                crate::shell::luau_root::agent_wakes::finish_action(
+                    self, plugin, request, err,
+                );
+                crate::shell::luau_root::codemode_decisions::finish_action(
+                    self, plugin, request, err,
+                );
+            }
+            HostUpdate::PluginFetched { plugin, key, reply }
+                if crate::shell::accepts_scoped_plugin_fetch(
+                    self, plugin, key,
+                ) =>
+            {
+                let decoded = if let Some(err) =
+                    reply.get("error").and_then(serde_json::Value::as_str)
+                {
+                    Err(err.to_owned())
+                } else if let Some(tree) = reply.get("tree") {
+                    Ok(Arc::new(heiko_ui_plugin::tree::Node::read(tree)))
+                } else {
+                    Ok(Arc::new(heiko_ui_plugin::tree::Node::read(reply)))
+                };
+                if let Ok(mut cache) = self.fetched_trees.lock() {
+                    cache.insert((plugin.clone(), key.clone()), Some(decoded));
+                }
+            }
+            HostUpdate::ProjectWorkspace(snap) => {
+                if snap.dependency_block.is_some()
+                    && self.pending_open_fork.as_ref().is_some_and(
+                        |(source, project, _)| {
+                            *source == Route::Workspace
+                                && project.as_ref() == Some(&snap.project)
+                        },
+                    )
+                {
+                    self.pending_open_fork = None;
+                }
+            }
+            HostUpdate::ProjectWorkspaceRejected {
+                project,
+                operation:
+                    heiko_ui_state::project_workspace::WorkspaceOperation::Extract,
+                request,
+                ..
+            } => {
+                if self.pending_open_fork.as_ref().is_some_and(
+                    |(source, active_project, id)| {
+                        *source == Route::Workspace
+                            && active_project.as_ref() == Some(project)
+                            && id == request
+                    },
+                ) {
+                    self.pending_open_fork = None;
+                }
+            }
             HostUpdate::Steered { run, text, request } => {
                 self.acknowledge_steered(
                     run.0.as_ref(),
@@ -1441,69 +1409,67 @@ impl RuneShellState {
                 self.finish_steer(run.0.as_ref(), request, error.as_deref());
             }
             HostUpdate::Event(event) => self.apply_steering_event(event),
+            HostUpdate::RepositoryFinished { scope, error } => {
+                self.repository_operations.finish(scope, error.as_deref());
+            }
+            HostUpdate::Alert { title, message } => {
+                if title == "Could not fork from the sibling run"
+                    && self.pending_open_fork.as_ref().is_some_and(
+                        |(source, _, _)| *source == Route::Workspace,
+                    )
+                {
+                    self.pending_open_fork = None;
+                }
+                if self.with_workspace(|ws| ws.route() == &Route::Models) {
+                    self.models_page_error = match title.as_str() {
+                        heiko_ui_state::models::SELECTION_UNAVAILABLE => {
+                            Some(heiko_ui_state::models::SELECTION_UNAVAILABLE)
+                        }
+                        heiko_ui_state::models::SAVE_FAILED => {
+                            Some(heiko_ui_state::models::SAVE_FAILED)
+                        }
+                        _ => self.models_page_error,
+                    };
+                }
+                self.run_alert = self.active_run_id().map(|run| RunAlert {
+                    run,
+                    title: title.clone(),
+                    message: message.clone(),
+                });
+            }
+            HostUpdate::LaunchFailed { request, error } => {
+                if let Some(intent) = self
+                    .forks
+                    .values_mut()
+                    .find(|intent| &intent.request == request)
+                {
+                    intent.error = Some(error.clone());
+                    if self
+                        .pending_open_fork
+                        .as_ref()
+                        .is_some_and(|(_, _, id)| id == request)
+                    {
+                        self.pending_open_fork = None;
+                    }
+                }
+            }
+            HostUpdate::Run(view) => {
+                if let Some(request) = view.fork_request.as_ref() {
+                    self.forks.retain(|_, intent| &intent.request != request);
+                }
+                if self.pending_open_fork.as_ref().is_some_and(
+                    |(source, project, id)| {
+                        view.fork_request.as_ref() == Some(id)
+                            && self.with_workspace(|ws| {
+                                matches_fork_scope(ws, source, project)
+                            })
+                    },
+                ) {
+                    self.pending_open_fork = None;
+                    self.navigate_workspace(Route::Run(view.id.clone()));
+                }
+            }
             _ => {}
-        }
-        if let HostUpdate::RepositoryFinished { scope, error } = update {
-            self.repository_operations.finish(scope, error.as_deref());
-        }
-        if let HostUpdate::Alert { title, message } = update {
-            if self.with_workspace(|ws| ws.route() == &Route::Models) {
-                self.models_page_error = match title.as_str() {
-                    heiko_ui_state::models::SELECTION_UNAVAILABLE => {
-                        Some(heiko_ui_state::models::SELECTION_UNAVAILABLE)
-                    }
-                    heiko_ui_state::models::SAVE_FAILED => {
-                        Some(heiko_ui_state::models::SAVE_FAILED)
-                    }
-                    _ => self.models_page_error,
-                };
-            }
-            let on_run = self.with_workspace(|ws| match ws.route() {
-                Route::Run(run) => Some(run.0.to_string()),
-                _ => None,
-            });
-            self.run_alert = on_run.map(|run| RunAlert {
-                run,
-                title: title.clone(),
-                message: message.clone(),
-            });
-        }
-        if let HostUpdate::LaunchFailed { request, error } = update
-            && let Some(intent) = self
-                .forks
-                .values_mut()
-                .find(|intent| &intent.request == request)
-        {
-            intent.error = Some(error.clone());
-            if self
-                .pending_open_fork
-                .as_ref()
-                .is_some_and(|(_, _, id)| id == request)
-            {
-                self.pending_open_fork = None;
-            }
-        }
-        if let HostUpdate::Run(view) = update
-            && let Some(request) = view.fork_request.as_ref()
-        {
-            self.forks.retain(|_, intent| &intent.request != request);
-        }
-        if let HostUpdate::Run(view) = update
-            && self.pending_open_fork.as_ref().is_some_and(
-                |(source, project, id)| {
-                    view.fork_request.as_ref() == Some(id)
-                        && self.with_workspace(|ws| {
-                            ws.route() == source
-                                && project.as_ref().is_none_or(|project| {
-                                    resolve_workspace_project_id(ws).as_ref()
-                                        == Some(project)
-                                })
-                        })
-                },
-            )
-        {
-            self.pending_open_fork = None;
-            self.navigate_workspace(Route::Run(view.id.clone()));
         }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
@@ -1523,11 +1489,7 @@ impl RuneShellState {
         event: &RunEvent,
         now_nanos: u64,
     ) -> Vec<HostUpdate> {
-        let applied = self
-            .workspace
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .apply_streamed(event, now_nanos);
+        let applied = self.lock_workspace().apply_streamed(event, now_nanos);
         self.pending_workspace_events.extend(applied.close_run);
         self.apply_steering_event(event);
         self.sync_from_workspace();
@@ -1589,13 +1551,7 @@ impl RuneShellState {
         self.client_consent.observe(ws.client_release());
         self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(
-            |(source, project, _)| {
-                ws.route() != source
-                    || project.as_ref().is_some_and(|project| {
-                        resolve_workspace_project_id(&ws).as_ref()
-                            != Some(project)
-                    })
-            },
+            |(source, project, _)| !matches_fork_scope(&ws, source, project),
         ) {
             self.pending_open_fork = None;
         }
@@ -1621,12 +1577,6 @@ impl RuneShellState {
         if self.route != ShellRoute::Plugins {
             self.close_release_review();
         }
-        self.cancelling_runs.retain(|run_id| {
-            ws.synced
-                .runs
-                .iter()
-                .any(|r| r.id.0.as_ref() == run_id && r.status.is_live())
-        });
         self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
         self.setup_repo_filter
@@ -1645,17 +1595,10 @@ impl RuneShellState {
             }
             true
         });
-        let model_search = ws.fields.model_search.text().to_owned();
-        if self.model_search.text != model_search {
-            self.model_search = TextEdit::new(model_search);
-        }
         self.pair_address
             .pull_from_workspace(ws.fields.pair_address.text().to_owned());
-        let phone_name = ws.fields.phone_name.text().to_owned();
-        if self.phone_name.text != phone_name {
-            self.phone_name = TextEdit::new(phone_name);
-        }
-        let commit_title = resolve_workspace_project_id(&ws)
+        let commit_title = ws
+            .active_project_id()
             .and_then(|proj_id| {
                 ws.project_workspace_view(&proj_id)
                     .map(|v| v.commit_title.clone())
@@ -2079,10 +2022,14 @@ impl RuneShellState {
         None
     }
 
+    fn is_on_run_route(&self, run_id: &str) -> bool {
+        self.with_workspace(|ws| {
+            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == run_id)
+        })
+    }
+
     pub(crate) fn retry_fork(&mut self, source: &str) {
-        if !self.with_workspace(|ws| {
-            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == source)
-        }) {
+        if !self.is_on_run_route(source) {
             return;
         }
         if let Some(mut intent) = self.take_failed_fork(source) {
@@ -2098,9 +2045,7 @@ impl RuneShellState {
     }
 
     pub(crate) fn edit_fork(&mut self, source: &str) {
-        if !self.with_workspace(|ws| {
-            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == source)
-        }) {
+        if !self.is_on_run_route(source) {
             return;
         }
         if let Some(intent) = self.take_failed_fork(source) {
@@ -2156,26 +2101,15 @@ impl RuneShellState {
         })
     }
 
-    /// Requests the chosen model through the existing preference write.
-    pub(crate) fn request_default_model(
+    fn set_default_model(
         &mut self,
-        model_id: &str,
         catalog_provider: Option<&str>,
+        build: impl FnOnce(&heiko_ui_state::models::Models, &str) -> ModelChoice,
     ) {
-        self.composer_popover.close();
-        self.models_page_error = None;
-        let effort = self.selected_effort;
-        let speed = self.selected_speed;
         self.update_workspace(|ws| {
-            let agent = if ws.synced.catalog.agent.is_empty() {
-                "coder".to_owned()
-            } else {
-                ws.synced.catalog.agent.clone()
-            };
-            let choice = ws.synced.catalog.models.fit(
-                heiko_ui_state::models::ModelChoice::new(model_id, effort)
-                    .with_speed(speed),
-            );
+            let agent =
+                crate::bridge::default_agent(&ws.synced.catalog).to_owned();
+            let choice = build(&ws.synced.catalog.models, &agent);
             if catalog_provider.is_none() {
                 ws.synced
                     .catalog
@@ -2195,14 +2129,25 @@ impl RuneShellState {
         });
     }
 
+    /// Requests the chosen model through the existing preference write.
+    pub(crate) fn request_default_model(
+        &mut self,
+        model_id: &str,
+        catalog_provider: Option<&str>,
+    ) {
+        self.composer_popover.close();
+        self.models_page_error = None;
+        let effort = self.selected_effort;
+        let speed = self.selected_speed;
+        self.set_default_model(catalog_provider, |models, _| {
+            models.fit(ModelChoice::new(model_id, effort).with_speed(speed))
+        });
+    }
+
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
         let mut choice = self.with_workspace(|ws| {
-            let agent = if ws.synced.catalog.agent.is_empty() {
-                "coder"
-            } else {
-                ws.synced.catalog.agent.as_str()
-            };
+            let agent = crate::bridge::default_agent(&ws.synced.catalog);
             ws.synced.catalog.models.default_for(agent)
         });
         choice.effort = self.selected_effort;
@@ -2636,29 +2581,10 @@ impl RuneShellState {
             ShellAction::SetEffort(effort) => {
                 self.selected_effort = effort;
                 self.composer_popover.close();
-                self.update_workspace(|ws| {
-                    let agent = if ws.synced.catalog.agent.is_empty() {
-                        "coder".to_owned()
-                    } else {
-                        ws.synced.catalog.agent.clone()
-                    };
-                    let mut choice =
-                        ws.synced.catalog.models.default_for(&agent);
+                self.set_default_model(None, |models, agent| {
+                    let mut choice = models.default_for(agent);
                     choice.effort = effort;
-                    ws.synced
-                        .catalog
-                        .models
-                        .settings
-                        .set_default(&agent, choice.clone());
-                    (
-                        (),
-                        vec![WorkspaceEvent::SetDefaultModel {
-                            agent,
-                            choice,
-                            catalog_provider: None,
-                            class_a: None,
-                        }],
-                    )
+                    choice
                 });
             }
             ShellAction::SetSpeed(speed) => {
@@ -2667,32 +2593,8 @@ impl RuneShellState {
                     return;
                 }
                 self.selected_speed = speed;
-                self.update_workspace(|ws| {
-                    let agent = if ws.synced.catalog.agent.is_empty() {
-                        "coder".to_owned()
-                    } else {
-                        ws.synced.catalog.agent.clone()
-                    };
-                    let choice = ws
-                        .synced
-                        .catalog
-                        .models
-                        .default_for(&agent)
-                        .with_speed(speed);
-                    ws.synced
-                        .catalog
-                        .models
-                        .settings
-                        .set_default(&agent, choice.clone());
-                    (
-                        (),
-                        vec![WorkspaceEvent::SetDefaultModel {
-                            agent,
-                            choice,
-                            catalog_provider: None,
-                            class_a: None,
-                        }],
-                    )
+                self.set_default_model(None, |models, agent| {
+                    models.default_for(agent).with_speed(speed)
                 });
             }
             ShellAction::SelectIssue(issue) => {
@@ -2880,16 +2782,18 @@ impl RuneShellState {
             .map(|item| item.run_id.as_str())
             .collect();
 
+        let matches_project = |project_id: &str| {
+            active_proj
+                .as_deref()
+                .is_none_or(|proj| project_id.is_empty() || project_id == proj)
+        };
+
         let mut entries = Vec::new();
         let mut seen_ids = HashSet::new();
 
         for item in &self.resolved_inbox {
-            if active_plugin_ids.contains(item.id.as_str()) {
-                continue;
-            }
-            if let Some(proj) = active_proj.as_deref()
-                && !item.project_id.is_empty()
-                && item.project_id != proj
+            if active_plugin_ids.contains(item.id.as_str())
+                || !matches_project(&item.project_id)
             {
                 continue;
             }
@@ -2898,25 +2802,19 @@ impl RuneShellState {
             }
         }
 
-        for item in &self.inbox_done_items {
-            if active_waiting_runs.contains(item.run_id.as_str()) {
-                continue;
-            }
-            if let Some(proj) = active_proj.as_deref()
-                && !item.project_id.is_empty()
-                && item.project_id != proj
+        let done_runs =
+            self.with_workspace(crate::bridge::project_done_inbox_items);
+        for item in done_runs {
+            if item
+                .run_id
+                .as_deref()
+                .is_some_and(|id| active_waiting_runs.contains(id))
+                || !matches_project(&item.project_id)
             {
                 continue;
             }
             if seen_ids.insert(item.id.clone()) {
-                entries.push(ResolvedInboxItem {
-                    id: item.id.clone(),
-                    project_id: item.project_id.clone(),
-                    run_id: Some(item.run_id.clone()),
-                    title: item.title.clone(),
-                    summary: item.summary.clone(),
-                    resolution: item.status.label().to_owned(),
-                });
+                entries.push(item);
             }
         }
 
@@ -3009,17 +2907,10 @@ impl RuneShellState {
         self.keep_composing_on_fork_source();
 
         let text = self.composer.text.clone();
-        let event = {
-            let mut ws = self
-                .workspace
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.emit_workspace_event(|ws| {
             ws.fields.composer.set_text(text);
             ws.composer_changed(now_nanos)
-        };
-        if let Some(ev) = event {
-            self.pending_workspace_events.push(ev);
-        }
+        });
     }
 
     /// Takes the failed launch `request` back into the composer (issue
@@ -3078,17 +2969,7 @@ impl RuneShellState {
     /// Deterministic-clock variant of [`Self::clear_composer_draft_in_workspace`].
     pub fn clear_composer_draft_in_workspace_at(&mut self, now_nanos: u64) {
         self.composer.clear();
-
-        let event = {
-            let mut ws = self
-                .workspace
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ws.clear_composer_draft(now_nanos)
-        };
-        if let Some(ev) = event {
-            self.pending_workspace_events.push(ev);
-        }
+        self.emit_workspace_event(|ws| ws.clear_composer_draft(now_nanos));
     }
 
     /// The title and description fields of `repo`'s pull request in
@@ -3155,16 +3036,9 @@ impl RuneShellState {
         else {
             return;
         };
-        let event = {
-            let mut ws = self
-                .workspace
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.emit_workspace_event(|ws| {
             ws.set_plugin_draft(plugin, key, text, now_nanos)
-        };
-        if let Some(ev) = event {
-            self.pending_workspace_events.push(ev);
-        }
+        });
     }
 
     /// Clears a non-secret plugin input's collaborative draft in
@@ -3175,16 +3049,9 @@ impl RuneShellState {
         key: &str,
     ) {
         let now_nanos = heiko_ui_state::class_a::now_nanos();
-        let event = {
-            let mut ws = self
-                .workspace
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.emit_workspace_event(|ws| {
             ws.set_plugin_draft(plugin, key, String::new(), now_nanos)
-        };
-        if let Some(ev) = event {
-            self.pending_workspace_events.push(ev);
-        }
+        });
     }
 
     /// Projects workspace composer text into `self.composer` without echoing:
@@ -3452,6 +3319,17 @@ impl RuneShellState {
             .map(std::mem::take)
             .unwrap_or_default()
     }
+}
+
+fn matches_fork_scope(
+    ws: &HeadlessWorkspace,
+    source: &Route,
+    project: &Option<ProjectId>,
+) -> bool {
+    ws.route() == source
+        && project.as_ref().is_none_or(|project| {
+            ws.active_project_id().as_ref() == Some(project)
+        })
 }
 
 fn plugin_fetch_event(

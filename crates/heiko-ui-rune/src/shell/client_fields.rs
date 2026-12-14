@@ -17,7 +17,7 @@ use heiko_ui_state::{
 };
 use rune::TextEdit;
 
-use super::{root::ActiveRoot, uses_native_route};
+use super::root::ActiveRoot;
 use crate::RuneShellState;
 
 #[derive(Clone)]
@@ -96,7 +96,7 @@ impl RuneShellState {
         else {
             return None;
         };
-        if uses_native_route(self) || self.client_consent.offer.is_some() {
+        if self.client_consent.offer.is_some() {
             return None;
         }
         let project =

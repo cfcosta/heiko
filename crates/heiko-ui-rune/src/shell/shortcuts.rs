@@ -103,11 +103,7 @@ pub(super) fn activate_client(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if has_overlay(state)
-        || tx.text_focused()
-        || reserved(event)
-        || super::uses_native_route(state)
-    {
+    if has_overlay(state) || tx.text_focused() || reserved(event) {
         return false;
     }
     let ActiveRoot::Installed {
@@ -127,9 +123,6 @@ pub(super) fn activate_client(
 impl RuneShellState {
     /// Current live control keys and their platform labels for accessibility.
     pub fn client_shortcut_labels(&self) -> Vec<(String, String)> {
-        if super::uses_native_route(self) {
-            return Vec::new();
-        }
         let ActiveRoot::Installed {
             client: Some(client),
             ..

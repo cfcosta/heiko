@@ -23,6 +23,7 @@ use rune::{
 
 use crate::{
     format::content_width,
+    machines::ComposerPopover,
     plugins::{contributions_by, drawn_point},
     state::{RuneShellState, ShellAction, ShellLayout},
 };
@@ -179,31 +180,89 @@ pub(crate) fn draw_scoped_composer(
     ))
 }
 
-fn composer_bar(
-    state: &RuneShellState,
-    layout: ShellLayout,
-    verb: &'static str,
-    placeholder: &str,
-    look: ComposerLook,
-    theme: &Theme,
+fn popover_box(key: &'static str, max_h: Option<f32>, t: &Theme) -> El {
+    let box_el = col()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(1.5))
+        .gap(sp(0.5))
+        .radius(radius::BOX)
+        .fill(t.raised)
+        .border(size::LINE, t.border_strong);
+    match max_h {
+        Some(h) => box_el.max_h(h).scroll(ScrollSpec {
+            stick_bottom: false,
+        }),
+        None => box_el,
+    }
+}
+
+fn popover_option(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    active: bool,
+    t: &Theme,
+    on_press: impl Fn(&mut RuneShellState) + 'static,
 ) -> El {
-    let mode = if look == ComposerLook::New {
-        heiko_ui_client::composer::Mode::NewRun
-    } else {
-        heiko_ui_client::composer::Mode::Run
-    };
-    draw_composer(
-        state,
-        layout,
-        verb,
-        placeholder,
-        look,
-        theme,
-        None,
-        None,
-        true,
-        mode,
-    )
+    let mut item = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::ROW)
+        .px(sp(2.5))
+        .py(sp(1.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .radius(radius::CONTROL)
+        .hover_fill(t.card)
+        .cursor(Cursor::Pointer)
+        .on_press(on_press);
+    if active {
+        item = item.fill(t.card);
+    }
+    item
+}
+
+fn picker_word_btn(
+    key: &'static str,
+    text_label: &str,
+    aria_label: impl Into<String>,
+    popover: ComposerPopover,
+    t: &Theme,
+) -> El {
+    pieces::word(text_label, t)
+        .key(key)
+        .role("button")
+        .label(aria_label)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .on_press(move |state: &mut RuneShellState| {
+            state.apply(ShellAction::ToggleComposerPopover(popover));
+        })
+}
+
+fn hint_kbd_btn(
+    glyph: &'static str,
+    key: &'static str,
+    label: &'static str,
+    popover: ComposerPopover,
+    t: &Theme,
+) -> El {
+    pieces::kbd(glyph, t)
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.apply(ShellAction::ToggleComposerPopover(popover));
+        })
 }
 
 fn draw_composer_field(
@@ -254,8 +313,7 @@ fn draw_composer_field(
         .on_submit(move |state: &mut RuneShellState, _tx| {
             if state.composer.is_composing()
                 || (state.composer_popover.is_open()
-                    && state.composer_popover
-                        != crate::machines::ComposerPopover::Slash)
+                    && state.composer_popover != ComposerPopover::Slash)
             {
                 return;
             }
@@ -318,134 +376,74 @@ fn draw_composer(
                     state.dismiss_slash_suggestions();
                 }
             });
-        let mut popover = col()
-            .key("slash-popover")
-            .w_full()
-            .min_w(0.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong);
-
+        let mut popover = popover_box("slash-popover", None, t);
         for cmd in suggestions {
             let cmd_name = cmd.name.to_owned();
             popover = popover.child(
-                row()
-                    .key(format!("slash-{}", cmd.name.trim_start_matches('/')))
-                    .role("button")
-                    .label(cmd.name)
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::ROW)
-                    .px(sp(2.5))
-                    .py(sp(1.5))
-                    .center_y()
-                    .justify_between()
-                    .gap(sp(2.0))
-                    .radius(radius::CONTROL)
-                    .hover_fill(t.card)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |state: &mut RuneShellState| {
+                popover_option(
+                    format!("slash-{}", cmd.name.trim_start_matches('/')),
+                    cmd.name,
+                    false,
+                    t,
+                    move |state| {
                         state.apply(ShellAction::ApplySlashCommand(
                             cmd_name.clone(),
                         ));
-                    })
-                    .child(
-                        text(cmd.hint)
-                            .font(text_style(Type::TOOL))
-                            .color(t.accent_text)
-                            .truncate(),
-                    )
-                    .child(
-                        text(cmd.summary)
-                            .font(text_style(Type::CAPTION))
-                            .color(t.muted)
-                            .truncate(),
-                    ),
+                    },
+                )
+                .child(
+                    text(cmd.hint)
+                        .font(text_style(Type::TOOL))
+                        .color(t.accent_text)
+                        .truncate(),
+                )
+                .child(
+                    text(cmd.summary)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .truncate(),
+                ),
             );
         }
         container = container.child(popover);
     }
 
-    if s.composer_popover
-        .is(crate::machines::ComposerPopover::Model)
-        && !s.models.is_empty()
-    {
-        let mut picker = col()
-            .key("model-picker-popover")
-            .w_full()
-            .min_w(0.0)
-            .max_h(260.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            });
-
+    if s.composer_popover.is(ComposerPopover::Model) && !s.models.is_empty() {
+        let mut picker = popover_box("model-picker-popover", Some(260.0), t);
         for m in &s.models {
             let id = m.id.clone();
             let active = m.active;
             picker = picker.child(
-                row()
-                    .key(format!("pick-model-{}", m.id))
-                    .role("button")
-                    .label(m.id.clone())
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::ROW)
-                    .px(sp(2.5))
-                    .py(sp(1.5))
-                    .center_y()
-                    .justify_between()
-                    .gap(sp(2.0))
-                    .radius(radius::CONTROL)
-                    .fill(if active {
-                        t.card
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .hover_fill(t.card)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |state: &mut RuneShellState| {
+                popover_option(
+                    format!("pick-model-{}", m.id),
+                    m.id.clone(),
+                    active,
+                    t,
+                    move |state| {
                         state.apply(ShellAction::ActivateModel(id.clone()));
-                    })
-                    .child(
-                        text(&m.id)
-                            .font(text_style(Type::CONTROL))
-                            .color(if active { t.accent_text } else { t.text })
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(
-                        text(&m.provider)
-                            .font(text_style(Type::CAPTION))
-                            .color(t.muted)
-                            .shrink_by(0.0),
-                    ),
+                    },
+                )
+                .child(
+                    text(&m.id)
+                        .font(text_style(Type::CONTROL))
+                        .color(if active { t.accent_text } else { t.text })
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    text(&m.provider)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .shrink_by(0.0),
+                ),
             );
         }
         container = container.child(picker);
     }
 
-    if s.composer_popover
-        .is(crate::machines::ComposerPopover::Effort)
-    {
-        let mut picker = col()
-            .key("effort-picker-popover")
-            .w_full()
-            .min_w(0.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong);
+    if s.composer_popover.is(ComposerPopover::Effort) {
+        let mut picker = popover_box("effort-picker-popover", None, t);
         let efforts = [
             heiko_ui_state::models::Effort::Low,
             heiko_ui_state::models::Effort::Medium,
@@ -456,115 +454,61 @@ fn draw_composer(
             let active = s.selected_effort == effort;
             let label = effort.label();
             picker = picker.child(
-                row()
-                    .key(format!("pick-effort-{label}"))
-                    .role("button")
-                    .label(label)
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::ROW)
-                    .px(sp(2.5))
-                    .py(sp(1.5))
-                    .center_y()
-                    .justify_between()
-                    .radius(radius::CONTROL)
-                    .fill(if active {
-                        t.card
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .hover_fill(t.card)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |state: &mut RuneShellState| {
+                popover_option(
+                    format!("pick-effort-{label}"),
+                    label,
+                    active,
+                    t,
+                    move |state| {
                         state.apply(ShellAction::SetEffort(effort));
-                    })
-                    .child(
-                        text(label)
-                            .font(text_style(Type::CONTROL))
-                            .color(if active { t.accent_text } else { t.text }),
-                    ),
+                    },
+                )
+                .child(
+                    text(label)
+                        .font(text_style(Type::CONTROL))
+                        .color(if active { t.accent_text } else { t.text }),
+                ),
             );
         }
         container = container.child(picker);
     }
 
-    if has_speed_picker
-        && s.composer_popover
-            .is(crate::machines::ComposerPopover::Speed)
-    {
-        let mut picker = col()
-            .key("speed-picker-popover")
-            .w_full()
-            .min_w(0.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong);
+    if has_speed_picker && s.composer_popover.is(ComposerPopover::Speed) {
+        let mut picker = popover_box("speed-picker-popover", None, t);
         for speed in s.composer_speeds() {
             let active = s.selected_speed == speed;
             let label = speed.label();
             picker = picker.child(
-                row()
-                    .key(format!("pick-speed-{}", label.to_ascii_lowercase()))
-                    .role("button")
-                    .label(label)
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::ROW)
-                    .px(sp(2.5))
-                    .py(sp(1.5))
-                    .center_y()
-                    .justify_between()
-                    .radius(radius::CONTROL)
-                    .fill(if active {
-                        t.card
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .hover_fill(t.card)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |state: &mut RuneShellState| {
+                popover_option(
+                    format!("pick-speed-{}", label.to_ascii_lowercase()),
+                    label,
+                    active,
+                    t,
+                    move |state| {
                         state.apply(ShellAction::SetSpeed(speed));
+                    },
+                )
+                .child(
+                    text(label)
+                        .font(text_style(Type::CONTROL))
+                        .color(if active { t.accent_text } else { t.text }),
+                )
+                .child(
+                    text(if speed.is_standard() {
+                        "Default speed"
+                    } else {
+                        "Increased usage"
                     })
-                    .child(
-                        text(label)
-                            .font(text_style(Type::CONTROL))
-                            .color(if active { t.accent_text } else { t.text }),
-                    )
-                    .child(
-                        text(if speed.is_standard() {
-                            "Default speed"
-                        } else {
-                            "Increased usage"
-                        })
-                        .font(text_style(Type::CAPTION))
-                        .color(t.muted),
-                    ),
+                    .font(text_style(Type::CAPTION))
+                    .color(t.muted),
+                ),
             );
         }
         container = container.child(picker);
     }
 
-    if s.composer_popover
-        .is(crate::machines::ComposerPopover::Issue)
-        && is_new
-    {
-        let mut picker = col()
-            .key("issue-picker-popover")
-            .w_full()
-            .min_w(0.0)
-            .max_h(240.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            });
+    if s.composer_popover.is(ComposerPopover::Issue) && is_new {
+        let mut picker = popover_box("issue-picker-popover", Some(240.0), t);
         let (picked, project) = s.with_workspace(|ws| {
             (
                 ws.new_run_issue().map(str::to_owned),
@@ -573,33 +517,20 @@ fn draw_composer(
         });
         let none_active = picked.is_none();
         picker = picker.child(
-            row()
-                .key("pick-issue-none")
-                .role("button")
-                .label("No issue")
-                .focusable(true)
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::ROW)
-                .px(sp(2.5))
-                .py(sp(1.5))
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(if none_active {
-                    t.card
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .hover_fill(t.card)
-                .cursor(Cursor::Pointer)
-                .on_press(|state: &mut RuneShellState| {
+            popover_option(
+                "pick-issue-none",
+                "No issue",
+                none_active,
+                t,
+                |state| {
                     state.apply(ShellAction::SelectIssue(None));
-                })
-                .child(
-                    text("No issue").font(text_style(Type::CONTROL)).color(
-                        if none_active { t.accent_text } else { t.text },
-                    ),
-                ),
+                },
+            )
+            .child(
+                text("No issue")
+                    .font(text_style(Type::CONTROL))
+                    .color(if none_active { t.accent_text } else { t.text }),
+            ),
         );
         // Only the active project's issues: a pick is that project's.
         if let Some(project) = project {
@@ -609,45 +540,30 @@ fn draw_composer(
                     let id = issue.id.clone();
                     let active = picked.as_deref() == Some(id.as_str());
                     picker = picker.child(
-                        row()
-                            .key(format!("pick-issue-{}", issue.id))
-                            .role("button")
-                            .label(issue.title.clone())
-                            .focusable(true)
-                            .w_full()
-                            .min_w(0.0)
-                            .min_h(size::ROW)
-                            .px(sp(2.5))
-                            .py(sp(1.5))
-                            .center_y()
-                            .justify_between()
-                            .gap(sp(2.0))
-                            .radius(radius::CONTROL)
-                            .fill(if active {
-                                t.card
-                            } else {
-                                rune::Color::TRANSPARENT
-                            })
-                            .hover_fill(t.card)
-                            .cursor(Cursor::Pointer)
-                            .on_press(move |state: &mut RuneShellState| {
+                        popover_option(
+                            format!("pick-issue-{}", issue.id),
+                            issue.title.clone(),
+                            active,
+                            t,
+                            move |state| {
                                 state.apply(ShellAction::SelectIssue(Some(
                                     id.clone(),
                                 )));
-                            })
-                            .child(
-                                text(&issue.title)
-                                    .font(text_style(Type::CONTROL))
-                                    .color(if active {
-                                        t.accent_text
-                                    } else {
-                                        t.text
-                                    })
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            )
-                            .child(pieces::mono_pill(&issue.id, t)),
+                            },
+                        )
+                        .child(
+                            text(&issue.title)
+                                .font(text_style(Type::CONTROL))
+                                .color(if active {
+                                    t.accent_text
+                                } else {
+                                    t.text
+                                })
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(pieces::mono_pill(&issue.id, t)),
                     );
                 }
             }
@@ -655,41 +571,19 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    if s.composer_popover
-        .is(crate::machines::ComposerPopover::Mention)
+    if s.composer_popover.is(ComposerPopover::Mention)
         && !s.repositories.is_empty()
     {
-        let mut picker = col()
-            .key("mention-popover")
-            .w_full()
-            .min_w(0.0)
-            .max_h(200.0)
-            .padding(sp(1.5))
-            .gap(sp(0.5))
-            .radius(radius::BOX)
-            .fill(t.raised)
-            .border(size::LINE, t.border_strong)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            });
+        let mut picker = popover_box("mention-popover", Some(200.0), t);
         for repo in s.repositories.iter().take(12) {
             let repo_name = repo.name.clone();
             picker = picker.child(
-                row()
-                    .key(format!("mention-repo-{}", repo.name))
-                    .role("button")
-                    .label(repo.name.clone())
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::ROW)
-                    .px(sp(2.5))
-                    .py(sp(1.5))
-                    .center_y()
-                    .radius(radius::CONTROL)
-                    .hover_fill(t.card)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |state: &mut RuneShellState| {
+                popover_option(
+                    format!("mention-repo-{}", repo.name),
+                    repo.name.clone(),
+                    false,
+                    t,
+                    move |state| {
                         let cur = state.composer.text.to_owned();
                         let next = if cur.ends_with('@') {
                             format!("{cur}{repo_name} ")
@@ -700,13 +594,14 @@ fn draw_composer(
                         };
                         state.set_composer_text(next);
                         state.composer_popover.close();
-                    })
-                    .child(
-                        text(format!("@{}", repo.name))
-                            .font(text_style(Type::CONTROL))
-                            .color(t.text)
-                            .truncate(),
-                    ),
+                    },
+                )
+                .child(
+                    text(format!("@{}", repo.name))
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text)
+                        .truncate(),
+                ),
             );
         }
         container = container.child(picker);
@@ -823,48 +718,31 @@ fn draw_composer(
         col().w_full().min_w(0.0).child(chips).child(field)
     };
 
-    let model_btn = pieces::word(&model, t)
-        .key("composer-model-picker")
-        .role("button")
-        .label(model.clone())
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover_fill(t.card)
-        .on_press(|state: &mut RuneShellState| {
-            state.apply(ShellAction::ToggleComposerPopover(
-                crate::machines::ComposerPopover::Model,
-            ));
-        });
-
+    let model_btn = picker_word_btn(
+        "composer-model-picker",
+        &model,
+        model.clone(),
+        ComposerPopover::Model,
+        t,
+    );
     let effort_label = s.selected_effort.label();
-    let effort_btn = pieces::word(effort_label, t)
-        .key("composer-effort-picker")
-        .role("button")
-        .label(effort_label)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover_fill(t.card)
-        .on_press(|state: &mut RuneShellState| {
-            state.apply(ShellAction::ToggleComposerPopover(
-                crate::machines::ComposerPopover::Effort,
-            ));
-        });
-
+    let effort_btn = picker_word_btn(
+        "composer-effort-picker",
+        effort_label,
+        effort_label,
+        ComposerPopover::Effort,
+        t,
+    );
     let issue_label = s
         .with_workspace(|ws| ws.new_run_issue().map(str::to_owned))
         .unwrap_or_else(|| "no issue".to_owned());
-    let issue_btn = pieces::word(&issue_label, t)
-        .key("composer-issue-picker")
-        .role("button")
-        .label(issue_label)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover_fill(t.card)
-        .on_press(|state: &mut RuneShellState| {
-            state.apply(ShellAction::ToggleComposerPopover(
-                crate::machines::ComposerPopover::Issue,
-            ));
-        });
+    let issue_btn = picker_word_btn(
+        "composer-issue-picker",
+        &issue_label,
+        issue_label.clone(),
+        ComposerPopover::Issue,
+        t,
+    );
 
     let mut sentence = if is_new {
         vec![
@@ -883,46 +761,31 @@ fn draw_composer(
     };
     if has_speed_picker {
         let speed_label = s.selected_speed.label();
-        sentence.push(Phrase::Word(
-            pieces::word(speed_label, t)
-                .key("composer-speed-picker")
-                .role("button")
-                .label(format!("Speed: {speed_label}"))
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .hover_fill(t.card)
-                .on_press(|state: &mut RuneShellState| {
-                    state.apply(ShellAction::ToggleComposerPopover(
-                        crate::machines::ComposerPopover::Speed,
-                    ));
-                }),
-        ));
+        sentence.push(Phrase::Word(picker_word_btn(
+            "composer-speed-picker",
+            speed_label,
+            format!("Speed: {speed_label}"),
+            ComposerPopover::Speed,
+            t,
+        )));
     }
     let sentence = pieces::with_sentence(sentence, t);
 
     let hints = vec![
-        pieces::kbd("@", t)
-            .key("composer-mention-btn")
-            .role("button")
-            .label("Mention")
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .on_press(|state: &mut RuneShellState| {
-                state.apply(ShellAction::ToggleComposerPopover(
-                    crate::machines::ComposerPopover::Mention,
-                ));
-            }),
-        pieces::kbd("/", t)
-            .key("composer-slash-btn")
-            .role("button")
-            .label("Slash commands")
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .on_press(|state: &mut RuneShellState| {
-                state.apply(ShellAction::ToggleComposerPopover(
-                    crate::machines::ComposerPopover::Slash,
-                ));
-            }),
+        hint_kbd_btn(
+            "@",
+            "composer-mention-btn",
+            "Mention",
+            ComposerPopover::Mention,
+            t,
+        ),
+        hint_kbd_btn(
+            "/",
+            "composer-slash-btn",
+            "Slash commands",
+            ComposerPopover::Slash,
+            t,
+        ),
     ];
 
     let btn_sz = if layout.is_phone() {
@@ -1063,7 +926,7 @@ fn workspace_run_footer_for(
     } else {
         let placeholder =
             answer_placeholder.as_deref().unwrap_or("Steer the run");
-        composer_bar(
+        draw_composer(
             s,
             layout,
             "Send",
@@ -1074,6 +937,10 @@ fn workspace_run_footer_for(
                 ComposerLook::Run
             },
             t,
+            None,
+            None,
+            true,
+            heiko_ui_client::composer::Mode::Run,
         )
     };
 
