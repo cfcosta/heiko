@@ -8,24 +8,47 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	if kind.kind == "heading" then
 		return ui.style(ui.text(entry.label), {text = "heading"})
 	end
-	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), "open"), {
+	local style: heiko.Style = {
 		selected = entry.selected,
-	})
+	}
+	local trailing_detail = entry.detail
+	if kind.kind == "run" then
+		style.mark = kind.status
+		trailing_detail = nil
+	elseif entry.label == "New run" then
+		style.icon = "plus"
+		if trailing_detail then
+			local keys = string.gsub(trailing_detail, "%+", " ")
+			style.kbd = string.lower(keys)
+			trailing_detail = nil
+		end
+	elseif entry.label == "Search" then
+		style.icon = "search"
+		if trailing_detail then
+			local keys = string.gsub(trailing_detail, "%+", " ")
+			style.kbd = string.lower(keys)
+			trailing_detail = nil
+		end
+	elseif entry.label == "Inbox" and trailing_detail then
+		style.badge = trailing_detail
+		trailing_detail = nil
+	end
+	local open = ui.style(ui.button(entry.label, bind({kind = "open", row = entry.id}), "open"), style)
 	local pieces: {heiko.Piece} = {open}
 	if kind.kind == "run" then
 		if kind.child then
-			table.insert(pieces, 1, ui.text("↳"))
+			table.insert(pieces, 1, ui.style(ui.text("  "), {text = "caption"}))
 		end
-		table.insert(pieces, ui.style(ui.text(kind.status), {text = "caption"}))
 		if kind.collapsed ~= nil then
 			local verb = if kind.collapsed then "Expand" else "Collapse"
 			local glyph = if kind.collapsed then "▸" else "▾"
 			table.insert(pieces, ui.style(ui.button(glyph, bind({kind = "toggle_group", row = entry.id}), "toggle"), {
 				accessible_name = verb .. " runs under " .. entry.label,
+				variant = "ghost",
 			}))
 		end
-	elseif entry.detail then
-		table.insert(pieces, ui.style(ui.text(entry.detail), {text = "caption"}))
+	elseif trailing_detail then
+		table.insert(pieces, ui.style(ui.text(trailing_detail), {text = "caption"}))
 	end
 	return ui.style(ui.row(pieces), {spacing = "small"})
 end

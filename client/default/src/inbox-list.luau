@@ -62,12 +62,20 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	end
 	local function tab(label: string, count: number, done: boolean): heiko.Piece
 		local key = if done then "done" else "waiting"
-		local name = if inbox.loaded or count > 0 then string.format("%s (%d)", label, count) else label
-		local control = ui.button(name, nav.inbox({kind = "tab", done = done}), key)
-		return ui.style(control, {selected = inbox.showing_done == done})
+		local tab_style: heiko.Style = {
+			selected = inbox.showing_done == done,
+			variant = "tab",
+		}
+		if not done and (inbox.loaded or count > 0) then
+			tab_style.badge = tostring(count)
+		end
+		return ui.style(ui.button(label, nav.inbox({kind = "tab", done = done}), key), tab_style)
 	end
 	local tabs = ui.row({tab("Waiting", inbox.waiting, false), tab("Done", inbox.done, true)})
-	local new_run = ui.style(ui.button("New run", nav.inbox({kind = "new_run"}), "new-run"), {tone = "info"})
+	local new_run = ui.style(ui.button("New run", nav.inbox({kind = "new_run"}), "new-run"), {
+		icon = "plus",
+		variant = "secondary",
+	})
 	local header = if compact then tabs else ui.row({tabs, new_run})
 	local source: heiko.VirtualSource = {
 		key = if inbox.showing_done then "inbox-done" else "inbox-waiting",

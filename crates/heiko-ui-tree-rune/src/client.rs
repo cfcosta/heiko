@@ -14,6 +14,7 @@ use heiko_ui_client::{
     plan::{
         Alignment,
         BindingRef,
+        ButtonVariant,
         GraphTone,
         MountToken,
         Node,
@@ -26,9 +27,14 @@ use heiko_ui_client::{
         graph_control_key,
     },
 };
-use heiko_ui_data::theme::{Palette, Type, radius, size};
+use heiko_ui_data::theme::{IconSize, Palette, Type, radius, size};
+use heiko_ui_kit_rune::{
+    assets::{Icon, State, icon as kit_icon},
+    pieces::{self, SquareLook},
+    theme::Theme,
+};
 use heiko_ui_plugin::tree::{GraphNode, Tone};
-use rune::{Cursor, El, Tx, col, el, row};
+use rune::{Cursor, El, Tx, col, el, row, spacer};
 
 use crate::{
     render::draw_badge_with_ink,
@@ -298,6 +304,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 rail,
                 content,
             } => {
+                let outer_desktop = !self.compact && chrome == Chrome::Main;
                 let rail_structural = is_structural_pane(rail);
                 let rail_el =
                     self.node(rail, Chrome::Rail, controls, input, shortcuts)?;
@@ -317,13 +324,19 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .min_w(0.)
                     .min_h(0.)
                     .shrink_by(0.)
-                    .fill(to_rune_color(palette.panel))
-                    .border_sides(
+                    .fill(to_rune_color(if outer_desktop {
+                        palette.bg
+                    } else {
+                        palette.panel
+                    }));
+                if !outer_desktop {
+                    rail_box = rail_box.border_sides(
                         [0.0, size::LINE, 0.0, 0.0],
-                        to_rune_color(palette.rule),
+                        to_rune_color(palette.hairline),
                     );
+                }
                 if !rail_structural {
-                    rail_box = rail_box.px(sp(2.5)).py(sp(2.5));
+                    rail_box = rail_box.px(sp(3.0)).py(sp(2.5));
                 }
                 let mut content_box = col()
                     .key("client-split-content")
@@ -332,13 +345,29 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .min_w(0.)
                     .min_h(0.)
                     .grow(1.)
-                    .fill(to_rune_color(palette.bg));
+                    .fill(to_rune_color(if outer_desktop {
+                        palette.panel
+                    } else {
+                        palette.bg
+                    }));
+                if outer_desktop {
+                    content_box = content_box
+                        .my(sp(2.0))
+                        .mr(sp(2.0))
+                        .radius(radius::LARGE)
+                        .clip_rounded(radius::LARGE)
+                        .border(size::LINE, to_rune_color(palette.border));
+                }
                 if !content_structural {
                     content_box = content_box
                         .px(sp(if self.compact { 4.0 } else { 6.0 }))
                         .py(sp(if self.compact { 3.5 } else { 5.0 }));
                 }
-                fill_pane(row())
+                let mut split = fill_pane(row());
+                if outer_desktop {
+                    split = split.fill(to_rune_color(palette.bg));
+                }
+                split
                     .child(rail_box.child(fill_pane(rail_el)))
                     .child(content_box.child(fill_pane(content_el)))
             }
@@ -443,17 +472,31 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         self.control(*binding, key, None, controls)?;
                     (id, Some(handle))
                 };
+                let theme = Theme::heiko();
                 let selected = style.selected == Some(true);
-                let is_primary =
-                    !disabled && style.tone == Some(GraphTone::Info);
-                let is_danger = !disabled && style.tone == Some(GraphTone::Bad);
+                let variant = style.variant;
+                let is_primary = !disabled
+                    && (variant == Some(ButtonVariant::Primary)
+                        || (variant.is_none()
+                            && style.tone == Some(GraphTone::Info)));
+                let is_danger = !disabled
+                    && (variant == Some(ButtonVariant::Danger)
+                        || (variant.is_none()
+                            && style.tone == Some(GraphTone::Bad)));
+                let is_chip = variant == Some(ButtonVariant::Chip);
+                let is_tab = variant == Some(ButtonVariant::Tab);
+                let is_secondary = variant == Some(ButtonVariant::Secondary);
+                let is_ghost = variant == Some(ButtonVariant::Ghost);
                 let quiet = to_rune_color(if disabled {
                     palette.muted
                 } else if is_primary || selected {
                     palette.bright
                 } else if is_danger {
                     palette.red
-                } else if matches!(chrome, Chrome::Header | Chrome::Footer) {
+                } else if matches!(chrome, Chrome::Header | Chrome::Footer)
+                    || is_ghost
+                    || is_tab
+                {
                     palette.text_soft
                 } else {
                     palette.text
@@ -463,23 +506,125 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else {
                     tint(quiet).unwrap_or(quiet)
                 };
+                let leading_mark = style
+                    .mark
+                    .as_deref()
+                    .and_then(|name| named_mark(name, &theme));
+                let leading_icon =
+                    style.icon.as_deref().and_then(named_icon).map(|glyph| {
+                        let icon_ink = if chrome == Chrome::Footer && selected {
+                            to_rune_color(palette.accent_text)
+                        } else if is_primary {
+                            ink
+                        } else {
+                            to_rune_color(if selected {
+                                palette.bright
+                            } else {
+                                palette.text_soft
+                            })
+                        };
+                        let icon_sz = if chrome == Chrome::Footer {
+                            IconSize::XLARGE
+                        } else {
+                            IconSize::BASE
+                        };
+                        kit_icon(glyph, icon_sz, icon_ink)
+                    });
+                let trailing_badge = style
+                    .badge
+                    .as_deref()
+                    .map(|count| pieces::badge(count, true, &theme));
+                let trailing_kbd =
+                    style.kbd.as_deref().map(|keys| pieces::kbd(keys, &theme));
                 let label_text =
                     text_styled(label.clone(), Type::LABEL, ink).truncate();
+                let body = if is_chip {
+                    pieces::project_square(
+                        label.clone(),
+                        if selected {
+                            SquareLook::Current
+                        } else {
+                            SquareLook::Dim
+                        },
+                        &theme,
+                    )
+                } else if chrome == Chrome::Footer
+                    && self.compact
+                    && leading_icon.is_some()
+                {
+                    let mut icon_row = row().center().gap(sp(1.0));
+                    if let Some(ic) = leading_icon {
+                        icon_row = icon_row.child(ic);
+                    }
+                    if let Some(bg) = trailing_badge {
+                        icon_row = icon_row.child(bg);
+                    }
+                    col().center().gap(sp(0.75)).child(icon_row).child(
+                        text_styled(
+                            label.clone(),
+                            Type::CAPTION,
+                            if selected {
+                                to_rune_color(palette.bright)
+                            } else {
+                                to_rune_color(palette.text_soft)
+                            },
+                        )
+                        .truncate(),
+                    )
+                } else if leading_mark.is_some()
+                    || leading_icon.is_some()
+                    || trailing_badge.is_some()
+                    || trailing_kbd.is_some()
+                {
+                    let mut content = row().center_y().gap(sp(2.0)).min_w(0.0);
+                    if chrome == Chrome::Rail {
+                        content = content.w_full();
+                    }
+                    if let Some(mark) = leading_mark {
+                        content = content.child(mark);
+                    }
+                    if let Some(ic) = leading_icon {
+                        content = content.child(ic);
+                    }
+                    if !label.is_empty() {
+                        content = content.child(label_text);
+                    }
+                    if chrome == Chrome::Rail
+                        && (trailing_badge.is_some() || trailing_kbd.is_some())
+                    {
+                        content = content.child(spacer());
+                    }
+                    if let Some(bg) = trailing_badge {
+                        content = content.child(bg);
+                    }
+                    if let Some(k) = trailing_kbd {
+                        content = content.child(k);
+                    }
+                    content
+                } else {
+                    label_text
+                };
+
                 let mut button = el()
                     .key(id)
                     .role("button")
                     .label(
                         style.accessible_name.as_ref().unwrap_or(label).clone(),
                     )
-                    .min_h(if self.compact {
+                    .min_w(0.0)
+                    .child(body);
+
+                if !is_chip {
+                    button = button.min_h(if self.compact {
                         size::BUTTON_TOUCH
                     } else {
                         size::BUTTON
-                    })
-                    .min_w(0.0)
-                    .child(label_text);
+                    });
+                }
 
-                if is_primary {
+                if is_chip {
+                    button = button.center().shrink_by(0.0).radius(radius::TAG);
+                } else if is_primary {
                     button = button
                         .px(sp(3.0))
                         .center()
@@ -501,6 +646,37 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     if !self.compact && chrome == Chrome::Main {
                         button = button.self_start();
                     }
+                } else if is_secondary {
+                    button = button
+                        .px(sp(3.0))
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::CONTROL)
+                        .fill(to_rune_color(palette.card))
+                        .border(
+                            size::LINE,
+                            to_rune_color(palette.border_strong),
+                        );
+                    if !self.compact && chrome == Chrome::Main {
+                        button = button.self_start();
+                    }
+                } else if is_tab {
+                    let b = button
+                        .px(sp(2.5))
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::CONTROL);
+                    button = if selected {
+                        b.fill(to_rune_color(palette.selected))
+                    } else {
+                        b
+                    };
+                } else if is_ghost {
+                    button = button
+                        .px(sp(2.0))
+                        .center()
+                        .shrink_by(0.0)
+                        .radius(radius::CONTROL);
                 } else {
                     button = match chrome {
                         Chrome::Rail => {
@@ -511,10 +687,6 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 .radius(radius::CONTROL);
                             if selected {
                                 b.fill(to_rune_color(palette.selected))
-                                    .border_sides(
-                                        [0.0, 0.0, 0.0, 2.0],
-                                        to_rune_color(palette.accent),
-                                    )
                             } else {
                                 b
                             }
@@ -529,10 +701,6 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             }
                             if selected {
                                 b.fill(to_rune_color(palette.selected))
-                                    .border_sides(
-                                        [2.0, 0.0, 0.0, 0.0],
-                                        to_rune_color(palette.accent),
-                                    )
                             } else {
                                 b
                             }
@@ -544,10 +712,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 .shrink_by(0.0)
                                 .radius(radius::CONTROL);
                             if selected {
-                                b.border_sides(
-                                    [0.0, 0.0, 2.0, 0.0],
-                                    to_rune_color(palette.accent),
-                                )
+                                b.fill(to_rune_color(palette.selected))
                             } else {
                                 b
                             }
@@ -763,7 +928,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
         let mut base = row().items_center();
-        if matches!(chrome, Chrome::Rail | Chrome::Footer) {
+        let header_split = chrome == Chrome::Header
+            && children.len() >= 2
+            && !is_tab_node(&children[0]);
+        if matches!(chrome, Chrome::Rail | Chrome::Footer) || header_split {
             base = base.w_full();
         }
         let base = match style.align {
@@ -782,7 +950,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             && !children.is_empty()
             && is_button_node(&children[0])
             && (children.len() == 1 || !is_button_node(&children[1]));
-        let mut rendered = Vec::with_capacity(children.len());
+        let mut rendered = Vec::with_capacity(children.len() + 1);
         for (index, node) in children.iter().enumerate() {
             let mut item =
                 self.node(node, chrome, controls, input, shortcuts)?;
@@ -790,6 +958,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 item = item.grow(1.0);
             }
             rendered.push(item);
+            if header_split && index == 0 {
+                rendered.push(spacer());
+            }
         }
         Ok(base.gap(sp(gap)).min_w(0.0).children(rendered))
     }
@@ -837,6 +1008,69 @@ fn is_button_node(node: &Node) -> bool {
         Node::Button { .. } => true,
         _ => false,
     }
+}
+
+fn is_tab_node(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Styled { style, content }
+            if style.variant == Some(ButtonVariant::Tab)
+                && matches!(content.as_ref(), Node::Button { .. })
+    )
+}
+
+fn named_icon(name: &str) -> Option<Icon> {
+    match name {
+        "plus" | "more" => Some(Icon::Plus),
+        "search" => Some(Icon::Search),
+        "runs" => Some(Icon::Runs),
+        "inbox" => Some(Icon::Target),
+        "issues" => Some(Icon::Text),
+        "back" => Some(Icon::Back),
+        "down" => Some(Icon::Down),
+        "chevron" => Some(Icon::Chevron),
+        "repo" => Some(Icon::Repo),
+        "plug" => Some(Icon::Plug),
+        "history" => Some(Icon::History),
+        "phone" => Some(Icon::Phone),
+        "question" | "ask" => Some(Icon::Question),
+        "land" => Some(Icon::Land),
+        "failed" => Some(Icon::Failed),
+        "check" => Some(Icon::Check),
+        "spinner" => Some(Icon::Spinner),
+        "clock" => Some(Icon::Clock),
+        "fork" => Some(Icon::Fork),
+        "close" => Some(Icon::Close),
+        "settings" => Some(Icon::Settings),
+        "memory" => Some(Icon::Memory),
+        "skill" => Some(Icon::Skill),
+        "terminal" => Some(Icon::Terminal),
+        "chat" => Some(Icon::Chat),
+        "send" => Some(Icon::Send),
+        _ => None,
+    }
+}
+
+fn named_mark(name: &str, t: &Theme) -> Option<El> {
+    if let Some(letters) = name.strip_prefix("project-filled:") {
+        return Some(pieces::project_square(letters, SquareLook::Filled, t));
+    }
+    if let Some(letters) = name.strip_prefix("project:") {
+        return Some(pieces::project_square(letters, SquareLook::Current, t));
+    }
+    let state = match name {
+        "running" | "working" => State::Working,
+        "ask" | "asks" | "waiting" => State::Asks,
+        "failed" | "error" => State::Failing,
+        "done" | "met" | "finished" => State::Met,
+        "landed" | "ready" | "ready_to_land" => State::ReadyToLand,
+        "stopped" | "idle" => State::Idle,
+        "held" | "paused" => State::Held,
+        "flagged" => State::Flagged,
+        "goal" => State::Goal,
+        _ => return None,
+    };
+    Some(pieces::status_icon(state, t))
 }
 
 fn graph_tone(tone: GraphTone) -> Tone {

@@ -5,6 +5,9 @@ local ui = heiko.ui
 local direnv_contributions = require("direnv-contributions")
 
 local function initials(name: string): string
+	if #name == 0 then
+		return "P"
+	end
 	local first = utf8.offset(name, 2)
 	local letter = if first then string.sub(name, 1, first - 1) else name
 	return string.upper(letter)
@@ -18,30 +21,39 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 		local active = window.navigation.project
 		for _, project in window.navigation.projects do
 			local selected = project.id == active
-			local title = if selected then project.name else initials(project.name)
-			local target = ui.style(ui.button(title, nav.project(project.id), "select:" .. project.id), {
-				accessible_name = project.name,
-				selected = selected,
-			})
+			local letter = initials(project.name)
 			if selected then
-				selected_btn = target
+				selected_btn = ui.style(ui.button(project.name, nav.project(project.id), "select:" .. project.id), {
+					accessible_name = project.name,
+					selected = true,
+					mark = "project:" .. letter,
+					variant = "ghost",
+				})
 			else
-				table.insert(others, target)
+				table.insert(
+					others,
+					ui.style(ui.button(letter, nav.project(project.id), "select:" .. project.id), {
+						accessible_name = project.name,
+						selected = false,
+						variant = "chip",
+					})
+				)
 			end
 		end
 	end
 	local add_btn = ui.style(ui.button("+", nav.open_overlay("project-create"), "project-create-open"), {
 		accessible_name = "Add project",
+		variant = "chip",
 	})
 	local header_row: {heiko.Piece} = {}
 	if selected_btn then
 		table.insert(header_row, selected_btn)
 	end
-	table.insert(header_row, add_btn)
-	local trigger_items: {heiko.Piece} = {ui.row(header_row)}
-	if #others > 0 then
-		table.insert(trigger_items, ui.row(others))
+	for _, other in others do
+		table.insert(header_row, other)
 	end
+	table.insert(header_row, add_btn)
+	local trigger_items: {heiko.Piece} = {ui.style(ui.row(header_row), {spacing = "small"})}
 	if not create_only and window.direnv_contributions ~= nil then
 		local direnv_menu = direnv_contributions.render_project_menu(window.direnv_contributions, nav)
 		if direnv_menu ~= nil then

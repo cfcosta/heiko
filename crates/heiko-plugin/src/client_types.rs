@@ -457,6 +457,11 @@ export type Style = {
     accessible_name: string?,
     disabled: boolean?,
     selected: boolean?,
+    icon: string?,
+    mark: string?,
+    kbd: string?,
+    badge: string?,
+    variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab")?,
 }
 type function ExactRowEditorInputs(projection, inputs)
     if projection:is("table") and inputs:is("table") then

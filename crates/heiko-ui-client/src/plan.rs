@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::ContractError;
 
 mod style;
-pub use style::{Alignment, Spacing, Style, TextHierarchy};
+pub use style::{Alignment, ButtonVariant, Spacing, Style, TextHierarchy};
 
 /// A key belongs to one sibling scope.
 #[derive(
@@ -645,12 +645,27 @@ impl Budget {
             ("accessible_name", style.accessible_name.is_none() || button),
             ("disabled", style.disabled.is_none() || button),
             ("selected", style.selected.is_none() || button),
+            ("icon", style.icon.is_none() || button || text),
+            ("mark", style.mark.is_none() || button || text),
+            ("kbd", style.kbd.is_none() || button),
+            ("badge", style.badge.is_none() || button),
+            ("variant", style.variant.is_none() || button),
         ] {
             if !valid {
                 return Err(error(
                     &format!("{path}.{field}"),
                     "style does not apply to this piece",
                 ));
+            }
+        }
+        for (field, value) in [
+            ("icon", style.icon.as_deref()),
+            ("mark", style.mark.as_deref()),
+            ("kbd", style.kbd.as_deref()),
+            ("badge", style.badge.as_deref()),
+        ] {
+            if let Some(text) = value {
+                self.charge(text, &format!("{path}.{field}"))?;
             }
         }
         if let Some(name) = style.accessible_name.as_deref() {
