@@ -51,7 +51,7 @@ local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bi
 	return ui.virtual_list(source, viewport)
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?): heiko.Piece
+local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, mcp_entry: heiko.Piece?): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then
@@ -62,6 +62,9 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 		table.insert(pieces, project_picker)
 	end
 	table.insert(pieces, rows(sidebar, viewport, navigation.sidebar, "desktop-sidebar"))
+	if mcp_entry then
+		table.insert(pieces, mcp_entry)
+	end
 	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 

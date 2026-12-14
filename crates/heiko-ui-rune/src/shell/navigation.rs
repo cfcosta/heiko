@@ -305,6 +305,11 @@ fn destination(
         | Effect::AgentPanel(_)
         | Effect::AgentWakes(_)
         | Effect::AgentKeys(_)
+        | Effect::AgentSettings(_)
+        | Effect::PluginDetails(_)
+        | Effect::PluginChats(_)
+        | Effect::McpContributions(_)
+        | Effect::ToolOutput(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
         | Effect::DismissOverlay(_) => {

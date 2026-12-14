@@ -2,6 +2,8 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local mcp_contributions = require("mcp-contributions")
+local tool_output = require("tool-output")
 
 local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
 	if mark == "failing" then
@@ -36,8 +38,23 @@ end
 local function render_row(
 	row: heiko.ToolStepRow,
 	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	children: heiko.RootChildren,
+	window: heiko.Window?
 ): heiko.Piece
+	if window ~= nil then
+		if window.tool_output ~= nil and tool_output.supports_tool(row.tool) then
+			local card = tool_output.find_card(window.tool_output, row.call_id)
+			if card ~= nil then
+				return tool_output.render_card(card, nav, children)
+			end
+		end
+		if window.mcp_contributions ~= nil then
+			local card = mcp_contributions.find_card(window.mcp_contributions, row.call_id)
+			if card ~= nil then
+				return mcp_contributions.render_card(card, window.mcp_contributions, nav)
+			end
+		end
+	end
 	local header_parts: { heiko.Piece } = {}
 
 	local mark_mount: heiko.Piece? = if row.mark_slot ~= nil then children[row.mark_slot] else nil
@@ -142,11 +159,12 @@ end
 local function render(
 	tools: heiko.TranscriptTools,
 	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	children: heiko.RootChildren,
+	window: heiko.Window?
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	for _, row in tools.rows do
-		table.insert(items, render_row(row, nav, children))
+		table.insert(items, render_row(row, nav, children, window))
 	end
 	return ui.style(ui.stack(items), { spacing = "small" })
 end

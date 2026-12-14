@@ -9,10 +9,13 @@ local issue_form = require("issue-edit-form")
 local mcp_summary = require("mcp-summary")
 local mcp_editor = require("mcp-editor")
 local mcp_actions = require("mcp-actions")
+local mcp_contributions = require("mcp-contributions")
 local agents_overview = require("agents-overview")
 local agents_notices = require("agents-notices")
 local agent_wakes = require("agent-wakes")
 local agent_keys = require("agent-keys")
+local agent_settings = require("agent-settings")
+local plugin_details = require("plugin-details")
 local sidebar = require("sidebar")
 local project_picker = require("project-picker")
 local phone_navigation = require("phone-navigation")
@@ -168,6 +171,12 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 			else nil
 		return agents_overview.render(window.agents_overview, window, navigation, children, notices_piece)
 	end
+	if window.agent_settings then
+		return agent_settings.render(window.agent_settings, window, navigation)
+	end
+	if window.plugin_details then
+		return plugin_details.render(window.plugin_details, window, navigation, children)
+	end
 	if window.settings then
 		local settings = window.settings
 		local slot = settings.slot
@@ -234,7 +243,10 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 		end
 	end
 	if window.sidebar then
-		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker), content)
+		local mcp_entry = if window.mcp_contributions ~= nil
+			then mcp_contributions.render_sidebar(window.mcp_contributions, navigation)
+			else nil
+		content = heiko.ui.split(sidebar.render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker, mcp_entry), content)
 	elseif window.phone_navigation and window.phone_drawer then
 		local drawer: heiko.Overlay
 		content, drawer = phone_navigation.render(window, navigation, content, picker, inspector_drawer_id)

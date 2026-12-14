@@ -139,6 +139,11 @@ pub enum Effect {
     AgentPanel(crate::agent_panel::Binding),
     AgentWakes(crate::agent_wakes::Binding),
     AgentKeys(crate::agent_keys::Binding),
+    AgentSettings(crate::agent_settings::Binding),
+    PluginDetails(crate::plugin_details::Binding),
+    PluginChats(crate::plugin_chats::Binding),
+    McpContributions(crate::mcp_contributions::Binding),
+    ToolOutput(crate::tool_output::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

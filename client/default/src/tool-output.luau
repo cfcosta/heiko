@@ -1,0 +1,300 @@
+--!strict
+
+local heiko = require("heiko")
+local ui = heiko.ui
+
+local PAGE_SIZE = 64
+
+local SUPPORTED_TOOLS: { [string]: boolean } = {
+	exec_command = true,
+	write_stdin = true,
+	read = true,
+	ls = true,
+	find = true,
+	grep = true,
+	artifact_read = true,
+}
+
+local function supports_tool(tool: string): boolean
+	return SUPPORTED_TOOLS[tool] == true
+end
+
+local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
+	if mark == "failing" then
+		return "bad"
+	elseif mark == "asks" then
+		return "warn"
+	elseif mark == "working" then
+		return "info"
+	end
+	return "neutral"
+end
+
+local function has_body(card: heiko.ToolOutputCard): boolean
+	return #card.lines > 0
+		or #card.matches > 0
+		or #card.names > 0
+		or #card.foot > 0
+		or card.total_lines > 0
+		or card.family == "unavailable"
+		or card.unavailable_reason ~= nil
+end
+
+local function page_count(card: heiko.ToolOutputCard): number
+	if card.total_lines <= 0 then
+		return 1
+	end
+	return math.ceil(card.total_lines / PAGE_SIZE)
+end
+
+local function render_receipt_fallback(card: heiko.ToolOutputCard): heiko.Piece?
+	if #card.receipt == 0 then
+		return nil
+	end
+	local parts: { string } = {}
+	local has_bad = false
+	local has_warn = false
+	local has_good = false
+	for _, part in card.receipt do
+		table.insert(parts, part.text)
+		if part.tone == "bad" then
+			has_bad = true
+		elseif part.tone == "warn" then
+			has_warn = true
+		elseif part.tone == "good" then
+			has_good = true
+		end
+	end
+	local tone: "neutral" | "good" | "warn" | "bad" | "info" = if has_bad
+		then "bad"
+		elseif has_warn then "warn"
+		elseif has_good then "good"
+		else "neutral"
+	return ui.style(ui.text(table.concat(parts, " · ")), { text = "caption", tone = tone })
+end
+
+local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
+	local sep = if item.matched then ":" else "-"
+	local prefix = item.path .. sep .. tostring(item.number) .. sep .. " "
+	local row_parts: { heiko.Piece } = {
+		ui.style(ui.text(prefix), { text = "caption", tone = "neutral" }),
+	}
+
+	if item.matched and #item.spans > 0 then
+		local text = item.text
+		local len = #text
+		local cursor = 1
+		for _, span in item.spans do
+			local start_idx = span[1]
+			local end_idx = span[2]
+			if
+				start_idx ~= nil
+				and end_idx ~= nil
+				and start_idx >= cursor
+				and start_idx <= end_idx
+				and end_idx <= len
+			then
+				if start_idx > cursor then
+					table.insert(
+						row_parts,
+						ui.style(ui.text(string.sub(text, cursor, start_idx - 1)), { text = "caption" })
+					)
+				end
+				table.insert(
+					row_parts,
+					ui.style(ui.text(string.sub(text, start_idx, end_idx)), { text = "caption", tone = "warn" })
+				)
+				cursor = end_idx + 1
+			end
+		end
+		if cursor <= len then
+			table.insert(row_parts, ui.style(ui.text(string.sub(text, cursor, len)), { text = "caption" }))
+		end
+	else
+		table.insert(row_parts, ui.style(ui.text(item.text), { text = "caption" }))
+	end
+
+	return ui.style(ui.row(row_parts), { spacing = "none", align = "center" })
+end
+
+local function render_body(card: heiko.ToolOutputCard, nav: heiko.Navigation): heiko.Piece
+	local sections: { heiko.Piece } = {}
+
+	local pages = page_count(card)
+	if pages > 1 then
+		local pager_parts: { heiko.Piece } = {
+			ui.style(
+				ui.text("Page " .. tostring(card.page + 1) .. " of " .. tostring(pages)),
+				{ text = "caption", tone = "neutral" }
+			),
+		}
+		if card.page > 0 then
+			table.insert(
+				pager_parts,
+				ui.button(
+					"Previous",
+					nav.tool_output({
+						kind = "set_page",
+						call_id = card.call_id,
+						page = card.page - 1,
+					}),
+					"tool-output-prev-" .. card.call_id
+				)
+			)
+		end
+		if card.page + 1 < pages then
+			table.insert(
+				pager_parts,
+				ui.button(
+					"Next",
+					nav.tool_output({
+						kind = "set_page",
+						call_id = card.call_id,
+						page = card.page + 1,
+					}),
+					"tool-output-next-" .. card.call_id
+				)
+			)
+		end
+		table.insert(sections, ui.style(ui.row(pager_parts), { spacing = "small", align = "center" }))
+	end
+
+	if card.family == "unavailable" then
+		local reason = card.unavailable_reason or "Tool output unavailable"
+		table.insert(sections, ui.style(ui.text(reason), { text = "caption", tone = "bad" }))
+	elseif card.family == "grep" then
+		if #card.matches == 0 then
+			table.insert(sections, ui.style(ui.text("No matches"), { text = "caption" }))
+		else
+			for _, item in card.matches do
+				table.insert(sections, render_match_line(item))
+			end
+		end
+	elseif card.family == "listing" or card.family == "find" then
+		if #card.names == 0 then
+			table.insert(sections, ui.style(ui.text("Empty"), { text = "caption" }))
+		else
+			for _, name in card.names do
+				table.insert(sections, ui.style(ui.text(name), { text = "caption" }))
+			end
+		end
+	else
+		if #card.lines == 0 then
+			if card.failed ~= nil and card.failed ~= "" then
+				table.insert(sections, ui.style(ui.text(card.failed), { text = "caption", tone = "bad" }))
+			elseif #card.foot == 0 then
+				table.insert(sections, ui.style(ui.text("No output"), { text = "caption" }))
+			end
+		else
+			for _, line in card.lines do
+				local label = if line.number ~= nil then tostring(line.number) .. " " .. line.text else line.text
+				local tone: "neutral" | "bad" = if line.bad then "bad" else "neutral"
+				table.insert(sections, ui.style(ui.text(label), { text = "caption", tone = tone }))
+			end
+		end
+	end
+
+	if #card.foot > 0 then
+		local foot_parts: { string } = {}
+		for _, part in card.foot do
+			table.insert(foot_parts, part)
+		end
+		table.insert(
+			sections,
+			ui.style(ui.text(table.concat(foot_parts, " · ")), { text = "caption", tone = "neutral" })
+		)
+	end
+
+	return ui.style(ui.stack(sections), { spacing = "none" })
+end
+
+local function render_card(
+	card: heiko.ToolOutputCard,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren?
+): heiko.Piece
+	local header_parts: { heiko.Piece } = {}
+
+	local mark_mount: heiko.Piece? = if children ~= nil and card.mark_slot ~= nil
+		then children[card.mark_slot]
+		else nil
+	if mark_mount ~= nil then
+		table.insert(header_parts, mark_mount)
+	elseif card.mark ~= "none" and card.mark ~= "" then
+		table.insert(header_parts, ui.style(ui.badge(card.mark), { tone = tone_for_mark(card.mark) }))
+	end
+
+	-- Tool verb and subject are strictly inert display text (never executable buttons).
+	table.insert(header_parts, ui.style(ui.text(card.tool), { text = "caption", tone = "info" }))
+	if card.subject ~= "" then
+		table.insert(header_parts, ui.style(ui.text(card.subject), { text = "body" }))
+	end
+
+	local receipt_mount: heiko.Piece? = if children ~= nil and card.receipt_slot ~= nil
+		then children[card.receipt_slot]
+		else nil
+	if receipt_mount ~= nil then
+		table.insert(header_parts, receipt_mount)
+	else
+		local fallback_receipt = render_receipt_fallback(card)
+		if fallback_receipt ~= nil then
+			table.insert(header_parts, fallback_receipt)
+		end
+	end
+
+	if has_body(card) then
+		local toggle_label = if card.expanded then "Hide" else "Show"
+		table.insert(
+			header_parts,
+			ui.style(
+				ui.button(
+					toggle_label,
+					nav.tool_output({ kind = "toggle_expand", call_id = card.call_id }),
+					"tool-output-toggle-" .. card.call_id
+				),
+				{ selected = card.expanded, accessible_name = toggle_label .. " " .. card.tool }
+			)
+		)
+	end
+
+	local sections: { heiko.Piece } = {
+		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
+	}
+
+	if card.expanded and has_body(card) then
+		table.insert(sections, render_body(card, nav))
+	end
+
+	return ui.style(ui.stack(sections), { spacing = "none" })
+end
+
+local function find_card(view: heiko.ToolOutput?, call_id: string): heiko.ToolOutputCard?
+	if view == nil then
+		return nil
+	end
+	for _, card in view.cards do
+		if card.call_id == call_id then
+			return card
+		end
+	end
+	return nil
+end
+
+local function render(
+	view: heiko.ToolOutput,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren?
+): heiko.Piece
+	local items: { heiko.Piece } = {}
+	for _, card in view.cards do
+		table.insert(items, render_card(card, nav, children))
+	end
+	return ui.style(ui.stack(items), { spacing = "small" })
+end
+
+return table.freeze({
+	render = render,
+	render_card = render_card,
+	find_card = find_card,
+	supports_tool = supports_tool,
+})

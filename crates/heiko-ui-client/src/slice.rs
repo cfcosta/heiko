@@ -603,6 +603,66 @@ define_client_slice!(
     luau_types: crate::agent_keys::LUAU_TYPES,
 );
 
+define_client_slice!(
+    AgentSettings,
+    mod: agent_settings,
+    effect: AgentSettings,
+    prop: "agent_settings",
+    key_prefix: "agent-settings",
+    view_type: "AgentSettings",
+    action_type: "AgentSettingsAction",
+    unavailable: "this Agents settings action is unavailable",
+    luau_types: crate::agent_settings::LUAU_TYPES,
+);
+
+define_client_slice!(
+    PluginDetails,
+    mod: plugin_details,
+    effect: PluginDetails,
+    prop: "plugin_details",
+    key_prefix: "plugin-details",
+    view_type: "PluginDetails",
+    action_type: "PluginDetailsAction",
+    unavailable: "this Plugin details action is unavailable",
+    luau_types: crate::plugin_details::LUAU_TYPES,
+);
+
+define_client_slice!(
+    PluginChats,
+    mod: plugin_chats,
+    effect: PluginChats,
+    prop: "plugin_chats",
+    key_prefix: "plugin-chats",
+    view_type: "PluginChats",
+    action_type: "PluginChatsAction",
+    unavailable: "this Plugin workspace action is unavailable",
+    luau_types: crate::plugin_chats::LUAU_TYPES,
+);
+
+define_client_slice!(
+    McpContributions,
+    mod: mcp_contributions,
+    effect: McpContributions,
+    prop: "mcp_contributions",
+    key_prefix: "mcp-contributions",
+    view_type: "McpContributions",
+    action_type: "McpContributionsAction",
+    unavailable: "this MCP contribution action is unavailable",
+    luau_types: crate::mcp_contributions::LUAU_TYPES,
+);
+
+define_client_slice!(
+    ToolOutput,
+    mod: tool_output,
+    effect: ToolOutput,
+    prop: "tool_output",
+    key_prefix: "tool-output",
+    view_type: "ToolOutput",
+    action_type: "ToolOutputAction",
+    unavailable: "this Tool output action is unavailable",
+    luau_types: crate::tool_output::LUAU_TYPES,
+);
+
 /// Invokes `$cb!(SliceType)` once for every slice migrated to [`ClientSlice`].
 #[macro_export]
 macro_rules! for_each_client_slice {
@@ -649,5 +709,10 @@ macro_rules! for_each_client_slice {
         $cb!($crate::slice::AgentPanel);
         $cb!($crate::slice::AgentWakes);
         $cb!($crate::slice::AgentKeys);
+        $cb!($crate::slice::AgentSettings);
+        $cb!($crate::slice::PluginDetails);
+        $cb!($crate::slice::PluginChats);
+        $cb!($crate::slice::McpContributions);
+        $cb!($crate::slice::ToolOutput);
     };
 }

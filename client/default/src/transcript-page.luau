@@ -55,7 +55,7 @@ local function render_row(
 	elseif item.kind == "tool" then
 		local tool_row = find_tool_row(window.transcript_tools, row.id)
 		if tool_row ~= nil then
-			return transcript_tools.render_row(tool_row, nav, children)
+			return transcript_tools.render_row(tool_row, nav, children, window)
 		end
 		local title = if item.subject ~= "" then item.verb .. " " .. item.subject else item.verb
 		local detail = if item.receipt ~= "" then item.status .. " · " .. item.receipt else item.status

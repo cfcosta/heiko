@@ -3,6 +3,7 @@ local ui = heiko.ui
 local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
 local agent_panel = require("agent-panel")
+local mcp_contributions = require("mcp-contributions")
 
 local function render(
 	chrome: heiko.RunChrome,
@@ -93,6 +94,13 @@ local function render(
 		local direnv_banner = direnv_contributions.render_banner(window.direnv_contributions, navigation)
 		if direnv_banner ~= nil then
 			table.insert(items, direnv_banner)
+		end
+	end
+
+	if window.mcp_contributions ~= nil then
+		local mcp_status = mcp_contributions.render_status(window.mcp_contributions, navigation)
+		if mcp_status ~= nil then
+			table.insert(items, mcp_status)
 		end
 	end
 
