@@ -1482,6 +1482,7 @@ impl Host {
         let child_notes = notes.clone();
         let child_policy = sub_policy.clone();
         let child_project_note = entering::project_note(&repos);
+        let parent_workspace_dir = workspace.dir();
         let spawn = Spawn::with_policy(
             workspace.clone(),
             agents,
@@ -1495,13 +1496,13 @@ impl Host {
                         return Box::pin(std::future::ready(Err(error)));
                     }
                 };
-                let agent = for_model(&choice, child.as_ref(), None).tool(
-                    RefusingSpawn::with_policy(
+                let agent = for_model(&choice, child.as_ref(), None)
+                    .crew_mirror_dir(parent_workspace_dir.clone())
+                    .tool(RefusingSpawn::with_policy(
                         &child_notes,
                         &refused,
                         &child_policy,
-                    ),
-                );
+                    ));
                 // A sub-agent is not woken: it ends and lands.
                 let services = child_services(child.as_ref(), None, None);
                 let registered = registered_for_spawn.clone();

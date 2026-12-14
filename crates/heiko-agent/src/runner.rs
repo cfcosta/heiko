@@ -66,6 +66,7 @@ use crate::{
     agent::Compacted,
     context::{
         estimate_context_tokens,
+        estimate_message_tokens,
         estimate_tokens_after_rewrite,
         estimate_turn_context_tokens,
         is_context_overflow,
@@ -226,6 +227,9 @@ pub struct Turns {
     started_at: Timestamp,
     own: Usage,
     transcript: Vec<Message>,
+    /// Transcript sent on the previous turn's request, used to compute
+    /// prefix-cache invalidation across consecutive turns.
+    previous_request_transcript: Option<Vec<Message>>,
     turn: u32,
     /// The turns of this start, for limits: a resumed run gets a fresh
     /// budget.
@@ -330,6 +334,7 @@ impl Runner {
             started_at,
             own,
             transcript,
+            previous_request_transcript: None,
             turn: self.turns_before,
             taken: 0,
             continuations: 0,
@@ -350,6 +355,7 @@ impl Runner {
         let Turns {
             own,
             transcript,
+            previous_request_transcript,
             continuations,
             ..
         } = turns;
@@ -361,6 +367,10 @@ impl Runner {
 
         self.choose_effort(transcript, turn).await;
         self.mirror_context(transcript).await;
+        let mut prefix_invalidated = previous_request_transcript
+            .as_deref()
+            .map(|prev| prefix_invalidated_tokens(prev, transcript))
+            .filter(|&tokens| tokens > 0);
         let (mut message, mut ended, mut spent) =
             self.respond(transcript, turn).await;
         let overflow = ended.class() == Class::ContextOverflow
@@ -376,6 +386,10 @@ impl Runner {
                     // The response that overflowed was paid for too.
                     spent += &message.usage;
                     self.mirror_context(transcript).await;
+                    prefix_invalidated = previous_request_transcript
+                        .as_deref()
+                        .map(|prev| prefix_invalidated_tokens(prev, transcript))
+                        .filter(|&tokens| tokens > 0);
                     let retried;
                     (message, ended, retried) =
                         self.respond(transcript, turn).await;
@@ -399,6 +413,7 @@ impl Runner {
                 }
             }
         }
+        *previous_request_transcript = Some(transcript.clone());
         // What the turn paid: its response and every attempt before it.
         let base_len = transcript.len();
         let mut paid = spent;
@@ -440,6 +455,7 @@ impl Runner {
                 &message.usage,
                 own,
                 elapsed_ms,
+                prefix_invalidated,
             );
         }
         if symbolic_handles.is_empty() {
@@ -773,6 +789,7 @@ impl Runner {
     /// Attaches a 1-line resource meter onto the last tool result of `new`,
     /// keeping `content` pure for UI cards while exposing turn, context fill,
     /// cache hit rate, cost, and elapsed time to the model.
+    #[allow(clippy::too_many_arguments)]
     fn attach_meter(
         &self,
         transcript: &[Message],
@@ -781,6 +798,7 @@ impl Runner {
         turn_usage: &Usage,
         own: &Usage,
         elapsed_ms: u64,
+        prefix_invalidated: Option<u64>,
     ) {
         if !matches!(new.last(), Some(Message::ToolResult(_))) {
             return;
@@ -796,7 +814,13 @@ impl Runner {
             .then(|| (turn_usage.cache_read * 100 + prompt_in / 2) / prompt_in);
         let cost_usd = self.total(own).cost.total;
         let meter = format_meter(
-            turn, ctx_tokens, window, cached_pct, cost_usd, elapsed_ms,
+            turn,
+            ctx_tokens,
+            window,
+            cached_pct,
+            prefix_invalidated,
+            cost_usd,
+            elapsed_ms,
         );
         if let Some(Message::ToolResult(last)) = new.last_mut() {
             last.meter = Some(meter);
@@ -905,12 +929,32 @@ pub fn turn_usage(usage: &Usage, turns: u32) -> TurnUsage {
 /// Plugins that failed at a seam, and why.
 type Failures = Vec<(Arc<str>, String)>;
 
+/// Estimates how many previously cached prefix tokens were invalidated between
+/// the previous request's transcript and the current one.
+///
+/// Returns `0` when `previous` is an exact prefix of `current` (normal
+/// append-only progression). When an earlier turn was edited or removed,
+/// returns the estimated token count of the invalidated suffix
+/// `previous[common_prefix..]`.
+pub fn prefix_invalidated_tokens(
+    previous: &[Message],
+    current: &[Message],
+) -> u64 {
+    let common = previous
+        .iter()
+        .zip(current.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    previous[common..].iter().map(estimate_message_tokens).sum()
+}
+
 /// Formats a compact 1-line resource meter for the model.
 pub fn format_meter(
     turn: u32,
     ctx_tokens: u64,
     window: Option<u64>,
     cached_pct: Option<u64>,
+    prefix_invalidated: Option<u64>,
     cost_usd: f64,
     elapsed_ms: u64,
 ) -> String {
@@ -928,6 +972,9 @@ pub fn format_meter(
     }
     if let Some(pct) = cached_pct {
         parts.push(format!("cached {pct}%"));
+    }
+    if let Some(invalidated) = prefix_invalidated.filter(|&n| n > 0) {
+        parts.push(format!("re-prefill +{}", fmt_meter_tokens(invalidated)));
     }
     if cost_usd > 0.0 {
         if cost_usd < 0.01 {
@@ -1394,5 +1441,55 @@ mod tests {
             check_rewrite(&transcript, &rewrite),
             Err(format!("tool call {} has no result", dropped.tool_call_id))
         );
+    }
+
+    #[test]
+    fn prefix_invalidated_tokens_reflects_early_vs_tail_edits() {
+        let m0 = user(&"a".repeat(400)); // 100 tokens
+        let m1 = user(&"b".repeat(4_000)); // 1000 tokens
+        let m2 = user(&"c".repeat(4_000)); // 1000 tokens
+        let prev = vec![m0.clone(), m1.clone(), m2.clone()];
+
+        // Normal append-only progression: 0 invalidated.
+        let appended = vec![m0.clone(), m1.clone(), m2.clone(), user("next")];
+        assert_eq!(prefix_invalidated_tokens(&prev, &appended), 0);
+
+        // Tail edit (turn 2 changed): only m2 (1000 tokens) invalidated.
+        let tail_edit = vec![m0.clone(), m1.clone(), user("edited tail")];
+        assert_eq!(prefix_invalidated_tokens(&prev, &tail_edit), 1_000);
+
+        // Early edit (turn 0 changed): all of prev (2100 tokens) invalidated.
+        let early_edit = vec![user("edited early"), m1, m2];
+        assert_eq!(prefix_invalidated_tokens(&prev, &early_edit), 2_100);
+    }
+
+    #[test]
+    fn format_meter_surfaces_re_prefill_only_when_prefix_invalidated() {
+        let clean =
+            format_meter(2, 10_000, Some(200_000), Some(80), None, 0.05, 2_000);
+        assert!(clean.contains("cached 80%"), "{clean}");
+        assert!(!clean.contains("re-prefill"), "{clean}");
+
+        let zero = format_meter(
+            2,
+            10_000,
+            Some(200_000),
+            Some(80),
+            Some(0),
+            0.05,
+            2_000,
+        );
+        assert!(!zero.contains("re-prefill"), "{zero}");
+
+        let dirty = format_meter(
+            3,
+            12_000,
+            Some(200_000),
+            Some(15),
+            Some(8_500),
+            0.12,
+            3_000,
+        );
+        assert!(dirty.contains("cached 15% | re-prefill +8.5k"), "{dirty}");
     }
 }

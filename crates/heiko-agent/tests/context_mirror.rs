@@ -193,3 +193,174 @@ fn malformed_mirror_edit_rolls_back_cleanly_and_emits_diagnostic() {
         );
     });
 }
+
+#[test]
+fn crew_mirror_dir_mirrors_live_context_into_parent_workspace() {
+    block_on(async {
+        let parent_dir = tempfile::tempdir().unwrap();
+        let child_dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+
+        let llm = ScriptedModel::new().turn(|t| t.text("sub-agent finished"));
+        let agent = Agent::new(llm)
+            .context_mirror_dir(child_dir.path())
+            .crew_mirror_dir(parent_dir.path());
+
+        let (_events, outcome) =
+            run_to_end(&agent, &store, "inspect module A").await;
+        assert_eq!(outcome.stop, StopReason::Stop);
+
+        let own =
+            std::fs::read_to_string(child_dir.path().join(MIRROR_REL_PATH))
+                .unwrap();
+        let crew = std::fs::read_to_string(
+            heiko_agent::context_mirror::crew_mirror_path(
+                parent_dir.path(),
+                &outcome.run.0,
+            ),
+        )
+        .unwrap();
+        assert_eq!(own, crew);
+        assert!(crew.contains("inspect module A"));
+        assert!(crew.contains("sub-agent finished"));
+    });
+}
+
+#[test]
+fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
+    block_on(async {
+        let work_dir = tempfile::tempdir().unwrap();
+        let art_dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+        let art_store =
+            heiko_artifacts::Bytes::new(art_dir.path(), Default::default())
+                .unwrap();
+
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "edit_mirror",
+                    json!({
+                        "content": "[[CTX_TURN 0 role=user]]\ncondensed task\n"
+                    }),
+                )
+            })
+            .turn(|t| t.text("done after archive"));
+
+        let agent = Agent::new(llm)
+            .context_mirror_dir(work_dir.path())
+            .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
+                art_store.clone(),
+            ))
+            .tool(edit_mirror_tool(work_dir.path().to_path_buf()));
+
+        let (_events, outcome) = run_to_end(
+            &agent,
+            &store,
+            "original verbose prompt with important detail ALPHA_99",
+        )
+        .await;
+        assert_eq!(outcome.stop, StopReason::Stop);
+
+        // Verify grant was persisted under `heiko-symbolic-io`.
+        let records = store
+            .records(&outcome.run.0, heiko_agent::symbolic_io::RECORD_PLUGIN)
+            .await
+            .unwrap();
+        let parsed: Vec<serde_json::Value> = records
+            .iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect();
+        let handles = heiko_agent::symbolic_io::fold_handles(&parsed);
+        assert_eq!(
+            handles.len(),
+            1,
+            "expected one archived handle: {handles:?}"
+        );
+        let handle = handles.values().next().unwrap();
+        assert_eq!(handle.source, "context_mirror_archive");
+        assert!(handle.handle.starts_with("art:"));
+
+        // Verify the archived artifact holds the exact pre-edit raw turn.
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let raw = art_store
+            .read_bytes(&handle.artifact, handle.artifact.size_bytes(), &cancel)
+            .unwrap();
+        let raw_text = String::from_utf8(raw).unwrap();
+        assert!(raw_text.contains("[[CTX_TURN 0 role=user]]"), "{raw_text}");
+        assert!(raw_text.contains("ALPHA_99"), "{raw_text}");
+
+        // Verify the Context rewrite details also record the archive handle.
+        let entries = store.transcript(&outcome.run.0).await.unwrap();
+        let has_handle_in_details = entries.iter().any(|entry| match entry {
+            Entry::Context { plugin, body, .. } if plugin == PLUGIN_NAME => {
+                body.contains(&handle.handle)
+            }
+            _ => false,
+        });
+        assert!(
+            has_handle_in_details,
+            "expected archive_handle in Entry::Context details"
+        );
+    });
+}
+
+#[test]
+fn early_mirror_edit_surfaces_re_prefill_in_next_turn_meter() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+
+        let noop_tool = FnTool::sync(
+            "noop",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            |_, _| Ok(ToolOutput::text("ok")),
+        );
+
+        let llm = ScriptedModel::new()
+            // Turn 1: edit turn 0 in `.heiko/context.md` (early prefix edit).
+            .turn(|t| {
+                t.tool_call(
+                    "edit_mirror",
+                    json!({
+                        "content": "[[CTX_TURN 0 role=user]]\nshort\n"
+                    }),
+                )
+            })
+            // Turn 2: call `noop` so a ToolResultMessage::meter is attached.
+            .turn(|t| t.tool_call("noop", json!({})))
+            // Turn 3: call `noop` again without editing (append-only, no re-prefill).
+            .turn(|t| t.tool_call("noop", json!({})))
+            .turn(|t| t.text("finished"));
+
+        let agent = Agent::new(llm)
+            .context_mirror_dir(dir.path())
+            .tool(edit_mirror_tool(dir.path().to_path_buf()))
+            .tool(noop_tool);
+
+        let (_events, outcome) =
+            run_to_end(&agent, &store, &"verbose_prefix ".repeat(400)).await;
+        assert_eq!(outcome.stop, StopReason::Stop);
+
+        let entries = store.transcript(&outcome.run.0).await.unwrap();
+        let meters: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Message { body, .. } => {
+                    match serde_json::from_str::<Message>(body).ok()? {
+                        Message::ToolResult(tr) => tr.meter,
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(meters.len(), 3, "{meters:?}");
+        // Turn 1: no previous turn -> no re-prefill.
+        assert!(!meters[0].contains("re-prefill"), "{}", meters[0]);
+        // Turn 2: turn 0 was edited at end of turn 1 -> re-prefill surfaced!
+        assert!(meters[1].contains("re-prefill +"), "{}", meters[1]);
+        // Turn 3: no edit between turn 2 and turn 3 -> no re-prefill.
+        assert!(!meters[2].contains("re-prefill"), "{}", meters[2]);
+    });
+}

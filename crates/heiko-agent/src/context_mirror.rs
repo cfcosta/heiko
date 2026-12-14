@@ -40,6 +40,24 @@ pub const PLUGIN_NAME: &str = "heiko-context-mirror";
 /// Relative path of the editable context mirror inside a run's working dir.
 pub const MIRROR_REL_PATH: &str = ".heiko/context.md";
 
+/// Relative directory under a parent run's working dir where spawned
+/// sub-agents mirror their live context read-only (`.heiko/crew/<id>/context.md`).
+pub const CREW_DIR_REL_PATH: &str = ".heiko/crew";
+
+/// Returns the live read-only crew mirror path for a sub-agent run inside its
+/// parent's workspace: `<parent_workspace>/.heiko/crew/<run_id>/context.md`.
+pub fn crew_mirror_path(
+    parent_workspace: impl AsRef<Path>,
+    run_id: &str,
+) -> PathBuf {
+    let safe_id = run_id.replace(['/', '\\'], "_");
+    parent_workspace
+        .as_ref()
+        .join(CREW_DIR_REL_PATH)
+        .join(safe_id)
+        .join("context.md")
+}
+
 const TURN_PREFIX: &str = "[[CTX_TURN ";
 const TOOL_CALL_PREFIX: &str = "[[CTX_TOOL_CALL ";
 const TOOL_CALL_END: &str = "[[/CTX_TOOL_CALL]]";
@@ -90,6 +108,9 @@ pub struct MirrorDiff {
 pub struct MirrorSync {
     pub rewrite: Rewrite,
     pub diff: MirrorDiff,
+    /// Indices into `base_transcript` for turns that were removed or modified
+    /// by this edit (sorted ascending), used for zero-loss archival.
+    pub archived_indices: Vec<usize>,
 }
 
 /// Outcome of checking `.heiko/context.md` at the end of a turn.
@@ -103,10 +124,13 @@ pub enum SyncOutcome {
     RolledBack(MirrorError),
 }
 
-/// Manages `.heiko/context.md` for a single run.
+/// Manages `.heiko/context.md` for a single run, with an optional secondary
+/// live read-only crew mirror (`.heiko/crew/<id>/context.md` in a parent
+/// workspace).
 #[derive(Debug, Clone)]
 pub struct ContextMirror {
     path: PathBuf,
+    crew_mirror_path: Option<PathBuf>,
     last_written: Option<String>,
 }
 
@@ -115,8 +139,17 @@ impl ContextMirror {
     pub fn new(working_dir: impl AsRef<Path>) -> Self {
         Self {
             path: working_dir.as_ref().join(MIRROR_REL_PATH),
+            crew_mirror_path: None,
             last_written: None,
         }
+    }
+
+    /// Configures a secondary live read-only mirror path (e.g.
+    /// `<parent_workspace>/.heiko/crew/<run_id>/context.md`) that receives
+    /// every snapshot written to `.heiko/context.md`.
+    pub fn with_crew_mirror_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.crew_mirror_path = Some(path.into());
+        self
     }
 
     /// Full path to `.heiko/context.md`.
@@ -124,20 +157,22 @@ impl ContextMirror {
         &self.path
     }
 
-    /// Writes `transcript` to `.heiko/context.md` and records the snapshot.
+    /// Optional secondary crew mirror path, if configured.
+    pub fn crew_mirror_path(&self) -> Option<&Path> {
+        self.crew_mirror_path.as_deref()
+    }
+
+    /// Writes `transcript` to `.heiko/context.md` (and to the secondary crew
+    /// mirror, if configured) and records the snapshot.
     pub async fn write(
         &mut self,
         transcript: &[Message],
     ) -> Result<(), MirrorError> {
         let rendered = render_transcript(transcript);
-        if let Some(parent) = self.path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| MirrorError::Io(e.to_string()))?;
+        write_mirror_file(&self.path, &rendered).await?;
+        if let Some(crew_path) = &self.crew_mirror_path {
+            write_mirror_file(crew_path, &rendered).await?;
         }
-        tokio::fs::write(&self.path, &rendered)
-            .await
-            .map_err(|e| MirrorError::Io(e.to_string()))?;
         self.last_written = Some(rendered);
         Ok(())
     }
@@ -209,6 +244,20 @@ impl ContextMirror {
             }
         }
     }
+}
+
+async fn write_mirror_file(
+    path: &Path,
+    content: &str,
+) -> Result<(), MirrorError> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| MirrorError::Io(e.to_string()))?;
+    }
+    tokio::fs::write(path, content)
+        .await
+        .map_err(|e| MirrorError::Io(e.to_string()))
 }
 
 /// Returns whether a content line would collide with a CLM delimiter and
@@ -297,6 +346,28 @@ fn render_input_blocks(blocks: &[InputBlock]) -> String {
     parts.join("\n")
 }
 
+fn write_turn(out: &mut String, index: usize, message: &Message) {
+    match message {
+        Message::User(_) => {
+            let _ = writeln!(out, "{TURN_PREFIX}{index} role=user]]");
+        }
+        Message::Assistant(_) => {
+            let _ = writeln!(out, "{TURN_PREFIX}{index} role=assistant]]");
+        }
+        Message::ToolResult(result) => {
+            let err_flag = if result.is_error { " error=true" } else { "" };
+            let _ = writeln!(
+                out,
+                "{TURN_PREFIX}{index} role=toolResult call_id={} tool={}{err_flag}]]",
+                result.tool_call_id, result.tool_name
+            );
+        }
+    }
+    let body = render_message_body(message);
+    out.push_str(&body);
+    out.push('\n');
+}
+
 /// Renders the live working transcript into the deterministic `.heiko/context.md`
 /// format using `[[CTX_TURN <index> role=<role>]]` delimiters.
 ///
@@ -304,25 +375,22 @@ fn render_input_blocks(blocks: &[InputBlock]) -> String {
 pub fn render_transcript(messages: &[Message]) -> String {
     let mut out = String::new();
     for (index, message) in messages.iter().enumerate() {
-        match message {
-            Message::User(_) => {
-                let _ = writeln!(out, "{TURN_PREFIX}{index} role=user]]");
-            }
-            Message::Assistant(_) => {
-                let _ = writeln!(out, "{TURN_PREFIX}{index} role=assistant]]");
-            }
-            Message::ToolResult(result) => {
-                let err_flag = if result.is_error { " error=true" } else { "" };
-                let _ = writeln!(
-                    out,
-                    "{TURN_PREFIX}{index} role=toolResult call_id={} tool={}{err_flag}]]",
-                    result.tool_call_id, result.tool_name
-                );
-            }
+        write_turn(&mut out, index, message);
+    }
+    out
+}
+
+/// Renders a subset of pre-edit turns with their original turn indices in the
+/// deterministic CLM format, for zero-loss archival into `heiko-artifacts`.
+pub fn render_archived_turns(
+    base_transcript: &[Message],
+    indices: &[usize],
+) -> String {
+    let mut out = String::new();
+    for &index in indices {
+        if let Some(message) = base_transcript.get(index) {
+            write_turn(&mut out, index, message);
         }
-        let body = render_message_body(message);
-        out.push_str(&body);
-        out.push('\n');
     }
     out
 }
@@ -894,6 +962,7 @@ pub fn apply_mirror_edit(
 ) -> Result<Option<MirrorSync>, MirrorError> {
     let parsed_turns = parse_turns(edited_markdown)?;
     let mut kept_indices: HashSet<usize> = HashSet::new();
+    let mut modified_indices: HashSet<usize> = HashSet::new();
     let mut edited_prefix: Vec<Message> =
         Vec::with_capacity(parsed_turns.len());
     let mut turns_modified = 0usize;
@@ -907,6 +976,7 @@ pub fn apply_mirror_edit(
         if matched_base {
             kept_indices.insert(turn.header.index);
             if modified {
+                modified_indices.insert(turn.header.index);
                 turns_modified += 1;
             }
         } else {
@@ -930,6 +1000,10 @@ pub fn apply_mirror_edit(
     if new_messages == full_before {
         return Ok(None);
     }
+
+    let archived_indices: Vec<usize> = (0..base_transcript.len())
+        .filter(|i| !kept_indices.contains(i) || modified_indices.contains(i))
+        .collect();
 
     let turns_removed =
         base_transcript.len().saturating_sub(kept_indices.len());
@@ -963,6 +1037,7 @@ pub fn apply_mirror_edit(
             details,
         },
         diff,
+        archived_indices,
     }))
 }
 
@@ -1484,5 +1559,64 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn crew_mirror_receives_live_snapshots_and_ignores_external_edits() {
+        heiko_testing::block_on(async {
+            let child_dir = tempfile::tempdir().unwrap();
+            let parent_dir = tempfile::tempdir().unwrap();
+            let crew_path = crew_mirror_path(parent_dir.path(), "run-42");
+            let mut mirror = ContextMirror::new(child_dir.path())
+                .with_crew_mirror_path(crew_path.clone());
+            assert_eq!(mirror.crew_mirror_path(), Some(crew_path.as_path()));
+
+            let base = vec![user("hello from sub-agent", 1)];
+            mirror.write(&base).await.unwrap();
+
+            let primary =
+                tokio::fs::read_to_string(mirror.path()).await.unwrap();
+            let crew = tokio::fs::read_to_string(&crew_path).await.unwrap();
+            assert_eq!(primary, crew);
+            assert!(crew.contains("hello from sub-agent"));
+
+            // Editing the read-only crew mirror must not trigger a rewrite.
+            tokio::fs::write(&crew_path, "tampered").await.unwrap();
+            assert_eq!(
+                mirror.sync_if_modified(&base, &[]).await,
+                SyncOutcome::Unchanged
+            );
+
+            // Next write refreshes both mirrors.
+            let next = vec![
+                user("hello from sub-agent", 1),
+                assistant_text("progress update", 2),
+            ];
+            mirror.write(&next).await.unwrap();
+            let crew_after =
+                tokio::fs::read_to_string(&crew_path).await.unwrap();
+            assert!(crew_after.contains("progress update"));
+        });
+    }
+
+    #[test]
+    fn archived_indices_and_render_capture_dropped_and_modified_turns() {
+        let base = vec![
+            user("turn zero", 1),
+            assistant_text("turn one original", 2),
+            user("turn two dropped", 3),
+        ];
+        let edited = "[[CTX_TURN 0 role=user]]\nturn zero\n\
+             [[CTX_TURN 1 role=assistant]]\nturn one condensed\n";
+        let sync = apply_mirror_edit(&base, edited, &[])
+            .unwrap()
+            .expect("rewrite expected");
+        assert_eq!(sync.archived_indices, vec![1, 2]);
+        let archived = render_archived_turns(&base, &sync.archived_indices);
+        assert!(archived.contains("[[CTX_TURN 1 role=assistant]]"));
+        assert!(archived.contains("turn one original"));
+        assert!(archived.contains("[[CTX_TURN 2 role=user]]"));
+        assert!(archived.contains("turn two dropped"));
+        assert!(!archived.contains("turn zero"));
     }
 }

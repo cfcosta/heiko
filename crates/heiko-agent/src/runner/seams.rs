@@ -253,7 +253,69 @@ impl Runner {
             .await;
         match outcome {
             crate::context_mirror::SyncOutcome::Unchanged => Ok(()),
-            crate::context_mirror::SyncOutcome::Rewritten(sync) => {
+            crate::context_mirror::SyncOutcome::Rewritten(mut sync) => {
+                if let Some(config) = self.symbolic_io.clone()
+                    && !sync.archived_indices.is_empty()
+                {
+                    let archived_text =
+                        crate::context_mirror::render_archived_turns(
+                            &transcript[..split],
+                            &sync.archived_indices,
+                        );
+                    if !archived_text.is_empty() {
+                        match crate::symbolic_io::publish_text_async(
+                            &config,
+                            "context_mirror_archive",
+                            &archived_text,
+                            &self.cancel,
+                        )
+                        .await
+                        {
+                            Ok(handle) => {
+                                if let Some(obj) =
+                                    sync.rewrite.details.as_object_mut()
+                                {
+                                    obj.insert(
+                                        "archive_handle".to_owned(),
+                                        serde_json::json!(handle.handle),
+                                    );
+                                    obj.insert(
+                                        "archive_id".to_owned(),
+                                        serde_json::json!(handle.artifact.id()),
+                                    );
+                                    obj.insert(
+                                        "archive_size_bytes".to_owned(),
+                                        serde_json::json!(
+                                            handle.artifact.size_bytes()
+                                        ),
+                                    );
+                                    obj.insert(
+                                        "archive_lines".to_owned(),
+                                        serde_json::json!(handle.lines),
+                                    );
+                                }
+                                self.persist_entries(
+                                    vec![super::symbolic_handle_entry(&handle)],
+                                    &heiko_ai::message::Usage::default(),
+                                    0,
+                                )
+                                .await?;
+                            }
+                            Err(err) => {
+                                self.emit(RunEvent::PluginError {
+                                    run: self.run.clone(),
+                                    plugin: Arc::from(
+                                        crate::context_mirror::PLUGIN_NAME,
+                                    ),
+                                    message: format!(
+                                        "failed to archive edited context turns: {err}"
+                                    ),
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                }
                 let tokens = estimate_context_tokens(transcript);
                 self.apply_rewrite(
                     transcript,

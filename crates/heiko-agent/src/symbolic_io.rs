@@ -142,6 +142,45 @@ pub fn preview_tail(text: &str, max_bytes: usize) -> &str {
     &text[start..]
 }
 
+/// Unconditionally publishes `text` into the artifact store and returns an
+/// [`ExternalizedHandle`], bypassing `config.threshold_bytes`.
+pub fn publish_text(
+    config: &SymbolicIoConfig,
+    source: &str,
+    text: &str,
+    cancel: &CancellationToken,
+) -> heiko_artifacts::Result<ExternalizedHandle> {
+    let artifact = config.store.publish_bytes(text.as_bytes(), cancel)?;
+    let handle = artifact.handle();
+    Ok(ExternalizedHandle {
+        handle,
+        artifact,
+        lines: line_count(text),
+        source: source.to_owned(),
+        head: preview_head(text, config.head_preview_bytes).to_owned(),
+        tail: preview_tail(text, config.tail_preview_bytes).to_owned(),
+    })
+}
+
+/// Async counterpart to [`publish_text`], offloading artifact publication onto
+/// a blocking thread so Tokio workers are never stalled.
+pub async fn publish_text_async(
+    config: &SymbolicIoConfig,
+    source: &str,
+    text: &str,
+    cancel: &CancellationToken,
+) -> heiko_artifacts::Result<ExternalizedHandle> {
+    let config = config.clone();
+    let source = source.to_owned();
+    let text = text.to_owned();
+    let cancel = cancel.clone();
+    tokio::task::spawn_blocking(move || {
+        publish_text(&config, &source, &text, &cancel)
+    })
+    .await
+    .map_err(|error| heiko_artifacts::Error::Io(std::io::Error::other(error)))?
+}
+
 /// Externalizes `text` synchronously when `text.len() > config.threshold_bytes`.
 /// Returns `Ok(None)` when `text` fits within the inline threshold.
 pub fn externalize_text(
@@ -153,16 +192,7 @@ pub fn externalize_text(
     if text.len() <= config.threshold_bytes {
         return Ok(None);
     }
-    let artifact = config.store.publish_bytes(text.as_bytes(), cancel)?;
-    let handle = artifact.handle();
-    Ok(Some(ExternalizedHandle {
-        handle,
-        artifact,
-        lines: line_count(text),
-        source: source.to_owned(),
-        head: preview_head(text, config.head_preview_bytes).to_owned(),
-        tail: preview_tail(text, config.tail_preview_bytes).to_owned(),
-    }))
+    publish_text(config, source, text, cancel).map(Some)
 }
 
 /// Async counterpart to [`externalize_text`], offloading artifact publication
