@@ -100,7 +100,7 @@ resending the whole chat uncached. Claude Code's rules, and heiko's:
   heiko-luau-plugins, whose plugins rewrite (heiko-compaction summarizes
   when idle compaction is on), and heiko-memory, which keeps what the
   summary drops. No plugin's `start` runs, so nothing changes the
-  settings: heiko-reasoning picks no effort, and nothing is searched or
+  settings, and nothing is searched or
   recorded. Pruning (heiko-fast-compaction) and the tree
   (heiko-tree-compaction) decline it: a rewrite before the summary would
   change what it reads from cache.

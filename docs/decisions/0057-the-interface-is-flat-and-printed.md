@@ -214,8 +214,8 @@ blue and pink like the primary action (`wordmark`). Small places show
 - **An agent's daily cap** was set in dollars; it is now a number of
   tokens a day ([0037](0037-agents.md)), so it is no longer open.
 - **`/goal --budget`** was in dollars; it is now a number of tokens,
-  `500k` or `2m`, and so is its popover's field
-  ([goal.md](../reference/goal.md)), so it is no longer open.
+  `500k` or `2m`, and so is its popover's field (the retired `heiko-goal`
+  plugin), so it is no longer open.
 
 ## Steps
 

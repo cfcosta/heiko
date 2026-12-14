@@ -144,14 +144,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("memory-import-banner", |ws, _| {
         memory_at(ws, Some("docbert"), "notes");
     }),
-    ("constitution", |ws, _| {
-        luau_project_page(
-            ws,
-            heiko_luau_plugins::names::CONSTITUTION,
-            "rules",
-            "heiko-agent",
-        );
-    }),
     ("suggestions", |ws, _| {
         luau_project_page(
             ws,
@@ -215,9 +207,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("ask", |ws, _| ask_at(ws, "ask")),
     ("ask-note", |ws, _| ask_at(ws, "ask-note")),
     ("ask-review", |ws, _| ask_at(ws, "ask-review")),
-    ("goal", |ws, _| goal_at(ws, "working")),
-    ("goal-met", |ws, _| goal_at(ws, "met")),
-    ("goal-stopped", |ws, _| goal_at(ws, "stopped")),
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
     ("outputs-saved", |ws, _| outputs_at(ws, "saved")),
     ("outputs-page", |ws, _| {
@@ -411,19 +400,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("skill", |ws, _| open_skill(ws, true)),
     ("skill-missing", |ws, _| open_skill(ws, false)),
     ("todo", |ws, _| open_todo(ws)),
-    ("watcher", |ws, _| open_watcher(ws, "new")),
-    ("watcher-open", |ws, _| open_watcher(ws, "learned")),
-    ("watcher-known", |ws, _| open_watcher(ws, "knew")),
-    ("note-open", |ws, _| {
-        ensure_retry_after(ws);
-        let _ = ws.navigate(Route::Run(run_id()));
-        set_ui_state(
-            ws,
-            heiko_luau_plugins::NAME,
-            format!("{}/note-n0.open", heiko_luau_plugins::names::REASONING),
-            json!(true),
-        );
-    }),
 ];
 
 fn open_inbox(ws: &mut HeadlessWorkspace, _: &DemoHost) {
@@ -619,13 +595,6 @@ fn ask_at(ws: &mut HeadlessWorkspace, screen: &str) {
         );
     }
     apply_luau_folds(ws, &run, luau(heiko_luau_plugins::names::ASK, fixture));
-    let _ = ws.navigate(Route::Run(run));
-}
-
-fn goal_at(ws: &mut HeadlessWorkspace, fixture: &str) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    apply_luau_folds(ws, &run, luau(heiko_luau_plugins::names::GOAL, fixture));
     let _ = ws.navigate(Route::Run(run));
 }
 
@@ -1698,23 +1667,6 @@ fn open_todo(ws: &mut HeadlessWorkspace) {
         let fixture = crate::luau_fixture(plugin, "note");
         apply_luau_folds(ws, &run, crate::luau_records_of(plugin, &fixture));
     }
-    let _ = ws.navigate(Route::Run(run));
-}
-
-fn open_watcher(ws: &mut HeadlessWorkspace, shown: &'static str) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    let fixture =
-        crate::luau_fixture(heiko_luau_plugins::names::WATCHER, shown);
-    let record = heiko_luau_plugins::Record::View {
-        plugin: heiko_luau_plugins::names::WATCHER.into(),
-        view: fixture["view"].clone(),
-    };
-    apply_luau_folds(
-        ws,
-        &run,
-        [serde_json::to_value(record).expect("plain JSON")],
-    );
     let _ = ws.navigate(Route::Run(run));
 }
 

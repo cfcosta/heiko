@@ -5,10 +5,6 @@ plugins = [
   "heiko-todo",
   "heiko-titles",
   "heiko-suggestions",
-  "heiko-watcher",
-  "heiko-reasoning",
-  "heiko-goal",
-  "heiko-constitution",
   "heiko-ask",
   "heiko-schedule",
   "heiko-outputs",
@@ -30,10 +26,6 @@ libraries = ["heiko-std"]
 # Built-in plugins shipped disabled by default on a fresh install:
 # still listed on the Plugins screen and toggleable at any time.
 default_disabled = [
-  "heiko-constitution",
-  "heiko-goal",
-  "heiko-reasoning",
   "heiko-schedule",
   "heiko-suggestions",
-  "heiko-watcher",
 ]

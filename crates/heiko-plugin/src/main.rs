@@ -1268,9 +1268,9 @@ mod tests {
     fn parse_hegel_cli_options() {
         let Cli::Run(asked) = parse(&args(&[
             "test",
-            "plugins/heiko-goal",
+            "plugins/heiko-memory",
             "--filter",
-            "goal",
+            "memory",
             "--seed",
             "42",
             "--cases",
@@ -1283,7 +1283,7 @@ mod tests {
         .expect("valid flags") else {
             panic!("expected Run");
         };
-        assert_eq!(asked.filter.as_deref(), Some("goal"));
+        assert_eq!(asked.filter.as_deref(), Some("memory"));
         assert_eq!(asked.seed, Some(42));
         assert_eq!(asked.cases, Some(25));
         assert_eq!(asked.reproduce.as_deref(), Some("BLOB123"));

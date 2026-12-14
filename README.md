@@ -288,7 +288,7 @@ cargo run --release -p heiko                      # the same, inside `nix develo
 heiko is not one file: it reads its Luau plugins at startup from
 `share/heiko/plugins` beside the binary, or from `plugins/` in the checkout it
 was built from, or from `HEIKO_PLUGINS_DIR` (ADR 0051). Without them it starts
-no agents, and says why. `heiko-plugin test plugins/heiko-goal` runs one's tests
+no agents, and says why. `heiko-plugin test plugins/heiko-memory` runs one's tests
 with nothing to compile, and `heiko-plugin check` loads them all (ADR 0053).
 
 The Nix desktop package joins `.#heiko-bin` with `.#heiko-plugins`. The

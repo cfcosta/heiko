@@ -236,10 +236,6 @@ t.screen("plugins screen lists plugins and opens plugin pages", function(app)
 	app:open("memory")
 	app:assert_layout_clean()
 	app:assert_text("Memory")
-
-	app:open("constitution")
-	app:assert_layout_clean()
-	app:assert_text("Constitution")
 end)
 
 t.screen("plugins screen opens a plugin's page when clicked", function(app)
@@ -295,7 +291,6 @@ t.screen("plugin feature pages fit on desktop and phone", function(app)
 		"memory-note",
 		"memory-import-setup",
 		"memory-import-banner",
-		"constitution",
 		"suggestions",
 		"mcp",
 		"skills",
@@ -313,7 +308,7 @@ t.screen("plugin feature pages fit on desktop and phone", function(app)
 	end
 
 	app:phone()
-	for _, name in ipairs({ "memory", "constitution", "suggestions", "mcp", "skills" }) do
+	for _, name in ipairs({ "memory", "suggestions", "mcp", "skills" }) do
 		app:open(name)
 		app:assert_layout_clean()
 	end

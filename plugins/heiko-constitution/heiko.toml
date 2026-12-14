@@ -1,5 +1,0 @@
-name = "heiko-constitution"
-version = "0.1.0"
-description = "Checks agent tool calls and final answers against your project's written rules before they run."
-entry = "src/plugin.luau"
-accent = "yellow"

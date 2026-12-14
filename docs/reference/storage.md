@@ -27,8 +27,8 @@ and `openai-key` are no longer read, and heiko does not delete them
 Runs are two tables, `runs` and `messages`. A plugin that keeps more
 than its records keeps it in a SQLite file of its own, under
 `HostCx::plugin_dir`, never here: a Luau plugin's store in each
-repository is one, as heiko-constitution's rules are
-([constitution.md](constitution.md)).
+repository is one, as `heiko-issues` and `heiko-memory` use
+([plugins.md](plugins.md)).
 
 - **A run** is a flat list of messages.
 - **A fork** is a run whose `parent_run_id` points at another run. It

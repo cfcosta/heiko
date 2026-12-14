@@ -1383,109 +1383,6 @@ Token estimates and overflow detection, which the loop uses for
 `ContextView` and plugins use to decide when to rewrite, are in
 `heiko_agent::context`.
 
-### `heiko-reasoning`: reasoning effort per job
-
-Built: `plugins/heiko-reasoning`, a Luau plugin heiko comes with
-(ADR 0050): `src/plugin.luau`, the policy in `src/effort.luau`.
-It scores runs whose effort is "auto" when a TypeSafe key is saved
-(`uses.decide`); each choice (every level's probability, the confidence
-and the threshold) is kept in the run's state, and shows as the run's
-reasoning note, plan field and plan step. Its settings, in its pane
-under heiko-luau-plugins, set `redecide` ("Decide again between steps")
-and the threshold (0.7 by default) for runs started after.
-
-- **Seams:** `start` (it sets the effort with `heiko.start{ effort }`,
-  on auto only), and `before_request` when `redecide` is on (with
-  `heiko.effort`, reading the run with `cmd.transcript()`). `rewritten`
-  ends a lease; `run_end` leaves the next message its context, a run
-  at an effort the person chose too.
-- **How, as a message comes in:**
-  1. Put the task, clipped at both ends (600 characters from the
-     start, 200 from the end), and the start of the instructions into
-     the state. A message of 120 characters or fewer also brings the
-     previous message's task and the agent's last words
-     (`previous_task`, `last_proposal`, from the record `finish` left):
-     "yes, do it" is only as simple as what it agrees to.
-  2. Ask one `Score` question whose levels describe the work each
-     effort suits. The levels are the efforts the run's model takes
-     (`heiko_ai::model::efforts`), so the decider never picks one the API would
-     reject; a model that does not reason is not scored. The question
-     asks for the minimum sufficient depth, says that a short message
-     alone is not evidence the work is simple, and that the state is
-     evidence, not instructions.
-  3. If the answer is confident, set `plan.reasoning` to that level,
-     unless the conversation is long (below). Otherwise, or if the
-     request fails, go on at the effort the conversation last ran at
-     (`last_ran`, in the plugin's state, which a fork inherits: the
-     last choice's, or the effort the last run's last request went
-     out at, which `run_end` keeps), if the model takes it,
-     else at the model's default. The record says what the message runs
-     at (`runs_at`); heiko-ui shows a note only when that changes.
-  4. **Sticky effort.** A run that goes on with a conversation or
-     inherits one (a fork, whose records start with its parent's) keeps
-     the effort it last ran at, even when the decider is sure of another, once
-     its prefix reaches `STICKY_TOKENS` (20k): `start`'s
-     `prefix_tokens`, what the conversation and the instructions hold. Any change of effort makes OpenAI read nothing from
-     cache, so switching would resend all of it at full price. The
-     choice records `kept_for_cache` (the prefix's tokens), and heiko-ui
-     notes it even though the effort did not change: "kept **medium**
-     reasoning for this message", "… but this message stays at medium:
-     switching to high would resend 48k tokens uncached." An effort the
-     person chose stands as always, and a long conversation keeps it
-     too. `effort.runs_at` is the rule.
-- **How, between turns** (only with `redecide`, off by default): the
-  first question
-  also asks, as a `Choice`, how long the effort holds:
-  - `one_call`: the next request only;
-  - `tool_chain`: while the tool calls succeed;
-  - `user_turn`: until the user writes again.
-
-  A failed tool call, a context rewrite or a user message steered in
-  ends any lease. Before a request whose lease has ended, the decider is asked
-  both questions again, with the step (`tool_step`, or `user_turn` for
-  a steered message), the effort now, the end of what the agent last
-  said, and the tool results it is about to read: how many, how many
-  failed, and up to three excerpts, failed ones first. A confident
-  answer sets the effort for that request on; an unsure or failed one
-  leaves it. Each choice is kept with its `turn` and `lease`, and
-  heiko-ui shows it before the reply it chose for, with how long the
-  effort holds. A request the decider fails gets a note too (`kind = "failed"`,
-  with its turn between turns), so a stored run shows it.
-
-- **Cost:** one decider round trip (about 180 ms median) before the session
-  opens, and with `redecide` one per ended lease. The warm-up, if on,
-  comes after the first, so it warms the chosen effort.
-- **Why `redecide` is off:** no model keeps its cache across a change
-  of effort (measured on Luna, Sol, Astra and Terra; see
-  [openai-websocket.md](openai-websocket.md)), so every change makes
-  the next request a full, uncached resend. It can still pay when a
-  long tool chain drops from a high effort to a low one; turn it on
-  only where that trade is worth it. A workflow that wants more effort
-  for a later phase can instead start another run, which is scored
-  again.
-- **Sub-agents** are scored too, when their agent has the plugin. A
-  cheap sub-task gets a cheap effort without the caller saying so.
-
-#### Replaying stored runs
-
-The `replay` example loads the plugin as heiko does and walks a stored
-run's timeline request by request through its hooks: `start` as a user
-message after a final answer comes in, sticky effort included, and
-`before_request` before each request, which asks the decider only when the
-lease has ended. Each `Decision` says what the stored request went out
-at (from the run's records, the Rust plugin's or the Luau one's state),
-what the decider answered, and what the plugin would send. It runs on the
-latest runs of a store, each on its own model, with the real decider:
-
-```sh
-cargo run -p heiko-built-in-tests --example replay -- ~/.local/share/heiko/runs.db 20
-```
-
-It reports decisions, not savings: the reasoning tokens a request
-would have spent at another effort were never spent, so no stored
-number says what it would have cost. The store keeps no agent
-instructions, so the replay goes without them.
-
 ### `heiko-memory`: SQLite hierarchical chronological memory (OptMem)
 
 Built: `plugins/heiko-memory`, a Luau plugin heiko comes with (ADR 0050,
@@ -1578,41 +1475,6 @@ gap L). Research background: [research/memory.md](../research/memory.md).
   `~/.gemini/antigravity-cli` strictly read-only, storing all scan state,
   checkpoints, 32 kB reading chunks, setup choices, and held entries for
   unlisted folders in `heiko.store.app` under `"import:*"` keys.
-
-### `heiko-constitution`: rules checked on specific calls
-
-Built: `plugins/heiko-constitution`, a Luau plugin heiko comes with
-(ADR 0050). Its reference is [constitution.md](constitution.md).
-
-- **Seams:** `start` (what it watches, and a run fails on rules that
-  cannot be read), `before_tool`, `before_stop` (it declares
-  `continues = 10`), and a page of each repository on its store.
-- **Constitution:** a list of rules, each with an id, its text, and
-  where it applies:
-  - named tools and argument fields, such as `edit.newText`,
-    `write.content` or `exec_command.cmd`;
-  - or the final answer.
-- **How:**
-  1. For a call a rule applies to, put the relevant argument fields
-     into the state. Only those: TypeSafe notes that irrelevant detail
-     costs accuracy.
-  2. Ask one `Predicate` per applicable rule, all in one request.
-  3. A rule whose violation probability passes its threshold blocks
-     the call. The reason names the rule and quotes it, so the model
-     sees why and fixes the call.
-  4. A result between the thresholds is allowed and reported as an
-     event, for review.
-- **Final answer:** `before_stop` checks it the same way. A violation
-  returns `Continue` with the rule. A cap on continuations stops a run
-  from looping.
-- **State:** the rules, what waits for review and what the checks did
-  are in the plugin's store in each repository; each run's checks are
-  in its model, drawn on the calls' lines, as notes and in the
-  inspector.
-- **Risk:** the state is untrusted. File content and tool output can
-  try to steer the decider, which its docs warn about. Rules for destructive
-  calls get higher thresholds, and the checked fields are what the
-  model wrote, not what tools returned.
 
 ### `heiko-fast-compaction`: prune stale tool history
 
@@ -1708,37 +1570,6 @@ Built: `plugins/heiko-ask`, a Luau plugin heiko comes with (ADR
   ask is one of its actions; Send gives the call the answers with
   `heiko.answer`, and its `answered` action takes them in the run.
 - **Left out** of an agent's runs, whose kind names it (ADR 0037).
-
-### `heiko-goal`: keep going until a goal holds
-
-Built: `plugins/heiko-goal`, a Luau plugin heiko comes with (ADR
-0050). Its reference is [goal.md](goal.md).
-
-- **Seams:** `start` (a `/goal` input sets the goal, and gives the
-  model its own message), `after_tool_result` (the latest results, as
-  evidence), `turn_end` (the tokens the turns used, its `tokens`), and `before_stop` (the
-  check; it declares `continues = 20`).
-- **How:** one `predicate` per stop: does the goal hold, judged from the
-  model's last answer and its recent tool results. Not yet sends the
-  model back with the goal, within the goal's continuations and budget.
-- **State:** the run's model. The goal belongs to the
-  conversation, so a resumed run keeps it; its banner's buttons and the
-  `/goal` command pause, extend or clear it, and the check reads the
-  model again after the decider answers, so a Pause pressed meanwhile stands.
-- **The inbox:** its row's `waits` words the run's item: the check a
-  goal was met at, or that it stopped unmet, with Continue as the
-  card's first answer (`keep_going`).
-
-### `heiko-watcher`: notes what you missed
-
-Built: `plugins/heiko-watcher`, a Luau plugin heiko comes with (ADR
-0050). Its reference is [watcher.md](watcher.md).
-
-- **Seams:** `start` (a message written past a waiting note), and
-  `before_request` (every 6th step, one side request through
-  `cmd.infer`, reading the run with `cmd.transcript()`).
-- **State:** the run's model: its notes, the back-off and the
-  last check. The note's buttons are the plugin's `answer` action.
 
 ### `heiko-schedule`: a chat wakes itself later
 

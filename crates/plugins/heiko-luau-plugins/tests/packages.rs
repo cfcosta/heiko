@@ -95,9 +95,9 @@ fn an_empty_override_is_none() {
 fn tests_read_the_source_tree() {
     let found = find().unwrap();
     assert!(found.join("built-in.toml").is_file(), "{found:?}");
-    let error = fixture("heiko-goal", "no-such-fixture").unwrap_err();
+    let error = fixture("heiko-memory", "no-such-fixture").unwrap_err();
     assert!(error.contains("no-such-fixture.json"), "{error}");
-    assert!(fixture("heiko-goal", "working").unwrap().starts_with('{'));
+    assert!(fixture("heiko-memory", "demo").unwrap().starts_with('{'));
 }
 
 #[test]

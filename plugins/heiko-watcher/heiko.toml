@@ -1,4 +1,0 @@
-name = "heiko-watcher"
-version = "0.1.0"
-description = "Periodically reviews long runs in the background and flags overlooked issues when needed."
-entry = "src/plugin.luau"

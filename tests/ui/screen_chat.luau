@@ -263,18 +263,3 @@ t.screen("ask screen renders plugin composer answer and submits PluginAct", func
 	t.equal(action.args.text, answer_text, "PluginAct carries the submitted answer text")
 	app:assert_layout_clean()
 end)
-
-t.screen("goal screens render inspector and composer band plugin points cleanly", function(app)
-	app:desktop()
-	for _, name in ipairs({ "goal", "goal-met", "goal-stopped" }) do
-		app:open(name)
-		t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop inspector renders on " .. name)
-		app:assert_layout_clean()
-	end
-
-	app:phone()
-	for _, name in ipairs({ "goal", "goal-met", "goal-stopped" }) do
-		app:open(name)
-		app:assert_layout_clean()
-	end
-end)

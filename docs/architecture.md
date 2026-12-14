@@ -67,21 +67,17 @@ heiko/
 │   ├── heiko-ask/           # agent questions panel in the composer's place
 │   ├── heiko-compaction/    # summarizing compaction
 │   ├── heiko-compaction-chain/ # pruning, tree, and summary compaction chain
-│   ├── heiko-constitution/  # a project's rules checked with the decider
 │   ├── heiko-fast-compaction/ # decider-driven pruning of tool history
 │   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
-│   ├── heiko-goal/          # `/goal` loop checked with the decider
 │   ├── heiko-issues/        # a project's issues, the runs on each, the moves runs propose
 │   ├── heiko-memory/        # linked notes kept across a project's runs
 │   ├── heiko-notify/        # desktop notices while heiko is in the background
-│   ├── heiko-reasoning/     # picks a run's reasoning effort automatically
 │   ├── heiko-skills/        # loads instructions from `~/.agents/skills`
 │   ├── heiko-std/           # shared Luau helper library
 │   ├── heiko-suggestions/   # composer next-run suggestions
 │   ├── heiko-titles/        # run title generation
 │   ├── heiko-todo/          # per-chat working checklist above the composer
-│   ├── heiko-tree-compaction/ # hierarchical summary compaction
-│   └── heiko-watcher/       # background change notes
+│   └── heiko-tree-compaction/ # hierarchical summary compaction
 └── docs/
 ```
 

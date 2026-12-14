@@ -11,11 +11,9 @@
 
 mod agents_policy;
 mod binaries;
-mod constitution;
 mod github;
 mod memory_import;
 mod package;
-mod reasoning;
 mod schedule;
 mod skills;
 mod todo;

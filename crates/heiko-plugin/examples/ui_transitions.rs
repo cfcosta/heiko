@@ -788,9 +788,6 @@ impl Transition<'_> {
             "nav-plugin-heiko-luau-plugins-1" => {
                 Some(("heiko-suggestions", "suggested"))
             }
-            "nav-plugin-heiko-luau-plugins-2" => {
-                Some(("heiko-constitution", "rules"))
-            }
             _ => None,
         } {
             let project =
@@ -1055,9 +1052,6 @@ fn semantic_action_and_target_class(
         "pr-github-btn" => ("command:open_pr_in_github".into(), "command"),
         "nav-plugin-heiko-luau-plugins-1" => {
             ("route:plugin_suggestions".into(), "route")
-        }
-        "nav-plugin-heiko-luau-plugins-2" => {
-            ("route:plugin_constitution".into(), "route")
         }
         _ if id.starts_with("nav-run-")
             || id.starts_with("active-run-")

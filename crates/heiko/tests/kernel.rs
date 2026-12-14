@@ -19,11 +19,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "heiko-ui-kit-rune/src/assets.rs",
-        "heiko_goal",
-        "built-in SVG icon lookup table maps plugin names to vector assets",
-    ),
-    (
-        "heiko-ui-kit-rune/src/assets.rs",
         "heiko_memory",
         "built-in SVG icon lookup table maps plugin names to vector assets",
     ),

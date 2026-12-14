@@ -103,13 +103,13 @@ fn check_fails_loudly_on_a_broken_folder() {
 
     // A built-in does not load.
     fs::write(
-        dir.join("heiko-goal/src/plugin.luau"),
+        dir.join("heiko-memory/src/plugin.luau"),
         "return heiko.plugin {",
     )
     .unwrap();
     let output = check(&dir);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-    assert!(text(&output).contains("heiko-goal"), "{}", text(&output));
+    assert!(text(&output).contains("heiko-memory"), "{}", text(&output));
 
     // A folder that is not there, named over everything else.
     let output = check(&home.path().join("nowhere"));

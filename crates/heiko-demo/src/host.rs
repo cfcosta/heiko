@@ -378,49 +378,6 @@ impl DemoHost {
                     )["project_data"]
                         .clone(),
                 );
-                // heiko-constitution's project_data for heiko-agent: 6
-                // rules, and a final answer of the main chat that R6
-                // holds, as its item in the inbox (what
-                // plugins/heiko-constitution/src/inbox.luau makes of it).
-                values.insert(
-                    heiko_luau_plugins::names::CONSTITUTION.to_owned(),
-                    serde_json::json!({
-                        "rev": 0,
-                        "rules": 6,
-                        "waiting": 1,
-                        "inbox": [{
-                            "id": "review/001",
-                            "icon": "shield",
-                            "title": "Constitution",
-                            "line": "Rule R6 holds a final answer",
-                            "run": "retry-after",
-                            "detail": { "piece": "stack", "children": [
-                                { "piece": "card", "children": [
-                                    { "piece": "change", "id": "R6",
-                                      "named": true,
-                                      "title": "The final answer names the \
-                                                tests that ran and their \
-                                                result." },
-                                ] },
-                                { "piece": "say", "text": "Make the HTTP \
-                                  client honor retry-after on 429s" },
-                            ] },
-                            "prompt": "This final answer is held",
-                            "actions": [
-                                { "label": "Send it back",
-                                  "action": "send_back",
-                                  "args": { "ids": ["review/001"] },
-                                  "primary": true,
-                                  "said": "You sent it back" },
-                                { "label": "Let it through",
-                                  "action": "fine",
-                                  "args": { "ids": ["review/001"] },
-                                  "said": "You let it through" },
-                            ],
-                            "open": { "label": "All rules", "page": "rules" },
-                        }],
-                    }),
-                );
             }
             if !values.is_empty() {
                 repo.plugins.insert(
@@ -641,9 +598,7 @@ fn memory_app() -> heiko_luau_plugins::AppView {
 }
 
 /// The pages of the Luau plugins the demo cannot draw with Luau, as
-/// heiko-luau-plugins' host half answers them: heiko-constitution's rules
-/// page of heiko-agent, the tree its fixture keeps for the screen its
-/// `demo` parameter names (the rules when it names none); heiko-memory's
+/// heiko-luau-plugins' host half answers them: heiko-memory's
 /// notes pages, a note open, its review page, its setup step and its
 /// settings pane, from its fixture `demo`; heiko-outputs' Outputs page of
 /// heiko-agent, from its fixture `page`. `None` for any other action.
@@ -684,20 +639,6 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                 }
                 None => return None,
             }
-        }
-        Act::Page {
-            plugin: luau,
-            params,
-            ..
-        } if luau == names::CONSTITUTION => {
-            let repo = params.get("project").map_or("", String::as_str);
-            if !repo.is_empty() && repo != "heiko-agent" {
-                return None;
-            }
-            let pages = crate::luau_fixture(&luau, "pages");
-            let screen =
-                params.get("demo").map_or("constitution", String::as_str);
-            ui::embed_project(&pages[screen], &luau, repo)
         }
         Act::Page {
             plugin: luau,

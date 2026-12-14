@@ -385,18 +385,14 @@ fn a_nul_in_a_module_does_not_make_another() {
     assert_ne!(one.digest(), two.digest());
 }
 
-/// `built-in.toml` ships the 7 opt-in plugins disabled by default, and
+/// `built-in.toml` ships the 2 opt-in plugins disabled by default, and
 /// rejects unknown or duplicate `default_disabled` entries.
 #[test]
 fn default_disabled_built_ins_are_listed_and_validated() {
     let disabled = built_in::default_disabled_in(&folder()).unwrap();
     let expected: std::collections::BTreeSet<String> = [
-        "heiko-constitution",
-        "heiko-goal",
-        "heiko-reasoning",
         "heiko-schedule",
         "heiko-suggestions",
-        "heiko-watcher",
     ]
     .into_iter()
     .map(str::to_owned)

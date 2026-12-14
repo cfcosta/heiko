@@ -38,19 +38,6 @@ impl Transition<'_> {
                 return Ok(None);
             };
             match caption {
-                "Send it back" | "Let it through" => {
-                    return luau(
-                        "heiko-constitution",
-                        "project_action",
-                        act["action"]
-                            == if caption == "Send it back" {
-                                "send_back"
-                            } else {
-                                "fine"
-                            }
-                            && args["ids"] == json!([target]),
-                    );
-                }
                 "Approve" | "Not now" if target.starts_with("server:") => {
                     return sent(
                         "heiko-mcp",
@@ -107,10 +94,8 @@ impl Transition<'_> {
         {
             let plugin = match self.screen.split('-').next() {
                 Some("ask") => "heiko-ask",
-                Some("goal") => "heiko-goal",
                 Some("outputs") => "heiko-outputs",
                 Some("scheduled") => "heiko-schedule",
-                Some("watcher") => "heiko-watcher",
                 _ => return Ok(None),
             };
             if caption == "Cancel the run" {

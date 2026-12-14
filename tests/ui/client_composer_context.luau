@@ -64,10 +64,10 @@ t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app
 	t.equal(target_ask, true, "PluginAct must target heiko-ask")
 	app:assert_layout_clean()
 
-	-- 3. Contributed COMPOSER_BAND (heiko-goal) renders cleanly on desktop and phone.
+	-- 3. Contributed COMPOSER_BAND (heiko-todo) renders cleanly on desktop and phone.
 	for _, size in ipairs({ "desktop", "phone" }) do
 		app:open("client-inbox")
-		app:open("goal")
+		app:open("todo")
 		app[size](app)
 		app:assert_visible("composer-input")
 		app:assert_layout_clean()
@@ -93,7 +93,7 @@ t.screen("client_composer_context_reorder_remove_resolved_and_run_switch", funct
 	-- Re-open issue picker and switch to an existing run while it is open.
 	app:click("composer-issue-picker")
 	app:assert_visible("issue-picker-popover")
-	app:open("goal")
+	app:open("run")
 	ui.assert_not_visible(app, "issue-picker-popover", "run switch dismisses open issue picker popover")
 	ui.assert_not_visible(app, "composer-issue-picker", "issue picker is not shown on an existing run")
 	t.equal(#app:take_events(), 0, "switching run under open issue picker emits no stray events")

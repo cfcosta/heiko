@@ -240,15 +240,12 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 	end
 end)
 
-t.screen("ask, goal, landing, compare, and plan fit on desktop and phone", function(app)
+t.screen("ask, landing, compare, and plan fit on desktop and phone", function(app)
 	app:desktop()
 	local screens = {
 		"ask",
 		"ask-note",
 		"ask-review",
-		"goal",
-		"goal-met",
-		"goal-stopped",
 		"land",
 		"land-repositories",
 		"compare",

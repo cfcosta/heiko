@@ -103,7 +103,7 @@ pub fn retry_after() -> RunView {
         window: Some(272_000),
         before: None,
     };
-    view.plugins = plugins(["waiting", "waiting", "watching edits", "idle"]);
+    view.plugins = plugins(["waiting", "idle"]);
     view
 }
 
@@ -261,17 +261,6 @@ pub fn history() -> Vec<RunView> {
             view.usage.tokens = tokens;
             view.usage.cost = cost;
             view.push_user(prompt);
-            // Goals, as history has them: their notes in the chat.
-            if let Some(goal) = match title {
-                "mutants-triage" => Some("triage"),
-                "lane-audit" => Some("lanes"),
-                _ => None,
-            } {
-                apply_luau_reports(
-                    &mut view,
-                    luau(heiko_luau_plugins::names::GOAL, goal),
-                );
-            }
             // It asks the person a question, and waits for the answer
             // (ADR 0075): after it read what the project has of the
             // hooks.
@@ -1317,12 +1306,6 @@ pub fn models() -> heiko_ui_state::models::Models {
     }
 }
 
-/// What heiko-reasoning, a Luau plugin (ADR 0050), publishes of one of
-/// its fixtures ([`luau`]).
-pub fn reasoning(fixture: &str) -> [Value; 2] {
-    luau(heiko_luau_plugins::names::REASONING, fixture)
-}
-
 /// What heiko-memory, a Luau plugin (ADR 0050), publishes at the demo
 /// run's `n`th step: what it recalled as the run started (0), then what
 /// it saved as it ended (1), from its fixture `demo`.
@@ -1373,16 +1356,12 @@ fn luau_records(plugin: &str, fixture: &Value) -> [Value; 2] {
 }
 
 /// The run's plugin list: heiko-luau-plugins' line holds its plugins',
-/// heiko-reasoning's (the first state), heiko-memory's (the second),
-/// heiko-constitution's (the third) and heiko-compaction's (the fourth),
+/// heiko-memory's (the first) and heiko-compaction's (the second),
 /// as the app's does (ADR 0050).
-fn plugins(states: [&str; 4]) -> Vec<PluginStatus> {
-    let [reasoning, memory, constitution, compaction] = states;
-    let reasoning = reasoning.trim_start_matches("heiko-reasoning: ");
-    let luau = format!(
-        "heiko-reasoning: {reasoning}; heiko-memory: {memory}; \
-         heiko-constitution: {constitution}; heiko-compaction: {compaction}"
-    );
+fn plugins(states: [&str; 2]) -> Vec<PluginStatus> {
+    let [memory, compaction] = states;
+    let luau =
+        format!("heiko-memory: {memory}; heiko-compaction: {compaction}");
     [(heiko_luau_plugins::NAME, luau.as_str())]
         .into_iter()
         .map(|(name, state)| PluginStatus {
@@ -1548,16 +1527,6 @@ impl Script {
         self.report_luau(luau_records(
             heiko_luau_plugins::names::TEST_STATS,
             &fixture,
-        ));
-    }
-
-    /// What heiko-constitution, a Luau plugin (ADR 0050), left at its
-    /// `n`th check of the demo run: its state and view, from its fixture.
-    fn constitution(&mut self, n: usize) {
-        self.report_luau(luau_step(
-            heiko_luau_plugins::names::CONSTITUTION,
-            "run",
-            n,
         ));
     }
 
@@ -2592,9 +2561,8 @@ pub fn script() -> Vec<Step> {
     ));
     s.start_run(300, "coder");
 
-    // heiko-reasoning and heiko-memory run in `start`, before the session.
-    s.report_luau(reasoning("chose"));
-    // heiko-memory found notes for the task as the run started.
+    // heiko-memory runs in `start`, before the session, and found notes for
+    // the task as the run started.
     s.report_luau(memory(0));
     s.at(
         0,
@@ -2607,7 +2575,7 @@ pub fn script() -> Vec<Step> {
             PlanField {
                 name: "reasoning".into(),
                 value: "high".into(),
-                set_by: Some("heiko-reasoning".into()),
+                set_by: None,
             },
             PlanField {
                 name: "access".into(),
@@ -2623,12 +2591,7 @@ pub fn script() -> Vec<Step> {
     );
     s.at(
         0,
-        RunUpdate::Plugins(plugins([
-            "heiko-reasoning: chose high",
-            "8 memories",
-            "watching edits",
-            "idle · 2% of window",
-        ])),
+        RunUpdate::Plugins(plugins(["8 memories", "idle · 2% of window"])),
     );
 
     s.turn();
@@ -2708,7 +2671,6 @@ pub fn script() -> Vec<Step> {
         "`RetryPolicy::delay` only knows the attempt number. I'll pass the \
          parsed header in and take the smaller of it and `max_delay`.",
     );
-    // heiko-constitution blocks the first edit in `before_tool`.
     s.start_tool(
         "c4",
         "edit",
@@ -2720,11 +2682,8 @@ pub fn script() -> Vec<Step> {
             }]
         }),
     );
-    let reason = "Blocked by heiko-constitution: this call breaks rule R2 \
-                  (\"Library code returns errors. No unwrap or expect outside \
-                  tests.\"), violation probability 0.95. Change the call so it \
-                  follows the rule, then try again.";
-    s.constitution(0);
+    let reason = "Blocked: library code returns errors; no unwrap or expect \
+                  outside tests. Change the call and try again.";
     s.end_tool(500, "c4", ToolOutput::text(reason));
     s.charged(heiko_luau_plugins::NAME, 0.00007);
     s.end_turn(21_400, 610, 0.027);
@@ -2745,7 +2704,6 @@ pub fn script() -> Vec<Step> {
          \x20}\n",
     );
     s.start_tool("c5", "edit", args);
-    s.constitution(1);
     s.end_tool(450, "c5", output);
     // The first test run fails: the date parser is not wired in yet.
     s.start_tool(
@@ -2759,14 +2717,11 @@ pub fn script() -> Vec<Step> {
         "exec_command",
         json!({ "cmd": "rm -rf target/debug/incremental" }),
     );
-    s.constitution(2);
     s.end_tool(600, "c6", ToolOutput::text(""));
     s.at(
         0,
         RunUpdate::Plugins(plugins([
-            "heiko-reasoning: chose high",
             "3 notes · 1 read",
-            "1 blocked · 1 flagged",
             "idle · 38% of window",
         ])),
     );
@@ -2782,12 +2737,7 @@ pub fn script() -> Vec<Step> {
     s.rewrote(172_000, 81_000);
     s.at(
         0,
-        RunUpdate::Plugins(plugins([
-            "heiko-reasoning: chose high",
-            "3 notes · 1 read",
-            "1 blocked · 1 flagged",
-            "1 rewrite · −91k",
-        ])),
+        RunUpdate::Plugins(plugins(["3 notes · 1 read", "1 rewrite · −91k"])),
     );
 
     s.turn();
@@ -2880,8 +2830,6 @@ pub fn script() -> Vec<Step> {
          tests against the fake server.",
     );
     s.end_turn(82_000, 700, 0.024);
-    // heiko-constitution holds the stop in `before_stop`.
-    s.constitution(3);
     let held = "Your answer breaks rule R6 (\"The final answer names the \
                 tests that ran and their result.\"). Revise it so it follows \
                 the rule, then answer again.";
@@ -2910,7 +2858,6 @@ pub fn script() -> Vec<Step> {
          2. Logging a malformed header ~~every time~~ once per run.",
     );
     s.end_turn(82_600, 300, 0.012);
-    s.constitution(4);
     s.charged(heiko_luau_plugins::NAME, 0.012);
     s.end_run(400, StopReason::Stop, 0.274);
 
@@ -2918,12 +2865,7 @@ pub fn script() -> Vec<Step> {
     s.report_luau(memory(1));
     s.at(
         0,
-        RunUpdate::Plugins(plugins([
-            "heiko-reasoning: chose high",
-            "3 in · 2 proposed",
-            "1 block · 1 flag · 1 hold",
-            "1 rewrite · −91k",
-        ])),
+        RunUpdate::Plugins(plugins(["3 in · 2 proposed", "1 rewrite · −91k"])),
     );
     s.steps
 }
@@ -3045,7 +2987,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), listed, "a name opens one screen");
-        for name in ["inbox", "run", "memory", "constitution", "pr-opened"] {
+        for name in ["inbox", "run", "memory", "pr-opened"] {
             assert!(names.contains(&name), "{name}");
         }
         let catalog = catalog();
@@ -3120,10 +3062,6 @@ mod tests {
             view.update(update);
         }
         assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
-        assert!(matches!(
-            view.tool("c4").map(|card| &card.state),
-            Some(ToolState::Blocked { .. })
-        ));
         assert_eq!(view.children.len(), 1);
         assert!(
             view.items
@@ -3143,22 +3081,16 @@ mod tests {
             heiko_tools::ui::term::TermOutput::of(&card.data, true).is_some()
         }));
         // What `start` decided comes before the first turn: what memory
-        // recalled, and heiko-reasoning's choice, which each draws itself.
-        let anchored: Vec<&str> = view.items[1..3]
+        // recalled, which it draws itself.
+        let anchored: Vec<&str> = view.items[1..2]
             .iter()
             .filter_map(|item| match item {
                 Item::Anchor { plugin, .. } => Some(plugin.as_str()),
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            anchored,
-            [heiko_luau_plugins::NAME, heiko_luau_plugins::NAME]
-        );
+        assert_eq!(anchored, [heiko_luau_plugins::NAME]);
         let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
-        let reasoning =
-            &luau["plugins"][heiko_luau_plugins::names::REASONING]["state"];
-        assert_eq!(reasoning["plan"], "high");
         let memory =
             &luau["plugins"][heiko_luau_plugins::names::MEMORY]["state"];
         let saved: Vec<usize> = memory["log"]

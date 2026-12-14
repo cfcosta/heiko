@@ -7,10 +7,8 @@ mod common;
 
 mod chat;
 mod compaction;
-mod constitution;
 mod crash_model;
 mod direnv;
-mod goal;
 mod host;
 mod issues_model;
 mod kernel;
@@ -25,6 +23,5 @@ mod plugin_services;
 mod pr_open;
 mod pr_shipping_model;
 mod push;
-mod reasoning;
 mod restart;
 mod update;

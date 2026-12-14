@@ -458,7 +458,7 @@
                   "$out/bin/heiko" --version
                   "$out/bin/heiko-plugin" check
                   "$out/bin/heiko-plugin" check-root
-                  test -f "$out/share/heiko/plugins/heiko-goal/fixtures/working.json"
+                  test -f "$out/share/heiko/plugins/heiko-memory/fixtures/demo.json"
                   test -f "$out/share/heiko/plugins/examples/word-count/heiko.toml"
                   test -f "$out/share/licenses/heiko/LICENSE"
                   test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES.md"

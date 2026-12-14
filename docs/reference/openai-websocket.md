@@ -157,9 +157,8 @@ before ([compaction.md](compaction.md), "Idle compaction").
   to the same backend shard instead of missing at random as in the
   2026-10-03 probe above.
 - So heiko keeps a conversation on its connection (see "Connection
-  pool"), gives every run of a repository the same tools and
-  instructions, and keeps a long conversation's effort (heiko-reasoning,
-  [plugins.md](plugins.md)). See
+  pool") and gives every run of a repository the same tools and
+  instructions. See
   [ADR 0022](../decisions/0022-the-prompt-cache-follows-the-connection.md).
 
 ## Continuation state
