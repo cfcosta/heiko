@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::route::PairStep;
+use crate::{common::impl_revision_admits, route::PairStep};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,8 +49,6 @@ impl View {
             revision: self.revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_admits!(View);

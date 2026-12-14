@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 /// Maximum number of slash command items exposed in one composer snapshot.
 pub const MAX_ITEMS: usize = 64;
 
@@ -115,22 +117,21 @@ impl View {
                 self.open && self.items.iter().any(|item| item.name == *name)
             }
         };
-        allowed.then(|| Binding {
-            revision: self.revision.clone(),
-            action,
-        })
-    }
-
-    /// Returns true only if `binding` matches this exact snapshot revision and
-    /// is still offered by this view.
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(open: bool) -> View {
         View {
@@ -167,17 +168,23 @@ mod tests {
     fn composer_slash_binds_and_rejects_stale_closed_or_removed_commands() {
         let open_view = sample_view(true);
 
-        let toggle = open_view.bind(Action::Toggle).expect("toggle binds");
-        let dismiss = open_view.bind(Action::Dismiss).expect("dismiss binds");
-        let select = open_view
-            .bind(Action::Select {
+        assert_bind_admits_and_rejects_stale(
+            &open_view,
+            Action::Toggle,
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &open_view,
+            Action::Dismiss,
+            "rev-1",
+        );
+        let select = assert_bind_admits_and_rejects_stale(
+            &open_view,
+            Action::Select {
                 name: "/deploy".into(),
-            })
-            .expect("offered command binds");
-
-        assert!(open_view.admits(&toggle));
-        assert!(open_view.admits(&dismiss));
-        assert!(open_view.admits(&select));
+            },
+            "rev-1",
+        );
         assert_eq!(View::key_for_command("/deploy"), "slash-deploy");
         assert_eq!(
             open_view.active_item().map(|item| item.name.as_str()),
@@ -192,13 +199,6 @@ mod tests {
                 })
                 .is_none()
         );
-
-        // Stale revision rejects prior bindings.
-        let mut stale = open_view.clone();
-        stale.revision = "rev-2".into();
-        assert!(!stale.admits(&toggle));
-        assert!(!stale.admits(&dismiss));
-        assert!(!stale.admits(&select));
 
         // Removing a command rejects its prior select binding even on same rev.
         let mut removed = open_view.clone();
@@ -227,34 +227,17 @@ mod tests {
 
     #[test]
     fn composer_slash_json_roundtrip_and_unknown_field_rejection() {
-        let view = sample_view(true);
-        let encoded = serde_json::to_string(&view).unwrap();
-        let decoded: View = crate::decode_json(&encoded).unwrap();
-        assert_eq!(decoded, view);
-
-        let select_json = r#"{"kind":"select","name":"/goal"}"#;
-        let action: Action = crate::decode_json(select_json).unwrap();
-        assert_eq!(
-            action,
+        assert_view_json_roundtrip(&sample_view(true));
+        assert_action_deserializes(
+            r#"{"kind":"select","name":"/goal"}"#,
             Action::Select {
-                name: "/goal".into()
-            }
+                name: "/goal".into(),
+            },
         );
-
-        let toggle_json = r#"{"kind":"toggle"}"#;
-        assert_eq!(
-            crate::decode_json::<Action>(toggle_json).unwrap(),
-            Action::Toggle
+        assert_action_deserializes(r#"{"kind":"toggle"}"#, Action::Toggle);
+        assert_action_deserializes(r#"{"kind":"dismiss"}"#, Action::Dismiss);
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"select","name":"/goal","extra":true}"#,
         );
-
-        let dismiss_json = r#"{"kind":"dismiss"}"#;
-        assert_eq!(
-            crate::decode_json::<Action>(dismiss_json).unwrap(),
-            Action::Dismiss
-        );
-
-        // Unknown fields must fail decoding.
-        let extra = r#"{"kind":"select","name":"/goal","extra":true}"#;
-        assert!(crate::decode_json::<Action>(extra).is_err());
     }
 }

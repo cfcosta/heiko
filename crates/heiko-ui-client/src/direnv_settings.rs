@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 pub const PLUGIN_NAME: &str = "heiko-direnv";
 pub const SETTINGS_PAGE: &str = "settings";
 pub const REVIEW_SLOT: &str = "native/direnv-review";
@@ -114,21 +116,21 @@ impl View {
                 }
             }
         };
-        allowed.then(|| Binding {
-            revision: self.revision.clone(),
-            action,
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.revision == binding.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_rows() -> Vec<RepoSetting> {
         vec![
@@ -184,25 +186,27 @@ mod tests {
     {
         let view = sample_view(Some("proj-alpha"), true);
 
-        let enable_first = view
-            .bind(Action::ToggleRepo {
+        let enable_first = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleRepo {
                 project_id: "proj-alpha".into(),
                 repo_id: "repo-service-1".into(),
                 load: true,
                 content_digest: "digest-1a".into(),
-            })
-            .expect("disabled repo-service-1 can enable");
-        assert!(view.admits(&enable_first));
+            },
+            "view-rev-1",
+        );
 
-        let disable_second = view
-            .bind(Action::ToggleRepo {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleRepo {
                 project_id: "proj-alpha".into(),
                 repo_id: "repo-service-2".into(),
                 load: false,
                 content_digest: "digest-2a".into(),
-            })
-            .expect("enabled repo-service-2 can disable");
-        assert!(view.admits(&disable_second));
+            },
+            "view-rev-1",
+        );
 
         // Same-state toggle (no-op) must be refused.
         assert!(
@@ -276,51 +280,24 @@ mod tests {
     #[test]
     fn serde_round_trip_and_rejects_unknown_secret_fields() {
         let view = sample_view(None, true);
-        let json = serde_json::to_value(&view).expect("serialize view");
-        let parsed: View = serde_json::from_value(json).expect("deserialize");
-        assert_eq!(parsed, view);
+        assert_view_json_roundtrip(&view);
 
-        let action: Action = serde_json::from_value(serde_json::json!({
-            "kind": "toggle_repo",
-            "project_id": "proj-alpha",
-            "repo_id": "repo-service-1",
-            "load": true,
-            "content_digest": "digest-1a"
-        }))
-        .expect("parse toggle action");
-        assert_eq!(
-            action,
+        assert_action_deserializes(
+            r#"{"kind":"toggle_repo","project_id":"proj-alpha","repo_id":"repo-service-1","load":true,"content_digest":"digest-1a"}"#,
             Action::ToggleRepo {
                 project_id: "proj-alpha".into(),
                 repo_id: "repo-service-1".into(),
                 load: true,
                 content_digest: "digest-1a".into(),
-            }
+            },
         );
 
         // Unknown fields (such as raw envrc or env values) must be rejected.
-        assert!(
-            serde_json::from_value::<RepoSetting>(serde_json::json!({
-                "project_id": "proj-alpha",
-                "repo_id": "repo-service-1",
-                "label": "service",
-                "enabled": false,
-                "content_digest": "digest-1a",
-                "revision": "row-rev-1a",
-                "envrc": "export SECRET=1"
-            }))
-            .is_err()
+        assert_rejects_unknown_action_field::<RepoSetting>(
+            r#"{"project_id":"proj-alpha","repo_id":"repo-service-1","label":"service","enabled":false,"content_digest":"digest-1a","revision":"row-rev-1a","envrc":"export SECRET=1"}"#,
         );
-        assert!(
-            serde_json::from_value::<Action>(serde_json::json!({
-                "kind": "toggle_repo",
-                "project_id": "proj-alpha",
-                "repo_id": "repo-service-1",
-                "load": true,
-                "content_digest": "digest-1a",
-                "env": { "TOKEN": "secret" }
-            }))
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"toggle_repo","project_id":"proj-alpha","repo_id":"repo-service-1","load":true,"content_digest":"digest-1a","env":{"TOKEN":"secret"}}"#,
         );
     }
 }

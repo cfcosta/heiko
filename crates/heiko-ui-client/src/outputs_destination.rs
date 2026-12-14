@@ -9,6 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+pub use crate::outputs_read::{output_key, safe_saved_label};
+
 pub const CONFIRM_SLOT: &str = "native/outputs-save-confirm";
 pub const MAX_ROWS: usize = 128;
 
@@ -76,11 +79,6 @@ pub const LUAU_TYPES: &str = concat!(
     "    }\n",
 );
 
-/// Canonical collision-free key for an output row across runs.
-pub fn output_key(run: &str, path: &str) -> String {
-    format!("{run}:{path}")
-}
-
 /// Formats the explicit host destination label shown on desktop and phone.
 pub fn destination_label(host_label: &str) -> String {
     let trimmed = host_label.trim();
@@ -91,33 +89,12 @@ pub fn destination_label(host_label: &str) -> String {
     }
 }
 
-/// Converts a saved destination string into a display-only `~/Downloads/<name>`
-/// label so raw host filesystem paths never cross the client boundary.
-pub fn safe_saved_label(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+define_str_enum! {
+    pub enum Connection {
+        Connected => "connected",
+        Offline => "offline",
+        Denied => "denied",
     }
-    let name = trimmed
-        .rsplit(['/', '\\'])
-        .find(|segment| !segment.is_empty())?;
-    if name == "." || name == ".." {
-        return None;
-    }
-    let clean: String =
-        name.chars().filter(|c| !c.is_control()).take(120).collect();
-    if clean.is_empty() {
-        return None;
-    }
-    Some(format!("~/Downloads/{clean}"))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Connection {
-    Connected,
-    Offline,
-    Denied,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,20 +262,19 @@ impl View {
                 })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn connected_view() -> View {
         View {
@@ -325,17 +301,18 @@ mod tests {
     fn outputs_destination_binds_exact_host_row_version_and_rejects_stale_or_offline()
      {
         let view = connected_view();
-        let req = view
-            .bind(Action::RequestSave {
+        let req = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RequestSave {
                 key: output_key("run-a", "reports/summary.md"),
                 run: "run-a".into(),
                 path: "reports/summary.md".into(),
                 version: 2,
                 host_id: "host-desk-1".into(),
                 revision: "rev-dest-1".into(),
-            })
-            .expect("exact connected request binds");
-        assert!(view.admits(&req));
+            },
+            "rev-dest-1",
+        );
 
         // Wrong host_id must not bind.
         assert!(
@@ -408,14 +385,15 @@ mod tests {
                 })
                 .is_none()
         );
-        let cancel = confirming
-            .bind(Action::CancelConfirm {
+        assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::CancelConfirm {
                 key: output_key("run-a", "reports/summary.md"),
                 version: 2,
                 revision: "rev-dest-2".into(),
-            })
-            .expect("cancel binds for exact pending confirm");
-        assert!(confirming.admits(&cancel));
+            },
+            "rev-dest-2",
+        );
     }
 
     #[test]
@@ -494,10 +472,7 @@ mod tests {
             r#"{"kind":"confirm_save","operation_id":"op-1","key":"run-a:reports/summary.md","version":2,"revision":"rev-1"}"#,
             r#"{"kind":"request_save","key":"run-a:reports/summary.md","run":"run-a","path":"reports/summary.md","version":2,"host_id":"host-1","revision":"rev-1","confirmed":true}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Action>(raw).is_err(),
-                "synthetic confirm payload must fail deserialization: {raw}"
-            );
+            assert_rejects_unknown_action_field::<Action>(raw);
         }
     }
 

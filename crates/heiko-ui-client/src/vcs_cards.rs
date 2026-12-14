@@ -4,6 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::common::ChangeKind;
+use crate::common::{define_str_enum, impl_revision_view};
+
 /// Canonical plugin owner for VCS tool cards.
 pub const OWNER: &str = "heiko-vcs";
 
@@ -99,25 +102,17 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"pick_change\", read call_id: string, read change_id: string }\n",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VcsCardKind {
-    Status,
-    Diff,
-    Show,
-    Log,
-    Commit,
-    Confirm,
-    Spawn,
-    Fallback,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
+define_str_enum! {
+    pub enum VcsCardKind {
+        Status => "status",
+        Diff => "diff",
+        Show => "show",
+        Log => "log",
+        Commit => "commit",
+        Confirm => "confirm",
+        Spawn => "spawn",
+        Fallback => "fallback",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,15 +247,18 @@ impl View {
             revision: pinned,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_file(
         run: &str,
@@ -456,21 +454,16 @@ mod tests {
 
     #[test]
     fn rejects_unknown_or_mutating_actions() {
-        let raw = r#"{"kind":"commit","message":"oops"}"#;
-        assert!(crate::decode_json::<Action>(raw).is_err());
-
-        let valid_toggle = r#"{"kind":"toggle_file","call_id":"c1","file_id":"file:r:c1:a.rs"}"#;
-        assert_eq!(
-            crate::decode_json::<Action>(valid_toggle).unwrap(),
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"commit","message":"oops"}"#,
+        );
+        assert_action_deserializes(
+            r#"{"kind":"toggle_file","call_id":"c1","file_id":"file:r:c1:a.rs"}"#,
             Action::ToggleFile {
                 call_id: "c1".into(),
                 file_id: "file:r:c1:a.rs".into(),
-            }
+            },
         );
-
-        let view = sample_view();
-        let roundtrip: View =
-            crate::decode_json(&serde_json::to_string(&view).unwrap()).unwrap();
-        assert_eq!(roundtrip, view);
+        assert_view_json_roundtrip(&sample_view());
     }
 }

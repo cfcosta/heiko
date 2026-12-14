@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::impl_revision_admits;
+
 pub const LIST: &str = "run-transcript";
 
 pub const LUAU_TYPES: &str = r#"
@@ -156,13 +158,9 @@ impl Page {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.run == self.run
-            && binding.revision == self.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_admits!(Page);
 
 #[cfg(test)]
 mod tests {

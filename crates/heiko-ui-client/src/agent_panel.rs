@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::agents_overview::StatusKind;
+use crate::common::{bind_revision, impl_revision_view};
 
 /// Reserved native child slot for the agent wake schedules preview (#363).
 pub const WAKES_SLOT: &str = "native/agent-wakes-preview";
@@ -192,21 +193,20 @@ impl View {
             }
             Action::OpenDetails {} => self.can_open_details,
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone())
-            .is_some_and(|expected| expected == *binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(status: StatusKind) -> View {
         let paused = status == StatusKind::Paused;
@@ -272,13 +272,13 @@ mod tests {
     #[test]
     fn guards_pause_resume_allow_more_and_open_details_by_status_and_agent() {
         let waiting = sample_view(StatusKind::Waiting);
-        let pause = waiting
-            .bind(Action::Pause {
+        assert_bind_admits_and_rejects_stale(
+            &waiting,
+            Action::Pause {
                 agent: "pr-triage".into(),
-            })
-            .expect("waiting agent can pause");
-        assert_eq!(pause.revision, "panel-rev-1");
-        assert!(waiting.admits(&pause));
+            },
+            "panel-rev-1",
+        );
         assert!(
             waiting
                 .bind(Action::Resume {
@@ -349,23 +349,17 @@ mod tests {
     #[test]
     fn rejects_stale_revisions_empty_identity_and_unknown_fields() {
         let mut view = sample_view(StatusKind::AtCap);
-        let stale = Binding {
-            action: Action::AllowMore {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::AllowMore {
                 agent: "pr-triage".into(),
             },
-            revision: "stale-rev".into(),
-        };
-        assert!(!view.admits(&stale));
-
-        let encoded = serde_json::to_value(&view).expect("serialize view");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize view");
-        assert_eq!(decoded, view);
-
-        let unknown = serde_json::from_str::<Action>(
+            "panel-rev-1",
+        );
+        assert_view_json_roundtrip(&view);
+        assert_rejects_unknown_action_field::<Action>(
             r#"{"kind":"pause","agent":"pr-triage","extra":1}"#,
         );
-        assert!(unknown.is_err());
 
         view.can_open_details = false;
         assert!(view.bind(Action::OpenDetails {}).is_none());

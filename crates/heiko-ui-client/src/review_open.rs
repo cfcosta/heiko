@@ -137,20 +137,16 @@ impl View {
                     && repos == &self.repos
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     const REV_AGENT_A: &str = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const REV_AGENT_B: &str = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -195,15 +191,16 @@ mod tests {
     fn review_open_binds_exact_multi_repo_snapshots_and_rejects_stale_or_unconfirmed()
      {
         let view = ready_view();
-        let exact = view
-            .bind(Action::Open {
+        let exact = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Open {
                 run: "retry-after".into(),
                 proposal_version: "prop-1".into(),
                 repos: sample_repos(),
                 confirmed: true,
-            })
-            .expect("exact current repo snapshots bind");
-        assert!(view.admits(&exact));
+            },
+            "rev-1",
+        );
 
         // Unconfirmed open MUST NOT bind.
         assert!(

@@ -117,15 +117,14 @@ impl View {
         };
         Some(Binding { action, revision })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_overview() -> View {
         View {
@@ -177,21 +176,23 @@ mod tests {
     #[test]
     fn select_scope_binds_only_listed_scope_for_active_entry() {
         let detail = sample_detail();
-        let everywhere = detail
-            .bind(Action::SelectScope {
+        assert_bind_admits_and_rejects_stale(
+            &detail,
+            Action::SelectScope {
                 entry: "todo-helper".into(),
                 project_id: String::new(),
-            })
-            .expect("Everywhere binds");
-        assert!(detail.admits(&everywhere));
+            },
+            "rev-detail-1",
+        );
 
-        let acme_api = detail
-            .bind(Action::SelectScope {
+        let acme_api = assert_bind_admits_and_rejects_stale(
+            &detail,
+            Action::SelectScope {
                 entry: "todo-helper".into(),
                 project_id: "acme-api".into(),
-            })
-            .expect("listed project binds");
-        assert!(detail.admits(&acme_api));
+            },
+            "rev-detail-1",
+        );
 
         // Unlisted project (including omitted own_project) MUST NOT bind.
         assert!(
@@ -231,13 +232,13 @@ mod tests {
     #[test]
     fn open_chat_and_write_plugin_enforce_availability_and_revisions() {
         let view = sample_overview();
-        let open = view
-            .bind(Action::OpenChat {
+        let open = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenChat {
                 run_id: "run-plugin-1".into(),
-            })
-            .expect("listed chat binds");
-        assert!(view.admits(&open));
-        assert_eq!(open.revision, "chat-rev-1");
+            },
+            "chat-rev-1",
+        );
 
         assert!(
             view.bind(Action::OpenChat {
@@ -246,10 +247,11 @@ mod tests {
             .is_none()
         );
 
-        let write = view
-            .bind(Action::WritePlugin {})
-            .expect("write binds when eligible and workspace available");
-        assert!(view.admits(&write));
+        let write = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::WritePlugin {},
+            "rev-overview-1",
+        );
 
         // Workspace unavailable blocks both WritePlugin and OpenChat.
         let mut no_ws = view.clone();

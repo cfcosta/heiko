@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 /// Maximum UTF-8 byte length of exported Beads JSONL projected to the client.
 pub const MAX_EXPORT_BYTES: usize = 512 * 1024;
 
@@ -148,51 +150,39 @@ impl View {
         if project != &self.project || revision != &self.revision {
             return None;
         }
-        match &action {
-            Action::RefreshExport { .. } => {
-                if !self.can_export || self.offline {
-                    return None;
-                }
-            }
+        let allowed = match &action {
+            Action::RefreshExport { .. } => self.can_export && !self.offline,
             Action::RequestImport { .. } => {
-                if !self.can_import
-                    || self.offline
-                    || matches!(self.import_phase, ImportPhase::Submitting)
-                {
-                    return None;
-                }
+                self.can_import
+                    && !self.offline
+                    && !matches!(self.import_phase, ImportPhase::Submitting)
             }
             Action::ConfirmImport { project, .. } => {
-                if !self.can_import || self.offline {
-                    return None;
-                }
-                match &self.import_phase {
-                    ImportPhase::Confirming { target_project, .. }
-                        if target_project == project => {}
-                    _ => return None,
-                }
+                self.can_import
+                    && !self.offline
+                    && matches!(
+                        &self.import_phase,
+                        ImportPhase::Confirming { target_project, .. }
+                            if target_project == project
+                    )
             }
             Action::CancelImport { .. } => {
-                if !matches!(self.import_phase, ImportPhase::Confirming { .. })
-                {
-                    return None;
-                }
+                matches!(self.import_phase, ImportPhase::Confirming { .. })
             }
-        }
-        Some(Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        };
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view() -> View {
         View {
@@ -217,20 +207,22 @@ mod tests {
     fn beads_page_binds_valid_actions_and_rejects_mismatched_project_or_offline()
      {
         let view = sample_view();
-        let refresh = view
-            .bind(Action::RefreshExport {
+        let refresh = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RefreshExport {
                 project: "alpha".into(),
                 revision: "rev-1".into(),
-            })
-            .unwrap();
-        let req = view
-            .bind(Action::RequestImport {
+            },
+            "rev-1",
+        );
+        let req = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RequestImport {
                 project: "alpha".into(),
                 revision: "rev-1".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&refresh));
-        assert!(view.admits(&req));
+            },
+            "rev-1",
+        );
 
         // Cannot confirm or cancel while idle.
         assert!(
@@ -270,20 +262,22 @@ mod tests {
             target_project: "alpha".into(),
             line_count: 2,
         };
-        let confirm = confirming
-            .bind(Action::ConfirmImport {
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::ConfirmImport {
                 project: "alpha".into(),
                 revision: "rev-1".into(),
-            })
-            .unwrap();
-        let cancel = confirming
-            .bind(Action::CancelImport {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::CancelImport {
                 project: "alpha".into(),
                 revision: "rev-1".into(),
-            })
-            .unwrap();
-        assert!(confirming.admits(&confirm));
-        assert!(confirming.admits(&cancel));
+            },
+            "rev-1",
+        );
 
         // Project switch between confirmation and submit rejects ConfirmImport.
         let mut switched = confirming.clone();
@@ -318,7 +312,7 @@ mod tests {
     fn beads_page_serialization_uses_explicit_tagged_variants() {
         let mut view = sample_view();
         view.export = ExportState::PartialGraphOnly { count: 4 };
-        let json = serde_json::to_string(&view).unwrap();
+        let json = assert_view_json_roundtrip(&view);
         assert!(json.contains("\"kind\":\"partial_graph_only\""));
         assert!(json.contains("\"count\":4"));
         assert!(

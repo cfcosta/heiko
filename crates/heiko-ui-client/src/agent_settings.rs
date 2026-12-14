@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::common::SettingsChoice as Choice;
+use crate::common::{SettingsRow, define_str_enum, impl_revision_view};
+
 pub const LUAU_TYPES: &str = concat!(
     "export type AgentSettingsField = \"model\" | \"effort\" | \"daily_cap\" | \"window_secs\"\n",
     "export type AgentSettingsChoice = {\n",
@@ -29,54 +32,16 @@ pub const LUAU_TYPES: &str = concat!(
     "}\n",
 );
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Field {
-    Model,
-    Effort,
-    DailyCap,
-    WindowSecs,
-}
-
-impl Field {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Model => "model",
-            Self::Effort => "effort",
-            Self::DailyCap => "daily_cap",
-            Self::WindowSecs => "window_secs",
-        }
+define_str_enum! {
+    pub enum Field {
+        Model => "model",
+        Effort => "effort",
+        DailyCap => "daily_cap",
+        WindowSecs => "window_secs",
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Choice {
-    pub id: String,
-    pub label: String,
-    pub value: String,
-    pub active: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Row {
-    pub field: Field,
-    pub label: String,
-    pub caption: String,
-    pub choices: Vec<Choice>,
-}
+pub type Row = SettingsRow<Field>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,15 +85,18 @@ impl View {
             }
         }
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn sample_view() -> View {
         View {
@@ -211,14 +179,14 @@ mod tests {
         let view = sample_view();
         for row in &view.rows {
             for choice in &row.choices {
-                let binding = view
-                    .bind(Action::Select {
+                assert_bind_admits_and_rejects_stale(
+                    &view,
+                    Action::Select {
                         field: row.field,
                         choice_id: choice.id.clone(),
-                    })
-                    .expect("offered choice must bind");
-                assert_eq!(binding.revision, "rev-1");
-                assert!(view.admits(&binding));
+                    },
+                    "rev-1",
+                );
             }
         }
 
@@ -254,23 +222,22 @@ mod tests {
 
     #[test]
     fn rejects_unknown_field_at_deserialization_and_stale_revision() {
-        let unknown: Result<Action, _> = serde_json::from_str(
+        assert_rejects_unknown_action_field::<Action>(
             r#"{"kind":"select","field":"nope","choice_id":"1"}"#,
         );
-        assert!(unknown.is_err());
-
-        let extra_key: Result<Action, _> = serde_json::from_str(
+        assert_rejects_unknown_action_field::<Action>(
             r#"{"kind":"select","field":"effort","choice_id":"high","extra":true}"#,
         );
-        assert!(extra_key.is_err());
 
         let view = sample_view();
-        let binding = view
-            .bind(Action::Select {
+        let binding = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Select {
                 field: Field::Effort,
                 choice_id: "high".into(),
-            })
-            .unwrap();
+            },
+            "rev-1",
+        );
 
         let mut next = view.clone();
         next.revision = "rev-2".into();
@@ -288,16 +255,12 @@ mod tests {
         assert_eq!(Field::DailyCap.as_str(), "daily_cap");
         assert_eq!(Field::WindowSecs.as_str(), "window_secs");
 
-        let parsed: Action = serde_json::from_str(
+        assert_action_deserializes(
             r#"{"kind":"select","field":"daily_cap","choice_id":"250000"}"#,
-        )
-        .expect("valid wire action");
-        assert_eq!(
-            parsed,
             Action::Select {
                 field: Field::DailyCap,
                 choice_id: "250000".into(),
-            }
+            },
         );
     }
 }

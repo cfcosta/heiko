@@ -157,15 +157,14 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -217,33 +216,39 @@ mod tests {
     #[test]
     fn issues_board_binds_valid_actions_and_rejects_stale_or_missing_targets() {
         let view = sample_view();
-        let mode = view.bind(Action::Mode { mode: Mode::List }).unwrap();
-        let col = view
-            .bind(Action::Column {
+        let mode = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Mode { mode: Mode::List },
+            "ctrl-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Column {
                 column: "in_progress".into(),
-            })
-            .unwrap();
-        let filter = view
-            .bind(Action::Filter {
+            },
+            "ctrl-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Filter {
                 filter: "p0".into(),
-            })
-            .unwrap();
-        let contrib = view
-            .bind(Action::OpenView {
+            },
+            "ctrl-1",
+        );
+        let contrib = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenView {
                 view: "graph".into(),
-            })
-            .unwrap();
-        let issue = view
-            .bind(Action::OpenIssue {
+            },
+            "ctrl-1",
+        );
+        let issue = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenIssue {
                 issue: "is-1".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&mode));
-        assert!(view.admits(&col));
-        assert!(view.admits(&filter));
-        assert!(view.admits(&contrib));
-        assert!(view.admits(&issue));
+            },
+            "item-1",
+        );
 
         assert!(
             view.bind(Action::Column {

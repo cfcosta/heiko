@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::impl_revision_view;
+
 /// Upper bound on trigger rows projected into one snapshot.
 pub const MAX_TRIGGERS: usize = 64;
 
@@ -198,16 +200,18 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone())
-            .is_some_and(|expected| expected == *binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(placement: Placement) -> View {
         View {
@@ -286,25 +290,25 @@ mod tests {
         assert!(view.bind(Action::CancelConfirm {}).is_none());
 
         // RequestUnschedule binds with exact ScheduledRow revision.
-        let req = view
-            .bind(Action::RequestUnschedule {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RequestUnschedule {
                 agent: "beta".into(),
                 name: "daily-digest".into(),
-            })
-            .expect("scheduled row binds request_unschedule");
-        assert_eq!(req.revision, "sched-rev-1");
-        assert!(view.admits(&req));
+            },
+            "sched-rev-1",
+        );
 
         // Once confirming is open for that schedule, ConfirmUnschedule & CancelConfirm bind.
         view.confirming = Some("daily-digest".into());
-        let confirm = view
-            .bind(Action::ConfirmUnschedule {
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ConfirmUnschedule {
                 agent: "beta".into(),
                 name: "daily-digest".into(),
-            })
-            .expect("confirming scheduled row binds confirm_unschedule");
-        assert_eq!(confirm.revision, "sched-rev-1");
-        assert!(view.admits(&confirm));
+            },
+            "sched-rev-1",
+        );
         assert!(view.bind(Action::CancelConfirm {}).is_some());
 
         // Replacing/renaming the schedule invalidates the stale confirm binding.
@@ -352,13 +356,9 @@ mod tests {
             .is_none()
         );
 
-        let encoded = serde_json::to_value(&full).expect("serialize view");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize view");
-        assert_eq!(decoded, full);
-
-        let unknown =
-            serde_json::from_str::<Action>(r#"{"kind":"back","extra":true}"#);
-        assert!(unknown.is_err());
+        assert_view_json_roundtrip(&full);
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"back","extra":true}"#,
+        );
     }
 }

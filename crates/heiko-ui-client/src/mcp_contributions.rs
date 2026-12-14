@@ -9,7 +9,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::contract::valid_server_name;
+use crate::{
+    common::{bind_revision, impl_revision_view},
+    contract::valid_server_name,
+};
 
 /// Canonical plugin owner identifier for MCP contributions.
 pub const PLUGIN_OWNER: &str = "heiko-mcp";
@@ -275,19 +278,11 @@ impl View {
                         }))
             }
         };
-        if !valid {
-            return None;
-        }
-        Some(Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(valid, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 /// Returns true if a JSON object key or env variable name looks like it may
 /// carry secrets, credentials, headers, or private config values.
@@ -456,6 +451,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+    };
 
     fn sample_view() -> View {
         View {
@@ -505,12 +504,13 @@ mod tests {
     fn mcp_contributions_binds_exact_targets_and_rejects_mismatches() {
         let view = sample_view();
 
-        let open = view
-            .bind(Action::OpenServers {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenServers {
                 project: "proj-a".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&open));
+            },
+            "rev-1",
+        );
         assert!(
             view.bind(Action::OpenServers {
                 project: "proj-other".into(),
@@ -518,23 +518,24 @@ mod tests {
             .is_none()
         );
 
-        let approve = view
-            .bind(Action::ApprovePending {
+        let approve = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ApprovePending {
                 project: "proj-a".into(),
                 server: "docs".into(),
                 hash: "abc123".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&approve));
-
-        let defer = view
-            .bind(Action::DeferPending {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::DeferPending {
                 project: "proj-a".into(),
                 server: "docs".into(),
                 hash: "abc123".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&defer));
+            },
+            "rev-1",
+        );
 
         // Wrong hash or server or project is rejected.
         assert!(
@@ -554,21 +555,22 @@ mod tests {
             .is_none()
         );
 
-        let reconnect = view
-            .bind(Action::ReconnectServer {
+        let reconnect = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ReconnectServer {
                 project: Some("proj-a".into()),
                 server: "alpha".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&reconnect));
-
-        let sign_in = view
-            .bind(Action::SignInServer {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SignInServer {
                 project: Some("proj-a".into()),
                 server: "alpha".into(),
-            })
-            .unwrap();
-        assert!(view.admits(&sign_in));
+            },
+            "rev-1",
+        );
 
         // Cross-project or invalid server name rejected.
         assert!(
@@ -636,17 +638,13 @@ mod tests {
 
     #[test]
     fn mcp_contributions_action_deserializes_explicit_tags() {
-        let parsed: Action = serde_json::from_str(
+        assert_action_deserializes(
             r#"{"kind":"approve_pending","project":"p1","server":"docs","hash":"h1"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            parsed,
             Action::ApprovePending {
                 project: "p1".into(),
                 server: "docs".into(),
                 hash: "h1".into(),
-            }
+            },
         );
     }
 }

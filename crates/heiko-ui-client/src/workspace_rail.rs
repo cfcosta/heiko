@@ -372,15 +372,14 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -439,46 +438,47 @@ mod tests {
     fn workspace_rail_binds_valid_actions_and_rejects_stale_or_invalid_targets()
     {
         let view = sample_view();
-        let toggle = view
-            .bind(Action::ToggleExclude {
+        for (action, rev) in [
+            (
+                Action::OpenRun {
+                    run: "run-1".into(),
+                },
+                "row-1",
+            ),
+            (
+                Action::RebaseRun {
+                    run: "run-1".into(),
+                },
+                "row-1",
+            ),
+            (Action::CancelQueuedRoute {}, "ctrl-1"),
+            (Action::RetryRefresh {}, "ctrl-1"),
+            (Action::UpdateFromMain {}, "ctrl-1"),
+            (Action::OpenTerminal {}, "pick-1"),
+            (Action::LaunchTerminal { repo: None }, "pick-1"),
+            (Action::CloseTerminalPicker {}, "pick-1"),
+        ] {
+            assert_bind_admits_and_rejects_stale(&view, action, rev);
+        }
+        let toggle = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleExclude {
                 run: "run-1".into(),
-            })
-            .unwrap();
-        let open = view
-            .bind(Action::OpenRun {
-                run: "run-1".into(),
-            })
-            .unwrap();
-        let rebase = view
-            .bind(Action::RebaseRun {
-                run: "run-1".into(),
-            })
-            .unwrap();
-        let cancel_q = view.bind(Action::CancelQueuedRoute {}).unwrap();
-        let retry = view.bind(Action::RetryRefresh {}).unwrap();
-        let update = view.bind(Action::UpdateFromMain {}).unwrap();
-        let open_term = view.bind(Action::OpenTerminal {}).unwrap();
-        let launch_web = view
-            .bind(Action::LaunchTerminal {
+            },
+            "row-1",
+        );
+        let launch_web = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::LaunchTerminal {
                 repo: Some("web".into()),
-            })
-            .unwrap();
-        let launch_root =
-            view.bind(Action::LaunchTerminal { repo: None }).unwrap();
-        let close_picker = view.bind(Action::CloseTerminalPicker {}).unwrap();
-        let open_editor = view.bind(Action::OpenEditor {}).unwrap();
-
-        assert!(view.admits(&toggle));
-        assert!(view.admits(&open));
-        assert!(view.admits(&rebase));
-        assert!(view.admits(&cancel_q));
-        assert!(view.admits(&retry));
-        assert!(view.admits(&update));
-        assert!(view.admits(&open_term));
-        assert!(view.admits(&launch_web));
-        assert!(view.admits(&launch_root));
-        assert!(view.admits(&close_picker));
-        assert!(view.admits(&open_editor));
+            },
+            "pick-1",
+        );
+        let open_editor = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenEditor {},
+            "pick-1",
+        );
 
         assert!(view.bind(Action::ResolveWithAgent {}).is_none());
         assert!(view.bind(Action::AddRepositories {}).is_none());

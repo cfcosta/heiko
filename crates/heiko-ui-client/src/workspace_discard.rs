@@ -49,15 +49,7 @@ pub enum DiscardPhase {
     Confirming,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
+pub use crate::common::ChangeKind;
 
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
@@ -139,20 +131,19 @@ impl View {
                     && *snapshot_revision == self.snapshot_revision
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn idle_view() -> View {
         View {
@@ -202,13 +193,14 @@ mod tests {
     fn workspace_discard_binds_offer_and_cancel_only_for_exact_phase_project_and_revision()
      {
         let idle = idle_view();
-        let offer = idle
-            .bind(Action::Offer {
+        let offer = assert_bind_admits_and_rejects_stale(
+            &idle,
+            Action::Offer {
                 project: "work".into(),
                 snapshot_revision: 7,
-            })
-            .expect("offer binds in idle");
-        assert!(idle.admits(&offer));
+            },
+            "rev-1",
+        );
 
         // Cancel is unavailable in Idle.
         assert!(
@@ -254,13 +246,14 @@ mod tests {
                 })
                 .is_none()
         );
-        let cancel = confirming
-            .bind(Action::Cancel {
+        let cancel = assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::Cancel {
                 project: "work".into(),
                 snapshot_revision: 7,
-            })
-            .expect("cancel binds in confirming");
-        assert!(confirming.admits(&cancel));
+            },
+            "rev-2",
+        );
 
         // Stale revision rejects prior Cancel binding.
         let mut drifted = confirming;
@@ -276,10 +269,7 @@ mod tests {
             r#"{"kind":"confirm_discard","project":"work","snapshot_revision":7}"#,
             r#"{"kind":"offer","project":"work","snapshot_revision":7,"confirmed":true}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Action>(raw).is_err(),
-                "synthetic confirm payload must fail deserialization: {raw}"
-            );
+            assert_rejects_unknown_action_field::<Action>(raw);
         }
     }
 }

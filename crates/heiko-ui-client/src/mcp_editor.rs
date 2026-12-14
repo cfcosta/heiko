@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 pub const NAME_SLOT: &str = "native/mcp-editor-name";
 pub const ENTRY_SLOT: &str = "native/mcp-editor-entry";
 pub const MAX_EDITABLE_SERVERS: usize = 128;
@@ -316,20 +318,16 @@ impl View {
                     && revision == &self.revision
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn closed_view() -> View {
         View {
@@ -354,22 +352,24 @@ mod tests {
     #[test]
     fn open_save_confirm_retry_and_cancel_bind_only_on_exact_state() {
         let closed = closed_view();
-        let add = closed
-            .bind(Action::OpenAdd {
+        assert_bind_admits_and_rejects_stale(
+            &closed,
+            Action::OpenAdd {
                 scope: closed.scope.clone(),
                 revision: "rev-1".into(),
-            })
-            .expect("open add binds when closed");
-        assert!(closed.admits(&add));
+            },
+            "rev-1",
+        );
 
-        let edit = closed
-            .bind(Action::OpenEdit {
+        assert_bind_admits_and_rejects_stale(
+            &closed,
+            Action::OpenEdit {
                 scope: closed.scope.clone(),
                 name: "git".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("open edit binds for listed settings server");
-        assert!(closed.admits(&edit));
+            },
+            "rev-1",
+        );
 
         // Unlisted server or wrong scope MUST NOT bind.
         assert!(
@@ -405,14 +405,15 @@ mod tests {
             })
             .is_none()
         );
-        let req = open
-            .bind(Action::RequestSave {
+        let req = assert_bind_admits_and_rejects_stale(
+            &open,
+            Action::RequestSave {
                 scope: open.scope.clone(),
                 draft_version: 2,
                 revision: "rev-1".into(),
-            })
-            .expect("exact draft_version binds");
-        assert!(open.admits(&req));
+            },
+            "rev-1",
+        );
 
         let mut offline = open.clone();
         offline.offline = true;
@@ -432,15 +433,16 @@ mod tests {
                 })
                 .is_none()
         );
-        let confirm = confirming
-            .bind(Action::ConfirmSave {
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::ConfirmSave {
                 scope: confirming.scope.clone(),
                 request_token: "tok-1".into(),
                 draft_version: 2,
                 revision: "rev-1".into(),
-            })
-            .expect("confirm binds with matching token");
-        assert!(confirming.admits(&confirm));
+            },
+            "rev-1",
+        );
 
         // Saving blocks duplicate RequestSave, ConfirmSave, and RetrySave,
         // while still allowing Cancel.
@@ -465,14 +467,15 @@ mod tests {
         rejected.phase = SavePhase::Rejected {
             message: "Could not save settings".into(),
         };
-        let retry = rejected
-            .bind(Action::RetrySave {
+        assert_bind_admits_and_rejects_stale(
+            &rejected,
+            Action::RetrySave {
                 scope: rejected.scope.clone(),
                 draft_version: 2,
                 revision: "rev-1".into(),
-            })
-            .expect("retry binds when rejected");
-        assert!(rejected.admits(&retry));
+            },
+            "rev-1",
+        );
     }
 
     #[test]

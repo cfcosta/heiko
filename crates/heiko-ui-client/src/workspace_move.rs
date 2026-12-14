@@ -78,21 +78,7 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"open_dirty_in_editor\", read repo: string, read path: string }\n",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelRef {
-    pub model: String,
-    pub effort: String,
-    pub speed: String,
-}
+pub use crate::common::{ChangeKind, ModelRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,15 +253,14 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -345,57 +330,60 @@ mod tests {
     fn workspace_move_binds_valid_actions_and_rejects_stale_or_dropped_targets()
     {
         let view = sample_view();
-        let pick = view
-            .bind(Action::PickTargetRun {
-                run: "run-2".into(),
-            })
-            .unwrap();
-        let move_run = view
-            .bind(Action::MoveToRun {
+        for (action, rev) in [
+            (
+                Action::PickTargetRun {
+                    run: "run-2".into(),
+                },
+                "target-2",
+            ),
+            (Action::StartNewRun {}, "ctrl-1"),
+            (
+                Action::ChooseDependencyFork {
+                    parent_run: "run-1".into(),
+                },
+                "dep-1",
+            ),
+            (
+                Action::ChooseDependencyMove {
+                    target_run: "run-1".into(),
+                },
+                "dep-1",
+            ),
+            (Action::DismissDependency {}, "dep-1"),
+            (Action::CancelQueuedRoute {}, "queue-1"),
+            (Action::ClickDiscard {}, "ctrl-1"),
+            (Action::CancelDiscard {}, "ctrl-1"),
+            (
+                Action::SelectDirtyFile {
+                    repo: "api".into(),
+                    path: "src/lib.rs".into(),
+                },
+                "file-1",
+            ),
+        ] {
+            assert_bind_admits_and_rejects_stale(&view, action, rev);
+        }
+        let move_run = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::MoveToRun {
                 target_run: "run-1".into(),
-            })
-            .unwrap();
-        let start_new = view.bind(Action::StartNewRun {}).unwrap();
-        let dep_fork = view
-            .bind(Action::ChooseDependencyFork {
-                parent_run: "run-1".into(),
-            })
-            .unwrap();
-        let dep_move = view
-            .bind(Action::ChooseDependencyMove {
-                target_run: "run-1".into(),
-            })
-            .unwrap();
-        let dep_dismiss = view.bind(Action::DismissDependency {}).unwrap();
-        let cancel_q = view.bind(Action::CancelQueuedRoute {}).unwrap();
-        let click_discard = view.bind(Action::ClickDiscard {}).unwrap();
-        let confirm_discard = view.bind(Action::ConfirmDiscard {}).unwrap();
-        let cancel_discard = view.bind(Action::CancelDiscard {}).unwrap();
-        let select_file = view
-            .bind(Action::SelectDirtyFile {
+            },
+            "ctrl-1",
+        );
+        let confirm_discard = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ConfirmDiscard {},
+            "ctrl-1",
+        );
+        let open_editor = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenDirtyInEditor {
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
-            })
-            .unwrap();
-        let open_editor = view
-            .bind(Action::OpenDirtyInEditor {
-                repo: "api".into(),
-                path: "src/lib.rs".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&pick));
-        assert!(view.admits(&move_run));
-        assert!(view.admits(&start_new));
-        assert!(view.admits(&dep_fork));
-        assert!(view.admits(&dep_move));
-        assert!(view.admits(&dep_dismiss));
-        assert!(view.admits(&cancel_q));
-        assert!(view.admits(&click_discard));
-        assert!(view.admits(&confirm_discard));
-        assert!(view.admits(&cancel_discard));
-        assert!(view.admits(&select_file));
-        assert!(view.admits(&open_editor));
+            },
+            "file-1",
+        );
 
         // Mismatched targets or missing items are rejected.
         assert!(

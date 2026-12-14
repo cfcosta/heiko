@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::impl_revision_view;
+
 pub const MAX_ADDRESSES: usize = 64;
 pub const MAX_PAIRED: usize = 256;
 pub const PAIRING_SLOT: &str = "native/phones-pairing";
@@ -111,15 +113,17 @@ impl View {
         };
         Some(Binding { action, revision })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view() -> View {
         View {
@@ -165,21 +169,23 @@ mod tests {
     fn binds_allow_listen_and_revoke_for_live_rows_only() {
         let view = sample_view();
 
-        let disable = view
-            .bind(Action::SetAllowed { allowed: false })
-            .expect("disable when currently allowed");
-        assert!(view.admits(&disable));
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SetAllowed { allowed: false },
+            "phones-rev-1",
+        );
         assert!(
             view.bind(Action::SetAllowed { allowed: true }).is_none(),
             "redundant enable must not bind"
         );
 
-        let listen = view
-            .bind(Action::ListenOn {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ListenOn {
                 id: "addr-wifi".into(),
-            })
-            .expect("listen on inactive address");
-        assert!(view.admits(&listen));
+            },
+            "phones-rev-1",
+        );
         assert!(
             view.bind(Action::ListenOn {
                 id: "addr-ts".into(),
@@ -195,12 +201,13 @@ mod tests {
             "unknown address must not bind"
         );
 
-        let revoke = view
-            .bind(Action::Revoke {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Revoke {
                 id: "dev-digest-b".into(),
-            })
-            .expect("revoke listed paired phone");
-        assert!(view.admits(&revoke));
+            },
+            "dev-rev-b",
+        );
         assert!(
             view.bind(Action::Revoke {
                 id: "dev-unknown".into(),
@@ -236,7 +243,7 @@ mod tests {
 
     #[test]
     fn serialized_view_omits_pairing_secret_material() {
-        let json = serde_json::to_string(&sample_view()).unwrap();
+        let json = assert_view_json_roundtrip(&sample_view());
         for forbidden in ["secret", "certificate", "lines", "code"] {
             assert!(
                 !json.contains(forbidden),

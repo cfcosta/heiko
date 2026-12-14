@@ -8,6 +8,18 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::oauth_account::Placement;
+use crate::{
+    common::impl_revision_view,
+    oauth_account::{
+        CoreAction,
+        CoreState,
+        OAuthAccountRow,
+        bind_oauth_core,
+        find_account_revision,
+    },
+};
+
 pub const LUAU_TYPES: &str = concat!(
     "export type ChatGptAccountPlacement = \"setup\" | \"models\"\n",
     "export type ChatGptSignInPhase =\n",
@@ -53,13 +65,6 @@ pub const LUAU_TYPES: &str = concat!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Placement {
-    Setup,
-    Models,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum SignInPhase {
     Idle,
     Waiting,
@@ -85,6 +90,20 @@ pub struct AccountRow {
     pub label: String,
     pub state: AccountState,
     pub active: bool,
+}
+
+impl OAuthAccountRow for AccountRow {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    fn is_active(&self) -> bool {
+        self.active
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,67 +155,70 @@ impl View {
         if self.revision.is_empty() {
             return None;
         }
+        let state = CoreState {
+            revision: &self.revision,
+            attempt: self.attempt,
+            is_waiting: self.phase == SignInPhase::Waiting,
+            can_cancel: self.can_cancel,
+            can_sign_out: self.can_sign_out,
+            accounts: &self.accounts,
+        };
         let revision = match &action {
             Action::SignIn { account, consent } => {
                 if self.phase == SignInPhase::Waiting {
                     return None;
                 }
                 match (account, *consent) {
-                    (None, true) => {
-                        self.can_enable_plan_use.then_some(&self.revision)?
-                    }
+                    (None, true) => self
+                        .can_enable_plan_use
+                        .then_some(self.revision.as_str())?,
                     (Some(id), true) => {
-                        if !self.can_enable_plan_use {
-                            return None;
-                        }
-                        let row =
-                            self.accounts.iter().find(|row| &row.id == id)?;
-                        (row.state == AccountState::PlanDisabled)
-                            .then_some(&row.revision)?
+                        self.can_enable_plan_use.then(|| {
+                            find_account_revision(&self.accounts, id, |row| {
+                                row.state == AccountState::PlanDisabled
+                            })
+                        })??
                     }
                     (None, false) => (self.can_sign_in || self.can_reauth)
-                        .then_some(&self.revision)?,
-                    (Some(id), false) => {
-                        if !(self.can_sign_in || self.can_reauth) {
-                            return None;
-                        }
-                        let row =
-                            self.accounts.iter().find(|row| &row.id == id)?;
-                        (row.state == AccountState::SignedOut)
-                            .then_some(&row.revision)?
-                    }
+                        .then_some(self.revision.as_str())?,
+                    (Some(id), false) => (self.can_sign_in || self.can_reauth)
+                        .then(|| {
+                            find_account_revision(&self.accounts, id, |row| {
+                                row.state == AccountState::SignedOut
+                            })
+                        })??,
                 }
             }
-            Action::Cancel { attempt } => (self.can_cancel
-                && self.phase == SignInPhase::Waiting
-                && *attempt == self.attempt)
-                .then_some(&self.revision)?,
+            Action::Cancel { attempt } => bind_oauth_core(
+                &state,
+                CoreAction::Cancel { attempt: *attempt },
+            )?,
             Action::Switch { id } => {
-                let row = self.accounts.iter().find(|row| &row.id == id)?;
-                (!row.active).then_some(&row.revision)?
+                bind_oauth_core(&state, CoreAction::Switch { id })?
             }
-            Action::SignOut {} => {
-                self.can_sign_out.then_some(&self.revision)?
-            }
+            Action::SignOut {} => bind_oauth_core(&state, CoreAction::SignOut)?,
             Action::Continue {} => (self.can_continue
                 && self.placement == Placement::Setup
                 && self.phase == SignInPhase::Connected)
-                .then_some(&self.revision)?,
+                .then_some(self.revision.as_str())?,
         };
         Some(Binding {
             action,
-            revision: revision.clone(),
+            revision: revision.to_owned(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn sample_models_view() -> View {
         View {
@@ -340,8 +362,11 @@ mod tests {
         view.phase = SignInPhase::Waiting;
         view.can_cancel = true;
         assert_eq!(view.bind(Action::Cancel { attempt: 1 }), None);
-        let cancel = view.bind(Action::Cancel { attempt: 2 }).unwrap();
-        assert!(view.admits(&cancel));
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Cancel { attempt: 2 },
+            "rev-1",
+        );
         // Sign-in is blocked while waiting.
         assert_eq!(
             view.bind(Action::SignIn {
@@ -360,32 +385,22 @@ mod tests {
 
     #[test]
     fn action_deserialization_rejects_unknown_fields() {
-        let ok: Action =
-            serde_json::from_str(r#"{"kind":"sign_in","consent":false}"#)
-                .unwrap();
-        assert_eq!(
-            ok,
+        assert_action_deserializes(
+            r#"{"kind":"sign_in","consent":false}"#,
             Action::SignIn {
                 account: None,
                 consent: false,
-            }
+            },
         );
-        let with_account: Action = serde_json::from_str(
+        assert_action_deserializes(
             r#"{"kind":"sign_in","account":"digest-1","consent":true}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            with_account,
             Action::SignIn {
                 account: Some("digest-1".into()),
                 consent: true,
-            }
+            },
         );
-        assert!(
-            serde_json::from_str::<Action>(
-                r#"{"kind":"sign_in","consent":false,"token":"secret"}"#
-            )
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"sign_in","consent":false,"token":"secret"}"#,
         );
     }
 }

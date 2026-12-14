@@ -3,14 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{
+    bind_revision,
+    define_slot_prefix,
+    define_str_enum,
+    impl_revision_view,
+};
+
 /// Canonical plugin owner for tool edit cards and artifact grants.
 pub const OWNER: &str = "heiko-tools";
-
-/// Prefix for reserved native unified-diff child slots on `edit`/`write` cards.
-pub const DIFF_SLOT_PREFIX: &str = "native/tool-edit-diff/";
-
-/// Prefix for reserved native image preview child slots on image artifacts.
-pub const IMAGE_SLOT_PREFIX: &str = "native/tool-artifact-image/";
 
 pub const MAX_EDITS: usize = 128;
 pub const MAX_ARTIFACTS: usize = 64;
@@ -18,15 +19,19 @@ pub const MAX_PREVIEW_BYTES: usize = 4096;
 pub const MAX_DIFF_BYTES: usize = 256 * 1024;
 pub const MAX_DIFF_LINES: usize = 4_000;
 
-/// Reserved native child slot name for an `edit` or `write` tool card diff.
-pub fn diff_slot(call_id: &str) -> String {
-    format!("{DIFF_SLOT_PREFIX}{call_id}")
-}
+define_slot_prefix!(
+    /// Prefix for reserved native unified-diff child slots on `edit`/`write` cards.
+    DIFF_SLOT_PREFIX = "native/tool-edit-diff/";
+    /// Reserved native child slot name for an `edit` or `write` tool card diff.
+    diff_slot(call_id)
+);
 
-/// Reserved native child slot name for an image artifact preview.
-pub fn image_slot(artifact_id: &str) -> String {
-    format!("{IMAGE_SLOT_PREFIX}{artifact_id}")
-}
+define_slot_prefix!(
+    /// Prefix for reserved native image preview child slots on image artifacts.
+    IMAGE_SLOT_PREFIX = "native/tool-artifact-image/";
+    /// Reserved native child slot name for an image artifact preview.
+    image_slot(artifact_id)
+);
 
 pub const LUAU_TYPES: &str = concat!(
     "export type ToolEditTool = \"edit\" | \"write\"\n",
@@ -83,35 +88,26 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"open_resource\", read resource_id: string }\n",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EditTool {
-    Edit,
-    Write,
+define_str_enum! {
+    pub enum EditTool {
+        Edit => "edit",
+        Write => "write",
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArtifactKind {
-    Text,
-    Image,
-    Binary,
-    Unavailable,
+define_str_enum! {
+    pub enum ArtifactKind {
+        Text => "text",
+        Image => "image",
+        Binary => "binary",
+        Unavailable => "unavailable",
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviewEncoding {
-    Utf8,
-    Base64,
-}
-
-impl PreviewEncoding {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Utf8 => "utf8",
-            Self::Base64 => "base64",
-        }
+define_str_enum! {
+    pub enum PreviewEncoding {
+        Utf8 => "utf8",
+        Base64 => "base64",
     }
 }
 
@@ -244,20 +240,16 @@ impl View {
                     }))
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -378,35 +370,36 @@ mod tests {
     fn binds_valid_select_preview_and_open_and_rejects_stale_or_unavailable() {
         let view = sample_view();
 
-        let select = view
-            .bind(Action::SelectArtifact {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectArtifact {
                 artifact_id: "0199b283-f06a-722b-8c75-476700ee3489".into(),
-            })
-            .expect("existing artifact selects");
-        assert!(view.admits(&select));
-
-        let preview = view
-            .bind(Action::PreviewArtifact {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::PreviewArtifact {
                 artifact_id: "0199b283-f06a-722b-8c75-476700ee3488".into(),
                 offset: 512,
                 encoding: PreviewEncoding::Utf8,
-            })
-            .expect("valid next_offset previews");
-        assert!(view.admits(&preview));
-
-        let open_edit_a = view
-            .bind(Action::OpenResource {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenResource {
                 resource_id: "edit:call-a:root-a:src/lib.rs".into(),
-            })
-            .expect("openable edit card binds");
-        assert!(view.admits(&open_edit_a));
-
-        let open_art = view
-            .bind(Action::OpenResource {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenResource {
                 resource_id: "0199b283-f06a-722b-8c75-476700ee3489".into(),
-            })
-            .expect("openable artifact binds");
-        assert!(view.admits(&open_art));
+            },
+            "rev-1",
+        );
 
         // Unavailable artifact rejects Preview and Open.
         assert!(
@@ -455,13 +448,5 @@ mod tests {
             })
             .is_none()
         );
-
-        // Revision bump invalidates prior bindings.
-        let mut stale = view.clone();
-        stale.revision = "rev-2".into();
-        assert!(!stale.admits(&select));
-        assert!(!stale.admits(&preview));
-        assert!(!stale.admits(&open_edit_a));
-        assert!(!stale.admits(&open_art));
     }
 }

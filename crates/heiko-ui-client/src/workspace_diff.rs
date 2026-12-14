@@ -47,13 +47,7 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"retry_file_diff\", read repo: string, read path: string }\n",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
+pub use crate::common::ChangeKind;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,15 +188,14 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -247,38 +240,42 @@ mod tests {
     fn workspace_diff_binds_valid_actions_and_rejects_hidden_or_stale_targets()
     {
         let view = sample_view();
-        let set_repo = view
-            .bind(Action::SetRepoFilter {
+        let set_repo = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SetRepoFilter {
                 repo: Some("web".into()),
-            })
-            .unwrap();
-        let all_repos =
-            view.bind(Action::SetRepoFilter { repo: None }).unwrap();
-        let set_run = view
-            .bind(Action::SetRunFilter {
+            },
+            "flt-1",
+        );
+        for action in [
+            Action::SetRepoFilter { repo: None },
+            Action::SetRunFilter {
                 run: Some("run-1".into()),
-            })
-            .unwrap();
-        let clear = view.bind(Action::ClearFilters {}).unwrap();
-        let select = view
-            .bind(Action::SelectFile {
+            },
+        ] {
+            assert_bind_admits_and_rejects_stale(&view, action, "flt-1");
+        }
+        let clear = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ClearFilters {},
+            "flt-1",
+        );
+        let select = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectFile {
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
-            })
-            .unwrap();
-        let retry = view
-            .bind(Action::RetryFileDiff {
+            },
+            "row-api-lib",
+        );
+        let retry = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RetryFileDiff {
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&set_repo));
-        assert!(view.admits(&all_repos));
-        assert!(view.admits(&set_run));
-        assert!(view.admits(&clear));
-        assert!(view.admits(&select));
-        assert!(view.admits(&retry));
+            },
+            "retry-1",
+        );
 
         // Unknown repo, unknown run, hidden file, and unselected retry are rejected.
         assert!(
@@ -322,13 +319,14 @@ mod tests {
         assert!(!updated.admits(&retry));
 
         // Unavailable admits a fresh retry binding; Loaded rejects retry.
-        let fresh_retry = updated
-            .bind(Action::RetryFileDiff {
+        assert_bind_admits_and_rejects_stale(
+            &updated,
+            Action::RetryFileDiff {
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
-            })
-            .unwrap();
-        assert!(updated.admits(&fresh_retry));
+            },
+            "retry-2",
+        );
 
         updated.selected_state = Some(DiffState::Loaded {
             slot: "native/workspace-diff".into(),

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::route::Tab;
+use crate::{common::bind_revision, route::Tab};
 
 pub const DRAWER: &str = "phone-drawer";
 
@@ -47,10 +47,7 @@ impl View {
             Action::CancelRun => self.cancellation == Some(Cancel::Available),
             Action::Outbox => self.unsent > 0,
         };
-        available.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
+        bind_revision(available, &self.revision, action)
     }
 }
 

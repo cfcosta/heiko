@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+
 /// Reserved trusted native child slot that renders the exact promotion source
 /// and final `Approve promotion` confirmation under host control.
 pub const PROMOTION_REVIEW_SLOT: &str = "native/codemode-promotion-review";
@@ -89,22 +91,22 @@ pub const LUAU_TYPES: &str = concat!(
     "    }\n",
 );
 
-/// Whether a module version belongs to the run's mutable selection library or
-/// its immutable repository pin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModuleScope {
-    Run,
-    Pin,
+define_str_enum! {
+    /// Whether a module version belongs to the run's mutable selection library or
+    /// its immutable repository pin.
+    pub enum ModuleScope {
+        Run => "run",
+        Pin => "pin",
+    }
 }
 
-/// Terminal or pending status of a repository promotion request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PromotionStatus {
-    Pending,
-    Approved,
-    Declined,
+define_str_enum! {
+    /// Terminal or pending status of a repository promotion request.
+    pub enum PromotionStatus {
+        Pending => "pending",
+        Approved => "approved",
+        Declined => "declined",
+    }
 }
 
 /// One bounded key/value preview from the run's codemode store.
@@ -300,20 +302,19 @@ impl View {
                         })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     const VER_1: &str =
         "1111111111111111111111111111111111111111111111111111111111111111";
@@ -414,40 +415,34 @@ mod tests {
     fn codemode_decisions_binds_exact_version_and_pending_promotions() {
         let view = sample_view();
 
-        let select = view
-            .bind(Action::SelectVersion {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectVersion {
                 run_id: "run-a".into(),
                 library: "helper".into(),
                 version: VER_1.into(),
                 source_digest: "src-v1".into(),
-            })
-            .expect("unselected run version binds");
-        assert!(view.admits(&select));
-
-        let open = view
-            .bind(Action::OpenPromotionReview {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenPromotionReview {
                 run_id: "run-a".into(),
                 request_id: "req-1".into(),
                 content_digest: "digest-req-1".into(),
-            })
-            .expect("pending promotion opens for trusted review");
-        assert!(view.admits(&open));
-
-        let decline = view
-            .bind(Action::DeclinePromotion {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::DeclinePromotion {
                 run_id: "run-a".into(),
                 request_id: "req-1".into(),
                 content_digest: "digest-req-1".into(),
-            })
-            .expect("pending promotion declines");
-        assert!(view.admits(&decline));
-
-        // Stale view revision rejects prior binding.
-        let mut stale = view.clone();
-        stale.revision = "rev-2".into();
-        assert!(!stale.admits(&select));
-        assert!(!stale.admits(&open));
-        assert!(!stale.admits(&decline));
+            },
+            "rev-1",
+        );
     }
 
     #[test]
@@ -539,11 +534,8 @@ mod tests {
         );
 
         // Fabricated direct approval action from untrusted Luau is rejected.
-        assert!(
-            crate::decode_json::<Action>(
-                r#"{"kind":"approve_promotion","run_id":"run-a","request_id":"req-1","content_digest":"digest-req-1"}"#,
-            )
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"approve_promotion","run_id":"run-a","request_id":"req-1","content_digest":"digest-req-1"}"#,
         );
     }
 }

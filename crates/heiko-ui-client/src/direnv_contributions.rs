@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 /// Trusted native child slot that renders the actual `.envrc` text and final
 /// `Load it` / `Run without it` approval controls under host control.
 pub const REVIEW_SLOT: &str = "native/direnv-review";
@@ -202,20 +204,19 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn pending(project: &str, repo: &str, digest: &str) -> PendingDecision {
         PendingDecision {
@@ -262,14 +263,15 @@ mod tests {
     #[test]
     fn open_review_pins_project_repo_digest_and_revision() {
         let view = sample_view();
-        let bound = view
-            .bind(Action::OpenReview {
+        let bound = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenReview {
                 project_id: "proj-a".into(),
                 repo: "app".into(),
                 content_digest: "digest-v1".into(),
-            })
-            .expect("exact pending decision binds");
-        assert!(view.admits(&bound));
+            },
+            "rev-1",
+        );
 
         // Digest drift rejects binding.
         assert!(
@@ -377,8 +379,9 @@ mod tests {
 
     #[test]
     fn fabricated_decide_action_is_rejected_by_deserializer() {
-        let fabricated = r#"{"kind":"decide","repo":"app","load":true}"#;
-        assert!(crate::decode_json::<Action>(fabricated).is_err());
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"decide","repo":"app","load":true}"#,
+        );
     }
 
     #[test]

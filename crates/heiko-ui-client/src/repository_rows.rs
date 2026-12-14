@@ -106,9 +106,6 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: row.revision.clone(),
-        })
+        crate::common::bind_revision(allowed, &row.revision, action)
     }
 }

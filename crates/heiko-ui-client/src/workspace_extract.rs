@@ -37,13 +37,7 @@ pub enum ExtractPhase {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelRef {
-    pub model: String,
-    pub effort: String,
-    pub speed: String,
-}
+pub use crate::common::ModelRef;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,20 +104,16 @@ impl View {
                     && request_id == &self.request_id
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn idle_view() -> View {
         View {
@@ -148,13 +138,14 @@ mod tests {
     #[test]
     fn workspace_extract_binds_start_and_rejects_pending_or_stale_snapshots() {
         let view = idle_view();
-        let start = view
-            .bind(Action::Start {
+        let start = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Start {
                 project: "work".into(),
                 snapshot_revision: 7,
-            })
-            .unwrap();
-        assert!(view.admits(&start));
+            },
+            "rev-1",
+        );
 
         // Wrong project or snapshot revision cannot bind.
         assert!(
@@ -203,13 +194,14 @@ mod tests {
         failed.error = Some("offline".into());
         failed.revision = "rev-3".into();
         assert!(!failed.admits(&start));
-        let retry = failed
-            .bind(Action::Start {
+        assert_bind_admits_and_rejects_stale(
+            &failed,
+            Action::Start {
                 project: "work".into(),
                 snapshot_revision: 7,
-            })
-            .unwrap();
-        assert!(failed.admits(&retry));
+            },
+            "rev-3",
+        );
     }
 
     #[test]
@@ -222,14 +214,15 @@ mod tests {
         view.created_title = Some("Clamp retry-after".into());
         view.revision = "rev-created".into();
 
-        let open = view
-            .bind(Action::OpenCreatedRun {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenCreatedRun {
                 project: "work".into(),
                 run: "run-ours".into(),
                 request_id: Some("req-42".into()),
-            })
-            .unwrap();
-        assert!(view.admits(&open));
+            },
+            "rev-created",
+        );
 
         // Wrong run, wrong project, or mismatched request_id are rejected.
         assert!(

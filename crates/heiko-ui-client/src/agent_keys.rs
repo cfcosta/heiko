@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::impl_revision_view;
+
 pub const PLUGIN_NAME: &str = "heiko-agents";
 pub const OVERVIEW_PAGE: &str = "agents";
 pub const SECTION_KEY: &str = "section";
@@ -176,15 +178,18 @@ impl View {
         }?;
         Some(Binding { revision, action })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(placement: Placement, can_manage: bool) -> View {
         View {
@@ -252,34 +257,34 @@ mod tests {
         );
 
         // BeginSet for new key pins view revision.
-        let add_new = full
-            .bind(Action::BeginSet {
+        assert_bind_admits_and_rejects_stale(
+            &full,
+            Action::BeginSet {
                 agent: "triage-bot".into(),
                 name: None,
-            })
-            .expect("can begin adding new key");
-        assert_eq!(add_new.revision, "rev-keys-1");
-        assert!(full.admits(&add_new));
+            },
+            "rev-keys-1",
+        );
 
         // BeginSet for existing key pins row revision.
-        let replace_github = full
-            .bind(Action::BeginSet {
+        let replace_github = assert_bind_admits_and_rejects_stale(
+            &full,
+            Action::BeginSet {
                 agent: "triage-bot".into(),
                 name: Some("github".into()),
-            })
-            .expect("can replace existing key");
-        assert_eq!(replace_github.revision, "row-rev-github-1");
-        assert!(full.admits(&replace_github));
+            },
+            "row-rev-github-1",
+        );
 
         // RequestRemove only binds set, non-pending rows for the exact agent.
-        let remove_github = full
-            .bind(Action::RequestRemove {
+        let remove_github = assert_bind_admits_and_rejects_stale(
+            &full,
+            Action::RequestRemove {
                 agent: "triage-bot".into(),
                 name: "github".into(),
-            })
-            .expect("can remove set key");
-        assert_eq!(remove_github.revision, "row-rev-github-1");
-        assert!(full.admits(&remove_github));
+            },
+            "row-rev-github-1",
+        );
 
         // Unset, pending, unknown, or cross-agent secrets MUST NOT bind.
         assert!(
@@ -375,32 +380,16 @@ mod tests {
     #[test]
     fn serde_round_trip_and_deny_unknown_secret_fields() {
         let view = sample_view(Placement::FullPage, true);
-        let json = serde_json::to_value(&view).expect("serialize view");
-        let parsed: View = serde_json::from_value(json).expect("parse view");
-        assert_eq!(parsed, view);
+        assert_view_json_roundtrip(&view);
 
         // SecretRow MUST reject any raw secret value field.
-        assert!(
-            serde_json::from_value::<SecretRow>(serde_json::json!({
-                "agent": "triage-bot",
-                "name": "github",
-                "revision": "r1",
-                "is_set": true,
-                "pending": false,
-                "value": "raw-secret-must-fail"
-            }))
-            .is_err()
+        assert_rejects_unknown_action_field::<SecretRow>(
+            r#"{"agent":"triage-bot","name":"github","revision":"r1","is_set":true,"pending":false,"value":"raw-secret-must-fail"}"#,
         );
 
         // Action MUST reject any raw secret value field.
-        assert!(
-            serde_json::from_value::<Action>(serde_json::json!({
-                "kind": "begin_set",
-                "agent": "triage-bot",
-                "name": "github",
-                "value": "raw-secret-must-fail"
-            }))
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"begin_set","agent":"triage-bot","name":"github","value":"raw-secret-must-fail"}"#,
         );
     }
 }

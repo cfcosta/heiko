@@ -183,15 +183,14 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -262,51 +261,57 @@ mod tests {
     fn workspace_conflicts_binds_exact_repo_path_side_and_rejects_mismatches() {
         let view = sample_view();
 
-        let exclude = view
-            .bind(Action::ExcludeRun {
-                run: "run-alpha".into(),
-            })
-            .unwrap();
-        let apply_api = view
-            .bind(Action::ApplyManualResolution {
+        for (action, rev) in [
+            (
+                Action::ExcludeRun {
+                    run: "run-alpha".into(),
+                },
+                "run-rev-a",
+            ),
+            (
+                Action::ApplyManualResolution {
+                    repo: "web".into(),
+                    path: "src/retry.rs".into(),
+                    choice: ManualChoice::Delete,
+                },
+                "item-web",
+            ),
+            (
+                Action::OpenInEditor {
+                    repo: "api".into(),
+                    path: "src/retry.rs".into(),
+                },
+                "item-api",
+            ),
+        ] {
+            assert_bind_admits_and_rejects_stale(&view, action, rev);
+        }
+        let apply_api = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ApplyManualResolution {
                 repo: "api".into(),
                 path: "src/retry.rs".into(),
                 choice: ManualChoice::WorkingCopy,
-            })
-            .unwrap();
-        let keep_web = view
-            .bind(Action::ApplyManualResolution {
+            },
+            "item-api",
+        );
+        let keep_web = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ApplyManualResolution {
                 repo: "web".into(),
                 path: "src/retry.rs".into(),
                 choice: ManualChoice::KeepPresent,
-            })
-            .unwrap();
-        let delete_web = view
-            .bind(Action::ApplyManualResolution {
-                repo: "web".into(),
-                path: "src/retry.rs".into(),
-                choice: ManualChoice::Delete,
-            })
-            .unwrap();
-        let resolve_agent = view
-            .bind(Action::ResolveWithAgent {
+            },
+            "item-web",
+        );
+        let resolve_agent = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ResolveWithAgent {
                 provider: "openai".into(),
                 model: "openai/gpt-5.4".into(),
-            })
-            .unwrap();
-        let open_api = view
-            .bind(Action::OpenInEditor {
-                repo: "api".into(),
-                path: "src/retry.rs".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&exclude));
-        assert!(view.admits(&apply_api));
-        assert!(view.admits(&keep_web));
-        assert!(view.admits(&delete_web));
-        assert!(view.admits(&resolve_agent));
-        assert!(view.admits(&open_api));
+            },
+            "ctrl-1",
+        );
         assert_ne!(apply_api.revision, keep_web.revision);
 
         // Wrong choice for each resolution state is rejected.

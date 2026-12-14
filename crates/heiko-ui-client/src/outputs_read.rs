@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+
 pub const MAX_OUTPUTS: usize = 128;
 pub const MAX_PAGE_SIZE: usize = 50;
 
@@ -67,13 +69,13 @@ pub fn safe_saved_label(raw: &str) -> Option<String> {
     Some(format!("~/Downloads/{clean}"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    Loading,
-    Denied,
-    Ready,
-    Cached,
+define_str_enum! {
+    pub enum Phase {
+        Loading => "loading",
+        Denied => "denied",
+        Ready => "ready",
+        Cached => "cached",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,15 +85,14 @@ pub enum SavedStatus {
     Saved { label: String },
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SortOrder {
-    #[default]
-    NewestFirst,
-    OldestFirst,
-    NameAsc,
+define_str_enum! {
+    #[derive(Default)]
+    pub enum SortOrder {
+        #[default]
+        NewestFirst => "newest_first",
+        OldestFirst => "oldest_first",
+        NameAsc => "name_asc",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,20 +181,19 @@ impl View {
             Action::NextPage { .. } => self.has_more,
             Action::PrevPage { .. } => self.page > 0,
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view() -> View {
         View {
@@ -243,14 +243,15 @@ mod tests {
         let view = sample_view();
         assert_ne!(view.items[0].key, view.items[1].key);
 
-        let open_b = view
-            .bind(Action::OpenRun {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenRun {
                 key: output_key("run-b", "reports/summary.md"),
                 run: "run-b".into(),
                 revision: "rev-outputs-1".into(),
-            })
-            .expect("exact run-b row should bind");
-        assert!(view.admits(&open_b));
+            },
+            "rev-outputs-1",
+        );
 
         assert!(
             view.bind(Action::OpenRun {
@@ -340,7 +341,7 @@ mod tests {
         assert_eq!(safe_saved_label(".."), None);
         assert_eq!(safe_saved_label("   "), None);
 
-        let json = serde_json::to_string(&sample_view()).unwrap();
+        let json = assert_view_json_roundtrip(&sample_view());
         assert!(!json.contains("/home/alice"));
         assert!(!json.contains("blob"));
         assert!(!json.contains("digest"));

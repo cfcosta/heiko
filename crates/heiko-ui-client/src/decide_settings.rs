@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 pub const PLUGIN_NAME: &str = "heiko-decide";
 pub const KEY_PAGE: &str = "key";
 pub const KEY_SLOT: &str = "native/decide-key-entry";
@@ -75,21 +77,21 @@ impl View {
                 self.can_forget && self.status == KeyStatus::Configured
             }
         };
-        allowed.then(|| Binding {
-            revision: self.revision.clone(),
-            action,
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.revision == binding.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(placement: Placement, status: KeyStatus) -> View {
         View {
@@ -126,31 +128,27 @@ mod tests {
     fn bind_and_admits_follow_placement_status_and_revision() {
         let models_unconfigured =
             sample_view(Placement::Models, KeyStatus::Unconfigured);
-        let open = models_unconfigured
-            .bind(Action::OpenKeyPage {})
-            .expect("models can open key page");
-        assert!(models_unconfigured.admits(&open));
-
-        let request = models_unconfigured
-            .bind(Action::RequestEntry {})
-            .expect("unconfigured view can request key entry");
-        assert!(models_unconfigured.admits(&request));
+        assert_bind_admits_and_rejects_stale(
+            &models_unconfigured,
+            Action::OpenKeyPage {},
+            "rev-decide-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &models_unconfigured,
+            Action::RequestEntry {},
+            "rev-decide-1",
+        );
         assert!(models_unconfigured.bind(Action::Forget {}).is_none());
-
-        let stale = Binding {
-            revision: "rev-stale".into(),
-            action: Action::RequestEntry {},
-        };
-        assert!(!models_unconfigured.admits(&stale));
 
         let key_page_configured =
             sample_view(Placement::KeyPage, KeyStatus::Configured);
         assert!(key_page_configured.bind(Action::OpenKeyPage {}).is_none());
         assert!(key_page_configured.bind(Action::RequestEntry {}).is_none());
-        let forget = key_page_configured
-            .bind(Action::Forget {})
-            .expect("configured view can forget key");
-        assert!(key_page_configured.admits(&forget));
+        assert_bind_admits_and_rejects_stale(
+            &key_page_configured,
+            Action::Forget {},
+            "rev-decide-1",
+        );
     }
 
     #[test]
@@ -176,35 +174,16 @@ mod tests {
     #[test]
     fn serde_round_trip_and_deny_unknown_fields() {
         let view = sample_view(Placement::KeyPage, KeyStatus::Configured);
-        let json = serde_json::to_value(&view).expect("serialize view");
-        let parsed: View = serde_json::from_value(json).expect("parse view");
-        assert_eq!(parsed, view);
-
-        let action: Action = serde_json::from_value(serde_json::json!({
-            "kind": "request_entry"
-        }))
-        .expect("parse action");
-        assert_eq!(action, Action::RequestEntry {});
-
-        assert!(
-            serde_json::from_value::<Action>(serde_json::json!({
-                "kind": "forget",
-                "extra": true
-            }))
-            .is_err()
+        assert_view_json_roundtrip(&view);
+        assert_action_deserializes(
+            r#"{"kind":"request_entry"}"#,
+            Action::RequestEntry {},
         );
-        assert!(
-            serde_json::from_value::<View>(serde_json::json!({
-                "revision": "r1",
-                "placement": "models",
-                "status": "unconfigured",
-                "summary": "summary",
-                "can_enter_key": true,
-                "can_forget": false,
-                "has_key_slot": false,
-                "secret_key": "should-fail"
-            }))
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"forget","extra":true}"#,
+        );
+        assert_rejects_unknown_action_field::<View>(
+            r#"{"revision":"r1","placement":"models","status":"unconfigured","summary":"summary","can_enter_key":true,"can_forget":false,"has_key_slot":false,"secret_key":"should-fail"}"#,
         );
     }
 }

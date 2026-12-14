@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::common::ChangeKind as FileKind;
+use crate::common::{define_str_enum, impl_revision_view};
+
 /// Plugin owner identifier for VCS landed-change contributions.
 pub const OWNER: &str = "heiko-vcs";
 
@@ -92,24 +95,16 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"toggle_file\", read repo_id: string, read landing_id: string, read path: string }\n",
 );
 
-/// Availability state of a landing summary.
-///
-/// Explicitly distinguishes missing or unloaded landing data (`Unavailable`)
-/// from a verified 0-change landing (`Empty`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LandingState {
-    Ready,
-    Empty,
-    Unavailable,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileKind {
-    Added,
-    Modified,
-    Removed,
+define_str_enum! {
+    /// Availability state of a landing summary.
+    ///
+    /// Explicitly distinguishes missing or unloaded landing data (`Unavailable`)
+    /// from a verified 0-change landing (`Empty`).
+    pub enum LandingState {
+        Ready => "ready",
+        Empty => "empty",
+        Unavailable => "unavailable",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,15 +226,18 @@ impl View {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view() -> View {
         let key_api = landed_file_key("api", "run-1", "land-1", "src/lib.rs");
@@ -413,29 +411,17 @@ mod tests {
 
     #[test]
     fn vcs_landed_roundtrips_json_and_rejects_unknown_action_fields() {
-        let view = sample_view();
-        let encoded = serde_json::to_string(&view).unwrap();
-        let decoded: View = crate::decode_json(&encoded).unwrap();
-        assert_eq!(decoded, view);
-
-        let action: Action = crate::decode_json(
+        assert_view_json_roundtrip(&sample_view());
+        assert_action_deserializes(
             r#"{"kind":"toggle_file","repo_id":"api","landing_id":"land-1","path":"src/lib.rs"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            action,
             Action::ToggleFile {
                 repo_id: "api".into(),
                 landing_id: "land-1".into(),
                 path: "src/lib.rs".into(),
-            }
+            },
         );
-
-        assert!(
-            crate::decode_json::<Action>(
-                r#"{"kind":"toggle_file","repo_id":"api","landing_id":"land-1","path":"src/lib.rs","mutate":true}"#
-            )
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"toggle_file","repo_id":"api","landing_id":"land-1","path":"src/lib.rs","mutate":true}"#,
         );
     }
 }

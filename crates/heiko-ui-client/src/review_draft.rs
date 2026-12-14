@@ -136,11 +136,9 @@ impl View {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_admits!(View);
 
 #[cfg(test)]
 mod tests {
@@ -270,18 +268,17 @@ mod tests {
             "native/pr-body/retry-after/cfcosta/heiko-agent"
         );
 
-        let encoded = serde_json::to_value(&view).expect("serialize View");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize View");
-        assert_eq!(decoded, view);
+        crate::test_kit::assert_view_json_roundtrip(&view);
 
-        let action: Action = serde_json::from_value(serde_json::json!({
-            "kind": "write",
-            "run": "retry-after",
-            "revision": "rev-1",
-            "draft_revision": "draft-1",
-        }))
-        .expect("deserialize Action::Write");
-        assert!(view.bind(action).is_some());
+        let expected = Action::Write {
+            run: "retry-after".into(),
+            revision: "rev-1".into(),
+            draft_revision: "draft-1".into(),
+        };
+        crate::test_kit::assert_action_deserializes(
+            r#"{"kind":"write","run":"retry-after","revision":"rev-1","draft_revision":"draft-1"}"#,
+            expected.clone(),
+        );
+        assert!(view.bind(expected).is_some());
     }
 }

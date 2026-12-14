@@ -8,6 +8,12 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::oauth_account::{Placement, SignedInAccountRow as AccountRow};
+use crate::{
+    common::impl_revision_view,
+    oauth_account::{CoreAction, CoreState, bind_oauth_core},
+};
+
 pub const LUAU_TYPES: &str = concat!(
     "export type GoogleAccountPlacement = \"setup\" | \"models\"\n",
     "export type GoogleSignInPhase = \"unconfigured\" | \"idle\" | \"waiting\" | \"connected\" | \"failed\"\n",
@@ -42,29 +48,12 @@ pub const LUAU_TYPES: &str = concat!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Placement {
-    Setup,
-    Models,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum SignInPhase {
     Unconfigured,
     Idle,
     Waiting,
     Connected,
     Failed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AccountRow {
-    pub id: String,
-    pub revision: String,
-    pub label: String,
-    pub active: bool,
-    pub signed_in: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +88,15 @@ pub type Binding = crate::RevisionBinding<Action>;
 
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
-        let revision = match &action {
+        let state = CoreState {
+            revision: &self.revision,
+            attempt: self.attempt,
+            is_waiting: self.phase == SignInPhase::Waiting,
+            can_cancel: self.can_cancel,
+            can_sign_out: self.can_sign_out,
+            accounts: &self.accounts,
+        };
+        let core = match &action {
             Action::SignIn { force_consent } => {
                 let allowed = if *force_consent {
                     self.configured
@@ -113,34 +110,32 @@ impl View {
                             SignInPhase::Unconfigured | SignInPhase::Waiting
                         )
                 };
-                allowed.then_some(&self.revision)?
+                CoreAction::SignIn(allowed)
             }
-            Action::Cancel { attempt } => (self.can_cancel
-                && self.phase == SignInPhase::Waiting
-                && *attempt == self.attempt)
-                .then_some(&self.revision)?,
-            Action::Switch { id } => {
-                let row = self.accounts.iter().find(|row| &row.id == id)?;
-                (row.signed_in && !row.active).then_some(&row.revision)?
+            Action::Cancel { attempt } => {
+                CoreAction::Cancel { attempt: *attempt }
             }
-            Action::SignOut {} => {
-                self.can_sign_out.then_some(&self.revision)?
-            }
+            Action::Switch { id } => CoreAction::Switch { id },
+            Action::SignOut {} => CoreAction::SignOut,
         };
+        let revision = bind_oauth_core(&state, core)?;
         Some(Binding {
             action,
-            revision: revision.clone(),
+            revision: revision.to_owned(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn sample_view() -> View {
         View {
@@ -242,19 +237,13 @@ mod tests {
             None,
             "expired/signed-out account cannot be switched to"
         );
-        let switch = view
-            .bind(Action::Switch {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Switch {
                 id: "digest-b".into(),
-            })
-            .expect("second same-label account binds");
-        assert_eq!(switch.revision, "row-rev-b");
-        assert!(view.admits(&switch));
-
-        let stale = Binding {
-            revision: "row-rev-old".into(),
-            ..switch
-        };
-        assert!(!view.admits(&stale));
+            },
+            "row-rev-b",
+        );
     }
 
     #[test]
@@ -265,10 +254,11 @@ mod tests {
         view.phase = SignInPhase::Waiting;
         view.can_cancel = true;
         assert_eq!(view.bind(Action::Cancel { attempt: 1 }), None);
-        let cancel = view
-            .bind(Action::Cancel { attempt: 2 })
-            .expect("current attempt cancels");
-        assert!(view.admits(&cancel));
+        let cancel = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Cancel { attempt: 2 },
+            "rev-1",
+        );
 
         view.attempt = 3;
         assert!(!view.admits(&cancel));
@@ -276,20 +266,14 @@ mod tests {
 
     #[test]
     fn action_deserialization_rejects_unknown_fields() {
-        let ok: Action =
-            serde_json::from_str(r#"{"kind":"sign_in","force_consent":true}"#)
-                .unwrap();
-        assert_eq!(
-            ok,
+        assert_action_deserializes(
+            r#"{"kind":"sign_in","force_consent":true}"#,
             Action::SignIn {
-                force_consent: true
-            }
+                force_consent: true,
+            },
         );
-        assert!(
-            serde_json::from_str::<Action>(
-                r#"{"kind":"sign_in","force_consent":false,"token":"ya29.secret"}"#
-            )
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"sign_in","force_consent":false,"token":"ya29.secret"}"#,
         );
     }
 }

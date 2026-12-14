@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 /// Luau type declarations for the composer media view and action surface.
 pub const LUAU_TYPES: &str = concat!(
     "export type ComposerAttachmentSummary = {\n",
@@ -76,22 +78,20 @@ impl View {
                     && self.attachments.iter().any(|item| item.id == *id)
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    /// Returns `true` only when `binding` matches this snapshot's revision and
-    /// refers to an eligible attachment.
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn sample_view() -> View {
         View {
@@ -123,21 +123,18 @@ mod tests {
     fn composer_media_binds_only_existing_attachments_and_rejects_stale_revisions()
      {
         let view = sample_view();
-        let remove = view
-            .bind(Action::Remove { id: "att-1".into() })
-            .expect("existing attachment can be removed");
-        let preview = view
-            .bind(Action::Preview { id: "att-2".into() })
-            .expect("existing attachment can be previewed");
-        assert!(view.admits(&remove));
-        assert!(view.admits(&preview));
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Remove { id: "att-1".into() },
+            "rev-1",
+        );
+        let preview = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Preview { id: "att-2".into() },
+            "rev-1",
+        );
         assert!(view.bind(Action::Remove { id: "att-9".into() }).is_none());
         assert!(view.bind(Action::Preview { id: "att-9".into() }).is_none());
-
-        let mut next = view.clone();
-        next.revision = "rev-2".into();
-        assert!(!next.admits(&remove));
-        assert!(!next.admits(&preview));
 
         let mut unsupported = view.clone();
         unsupported.supported = false;
@@ -157,19 +154,16 @@ mod tests {
     #[test]
     fn composer_media_contract_rejects_unknown_fields_and_round_trips_actions()
     {
-        let remove =
-            crate::decode_json::<Action>(r#"{"kind":"remove","id":"att-1"}"#)
-                .unwrap();
-        assert_eq!(remove, Action::Remove { id: "att-1".into() });
-
-        let preview =
-            crate::decode_json::<Action>(r#"{"kind":"preview","id":"att-2"}"#)
-                .unwrap();
-        assert_eq!(preview, Action::Preview { id: "att-2".into() });
-
-        let extra = crate::decode_json::<AttachmentSummary>(
+        assert_action_deserializes(
+            r#"{"kind":"remove","id":"att-1"}"#,
+            Action::Remove { id: "att-1".into() },
+        );
+        assert_action_deserializes(
+            r#"{"kind":"preview","id":"att-2"}"#,
+            Action::Preview { id: "att-2".into() },
+        );
+        assert_rejects_unknown_action_field::<AttachmentSummary>(
             r#"{"id":"att-1","label":"shot.png","size_label":"67 B","mime_type":"image/png","data":"iVBORw=="}"#,
         );
-        assert!(extra.is_err(), "raw/base64 fields must be rejected");
     }
 }

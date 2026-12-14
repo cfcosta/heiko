@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{define_slot_prefix, impl_revision_admits};
+
 pub const LUAU_TYPES: &str = r#"
 export type FallbackSummary = {
     read args: string?,
@@ -40,21 +42,10 @@ export type TranscriptToolsAction =
     | { read kind: "toggle_expand", read call_id: string }
 "#;
 
-pub fn mark_slot(call_id: &str) -> String {
-    format!("native/tool-mark/{call_id}")
-}
-
-pub fn receipt_slot(call_id: &str) -> String {
-    format!("native/tool-receipt/{call_id}")
-}
-
-pub fn body_slot(call_id: &str) -> String {
-    format!("native/tool-body/{call_id}")
-}
-
-pub fn action_slot(call_id: &str) -> String {
-    format!("native/tool-action/{call_id}")
-}
+define_slot_prefix!(mark_slot(call_id) = "native/tool-mark/");
+define_slot_prefix!(receipt_slot(call_id) = "native/tool-receipt/");
+define_slot_prefix!(body_slot(call_id) = "native/tool-body/");
+define_slot_prefix!(action_slot(call_id) = "native/tool-action/");
 
 pub fn badge_slot(call_id: &str, index: usize) -> String {
     format!("native/tool-badge/{call_id}/{index}")
@@ -149,17 +140,14 @@ impl View {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.run == self.run
-            && binding.revision == self.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_admits!(View);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_view_json_roundtrip;
 
     fn sample_row(
         call_id: &str,
@@ -247,9 +235,6 @@ mod tests {
         assert!(!next_rev.admits(&toggle_a));
 
         // JSON roundtrip preserves all fields.
-        let encoded = serde_json::to_value(&view).expect("serialize view");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize view");
-        assert_eq!(decoded, view);
+        assert_view_json_roundtrip(&view);
     }
 }

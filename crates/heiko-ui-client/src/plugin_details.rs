@@ -234,15 +234,14 @@ impl View {
         };
         Some(Binding { action, revision })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_package(
         id: &str,
@@ -354,14 +353,10 @@ mod tests {
                 .is_none()
         );
 
-        let binding = view
-            .bind(Action::OpenPackage { id: "pkg-1".into() })
-            .unwrap();
-        assert!(view.admits(&binding));
-        let stale = Binding {
-            revision: "stale-rev".into(),
-            ..binding
-        };
-        assert!(!view.admits(&stale));
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenPackage { id: "pkg-1".into() },
+            "rev-pkg-1",
+        );
     }
 }

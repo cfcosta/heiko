@@ -63,92 +63,69 @@ pub struct Proposal {
     pub arguments: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Effect {
-    Service(Box<Proposal>),
-    Navigate(Route),
-    Back,
-    SelectProject(String),
-    SwitchTab(crate::route::Tab),
-    OpenOverlay(crate::plan::NodeKey),
-    DismissOverlay(crate::plan::NodeKey),
-    LocalWorkspace(crate::workspace_filter::SelectRepository),
-    DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
-    AgentForm(crate::agent_form::Binding),
-    ModelsPage(crate::models_page::Binding),
-    InboxList(crate::inbox_list::Binding),
-    InboxPreview(crate::inbox_preview::Binding),
-    RepositoryRows(crate::repository_rows::Binding),
-    RepositoryAdd(crate::repository_add::Binding),
-    PairFlow(crate::pair_flow::Binding),
-    Setup(crate::setup::Binding),
-    SetupRepos(crate::setup_repos::Binding),
-    SetupReady(crate::setup_ready::Binding),
-    IssueForm(crate::issue_form::Binding),
-    SecretEntry(crate::secret_entry::Binding),
-    Sidebar(crate::sidebar::Binding),
-    ProjectPicker(crate::project_picker::Binding),
-    PhoneNavigation(crate::phone_navigation::Binding),
-    PhoneList(crate::sidebar::Binding),
-    Search(crate::search::Binding),
-    PluginDirectory(crate::plugin_directory::Binding),
-    RunHeader(crate::run_header::Binding),
-    TranscriptPage(crate::transcript_page::Binding),
-    IssuesBoard(crate::issues_board::Binding),
-    Inspector(crate::inspector::Binding),
-    WorkspaceRail(crate::workspace_rail::Binding),
-    WorkspaceDiff(crate::workspace_diff::Binding),
-    WorkspaceConflicts(crate::workspace_conflicts::Binding),
-    WorkspaceMove(crate::workspace_move::Binding),
-    ReviewStatus(crate::review_status::Binding),
-    ActiveWork(crate::active_work::Binding),
-    History(crate::history::Binding),
-    IssueDetail(crate::issue_detail::Binding),
-    PlanScreen(crate::plan_screen::Binding),
-    ReviewDraft(crate::review_draft::Binding),
-    ReviewMerge(crate::review_merge::Binding),
-    ReviewOpen(crate::review_open::Binding),
-    WorkspaceExtract(crate::workspace_extract::Binding),
-    WorkspaceDiscard(crate::workspace_discard::Binding),
-    IssueTriage(crate::issue_triage::Binding),
-    BeadsPage(crate::beads_page::Binding),
-    CompareForks(crate::compare_forks::Binding),
-    PhonesManagement(crate::phones_management::Binding),
-    OpenRouterAccount(crate::openrouter_account::Binding),
-    GoogleAccount(crate::google_account::Binding),
-    ChatGptAccount(crate::chatgpt_account::Binding),
-    DecideSettings(crate::decide_settings::Binding),
-    ComposerMedia(crate::composer_media::Binding),
-    ComposerModel(crate::composer_model::Binding),
-    ComposerSlash(crate::composer_slash::Binding),
-    ComposerContext(crate::composer_context::Binding),
-    ComposerSubmit(crate::composer_submit::Binding),
-    NewRun(crate::new_run::Binding),
-    RunSteer(crate::run_steer::Binding),
-    TranscriptText(crate::transcript_text::Binding),
-    TranscriptTools(crate::transcript_tools::Binding),
-    RunFork(crate::run_fork::Binding),
-    OutputsRead(crate::outputs_read::Binding),
-    OutputsDestination(crate::outputs_destination::Binding),
-    DirenvContributions(crate::direnv_contributions::Binding),
-    DirenvSettings(crate::direnv_settings::Binding),
-    McpEditor(crate::mcp_editor::Binding),
-    McpActions(crate::mcp_actions::Binding),
-    AgentsOverview(crate::agents_overview::Binding),
-    AgentsNotices(crate::agents_notices::Binding),
-    AgentPanel(crate::agent_panel::Binding),
-    AgentWakes(crate::agent_wakes::Binding),
-    AgentKeys(crate::agent_keys::Binding),
-    AgentSettings(crate::agent_settings::Binding),
-    PluginDetails(crate::plugin_details::Binding),
-    PluginChats(crate::plugin_chats::Binding),
-    McpContributions(crate::mcp_contributions::Binding),
-    ToolOutput(crate::tool_output::Binding),
-    ToolArtifacts(crate::tool_artifacts::Binding),
-    VcsCards(crate::vcs_cards::Binding),
-    VcsLanded(crate::vcs_landed::Binding),
-    CodemodeCard(crate::codemode_card::Binding),
-    CodemodeDecisions(crate::codemode_decisions::Binding),
+macro_rules! define_effect {
+    (
+        fixed { $( $fixed:ident $( ( $fixed_ty:ty ) )? ),* $(,)? }
+        bindings { $( $name:ident => $module:ident ),* $(,)? }
+    ) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum Effect {
+            $( $fixed $( ( $fixed_ty ) )?, )*
+            $( $name(crate::$module::Binding), )*
+        }
+    };
+}
+
+define_effect! {
+    fixed {
+        Service(Box<Proposal>), Navigate(Route), Back, SelectProject(String),
+        SwitchTab(crate::route::Tab), OpenOverlay(crate::plan::NodeKey),
+        DismissOverlay(crate::plan::NodeKey),
+        LocalWorkspace(crate::workspace_filter::SelectRepository),
+        DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
+    }
+    bindings {
+        AgentForm => agent_form, ModelsPage => models_page,
+        InboxList => inbox_list, InboxPreview => inbox_preview,
+        RepositoryRows => repository_rows, RepositoryAdd => repository_add,
+        PairFlow => pair_flow, Setup => setup, SetupRepos => setup_repos,
+        SetupReady => setup_ready, IssueForm => issue_form,
+        SecretEntry => secret_entry, Sidebar => sidebar,
+        ProjectPicker => project_picker, PhoneNavigation => phone_navigation,
+        PhoneList => sidebar, Search => search,
+        PluginDirectory => plugin_directory, RunHeader => run_header,
+        TranscriptPage => transcript_page, IssuesBoard => issues_board,
+        Inspector => inspector, WorkspaceRail => workspace_rail,
+        WorkspaceDiff => workspace_diff,
+        WorkspaceConflicts => workspace_conflicts,
+        WorkspaceMove => workspace_move, ReviewStatus => review_status,
+        ActiveWork => active_work, History => history,
+        IssueDetail => issue_detail, PlanScreen => plan_screen,
+        ReviewDraft => review_draft, ReviewMerge => review_merge,
+        ReviewOpen => review_open, WorkspaceExtract => workspace_extract,
+        WorkspaceDiscard => workspace_discard, IssueTriage => issue_triage,
+        BeadsPage => beads_page, CompareForks => compare_forks,
+        PhonesManagement => phones_management,
+        OpenRouterAccount => openrouter_account,
+        GoogleAccount => google_account, ChatGptAccount => chatgpt_account,
+        DecideSettings => decide_settings, ComposerMedia => composer_media,
+        ComposerModel => composer_model, ComposerSlash => composer_slash,
+        ComposerContext => composer_context, ComposerSubmit => composer_submit,
+        NewRun => new_run, RunSteer => run_steer,
+        TranscriptText => transcript_text, TranscriptTools => transcript_tools,
+        RunFork => run_fork, OutputsRead => outputs_read,
+        OutputsDestination => outputs_destination,
+        DirenvContributions => direnv_contributions,
+        DirenvSettings => direnv_settings, McpEditor => mcp_editor,
+        McpActions => mcp_actions, AgentsOverview => agents_overview,
+        AgentsNotices => agents_notices, AgentPanel => agent_panel,
+        AgentWakes => agent_wakes, AgentKeys => agent_keys,
+        AgentSettings => agent_settings, PluginDetails => plugin_details,
+        PluginChats => plugin_chats, McpContributions => mcp_contributions,
+        ToolOutput => tool_output, ToolArtifacts => tool_artifacts,
+        VcsCards => vcs_cards, VcsLanded => vcs_landed,
+        CodemodeCard => codemode_card, CodemodeDecisions => codemode_decisions,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,8 +352,7 @@ mod tests {
         let owner = owner();
         let mut registry = Registry::default();
         let mount = registry.mount(owner.clone()).unwrap();
-        let a = key("a");
-        let b = key("b");
+        let (a, b) = (key("a"), key("b"));
         registry
             .paint(
                 mount,
@@ -392,10 +368,16 @@ mod tests {
                 ],
             )
             .unwrap();
-        let b7 = Event::capture(
-            registry.handle(mount, &b).unwrap(),
-            Source::Pointer,
-        );
+        let capture = |reg: &Registry<Target>, ctrl: &LocalControl, src| {
+            Event::capture(reg.handle(mount, ctrl).unwrap(), src)
+        };
+        let direct_call = |d: &mut Dispatcher,
+                           reg: &Registry<Target>,
+                           ev: &Event,
+                           auth: bool| {
+            d.activate(reg, &owner, ev, |_| auth, |_| unreachable!())
+        };
+        let b7 = capture(&registry, &b, Source::Pointer);
         let mut dispatch = Dispatcher::default();
         let direct = dispatch
             .activate(
@@ -408,34 +390,22 @@ mod tests {
             .unwrap();
         assert_eq!(direct.effect, effect("b", "r7"));
         assert_eq!(
-            dispatch.activate(
-                &registry,
-                &owner,
-                &b7,
-                |_| true,
-                |_| unreachable!()
-            ),
+            direct_call(&mut dispatch, &registry, &b7, true),
             Err(Refusal::Duplicate)
         );
 
-        let a_event = Event::capture(
-            registry.handle(mount, &a).unwrap(),
-            Source::Keyboard,
-        );
+        let a_event = capture(&registry, &a, Source::Keyboard);
         assert_eq!(
             dispatch.activate(
                 &registry,
                 &owner,
                 &a_event,
                 |_| true,
-                |_| Err(Refusal::Invalid)
+                |_| Err(Refusal::Invalid),
             ),
             Err(Refusal::Invalid)
         );
-        let retry = Event::capture(
-            registry.handle(mount, &a).unwrap(),
-            Source::Accessibility,
-        );
+        let retry = capture(&registry, &a, Source::Accessibility);
         let separate = dispatch
             .activate(
                 &registry,
@@ -455,8 +425,8 @@ mod tests {
                     mount,
                     [
                         (b.clone(), Target::Direct(effect("b", "r8"))),
-                        (b.clone(), Target::Direct(effect("b", "r9")))
-                    ]
+                        (b.clone(), Target::Direct(effect("b", "r9"))),
+                    ],
                 )
                 .is_err()
         );
@@ -464,58 +434,31 @@ mod tests {
         registry
             .paint(mount, [(b.clone(), Target::Direct(effect("b", "r8")))])
             .unwrap();
-        let b8 = Event::capture(
-            registry.handle(mount, &b).unwrap(),
-            Source::Accessibility,
-        );
+        let b8 = capture(&registry, &b, Source::Accessibility);
         assert_eq!(
-            dispatch.activate(
-                &registry,
-                &owner,
-                &b8,
-                |_| true,
-                |_| unreachable!()
-            ),
+            direct_call(&mut dispatch, &registry, &b8, true),
             Err(Refusal::Pending)
         );
         assert_eq!(direct.effect, effect("b", "r7"));
         assert!(dispatch.finish(separate.request));
         assert!(!dispatch.finish(separate.request));
         assert!(dispatch.finish(direct.request));
-        let revoked = Event::capture(
-            registry.handle(mount, &b).unwrap(),
-            Source::Pointer,
-        );
+
+        let revoked = capture(&registry, &b, Source::Pointer);
         assert_eq!(
-            dispatch.activate(
-                &registry,
-                &owner,
-                &revoked,
-                |_| false,
-                |_| unreachable!()
-            ),
+            direct_call(&mut dispatch, &registry, &revoked, false),
             Err(Refusal::Revoked)
         );
-        let new = Event::capture(
-            registry.handle(mount, &b).unwrap(),
-            Source::Pointer,
-        );
+        let new = capture(&registry, &b, Source::Pointer);
         assert_eq!(
-            dispatch
-                .activate(&registry, &owner, &new, |_| true, |_| unreachable!())
+            direct_call(&mut dispatch, &registry, &new, true)
                 .unwrap()
                 .effect,
             effect("b", "r8")
         );
         registry.unmount(mount);
         assert_eq!(
-            dispatch.activate(
-                &registry,
-                &owner,
-                &b7,
-                |_| true,
-                |_| unreachable!()
-            ),
+            direct_call(&mut dispatch, &registry, &b7, true),
             Err(Refusal::Expired)
         );
     }

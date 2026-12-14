@@ -227,11 +227,9 @@ impl View {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_admits!(View);
 
 #[cfg(test)]
 mod tests {

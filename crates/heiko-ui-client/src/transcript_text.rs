@@ -3,19 +3,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{define_slot_prefix, impl_revision_admits};
+
 pub const CONTEXT_SLOT: &str = "native/transcript-context";
 
-pub fn user_slot(id: &str) -> String {
-    format!("native/transcript-user/{id}")
-}
-
-pub fn rich_slot(id: &str) -> String {
-    format!("native/transcript-rich/{id}")
-}
-
-pub fn anchor_slot(id: &str) -> String {
-    format!("native/transcript-anchor/{id}")
-}
+define_slot_prefix!(user_slot(id) = "native/transcript-user/");
+define_slot_prefix!(rich_slot(id) = "native/transcript-rich/");
+define_slot_prefix!(anchor_slot(id) = "native/transcript-anchor/");
 
 /// Returns `true` only for safe external URL schemes (`https://`, `http://`,
 /// `mailto:`) without ASCII control characters. Rejects `javascript:`,
@@ -167,13 +161,9 @@ impl View {
             action,
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.run == self.run
-            && binding.revision == self.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+impl_revision_admits!(View);
 
 #[cfg(test)]
 mod tests {

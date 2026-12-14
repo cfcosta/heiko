@@ -7,6 +7,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{
+    bind_revision,
+    define_slot_prefix,
+    define_str_enum,
+    impl_revision_view,
+};
+
 /// Plugin owner name for all `heiko-tools` output cards.
 pub const OWNER: &str = "heiko-tools";
 
@@ -45,15 +52,15 @@ pub fn is_supported_tool(tool: &str) -> bool {
     TOOL_NAMES.contains(&tool)
 }
 
-/// Reserved native slot name for a card's status mark (`mark-{call_id}`).
-pub fn mark_slot(call_id: &str) -> String {
-    format!("native/tool-output-mark/{call_id}")
-}
+define_slot_prefix!(
+    /// Reserved native slot name for a card's status mark (`mark-{call_id}`).
+    mark_slot(call_id) = "native/tool-output-mark/"
+);
 
-/// Reserved native slot name for a card's receipt (`receipt-{call_id}`).
-pub fn receipt_slot(call_id: &str) -> String {
-    format!("native/tool-output-receipt/{call_id}")
-}
+define_slot_prefix!(
+    /// Reserved native slot name for a card's receipt (`receipt-{call_id}`).
+    receipt_slot(call_id) = "native/tool-output-receipt/"
+);
 
 pub const LUAU_TYPES: &str = concat!(
     "export type ToolOutputFamily = \"command\" | \"read\" | \"listing\" | \"find\" | \"grep\" | \"artifact_read\" | \"unavailable\"\n",
@@ -109,29 +116,28 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"set_page\", read call_id: string, read page: number }\n",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CardFamily {
-    Command,
-    Read,
-    Listing,
-    Find,
-    Grep,
-    ArtifactRead,
-    Unavailable,
+define_str_enum! {
+    pub enum CardFamily {
+        Command => "command",
+        Read => "read",
+        Listing => "listing",
+        Find => "find",
+        Grep => "grep",
+        ArtifactRead => "artifact_read",
+        Unavailable => "unavailable",
+    }
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ReceiptTone {
-    #[default]
-    Neutral,
-    Good,
-    Warn,
-    Bad,
-    Info,
+define_str_enum! {
+    #[derive(Default)]
+    pub enum ReceiptTone {
+        #[default]
+        Neutral => "neutral",
+        Good => "good",
+        Warn => "warn",
+        Bad => "bad",
+        Info => "info",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,20 +306,20 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_card(
         call_id: &str,
@@ -368,12 +374,13 @@ mod tests {
         };
 
         // Expandable cards bind ToggleExpand; empty card without body does not.
-        let toggle = view
-            .bind(Action::ToggleExpand {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleExpand {
                 call_id: "c-paged".into(),
-            })
-            .expect("toggle expandable card");
-        assert!(view.admits(&toggle));
+            },
+            "rev-1",
+        );
         assert!(
             view.bind(Action::ToggleExpand {
                 call_id: "c-empty".into(),
@@ -388,13 +395,14 @@ mod tests {
         );
 
         // 130 lines with PAGE_SIZE=64 => 3 pages (0, 1, 2).
-        let page2 = view
-            .bind(Action::SetPage {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SetPage {
                 call_id: "c-paged".into(),
                 page: 2,
-            })
-            .expect("page 2 in bounds");
-        assert!(view.admits(&page2));
+            },
+            "rev-1",
+        );
 
         // Out-of-bounds page rejected.
         assert!(
@@ -414,24 +422,13 @@ mod tests {
             .is_none()
         );
 
-        // Stale revision rejects prior binding.
-        let mut stale = view.clone();
-        stale.revision = "rev-2".into();
-        assert!(!stale.admits(&toggle));
-        assert!(!stale.admits(&page2));
-
         // Command-execution actions cannot even deserialize.
-        let exec_json = serde_json::json!({
-            "kind": "run_command",
-            "cmd": "rm -rf /",
-        });
-        assert!(serde_json::from_value::<Action>(exec_json).is_err());
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"run_command","cmd":"rm -rf /"}"#,
+        );
 
         // JSON roundtrip preserves every field.
-        let encoded = serde_json::to_value(&view).expect("serialize view");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize view");
-        assert_eq!(decoded, view);
+        assert_view_json_roundtrip(&view);
     }
 
     #[test]

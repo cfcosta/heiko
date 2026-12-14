@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 pub const MAX_SERVERS: usize = 128;
 pub const ENTRY_HASH_LEN: usize = 64;
 
@@ -276,22 +278,18 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_hash(tag: &str) -> String {
         entry_hash(&json!({ "url": format!("https://example.invalid/{tag}") }))
@@ -363,14 +361,15 @@ mod tests {
         );
 
         // ArmRemove binds for removable settings row, rejected for read-only row.
-        let arm = view
-            .bind(Action::ArmRemove {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ArmRemove {
                 server_id: "configured/git".into(),
                 scope: Scope::Global,
                 revision: "rev-1".into(),
-            })
-            .expect("removable row arms");
-        assert!(view.admits(&arm));
+            },
+            "rev-1",
+        );
         assert!(
             view.bind(Action::ArmRemove {
                 server_id: "configured/oauth".into(),
@@ -390,16 +389,17 @@ mod tests {
             entry_hash: hash.clone(),
             revision: "rev-1".into(),
         });
-        let confirm = armed
-            .bind(Action::ConfirmRemove {
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &armed,
+            Action::ConfirmRemove {
                 server_id: "configured/git".into(),
                 name: "git".into(),
                 scope: Scope::Global,
                 entry_hash: hash.clone(),
                 revision: "rev-2".into(),
-            })
-            .expect("armed confirm binds");
-        assert!(armed.admits(&confirm));
+            },
+            "rev-2",
+        );
         assert!(
             armed
                 .bind(Action::CancelRemove {

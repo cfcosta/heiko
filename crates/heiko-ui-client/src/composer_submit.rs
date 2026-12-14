@@ -8,7 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::composer;
+use crate::{
+    common::{bind_revision, impl_revision_view},
+    composer,
+};
 
 pub const LUAU_TYPES: &str = concat!(
     "export type ComposerSubmitMode = \"new_run\" | \"run\" | \"preview\"\n",
@@ -199,20 +202,20 @@ impl View {
                     && revision == &self.revision
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_new_run_view() -> View {
         View {
@@ -236,22 +239,24 @@ mod tests {
     #[test]
     fn composer_submit_binds_exact_revision_and_rejects_drift_or_blockers() {
         let view = sample_new_run_view();
-        let send = view
-            .bind(Action::Send {
+        let send = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Send {
                 draft_key: "new-run:work".into(),
                 draft_version: "dv-1".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("exact send binds");
-        let save = view
-            .bind(Action::Save {
+            },
+            "rev-1",
+        );
+        let save = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Save {
                 draft_key: "new-run:work".into(),
                 draft_version: "dv-1".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("exact save binds");
-        assert!(view.admits(&send));
-        assert!(view.admits(&save));
+            },
+            "rev-1",
+        );
 
         // Drifted draft_version, revision, or draft_key must not bind.
         assert!(
@@ -331,28 +336,31 @@ mod tests {
             can_restore: true,
         };
 
-        let retry = view
-            .bind(Action::RetrySave {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RetrySave {
                 draft_key: "new-run:work".into(),
                 draft_version: "dv-1".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("retry binds when failed");
-        let restore = view
-            .bind(Action::RestoreSavedDraft {
+            },
+            "rev-1",
+        );
+        let restore = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RestoreSavedDraft {
                 draft_key: "new-run:work".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("restore binds when can_restore=true");
-        let dismiss = view
-            .bind(Action::DismissSave {
+            },
+            "rev-1",
+        );
+        let dismiss = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::DismissSave {
                 draft_key: "new-run:work".into(),
                 revision: "rev-1".into(),
-            })
-            .expect("dismiss binds when failed");
-        assert!(view.admits(&retry));
-        assert!(view.admits(&restore));
-        assert!(view.admits(&dismiss));
+            },
+            "rev-1",
+        );
 
         // Save is not admitted while Failed (RetrySave is the explicit action).
         assert!(
@@ -377,16 +385,15 @@ mod tests {
     #[test]
     fn composer_submit_json_roundtrip_and_unknown_field_rejection() {
         let view = sample_new_run_view();
-        let encoded = serde_json::to_string(&view).unwrap();
-        let decoded: View = crate::decode_json(&encoded).unwrap();
-        assert_eq!(decoded, view);
+        let encoded = assert_view_json_roundtrip(&view);
         assert!(!encoded.contains("\"text\""));
 
         let action_json = r#"{"kind":"send","draft_key":"new-run:work","draft_version":"dv-1","revision":"rev-1"}"#;
         let action: Action = crate::decode_json(action_json).unwrap();
         assert!(view.bind(action).is_some());
 
-        let with_extra = r#"{"kind":"send","draft_key":"new-run:work","draft_version":"dv-1","revision":"rev-1","text":"leak"}"#;
-        assert!(crate::decode_json::<Action>(with_extra).is_err());
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"send","draft_key":"new-run:work","draft_version":"dv-1","revision":"rev-1","text":"leak"}"#,
+        );
     }
 }

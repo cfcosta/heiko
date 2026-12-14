@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+
 /// Plugin owner for all codemode call cards.
 pub const OWNER: &str = "heiko-codemode";
 
@@ -75,23 +77,23 @@ pub const LUAU_TYPES: &str = concat!(
     "    | { read kind: \"toggle_nested\", read call_id: string, read inner_id: string }\n",
 );
 
-/// Where a codemode card's rows came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceKind {
-    Live,
-    Stored,
-    Malformed,
+define_str_enum! {
+    /// Where a codemode card's rows came from.
+    pub enum SourceKind {
+        Live => "live",
+        Stored => "stored",
+        Malformed => "malformed",
+    }
 }
 
-/// Normalized status of one nested call row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NestedStatus {
-    Running,
-    Ok,
-    Error,
-    Unknown,
+define_str_enum! {
+    /// Normalized status of one nested call row.
+    pub enum NestedStatus {
+        Running => "running",
+        Ok => "ok",
+        Error => "error",
+        Unknown => "unknown",
+    }
 }
 
 /// One nested tool or decider call inside a `codemode` script card.
@@ -211,21 +213,19 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.revision == self.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_row(call_id: &str, inner_id: &str) -> NestedCallRow {
         NestedCallRow {
@@ -283,32 +283,35 @@ mod tests {
             ],
         };
 
-        let toggle_calls = view
-            .bind(Action::ToggleCalls {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleCalls {
                 call_id: "call-a".into(),
-            })
-            .expect("call-a calls toggle");
-        let toggle_script = view
-            .bind(Action::ToggleScript {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleScript {
                 call_id: "call-a".into(),
-            })
-            .expect("call-a script toggle");
-        let toggle_printed = view
-            .bind(Action::TogglePrinted {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::TogglePrinted {
                 call_id: "call-a".into(),
-            })
-            .expect("call-a printed toggle");
-        let toggle_nested = view
-            .bind(Action::ToggleNested {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleNested {
                 call_id: "call-a".into(),
                 inner_id: "1".into(),
-            })
-            .expect("call-a/1 nested toggle");
-
-        assert!(view.admits(&toggle_calls));
-        assert!(view.admits(&toggle_script));
-        assert!(view.admits(&toggle_printed));
-        assert!(view.admits(&toggle_nested));
+            },
+            "rev-1",
+        );
 
         // Unavailable toggles and closed cards are rejected.
         assert!(
@@ -344,16 +347,7 @@ mod tests {
             .is_none()
         );
 
-        // Stale revision is rejected.
-        let mut next = view.clone();
-        next.revision = "rev-2".into();
-        assert!(!next.admits(&toggle_calls));
-        assert!(!next.admits(&toggle_nested));
-
         // JSON roundtrip preserves all fields.
-        let encoded = serde_json::to_value(&view).expect("serialize view");
-        let decoded: View =
-            serde_json::from_value(encoded).expect("deserialize view");
-        assert_eq!(decoded, view);
+        assert_view_json_roundtrip(&view);
     }
 }

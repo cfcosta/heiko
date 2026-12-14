@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 /// One issue offered by the active project's issue picker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,22 +117,21 @@ impl View {
                 self.hint.as_ref().is_some_and(|hint| hint.has_prompt)
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    /// Returns `true` only when `binding` matches this snapshot's exact
-    /// revision and remains eligible.
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_action_deserializes,
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+        assert_view_json_roundtrip,
+    };
 
     fn new_run_view() -> View {
         View {
@@ -164,36 +165,34 @@ mod tests {
     #[test]
     fn composer_context_binds_and_admits_only_current_eligible_actions() {
         let view = new_run_view();
-        let toggle = view
-            .bind(Action::ToggleIssuePicker {})
-            .expect("toggle eligible");
-        let pick_none = view
-            .bind(Action::SelectIssue { id: None })
-            .expect("clear issue eligible");
-        let pick_one = view
-            .bind(Action::SelectIssue {
+        let toggle = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ToggleIssuePicker {},
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectIssue { id: None },
+            "rev-1",
+        );
+        let pick_one = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectIssue {
                 id: Some("is-1".into()),
-            })
-            .expect("listed issue eligible");
-        let apply_hint =
-            view.bind(Action::ApplyHint {}).expect("hint eligible");
-
-        assert!(view.admits(&toggle));
-        assert!(view.admits(&pick_none));
-        assert!(view.admits(&pick_one));
-        assert!(view.admits(&apply_hint));
+            },
+            "rev-1",
+        );
+        let apply_hint = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ApplyHint {},
+            "rev-1",
+        );
         assert!(
             view.bind(Action::SelectIssue {
                 id: Some("missing".into()),
             })
             .is_none()
         );
-
-        let mut stale = view.clone();
-        stale.revision = "rev-2".into();
-        assert!(!stale.admits(&toggle));
-        assert!(!stale.admits(&pick_one));
-        assert!(!stale.admits(&apply_hint));
 
         let mut closed = view.clone();
         closed.issue_picker_open = false;
@@ -237,9 +236,7 @@ mod tests {
             }),
             ..new_run_view()
         };
-        let encoded = serde_json::to_string(&view).unwrap();
-        let decoded: View = crate::decode_json(&encoded).unwrap();
-        assert_eq!(decoded, view);
+        assert_view_json_roundtrip(&view);
 
         for (raw, expected) in [
             (
@@ -258,14 +255,10 @@ mod tests {
             ),
             (r#"{"kind":"apply_hint"}"#, Action::ApplyHint {}),
         ] {
-            let parsed: Action = crate::decode_json(raw).unwrap();
-            assert_eq!(parsed, expected);
+            assert_action_deserializes(raw, expected);
         }
-        assert!(
-            crate::decode_json::<Action>(
-                r#"{"kind":"select_issue","extra":1}"#
-            )
-            .is_err()
+        assert_rejects_unknown_action_field::<Action>(
+            r#"{"kind":"select_issue","extra":1}"#,
         );
     }
 }

@@ -2,26 +2,27 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Which composer model/effort/speed menu is currently open.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum OpenMenu {
-    #[default]
-    None,
-    Model,
-    Effort,
-    Speed,
+use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+
+define_str_enum! {
+    /// Which composer model/effort/speed menu is currently open.
+    #[derive(Default)]
+    pub enum OpenMenu {
+        #[default]
+        None => "none",
+        Model => "model",
+        Effort => "effort",
+        Speed => "speed",
+    }
 }
 
-/// Which picker menu a composer toggle targets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Menu {
-    Model,
-    Effort,
-    Speed,
+define_str_enum! {
+    /// Which picker menu a composer toggle targets.
+    pub enum Menu {
+        Model => "model",
+        Effort => "effort",
+        Speed => "speed",
+    }
 }
 
 /// One offered model choice for the composer picker.
@@ -141,22 +142,19 @@ impl View {
             }
             Action::Close {} => self.open != OpenMenu::None,
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    /// Returns whether `binding` matches this snapshot's revision and offered choices.
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.revision == self.revision
-            && self.bind(binding.action.clone()).is_some()
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_view_json_roundtrip,
+    };
 
     fn sample_view(show_speed: bool, open: OpenMenu) -> View {
         let speeds = if show_speed {
@@ -225,41 +223,36 @@ mod tests {
     #[test]
     fn client_composer_model_round_trips_and_validates_bindings() {
         let view = sample_view(true, OpenMenu::Model);
-        let encoded = serde_json::to_string(&view).unwrap();
-        let decoded: View = crate::decode_json(&encoded).unwrap();
-        assert_eq!(decoded, view);
+        assert_view_json_roundtrip(&view);
 
-        let toggle = view
-            .bind(Action::Toggle { menu: Menu::Speed })
-            .expect("speed toggle allowed when show_speed is true");
-        assert!(view.admits(&toggle));
-
-        let pick_model = view
-            .bind(Action::SelectModel {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Toggle { menu: Menu::Speed },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectModel {
                 id: "gpt-6.2-luna".into(),
                 provider: "ChatGPT".into(),
-            })
-            .expect("offered model allowed");
-        assert!(view.admits(&pick_model));
-
-        let pick_effort = view
-            .bind(Action::SelectEffort {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectEffort {
                 effort: "high".into(),
-            })
-            .expect("offered effort allowed");
-        assert!(view.admits(&pick_effort));
-
-        let pick_speed = view
-            .bind(Action::SelectSpeed {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SelectSpeed {
                 speed: "fast".into(),
-            })
-            .expect("offered speed allowed");
-        assert!(view.admits(&pick_speed));
-
-        let close = view
-            .bind(Action::Close {})
-            .expect("close allowed when open");
-        assert!(view.admits(&close));
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(&view, Action::Close {}, "rev-1");
     }
 
     #[test]

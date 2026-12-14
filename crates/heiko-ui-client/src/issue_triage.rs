@@ -206,15 +206,14 @@ impl View {
         };
         Some(Binding { action, revision })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
-    }
 }
+
+crate::common::impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -267,42 +266,45 @@ mod tests {
      {
         let view = sample_view();
 
-        let set_p0 = view
-            .bind(Action::SetPriority {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::SetPriority {
                 project: "alpha".into(),
                 issue: "B".into(),
                 priority: "P0".into(),
-            })
-            .unwrap();
-        let block = view
-            .bind(Action::Move {
+            },
+            "view-rev-1",
+        );
+        let block = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::Move {
                 project: "alpha".into(),
                 issue: "B".into(),
                 to: "blocked".into(),
                 reason: Some("Waiting on API".into()),
-            })
-            .unwrap();
-        let confirm = view
-            .bind(Action::ConfirmProposal {
+            },
+            "mv-blocked-1",
+        );
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::ConfirmProposal {
                 project: "alpha".into(),
                 issue: "B".into(),
                 move_id: "prop-1".into(),
                 base: "in_progress".into(),
-            })
-            .unwrap();
-        let refuse = view
-            .bind(Action::RefuseProposal {
+            },
+            "prop-rev-1",
+        );
+        let refuse = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::RefuseProposal {
                 project: "alpha".into(),
                 issue: "B".into(),
                 move_id: "prop-1".into(),
                 base: "in_progress".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&set_p0));
-        assert!(view.admits(&block));
-        assert!(view.admits(&confirm));
-        assert!(view.admits(&refuse));
+            },
+            "prop-rev-1",
+        );
 
         // Active priority, unknown priority, cross-project, and unoffered moves are rejected.
         assert!(

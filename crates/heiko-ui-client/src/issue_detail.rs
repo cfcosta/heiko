@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::{bind_revision, impl_revision_view};
+
 pub const LUAU_TYPES: &str = concat!(
     "export type IssueDetailLaunchState = \"idle\" | \"pending\" | \"failed\"\n",
     "export type IssueDetailRun = {\n",
@@ -119,57 +121,42 @@ pub type Binding = crate::RevisionBinding<Action>;
 
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
-        match &action {
-            Action::Back {} => {}
+        let allowed = match &action {
+            Action::Back {} => true,
             Action::StartRun { project, issue } => {
-                if !self.found
-                    || !self.can_launch
-                    || project.is_empty()
-                    || *project != self.project
-                    || *issue != self.issue
-                {
-                    return None;
-                }
+                self.found
+                    && self.can_launch
+                    && !project.is_empty()
+                    && *project == self.project
+                    && *issue == self.issue
             }
             Action::OpenDep { project, issue } => {
-                if project.is_empty()
-                    || *project != self.project
-                    || (!self.waits_on.iter().any(|dep| dep.id == *issue)
-                        && !self.blocks.iter().any(|dep| dep.id == *issue))
-                {
-                    return None;
-                }
+                !project.is_empty()
+                    && *project == self.project
+                    && (self.waits_on.iter().any(|dep| dep.id == *issue)
+                        || self.blocks.iter().any(|dep| dep.id == *issue))
             }
             Action::OpenRun { run } => {
-                if !self.runs.iter().any(|entry| entry.id == *run) {
-                    return None;
-                }
+                self.runs.iter().any(|entry| entry.id == *run)
             }
             Action::OpenEdit { project, issue } => {
-                if !self.found
-                    || !self.can_edit
-                    || project.is_empty()
-                    || *project != self.project
-                    || *issue != self.issue
-                {
-                    return None;
-                }
+                self.found
+                    && self.can_edit
+                    && !project.is_empty()
+                    && *project == self.project
+                    && *issue == self.issue
             }
-        }
-        Some(Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        };
+        bind_revision(allowed, &self.revision, action)
     }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::assert_bind_admits_and_rejects_stale;
 
     fn sample_view() -> View {
         View {
@@ -214,43 +201,46 @@ mod tests {
     fn issue_detail_binds_valid_actions_and_rejects_stale_or_cross_project_targets()
      {
         let view = sample_view();
-        let back = view.bind(Action::Back {}).unwrap();
-        let start = view
-            .bind(Action::StartRun {
+        assert_bind_admits_and_rejects_stale(&view, Action::Back {}, "rev-1");
+        let start = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::StartRun {
                 project: "alpha".into(),
                 issue: "B".into(),
-            })
-            .unwrap();
-        let dep_waits = view
-            .bind(Action::OpenDep {
+            },
+            "rev-1",
+        );
+        let dep_waits = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenDep {
                 project: "alpha".into(),
                 issue: "A".into(),
-            })
-            .unwrap();
-        let dep_blocks = view
-            .bind(Action::OpenDep {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenDep {
                 project: "alpha".into(),
                 issue: "C".into(),
-            })
-            .unwrap();
-        let open_run = view
-            .bind(Action::OpenRun {
+            },
+            "rev-1",
+        );
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenRun {
                 run: "run-1".into(),
-            })
-            .unwrap();
-        let open_edit = view
-            .bind(Action::OpenEdit {
+            },
+            "rev-1",
+        );
+        let open_edit = assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenEdit {
                 project: "alpha".into(),
                 issue: "B".into(),
-            })
-            .unwrap();
-
-        assert!(view.admits(&back));
-        assert!(view.admits(&start));
-        assert!(view.admits(&dep_waits));
-        assert!(view.admits(&dep_blocks));
-        assert!(view.admits(&open_run));
-        assert!(view.admits(&open_edit));
+            },
+            "rev-1",
+        );
 
         // Cross-project or wrong-issue targets are rejected.
         assert!(

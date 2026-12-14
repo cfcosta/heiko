@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::common::impl_revision_view;
+
 /// Trusted native child slot for agent "Needs you" notices and questions.
 pub const NEEDS_YOU_SLOT: &str = "native/agents-needs-you";
 
@@ -166,16 +168,17 @@ impl View {
             revision: revision.clone(),
         })
     }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone())
-            .is_some_and(|expected| expected == *binding)
-    }
 }
+
+impl_revision_view!(View, Action);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_kit::{
+        assert_bind_admits_and_rejects_stale,
+        assert_rejects_unknown_action_field,
+    };
 
     fn sample_row(
         id: &str,
@@ -237,13 +240,13 @@ mod tests {
     fn binds_valid_actions_and_rejects_unavailable_targets() {
         let view = sample_view();
 
-        let open_chat = view
-            .bind(Action::OpenChat {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenChat {
                 id: "agent-a".into(),
-            })
-            .expect("agent-a has chat");
-        assert_eq!(open_chat.revision, "rev-a");
-        assert!(view.admits(&open_chat));
+            },
+            "rev-a",
+        );
 
         assert!(
             view.bind(Action::OpenChat {
@@ -253,21 +256,21 @@ mod tests {
             "missing chat must not bind"
         );
 
-        let open_project = view
-            .bind(Action::OpenProject {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenProject {
                 id: "agent-b".into(),
-            })
-            .expect("agent-b has project");
-        assert_eq!(open_project.revision, "rev-b");
-        assert!(view.admits(&open_project));
+            },
+            "rev-b",
+        );
 
-        let allow_more = view
-            .bind(Action::AllowMore {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::AllowMore {
                 id: "agent-b".into(),
-            })
-            .expect("agent-b is at cap");
-        assert_eq!(allow_more.revision, "rev-b");
-        assert!(view.admits(&allow_more));
+            },
+            "rev-b",
+        );
 
         assert!(
             view.bind(Action::AllowMore {
@@ -277,27 +280,25 @@ mod tests {
             "waiting agent must not bind allow_more"
         );
 
-        let new_agent = view
-            .bind(Action::NewAgent {})
-            .expect("can_create allows new_agent");
-        assert_eq!(new_agent.revision, "view-rev-1");
-        assert!(view.admits(&new_agent));
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::NewAgent {},
+            "view-rev-1",
+        );
     }
 
     #[test]
     fn rejects_stale_revision_and_unknown_action_fields() {
         let view = sample_view();
-        let stale = Binding {
-            action: Action::OpenChat {
+        assert_bind_admits_and_rejects_stale(
+            &view,
+            Action::OpenChat {
                 id: "agent-a".into(),
             },
-            revision: "stale-rev".into(),
-        };
-        assert!(!view.admits(&stale));
-
-        let unknown = serde_json::from_str::<Action>(
+            "rev-a",
+        );
+        assert_rejects_unknown_action_field::<Action>(
             r#"{"kind":"open_chat","id":"agent-a","extra":true}"#,
         );
-        assert!(unknown.is_err());
     }
 }
