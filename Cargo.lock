@@ -3974,6 +3974,7 @@ dependencies = [
  "heiko-agent",
  "heiko-agents",
  "heiko-ai",
+ "heiko-artifacts",
  "heiko-crdt",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",

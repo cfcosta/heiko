@@ -62,6 +62,28 @@ const TURN_PREFIX: &str = "[[CTX_TURN ";
 const TOOL_CALL_PREFIX: &str = "[[CTX_TOOL_CALL ";
 const TOOL_CALL_END: &str = "[[/CTX_TOOL_CALL]]";
 const IMAGE_PREFIX: &str = "[[CTX_IMAGE ";
+const NOTES_PREFIX: &str = "[CTX_NOTES]\n";
+
+/// Returns the note body if `message` represents a CLM `role=notes` turn.
+fn notes_body(message: &Message) -> Option<&str> {
+    match message {
+        Message::User(UserMessage {
+            content: UserContent::Text(text),
+            ..
+        }) => text.strip_prefix(NOTES_PREFIX),
+        _ => None,
+    }
+}
+
+/// Returns the CLM mirror role for `message` (`"notes"` for working-ledger
+/// note turns, otherwise the underlying message role).
+fn turn_role(message: &Message) -> &'static str {
+    if notes_body(message).is_some() {
+        "notes"
+    } else {
+        message.role()
+    }
+}
 
 /// Why a model edit to `.heiko/context.md` was rejected and rolled back.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -73,7 +95,7 @@ pub enum MirrorError {
     #[error("malformed turn header on line {line}: {detail}")]
     MalformedHeader { line: usize, detail: String },
     #[error(
-        "invalid role `{role}` on turn {index} (expected user, assistant, or toolResult)"
+        "invalid role `{role}` on turn {index} (expected user, assistant, toolResult, or notes)"
     )]
     InvalidRole { index: usize, role: String },
     #[error("duplicate turn index {index}")]
@@ -295,6 +317,9 @@ fn unescape_line(line: &str) -> &str {
 
 /// Renders a single [`Message`] body (without its `[[CTX_TURN ...]]` header).
 fn render_message_body(message: &Message) -> String {
+    if let Some(body) = notes_body(message) {
+        return escape_text(body);
+    }
     match message {
         Message::User(user) => match &user.content {
             UserContent::Text(text) => escape_text(text),
@@ -347,20 +372,24 @@ fn render_input_blocks(blocks: &[InputBlock]) -> String {
 }
 
 fn write_turn(out: &mut String, index: usize, message: &Message) {
-    match message {
-        Message::User(_) => {
-            let _ = writeln!(out, "{TURN_PREFIX}{index} role=user]]");
-        }
-        Message::Assistant(_) => {
-            let _ = writeln!(out, "{TURN_PREFIX}{index} role=assistant]]");
-        }
-        Message::ToolResult(result) => {
-            let err_flag = if result.is_error { " error=true" } else { "" };
-            let _ = writeln!(
-                out,
-                "{TURN_PREFIX}{index} role=toolResult call_id={} tool={}{err_flag}]]",
-                result.tool_call_id, result.tool_name
-            );
+    if notes_body(message).is_some() {
+        let _ = writeln!(out, "{TURN_PREFIX}{index} role=notes]]");
+    } else {
+        match message {
+            Message::User(_) => {
+                let _ = writeln!(out, "{TURN_PREFIX}{index} role=user]]");
+            }
+            Message::Assistant(_) => {
+                let _ = writeln!(out, "{TURN_PREFIX}{index} role=assistant]]");
+            }
+            Message::ToolResult(result) => {
+                let err_flag = if result.is_error { " error=true" } else { "" };
+                let _ = writeln!(
+                    out,
+                    "{TURN_PREFIX}{index} role=toolResult call_id={} tool={}{err_flag}]]",
+                    result.tool_call_id, result.tool_name
+                );
+            }
         }
     }
     let body = render_message_body(message);
@@ -481,7 +510,7 @@ fn parse_turn_header(
         line: line_no,
         detail: "missing `role=<role>` attribute".to_owned(),
     })?;
-    if !matches!(role.as_str(), "user" | "assistant" | "toolResult") {
+    if !matches!(role.as_str(), "user" | "assistant" | "toolResult" | "notes") {
         return Err(MirrorError::InvalidRole { index, role });
     }
     Ok(ParsedHeader {
@@ -731,7 +760,7 @@ fn reconstruct_message(
 ) -> Result<(Message, bool), MirrorError> {
     let original = base
         .get(turn.header.index)
-        .filter(|m| m.role() == turn.header.role);
+        .filter(|m| turn_role(m) == turn.header.role);
 
     // Fast path: unchanged turn preserves every metadata field verbatim
     // (timestamps, usage, response_id, thinking signatures, images, details).
@@ -888,6 +917,27 @@ fn reconstruct_message(
             });
             Ok((msg, orig_tr.is_some()))
         }
+        "notes" => {
+            let timestamp = match original {
+                Some(Message::User(u)) => u.timestamp,
+                _ => 0,
+            };
+            let unescaped: String = turn
+                .raw_body
+                .split('\n')
+                .map(unescape_line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok((
+                Message::User(UserMessage {
+                    content: UserContent::Text(format!(
+                        "{NOTES_PREFIX}{unescaped}"
+                    )),
+                    timestamp,
+                }),
+                original.is_some(),
+            ))
+        }
         other => Err(MirrorError::InvalidRole {
             index: turn.header.index,
             role: other.to_owned(),
@@ -971,7 +1021,7 @@ pub fn apply_mirror_edit(
     for turn in &parsed_turns {
         let matched_base = base_transcript
             .get(turn.header.index)
-            .is_some_and(|m| m.role() == turn.header.role);
+            .is_some_and(|m| turn_role(m) == turn.header.role);
         let (msg, modified) = reconstruct_message(turn, base_transcript)?;
         if matched_base {
             kept_indices.insert(turn.header.index);
@@ -1039,6 +1089,38 @@ pub fn apply_mirror_edit(
         diff,
         archived_indices,
     }))
+}
+
+/// Rolls back the trailing turn from `transcript` for CLM Appendix E overflow
+/// recovery, returning `(kept_messages, removed_indices)` when a non-empty
+/// valid prefix remains.
+///
+/// If the transcript ends with one or more `ToolResult` messages, the entire
+/// trailing assistant-call + tool-result exchange is rolled back together so
+/// tool-call pairing invariants stay valid.
+pub fn rollback_last_turn(
+    transcript: &[Message],
+) -> Option<(Vec<Message>, Vec<usize>)> {
+    if transcript.len() < 2 {
+        return None;
+    }
+    let mut cut = transcript.len() - 1;
+    if matches!(transcript[cut], Message::ToolResult(_)) {
+        while cut > 0 && matches!(transcript[cut], Message::ToolResult(_)) {
+            cut -= 1;
+        }
+        // `cut` now points at the matching Assistant message (if any).
+        if !matches!(transcript[cut], Message::Assistant(_)) {
+            return None;
+        }
+    }
+    if cut == 0 {
+        return None;
+    }
+    let kept = transcript[..cut].to_vec();
+    validate_transcript(&kept).ok()?;
+    let removed_indices = (cut..transcript.len()).collect();
+    Some((kept, removed_indices))
 }
 
 #[cfg(test)]
@@ -1618,5 +1700,50 @@ mod tests {
         assert!(archived.contains("[[CTX_TURN 2 role=user]]"));
         assert!(archived.contains("turn two dropped"));
         assert!(!archived.contains("turn zero"));
+    }
+
+    #[test]
+    fn role_notes_round_trips_and_fast_paths_unchanged_ledger() {
+        let base = vec![
+            user("task", 1),
+            assistant_text("step 1", 2),
+            user("more details", 3),
+        ];
+        let edited = "[[CTX_TURN 0 role=user]]\ntask\n\
+             [[CTX_TURN 1 role=notes]]\n## Working Ledger\n- verified A\n- next: B\n";
+        let sync = apply_mirror_edit(&base, edited, &[])
+            .unwrap()
+            .expect("rewrite expected");
+        assert_eq!(sync.rewrite.messages.len(), 2);
+
+        // Rendering the rewritten transcript preserves `role=notes` verbatim.
+        let rerendered = render_transcript(&sync.rewrite.messages);
+        assert!(rerendered.contains("[[CTX_TURN 1 role=notes]]\n## Working Ledger\n- verified A\n- next: B\n"));
+
+        // Re-applying the unchanged rendered mirror is a no-op (fast path).
+        assert_eq!(
+            apply_mirror_edit(&sync.rewrite.messages, &rerendered, &[]),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn rollback_last_turn_drops_trailing_tool_exchange_cleanly() {
+        let base = vec![
+            user("initial task", 1),
+            assistant_calls(
+                Some("running tool"),
+                vec![("c1", "read", json!({"path": "a"}))],
+                2,
+            ),
+            tool_result("c1", "read", "huge output", false, 3),
+        ];
+        let (kept, removed) = rollback_last_turn(&base).expect("rollback");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(removed, vec![1, 2]);
+        assert!(validate_transcript(&kept).is_ok());
+
+        // Single-message transcript cannot be rolled back.
+        assert!(rollback_last_turn(&kept).is_none());
     }
 }

@@ -1336,19 +1336,42 @@ impl Host {
         }
         let kind = heiko_ui_plugin::RunKind::Chat;
         let registered = self.registered(repo).await;
+        // Open the repository's shared artifact store once so both `Agent`'s
+        // symbolic I/O (RLM Choice #1 + CLM zero-loss archival) and `codemode`
+        // operate on the same `art:<id>` handles.
+        let artifacts_dir = self.repo_ctx(repo).dir.join("artifacts");
+        let artifacts = tokio::task::spawn_blocking(move || {
+            heiko_artifacts::Bytes::new(
+                artifacts_dir,
+                heiko_artifacts::Quotas::default(),
+            )
+        })
+        .await??;
+        let clm_notice = "Your live working transcript is mirrored at \
+            `.heiko/context.md` (system instructions remain outside it). \
+            You may inspect, prune, or condense `.heiko/context.md` directly \
+            with file tools or scripts; edits are validated and synced at \
+            turn end (supports `role=notes` for working ledgers).";
+        let base_instructions = {
+            let existing = registered.instructions(kind);
+            if existing.trim().is_empty() {
+                clm_notice.to_owned()
+            } else {
+                format!("{existing}\n\n{clm_notice}")
+            }
+        };
         // What hangs on the model: its effort, context window, and
         // provider label. A sub-agent can run on another model than its
         // caller.
         let for_model = {
-            let base = self
-                .base
-                .clone()
-                .instructions(registered.instructions(kind));
+            let base = self.base.clone().instructions(base_instructions);
             let models = self.models();
             let mut record = self.record_for(&repo.name);
             record
                 .repos
                 .extend(others.iter().map(|other| other.id.clone()));
+            let symbolic_io =
+                heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts);
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
                   finding: Option<issues::Finding>| {
@@ -1365,6 +1388,7 @@ impl Host {
                 };
                 for_model(base.clone(), choice, window, start, finding)
                     .context_mirror_dir(workspace.dir())
+                    .symbolic_io(symbolic_io.clone())
             }
         };
         let repository = repo.repository().await?;

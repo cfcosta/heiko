@@ -364,3 +364,80 @@ fn early_mirror_edit_surfaces_re_prefill_in_next_turn_meter() {
         assert!(!meters[2].contains("re-prefill"), "{}", meters[2]);
     });
 }
+
+#[test]
+fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let art_dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+        let artifacts = heiko_artifacts::Bytes::new(
+            art_dir.path().to_path_buf(),
+            heiko_artifacts::Quotas::default(),
+        )
+        .unwrap();
+
+        let big_tool = FnTool::sync(
+            "produce",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            |_, _| Ok(ToolOutput::text("tool payload that triggered overflow")),
+        );
+
+        let llm = ScriptedModel::new()
+            // Turn 1: call `produce`.
+            .turn(|t| t.tool_call("produce", json!({})))
+            // Turn 2 attempt 1: simulate provider context overflow.
+            .turn(|t| {
+                t.error(
+                    "context_length_exceeded",
+                    "prompt exceeds context window",
+                )
+            })
+            // Turn 2 retry (after CLM rollback): succeed cleanly.
+            .turn(|t| t.text("recovered after rollback"));
+
+        let agent = Agent::new(llm.clone())
+            .context_mirror_dir(dir.path())
+            .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
+                artifacts,
+            ))
+            .tool(big_tool);
+
+        let (_events, outcome) = run_to_end(&agent, &store, "start task").await;
+        assert_eq!(outcome.stop, StopReason::Stop);
+        assert_eq!(outcome.text, "recovered after rollback");
+
+        // The retried request saw the rollback notice with an archived `art:` handle.
+        let calls = llm.requests();
+        assert_eq!(calls.len(), 3);
+        let retry_text: String = calls[2]
+            .transcript
+            .iter()
+            .filter_map(|m| match m {
+                Message::User(u) => match &u.content {
+                    heiko_ai::message::UserContent::Text(t) => Some(t.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            retry_text.contains("Context overflow: rolled back"),
+            "{retry_text}"
+        );
+        assert!(retry_text.contains("art:"), "{retry_text}");
+
+        // The rolled-back turns were archived to `heiko-symbolic-io`.
+        let records = store
+            .records(&outcome.run.0, heiko_agent::symbolic_io::RECORD_PLUGIN)
+            .await
+            .unwrap();
+        assert!(
+            records
+                .iter()
+                .any(|r| r.contains("context_overflow_rollback")),
+            "{records:?}"
+        );
+    });
+}

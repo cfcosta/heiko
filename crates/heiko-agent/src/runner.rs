@@ -373,8 +373,24 @@ impl Runner {
             .filter(|&tokens| tokens > 0);
         let (mut message, mut ended, mut spent) =
             self.respond(transcript, turn).await;
-        let overflow = ended.class() == Class::ContextOverflow
+        let mut overflow = ended.class() == Class::ContextOverflow
             || is_context_overflow(&message);
+        if overflow && self.rollback_clm_overflow(transcript).await? {
+            // CLM Appendix E: roll back the trailing turn first so the model
+            // can prune `.heiko/context.md` directly before falling back to
+            // lossy harness compaction.
+            spent += &message.usage;
+            self.mirror_context(transcript).await;
+            prefix_invalidated = previous_request_transcript
+                .as_deref()
+                .map(|prev| prefix_invalidated_tokens(prev, transcript))
+                .filter(|&tokens| tokens > 0);
+            let retried;
+            (message, ended, retried) = self.respond(transcript, turn).await;
+            spent += &retried;
+            overflow = ended.class() == Class::ContextOverflow
+                || is_context_overflow(&message);
+        }
         if overflow {
             // Rewrite once and retry once; a second overflow fails
             // the run.
@@ -821,6 +837,7 @@ impl Runner {
             prefix_invalidated,
             cost_usd,
             elapsed_ms,
+            self.context_mirror.is_some(),
         );
         if let Some(Message::ToolResult(last)) = new.last_mut() {
             last.meter = Some(meter);
@@ -949,6 +966,7 @@ pub fn prefix_invalidated_tokens(
 }
 
 /// Formats a compact 1-line resource meter for the model.
+#[allow(clippy::too_many_arguments)]
 pub fn format_meter(
     turn: u32,
     ctx_tokens: u64,
@@ -957,11 +975,14 @@ pub fn format_meter(
     prefix_invalidated: Option<u64>,
     cost_usd: f64,
     elapsed_ms: u64,
+    clm_mirror_active: bool,
 ) -> String {
     let mut parts = vec![format!("turn {turn}")];
+    let mut pct_used = None;
     match window.filter(|&w| w > 0) {
         Some(w) => {
             let pct = (ctx_tokens * 100 + w / 2) / w;
+            pct_used = Some(pct);
             parts.push(format!(
                 "ctx {}/{} ({pct}%)",
                 fmt_meter_tokens(ctx_tokens),
@@ -987,6 +1008,13 @@ pub fn format_meter(
         parts.push(format!("{:.1}m", elapsed_ms as f64 / 60_000.0));
     } else if elapsed_ms >= 1_000 {
         parts.push(format!("{}s", elapsed_ms / 1_000));
+    }
+    if clm_mirror_active && let Some(pct) = pct_used {
+        if pct >= 90 {
+            parts.push("near limit — prune .heiko/context.md now".to_owned());
+        } else if pct >= 75 {
+            parts.push("high context — prune .heiko/context.md".to_owned());
+        }
     }
     format!("[meter: {}]", parts.join(" | "))
 }
@@ -1465,8 +1493,16 @@ mod tests {
 
     #[test]
     fn format_meter_surfaces_re_prefill_only_when_prefix_invalidated() {
-        let clean =
-            format_meter(2, 10_000, Some(200_000), Some(80), None, 0.05, 2_000);
+        let clean = format_meter(
+            2,
+            10_000,
+            Some(200_000),
+            Some(80),
+            None,
+            0.05,
+            2_000,
+            false,
+        );
         assert!(clean.contains("cached 80%"), "{clean}");
         assert!(!clean.contains("re-prefill"), "{clean}");
 
@@ -1478,6 +1514,7 @@ mod tests {
             Some(0),
             0.05,
             2_000,
+            false,
         );
         assert!(!zero.contains("re-prefill"), "{zero}");
 
@@ -1489,7 +1526,34 @@ mod tests {
             Some(8_500),
             0.12,
             3_000,
+            true,
         );
         assert!(dirty.contains("cached 15% | re-prefill +8.5k"), "{dirty}");
+        assert!(!dirty.contains("prune .heiko/context.md"), "{dirty}");
+    }
+
+    #[test]
+    fn format_meter_adds_clm_budget_reminder_at_high_utilization() {
+        let below =
+            format_meter(5, 70_000, Some(100_000), None, None, 0.0, 0, true);
+        assert!(!below.contains(".heiko/context.md"), "{below}");
+
+        let high =
+            format_meter(6, 78_000, Some(100_000), None, None, 0.0, 0, true);
+        assert!(
+            high.contains("high context — prune .heiko/context.md"),
+            "{high}"
+        );
+
+        let near =
+            format_meter(7, 92_000, Some(100_000), None, None, 0.0, 0, true);
+        assert!(
+            near.contains("near limit — prune .heiko/context.md now"),
+            "{near}"
+        );
+
+        let disabled =
+            format_meter(7, 92_000, Some(100_000), None, None, 0.0, 0, false);
+        assert!(!disabled.contains(".heiko/context.md"), "{disabled}");
     }
 }

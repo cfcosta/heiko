@@ -341,6 +341,85 @@ impl Runner {
         }
     }
 
+    /// CLM Appendix E overflow recovery: rolls back the trailing turn (archiving
+    /// it into `heiko-artifacts` when `symbolic_io` is active) and appends a
+    /// compact notice instructing the model to prune `.heiko/context.md`.
+    ///
+    /// Returns `Ok(true)` if the transcript was rolled back and rewritten, or
+    /// `Ok(false)` when CLM is inactive or the transcript cannot be rolled back.
+    pub(super) async fn rollback_clm_overflow(
+        &mut self,
+        transcript: &mut Vec<Message>,
+    ) -> Result<bool, StoreError> {
+        if self.context_mirror.is_none() {
+            return Ok(false);
+        }
+        let Some((mut rolled, removed_indices)) =
+            crate::context_mirror::rollback_last_turn(transcript)
+        else {
+            return Ok(false);
+        };
+        let mut details = serde_json::json!({
+            "source": crate::context_mirror::PLUGIN_NAME,
+            "reason": "overflow_rollback",
+            "turns_removed": removed_indices.len(),
+        });
+        let mut archive_note = String::new();
+        if let Some(config) = self.symbolic_io.clone() {
+            let archived_text = crate::context_mirror::render_archived_turns(
+                transcript,
+                &removed_indices,
+            );
+            if !archived_text.is_empty()
+                && let Ok(handle) = crate::symbolic_io::publish_text_async(
+                    &config,
+                    "context_overflow_rollback",
+                    &archived_text,
+                    &self.cancel,
+                )
+                .await
+            {
+                archive_note = format!(" (archived as {})", handle.handle);
+                if let Some(obj) = details.as_object_mut() {
+                    obj.insert(
+                        "archive_handle".to_owned(),
+                        serde_json::json!(handle.handle),
+                    );
+                    obj.insert(
+                        "archive_id".to_owned(),
+                        serde_json::json!(handle.artifact.id()),
+                    );
+                }
+                self.persist_entries(
+                    vec![super::symbolic_handle_entry(&handle)],
+                    &heiko_ai::message::Usage::default(),
+                    0,
+                )
+                .await?;
+            }
+        }
+        let notice = format!(
+            "[Context overflow: rolled back the previous turn{archive_note}. \
+             Edit .heiko/context.md to free space before continuing.]"
+        );
+        rolled.push(self.user(notice));
+        let tokens = estimate_context_tokens(transcript);
+        let rewrite = Rewrite {
+            messages: rolled,
+            drops_conversation: false,
+            details,
+        };
+        self.apply_rewrite(
+            transcript,
+            Arc::from(crate::context_mirror::PLUGIN_NAME),
+            rewrite,
+            tokens,
+            Trigger::Overflow,
+        )
+        .await?;
+        Ok(true)
+    }
+
     async fn apply_rewrite(
         &mut self,
         transcript: &mut Vec<Message>,
