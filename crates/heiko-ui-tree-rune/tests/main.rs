@@ -94,6 +94,36 @@ fn render_harness(state: &Harness, _cx: &mut Cx<Harness>) -> El {
         .child(child)
 }
 
+fn run_harness(tree: Node, width: f32, height: f32) -> Runtime<Harness> {
+    let mut rt = Runtime::new(
+        Harness::new(tree, width, height),
+        render_harness,
+        (width, height),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt
+}
+
+fn click_at<S: 'static>(rt: &mut Runtime<S>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn click_key<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("key `{key}` not found"));
+    click_at(rt, x, y);
+}
+
+fn has_text(rt: &Runtime<Harness>, needle: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.text.as_deref() == Some(needle))
+}
+
 fn assert_layout_within_bounds(rt: &Runtime<Harness>, width: f32) {
     let elements = rt.elements();
     let boxes: Vec<(&str, ProbeRect)> = elements
@@ -573,13 +603,7 @@ fn every_node_variant_renders_cleanly_at_desktop_and_phone_sizes() {
         let tree = Node::Stack {
             children: all_node_variants(),
         };
-        let mut rt = Runtime::new(
-            Harness::new(tree, width, height),
-            render_harness,
-            (width, height),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
+        let rt = run_harness(tree, width, height);
         assert!(!rt.elements().is_empty());
         assert_layout_within_bounds(&rt, width);
 
@@ -589,13 +613,7 @@ fn every_node_variant_renders_cleanly_at_desktop_and_phone_sizes() {
             children: vec![Node::text("Are you sure?")],
             dismiss: Some("cancel".into()),
         };
-        let mut modal_rt = Runtime::new(
-            Harness::new(modal_tree, width, height),
-            render_harness,
-            (width, height),
-            Env::new(true, 1.0),
-        );
-        modal_rt.frame(0.0);
+        let modal_rt = run_harness(modal_tree, width, height);
         assert!(modal_rt.find("root:modal").is_some());
         assert_layout_within_bounds(&modal_rt, width);
     }
@@ -622,23 +640,10 @@ fn button_click_dispatches_plugin_act_into_state() {
             },
         ],
     };
-    let mut rt = Runtime::new(
-        Harness::new(tree, 1280.0, 800.0),
-        render_harness,
-        (1280.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
+    let mut rt = run_harness(tree, 1280.0, 800.0);
 
-    let (x, y) = rt.find("root.0:button").expect("primary button found");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-
-    let (ix, iy) = rt.find("root.1:button").expect("icon button found");
-    rt.pointer_down(ix, iy);
-    rt.pointer_up(ix, iy);
-    rt.frame(1.0 / 60.0);
+    click_key(&mut rt, "root.0:button");
+    click_key(&mut rt, "root.1:button");
 
     assert_eq!(
         rt.state.acts,
@@ -675,23 +680,10 @@ fn tabs_click_dispatches_ui_act_and_switches_tab() {
             },
         ],
     };
-    let mut rt = Runtime::new(
-        Harness::new(tree, 1280.0, 800.0),
-        render_harness,
-        (1280.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("First tab body"))
-    );
+    let mut rt = run_harness(tree, 1280.0, 800.0);
+    assert!(has_text(&rt, "First tab body"));
 
-    let (x, y) = rt.find("root:tab1").expect("second tab found");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
+    click_key(&mut rt, "root:tab1");
 
     assert_eq!(
         rt.state.acts,
@@ -700,11 +692,7 @@ fn tabs_click_dispatches_ui_act_and_switches_tab() {
             value: Some(Value::from(1)),
         }]
     );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("Second tab body"))
-    );
+    assert!(has_text(&rt, "Second tab body"));
 }
 
 #[test]
@@ -729,36 +717,13 @@ fn section_fold_and_terminal_fold_dispatch_ui_acts() {
             },
         ],
     };
-    let mut rt = Runtime::new(
-        Harness::new(tree, 1280.0, 800.0),
-        render_harness,
-        (1280.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("Secret settings"))
-    );
+    let mut rt = run_harness(tree, 1280.0, 800.0);
+    assert!(!has_text(&rt, "Secret settings"));
 
-    let (sx, sy) = rt.find("root.0:section").expect("section header found");
-    rt.pointer_down(sx, sy);
-    rt.pointer_up(sx, sy);
-    rt.frame(1.0 / 60.0);
+    click_key(&mut rt, "root.0:section");
+    assert!(has_text(&rt, "Secret settings"));
 
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("Secret settings"))
-    );
-
-    let (tx, ty) = rt
-        .find("root.1:expand")
-        .expect("terminal expand link found");
-    rt.pointer_down(tx, ty);
-    rt.pointer_up(tx, ty);
-    rt.frame(1.0 / 60.0);
+    click_key(&mut rt, "root.1:expand");
 
     assert_eq!(
         rt.state.acts,
@@ -925,19 +890,8 @@ fn board_compact_tabs_and_desktop_drag_drop_dispatch_acts() {
     };
 
     // Phone width: board collapses to tabs and clicking tab 1 dispatches Act::Ui.
-    let mut phone_rt = Runtime::new(
-        Harness::new(board.clone(), 390.0, 844.0),
-        render_harness,
-        (390.0, 844.0),
-        Env::new(true, 1.0),
-    );
-    phone_rt.frame(0.0);
-    let (tx, ty) = phone_rt
-        .find("root:tab1")
-        .expect("compact board tab1 found");
-    phone_rt.pointer_down(tx, ty);
-    phone_rt.pointer_up(tx, ty);
-    phone_rt.frame(1.0 / 60.0);
+    let mut phone_rt = run_harness(board.clone(), 390.0, 844.0);
+    click_key(&mut phone_rt, "root:tab1");
     assert_eq!(
         phone_rt.state.acts,
         vec![Act::Ui {
@@ -947,13 +901,7 @@ fn board_compact_tabs_and_desktop_drag_drop_dispatch_acts() {
     );
 
     // Desktop width: dragging card from column 0 to column 1 dispatches Act::Plugin.
-    let mut desk_rt = Runtime::new(
-        Harness::new(board, 1280.0, 800.0),
-        render_harness,
-        (1280.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    desk_rt.frame(0.0);
+    let mut desk_rt = run_harness(board, 1280.0, 800.0);
     let (cx, cy) = desk_rt.find("root.0.0:card").expect("card found");
     let (dx, dy) = desk_rt.find("root.1:column").expect("target column found");
     desk_rt.pointer_down(cx, cy);
@@ -984,23 +932,9 @@ fn excessive_stack_depth_reports_error_without_unreachable_leaf() {
             children: vec![deep],
         };
     }
-    let mut rt = Runtime::new(
-        Harness::new(deep, 1280.0, 800.0),
-        render_harness,
-        (1280.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("the view nests too deep"))
-    );
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("unreachable leaf"))
-    );
+    let rt = run_harness(deep, 1280.0, 800.0);
+    assert!(has_text(&rt, "the view nests too deep"));
+    assert!(!has_text(&rt, "unreachable leaf"));
 }
 
 const STACK_VIEWPORTS: [(f32, f32); 2] = [(390.0, 844.0), (1280.0, 800.0)];
@@ -1036,14 +970,7 @@ fn stack_harness(
             })
             .collect(),
     };
-    let mut rt = Runtime::new(
-        Harness::new(tree, viewport.0, viewport.1),
-        render_harness,
-        viewport,
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    rt
+    run_harness(tree, viewport.0, viewport.1)
 }
 
 fn assert_stack_text(
@@ -1084,11 +1011,7 @@ fn stack_child_limit_dispatches_at_exact_capacity_and_refuses_overflow() {
             let mut rt = stack_harness(viewport, count, true);
             assert_stack_text(&rt, viewport, count);
             if (1..=MAX_CHILDREN).contains(&count) {
-                let (x, y) =
-                    rt.find(BUTTON).expect("button in an allowed stack");
-                rt.pointer_down(x, y);
-                rt.pointer_up(x, y);
-                rt.frame(1.0 / 60.0);
+                click_key(&mut rt, BUTTON);
                 assert_eq!(
                     rt.state.acts,
                     [Act::Plugin {
@@ -1102,10 +1025,7 @@ fn stack_child_limit_dispatches_at_exact_capacity_and_refuses_overflow() {
                     rt.find(BUTTON).is_none(),
                     "{count} children at {viewport:?}"
                 );
-                let (x, y) = previous;
-                rt.pointer_down(x, y);
-                rt.pointer_up(x, y);
-                rt.frame(1.0 / 60.0);
+                click_at(&mut rt, previous.0, previous.1);
                 assert!(
                     rt.state.acts.is_empty(),
                     "{count} children at {viewport:?}"
@@ -1317,13 +1237,7 @@ fn line_with_rich_and_wide_figure_stays_within_phone_width() {
             },
         ],
     };
-    let mut rt = Runtime::new(
-        Harness::new(tree, 390.0, 844.0),
-        render_harness,
-        (390.0, 844.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
+    let rt = run_harness(tree, 390.0, 844.0);
     assert_layout_within_bounds(&rt, 390.0);
 }
 
@@ -1364,13 +1278,7 @@ fn artifact_card_stays_within_narrow_inspector_and_phone_widths() {
     ]);
 
     for (width, height) in [(244.0_f32, 720.0_f32), (390.0_f32, 844.0_f32)] {
-        let mut rt = Runtime::new(
-            Harness::new(tree.clone(), width, height),
-            render_harness,
-            (width, height),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
+        let rt = run_harness(tree.clone(), width, height);
         assert_layout_within_bounds(&rt, width);
     }
 }
@@ -1391,13 +1299,7 @@ fn arbitrary_recursive_trees_never_panic_and_obey_layout_invariants(
         (390.0_f32, 844.0_f32),
     ]));
 
-    let mut rt = Runtime::new(
-        Harness::new(tree, width, height),
-        render_harness,
-        (width, height),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
+    let rt = run_harness(tree, width, height);
     assert_layout_within_bounds(&rt, width);
 }
 
@@ -1476,13 +1378,7 @@ fn todo_band_aligns_step_labels_and_toggles_cleanly() {
     };
 
     // Desktop: all four step labels align on one crisp vertical line with uniform height.
-    let mut rt = Runtime::new(
-        Harness::new(tree.clone(), 760.0, 600.0),
-        render_harness,
-        (760.0, 600.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
+    let mut rt = run_harness(tree.clone(), 760.0, 600.0);
     assert_layout_within_bounds(&rt, 760.0);
 
     let elements = rt.elements();
@@ -1514,38 +1410,22 @@ fn todo_band_aligns_step_labels_and_toggles_cleanly() {
     }
 
     // Expand/collapse toggle works cleanly.
-    let (sx, sy) = rt.find("root:section").expect("todo section header found");
-    rt.pointer_down(sx, sy);
-    rt.pointer_up(sx, sy);
+    click_key(&mut rt, "root:section");
     rt.frame(1.0);
     assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some(steps[0])),
+        !has_text(&rt, steps[0]),
         "collapsing todo section hides step rows"
     );
 
-    let (sx, sy) = rt
-        .find("root:section")
-        .expect("collapsed todo section header found");
-    rt.pointer_down(sx, sy);
-    rt.pointer_up(sx, sy);
-    rt.frame(2.0 / 60.0);
+    click_key(&mut rt, "root:section");
+    rt.frame(1.0);
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some(steps[0])),
+        has_text(&rt, steps[0]),
         "re-expanding todo section shows step rows"
     );
 
     // Phone width: lays out cleanly with zero overflow.
-    let mut phone = Runtime::new(
-        Harness::new(tree, 360.0, 800.0),
-        render_harness,
-        (360.0, 800.0),
-        Env::new(true, 1.0),
-    );
-    phone.frame(0.0);
+    let phone = run_harness(tree, 360.0, 800.0);
     assert_layout_within_bounds(&phone, 360.0);
 }
 
@@ -1584,21 +1464,11 @@ fn markdown_prose_links_open_on_click_and_keyboard_in_prose_and_lists() {
     rt.frame(0.0);
 
     // Click ordinary prose link.
-    let (ax, ay) = rt
-        .find("https://example.com/audit")
-        .expect("prose link hit target found");
-    rt.pointer_down(ax, ay);
-    rt.pointer_up(ax, ay);
-    rt.frame(1.0 / 60.0);
+    click_key(&mut rt, "https://example.com/audit");
     assert_eq!(rt.state.opened, vec!["https://example.com/audit"]);
 
     // Click nested list link.
-    let (lx, ly) = rt
-        .find("https://example.com/nested")
-        .expect("nested list link hit target found");
-    rt.pointer_down(lx, ly);
-    rt.pointer_up(lx, ly);
-    rt.frame(2.0 / 60.0);
+    click_key(&mut rt, "https://example.com/nested");
     assert_eq!(
         rt.state.opened,
         vec!["https://example.com/audit", "https://example.com/nested",]

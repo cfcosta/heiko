@@ -2,15 +2,32 @@
 
 use heiko_ui_data::{
     assets::Icon,
-    theme::{Face, IconSize, Palette, ToolKind, Type, Weight},
+    theme::{
+        Color as DataColor,
+        Face,
+        IconSize,
+        Palette,
+        ToolKind,
+        Type,
+        Weight,
+        radius,
+        size,
+    },
 };
-pub use heiko_ui_kit_rune::theme::{color as to_rune_color, sp};
+pub use heiko_ui_kit_rune::{
+    pieces::tool_kind_icon,
+    theme::{color as to_rune_color, sp},
+};
 use heiko_ui_plugin::tree::{State, StepState, Tone};
 use rune::{
     Color,
     El,
+    Span,
+    col,
     color::srgb_decode,
     el,
+    rich,
+    row,
     text,
     tok::{Family, TextStyle},
 };
@@ -182,19 +199,6 @@ pub fn step_mark(
     }
 }
 
-/// Default icon for a [`ToolKind`].
-pub fn tool_kind_icon(kind: Option<ToolKind>) -> Icon {
-    match kind {
-        Some(ToolKind::Look) => Icon::File,
-        Some(ToolKind::Search) => Icon::Search,
-        Some(ToolKind::Change) => Icon::Pencil,
-        Some(ToolKind::Run) => Icon::Terminal,
-        Some(ToolKind::Reach) => Icon::External,
-        Some(ToolKind::People) => Icon::Chat,
-        None => Icon::Spark,
-    }
-}
-
 /// Draws a red error line for invalid pieces or missing icons.
 pub fn error_line(message: impl Into<String>, palette: &Palette) -> El {
     el().w_full()
@@ -203,12 +207,60 @@ pub fn error_line(message: impl Into<String>, palette: &Palette) -> El {
         .py(sp(1.0))
         .fill(to_rune_color(palette.red_soft))
         .border(1.0, to_rune_color(palette.red_border))
-        .radius(heiko_ui_data::theme::radius::SMALL)
-        .child(
-            text(message)
-                .font(to_text_style(Type::PATH))
-                .color(to_rune_color(palette.red))
-                .wrap_anywhere()
-                .shrink(),
-        )
+        .radius(radius::SMALL)
+        .child(text_wrapped(
+            message,
+            Type::PATH,
+            to_rune_color(palette.red),
+        ))
+}
+
+pub(crate) fn full_col() -> El {
+    col().w_full().min_w(0.0)
+}
+
+pub(crate) fn full_row() -> El {
+    row().w_full().min_w(0.0)
+}
+
+pub(crate) fn text_styled(
+    content: impl Into<String>,
+    ty: Type,
+    color: Color,
+) -> El {
+    text(content).font(to_text_style(ty)).color(color)
+}
+
+pub(crate) fn text_wrapped(
+    content: impl Into<String>,
+    ty: Type,
+    color: Color,
+) -> El {
+    text_styled(content, ty, color).wrap_anywhere().shrink()
+}
+
+pub(crate) fn text_truncated(
+    content: impl Into<String>,
+    ty: Type,
+    color: Color,
+) -> El {
+    text_styled(content, ty, color).truncate().shrink()
+}
+
+pub(crate) fn rich_or_text(
+    content: impl Into<String>,
+    spans: Vec<Span>,
+    ty: Type,
+    color: Color,
+) -> El {
+    let base = if spans.is_empty() {
+        text(content)
+    } else {
+        rich(content, spans)
+    };
+    base.font(to_text_style(ty)).color(color)
+}
+
+pub(crate) fn bottom_rule(element: El, color: DataColor) -> El {
+    element.border_sides([0.0, 0.0, size::LINE, 0.0], to_rune_color(color))
 }

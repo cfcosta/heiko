@@ -39,19 +39,7 @@ use heiko_ui_plugin::{
         tab_key,
     },
 };
-use rune::{
-    Cursor,
-    El,
-    Key,
-    KeyEvent,
-    ScrollSpec,
-    col,
-    el,
-    row,
-    rule,
-    spacer,
-    text,
-};
+use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, col, el, row, rule, spacer};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -64,14 +52,19 @@ use crate::{
         draw_rich_line,
     },
     style::{
+        bottom_rule,
         error_line,
+        full_col,
+        full_row,
         icon_el,
         sp,
         state_name,
         status_mark,
         step_mark,
+        text_styled,
+        text_truncated,
+        text_wrapped,
         to_rune_color,
-        to_text_style,
         tone_color,
     },
     widgets::{draw_bars, draw_graph, draw_qr, draw_terminal_snapshot},
@@ -310,6 +303,21 @@ impl<'a, S: 'static> Draw<'a, S> {
             .min(count.saturating_sub(1))
     }
 
+    fn ui_bool(&self, key: &str, default: bool) -> bool {
+        self.ui
+            .and_then(|ui| ui.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    }
+
+    fn ui_str(&self, key: &str) -> String {
+        self.ui
+            .and_then(|ui| ui.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     fn press_handler(&self, act: Act) -> Option<PressFn<S>> {
         let on_act = self.on_act.clone()?;
         Some(Box::new(move |state: &mut S| on_act(state, act.clone())))
@@ -423,17 +431,15 @@ impl<'a, S: 'static> Draw<'a, S> {
                         rune::Color::TRANSPARENT
                     })
                     .hover_fill(to_rune_color(p.card))
-                    .child(
-                        text(label)
-                            .font(to_text_style(Type::CONTROL))
-                            .color(to_rune_color(if active {
-                                p.text
-                            } else {
-                                p.text_soft
-                            }))
-                            .truncate()
-                            .shrink(),
-                    );
+                    .child(text_truncated(
+                        label,
+                        Type::CONTROL,
+                        to_rune_color(if active {
+                            p.text
+                        } else {
+                            p.text_soft
+                        }),
+                    ));
                 if let Some((count, hot)) = badge_opt {
                     tab = tab.child(draw_badge(&count, hot, p));
                 }
@@ -447,23 +453,16 @@ impl<'a, S: 'static> Draw<'a, S> {
             })
             .collect();
 
-        if compact && !tab_els.is_empty() {
-            return row()
-                .key(format!("{path}:tabs"))
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(0.5))
-                .scroll_x()
-                .children(tab_els);
-        }
-
-        row()
+        let has_tabs = !tab_els.is_empty();
+        let bar = full_row()
             .key(format!("{path}:tabs"))
-            .w_full()
-            .min_w(0.0)
-            .flex_wrap()
             .gap(sp(0.5))
-            .children(tab_els)
+            .children(tab_els);
+        if compact && has_tabs {
+            bar.scroll_x()
+        } else {
+            bar.flex_wrap()
+        }
     }
 
     fn board(
@@ -489,19 +488,17 @@ impl<'a, S: 'static> Draw<'a, S> {
                         .into_iter()
                         .zip(&card.children)
                         .map(|(drawn, node)| match node {
-                            Node::Text { text: title } => text(title.clone())
-                                .font(to_text_style(Type::ENTRY))
-                                .color(to_rune_color(p.text))
-                                .wrap_anywhere()
-                                .shrink(),
+                            Node::Text { text: title } => text_wrapped(
+                                title.clone(),
+                                Type::ENTRY,
+                                to_rune_color(p.text),
+                            ),
                             _ => drawn,
                         })
                         .collect();
 
-                    let mut card_el = col()
+                    let mut card_el = full_col()
                         .key(format!("{at}:card"))
-                        .w_full()
-                        .min_w(0.0)
                         .gap(sp(1.5))
                         .px(sp(3.0))
                         .py(sp(2.5))
@@ -539,10 +536,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                     )
                 }),
             );
-            let mut body = col()
+            let mut body = full_col()
                 .key(format!("{path}:board"))
-                .w_full()
-                .min_w(0.0)
                 .gap(sp(3.0))
                 .child(bar);
             if let Some(column) = columns.get(chosen) {
@@ -551,10 +546,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                     held.push(draw_empty_column(p));
                 }
                 body = body.child(
-                    col()
+                    full_col()
                         .key(format!("{path}.{chosen}:column"))
-                        .w_full()
-                        .min_w(0.0)
                         .gap(sp(2.5))
                         .children(held),
                 );
@@ -570,18 +563,14 @@ impl<'a, S: 'static> Draw<'a, S> {
                 if held.is_empty() {
                     held.push(draw_empty_column(p));
                 }
-                let header = row()
-                    .w_full()
-                    .min_w(0.0)
+                let header = full_row()
                     .items_center()
                     .gap(sp(2.0))
-                    .child(
-                        text(column.title.clone())
-                            .font(to_text_style(Type::LABEL))
-                            .color(to_rune_color(p.text_soft))
-                            .truncate()
-                            .shrink(),
-                    )
+                    .child(text_truncated(
+                        column.title.clone(),
+                        Type::LABEL,
+                        to_rune_color(p.text_soft),
+                    ))
                     .child(draw_badge(
                         &column.cards.len().to_string(),
                         false,
@@ -627,10 +616,8 @@ impl<'a, S: 'static> Draw<'a, S> {
             })
             .collect();
 
-        row()
+        full_row()
             .key(format!("{path}:board"))
-            .w_full()
-            .min_w(0.0)
             .items_start()
             .gap(sp(3.0))
             .children(col_els)
@@ -643,25 +630,23 @@ impl<'a, S: 'static> Draw<'a, S> {
         }
 
         match node {
-            Node::Text { text: said } => text(said.clone())
-                .font(to_text_style(Type::SMALL))
-                .color(to_rune_color(p.text_soft))
-                .wrap_anywhere()
-                .shrink(),
+            Node::Text { text: said } => text_wrapped(
+                said.clone(),
+                Type::SMALL,
+                to_rune_color(p.text_soft),
+            ),
             Node::Rich { text: said } => {
                 draw_rich(said, Type::SMALL, to_rune_color(p.text_soft), p)
             }
-            Node::Mono { text: said } => text(said.clone())
-                .role("mono")
-                .font(to_text_style(Type::PATH))
-                .color(to_rune_color(p.text_soft))
-                .wrap_anywhere()
-                .shrink(),
-            Node::Num { text: said } => text(said.clone())
-                .font(to_text_style(Type::NUM))
-                .color(to_rune_color(p.muted))
-                .truncate()
-                .shrink(),
+            Node::Mono { text: said } => text_wrapped(
+                said.clone(),
+                Type::PATH,
+                to_rune_color(p.text_soft),
+            )
+            .role("mono"),
+            Node::Num { text: said } => {
+                text_truncated(said.clone(), Type::NUM, to_rune_color(p.muted))
+            }
             Node::Say { text: said } => {
                 let ty = if self.is_compact() {
                     Type::BODY
@@ -670,11 +655,9 @@ impl<'a, S: 'static> Draw<'a, S> {
                 };
                 draw_rich(said, ty, to_rune_color(p.text), p)
             }
-            Node::Heading { text: said } => text(said.clone())
-                .font(to_text_style(Type::LABEL))
-                .color(to_rune_color(p.dim))
-                .wrap_anywhere()
-                .shrink(),
+            Node::Heading { text: said } => {
+                text_wrapped(said.clone(), Type::LABEL, to_rune_color(p.dim))
+            }
             Node::Header {
                 title,
                 meta,
@@ -683,18 +666,18 @@ impl<'a, S: 'static> Draw<'a, S> {
                 let mut side =
                     self.children(meta, depth, &format!("{path}:meta"));
                 side.extend(self.children(actions, depth, path));
-                let mut title_el = text(title.clone())
-                    .font(to_text_style(Type::SECTION))
-                    .color(to_rune_color(p.text))
-                    .wrap_anywhere()
-                    .grow(1.0)
-                    .min_w(0.0);
+                let mut title_el = text_styled(
+                    title.clone(),
+                    Type::SECTION,
+                    to_rune_color(p.text),
+                )
+                .wrap_anywhere()
+                .grow(1.0)
+                .min_w(0.0);
                 if !place.first {
                     title_el = title_el.mt(sp(2.0));
                 }
-                let mut r = row()
-                    .w_full()
-                    .min_w(0.0)
+                let mut r = full_row()
                     .flex_wrap()
                     .items_center()
                     .gaps(sp(1.5), sp(3.0))
@@ -732,49 +715,42 @@ impl<'a, S: 'static> Draw<'a, S> {
                 if let Some(c) = count
                     && *c > 1
                 {
-                    r = r.child(
-                        text(c.to_string())
-                            .font(to_text_style(Type::COUNT))
-                            .color(to_rune_color(p.muted)),
-                    );
+                    r = r.child(text_styled(
+                        c.to_string(),
+                        Type::COUNT,
+                        to_rune_color(p.muted),
+                    ));
                 }
                 r
             }
-            Node::Rows { rows } => col().w_full().min_w(0.0).children(
-                rows.iter().take(MAX_CHILDREN).map(|kv| {
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .min_h(size::PROP_ROW)
-                        .py(sp(1.5))
-                        .gap(sp(3.0))
-                        .items_center()
-                        .border_sides(
-                            [0.0, 0.0, size::LINE, 0.0],
-                            to_rune_color(p.hairline),
-                        )
-                        .child(
-                            el().w(size::PROP_NAME.min(self.width * 0.4))
-                                .min_w(0.0)
-                                .child(
-                                    text(kv.key.clone())
-                                        .font(to_text_style(Type::CAPTION))
-                                        .color(to_rune_color(p.dim))
-                                        .truncate()
-                                        .shrink(),
-                                ),
-                        )
-                        .child(
-                            el().grow(1.0).min_w(0.0).child(
-                                text(kv.value.clone())
-                                    .font(to_text_style(Type::SMALL))
-                                    .color(to_rune_color(p.text))
-                                    .wrap_anywhere()
-                                    .shrink(),
-                            ),
-                        )
-                }),
-            ),
+            Node::Rows { rows } => {
+                full_col().children(rows.iter().take(MAX_CHILDREN).map(|kv| {
+                    bottom_rule(
+                        full_row()
+                            .min_h(size::PROP_ROW)
+                            .py(sp(1.5))
+                            .gap(sp(3.0))
+                            .items_center(),
+                        p.hairline,
+                    )
+                    .child(
+                        el().w(size::PROP_NAME.min(self.width * 0.4))
+                            .min_w(0.0)
+                            .child(text_truncated(
+                                kv.key.clone(),
+                                Type::CAPTION,
+                                to_rune_color(p.dim),
+                            )),
+                    )
+                    .child(
+                        el().grow(1.0).min_w(0.0).child(text_wrapped(
+                            kv.value.clone(),
+                            Type::SMALL,
+                            to_rune_color(p.text),
+                        )),
+                    )
+                }))
+            }
             Node::Title {
                 text: heading,
                 subtitle,
@@ -784,25 +760,17 @@ impl<'a, S: 'static> Draw<'a, S> {
                 } else {
                     Type::PAGE_TITLE
                 };
-                let title_el = text(heading.clone())
-                    .font(to_text_style(ty))
-                    .color(to_rune_color(p.bright))
-                    .wrap_anywhere()
-                    .shrink();
+                let title_el =
+                    text_wrapped(heading.clone(), ty, to_rune_color(p.bright));
                 match subtitle {
-                    Some(sub) => col()
-                        .w_full()
-                        .min_w(0.0)
-                        .gap(sp(3.0))
-                        .child(title_el)
-                        .child(
-                            text(sub.clone())
-                                .font(to_text_style(Type::DESCRIPTION))
-                                .color(to_rune_color(p.text_soft))
-                                .max_w(size::SUBTITLE.min(self.width))
-                                .wrap_anywhere()
-                                .shrink(),
-                        ),
+                    Some(sub) => full_col().gap(sp(3.0)).child(title_el).child(
+                        text_wrapped(
+                            sub.clone(),
+                            Type::DESCRIPTION,
+                            to_rune_color(p.text_soft),
+                        )
+                        .max_w(size::SUBTITLE.min(self.width)),
+                    ),
                     None => title_el,
                 }
             }
@@ -816,24 +784,23 @@ impl<'a, S: 'static> Draw<'a, S> {
                     })
                     .collect();
                 if self.is_compact() {
-                    return col().w_full().min_w(0.0).children(
-                        drawn_rows.into_iter().map(|cells| {
-                            row()
-                                .w_full()
-                                .min_w(0.0)
-                                .flex_wrap()
-                                .items_center()
-                                .gaps(sp(1.5), sp(3.0))
-                                .py(sp(3.0))
-                                .border_sides(
-                                    [0.0, 0.0, size::LINE, 0.0],
-                                    to_rune_color(p.border),
-                                )
-                                .children(cells.into_iter().map(|c| {
+                    return full_col().children(drawn_rows.into_iter().map(
+                        |cells| {
+                            bottom_rule(
+                                full_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gaps(sp(1.5), sp(3.0))
+                                    .py(sp(3.0)),
+                                p.border,
+                            )
+                            .children(
+                                cells.into_iter().map(|c| {
                                     el().min_w(0.0).max_w(self.width).child(c)
-                                }))
-                        }),
-                    );
+                                }),
+                            )
+                        },
+                    ));
                 }
                 let cols = head
                     .len()
@@ -849,73 +816,57 @@ impl<'a, S: 'static> Draw<'a, S> {
                         .filter(|w| w.is_finite() && *w > 0.0)
                         .unwrap_or(1.0)
                 };
-                let mut table = col().w_full().min_w(0.0);
+                let mut table = full_col();
                 if !head.is_empty() {
-                    let head_row = row()
-                        .w_full()
-                        .min_w(0.0)
-                        .min_h(size::TABLE_HEAD)
-                        .items_center()
-                        .gap(sp(2.0))
-                        .border_sides(
-                            [0.0, 0.0, size::LINE, 0.0],
-                            to_rune_color(p.border_strong),
-                        )
-                        .children((0..cols).map(|c| {
-                            let label =
-                                head.get(c).cloned().unwrap_or_default();
-                            el().grow(share(c)).min_w(0.0).child(
-                                text(label)
-                                    .font(to_text_style(Type::LABEL))
-                                    .color(to_rune_color(p.dim))
-                                    .truncate()
-                                    .shrink(),
-                            )
-                        }));
+                    let head_row = bottom_rule(
+                        full_row()
+                            .min_h(size::TABLE_HEAD)
+                            .items_center()
+                            .gap(sp(2.0)),
+                        p.border_strong,
+                    )
+                    .children((0..cols).map(|c| {
+                        let label = head.get(c).cloned().unwrap_or_default();
+                        el().grow(share(c)).min_w(0.0).child(text_truncated(
+                            label,
+                            Type::LABEL,
+                            to_rune_color(p.dim),
+                        ))
+                    }));
                     table = table.child(head_row);
                 }
                 for mut cells in drawn_rows {
                     while cells.len() < cols {
                         cells.push(el());
                     }
-                    let body_row = row()
-                        .w_full()
-                        .min_w(0.0)
-                        .py(sp(2.0))
-                        .items_center()
-                        .gap(sp(2.0))
-                        .border_sides(
-                            [0.0, 0.0, size::LINE, 0.0],
-                            to_rune_color(p.hairline),
-                        )
-                        .children(
-                            cells.into_iter().take(cols).enumerate().map(
-                                |(c, cell)| {
-                                    el().grow(share(c)).min_w(0.0).child(cell)
-                                },
-                            ),
-                        );
+                    let body_row = bottom_rule(
+                        full_row().py(sp(2.0)).items_center().gap(sp(2.0)),
+                        p.hairline,
+                    )
+                    .children(
+                        cells.into_iter().take(cols).enumerate().map(
+                            |(c, cell)| {
+                                el().grow(share(c)).min_w(0.0).child(cell)
+                            },
+                        ),
+                    );
                     table = table.child(body_row);
                 }
                 table
             }
-            Node::List { items } => {
-                col().w_full().min_w(0.0).gap(sp(1.0)).children(
-                    self.children(items, depth, path).into_iter().map(|item| {
-                        row()
-                            .w_full()
-                            .min_w(0.0)
-                            .items_start()
-                            .gap(sp(2.0))
-                            .child(
-                                text("•")
-                                    .font(to_text_style(Type::SMALL))
-                                    .color(to_rune_color(p.dim)),
-                            )
-                            .child(el().grow(1.0).min_w(0.0).child(item))
-                    }),
-                )
-            }
+            Node::List { items } => full_col().gap(sp(1.0)).children(
+                self.children(items, depth, path).into_iter().map(|item| {
+                    full_row()
+                        .items_start()
+                        .gap(sp(2.0))
+                        .child(text_styled(
+                            "•",
+                            Type::SMALL,
+                            to_rune_color(p.dim),
+                        ))
+                        .child(el().grow(1.0).min_w(0.0).child(item))
+                }),
+            ),
             Node::Code {
                 lang,
                 text: code,
@@ -930,15 +881,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                 text: said,
                 tone,
                 mono,
-            } => text(said.clone())
-                .font(to_text_style(if *mono {
-                    Type::PATH
-                } else {
-                    Type::SMALL
-                }))
-                .color(tone_color(*tone, to_rune_color(p.dim), p))
-                .wrap_anywhere()
-                .shrink(),
+            } => text_wrapped(
+                said.clone(),
+                if *mono { Type::PATH } else { Type::SMALL },
+                tone_color(*tone, to_rune_color(p.dim), p),
+            ),
             Node::Stack { children } if children.len() > MAX_CHILDREN => {
                 error_line("the stack exceeds its child limit", p)
             }
@@ -949,13 +896,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                             || matches!(pair[0], Node::Num { .. }))
                 });
                 if !has_ruled {
-                    col()
-                        .w_full()
-                        .min_w(0.0)
+                    full_col()
                         .gap(sp(2.0))
                         .children(self.children(children, depth, path))
                 } else {
-                    let mut out = col().w_full().min_w(0.0);
+                    let mut out = full_col();
                     for (n, drawn) in self
                         .children(children, depth, path)
                         .into_iter()
@@ -1021,13 +966,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                         .child(mark_drawn)
                 };
                 let body_drawn = match body {
-                    Node::Text { text: said } if is_active => {
-                        text(said.clone())
-                            .font(to_text_style(Type::CONTROL))
-                            .color(to_rune_color(p.text))
-                            .wrap_anywhere()
-                            .shrink()
-                    }
+                    Node::Text { text: said } if is_active => text_wrapped(
+                        said.clone(),
+                        Type::CONTROL,
+                        to_rune_color(p.text),
+                    ),
                     _ => self.placed(
                         body,
                         depth + 1,
@@ -1042,9 +985,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                         | Node::Mono { .. }
                         | Node::Toned { .. }
                 );
-                let mut r = row()
-                    .w_full()
-                    .min_w(0.0)
+                let mut r = full_row()
                     .items_start()
                     .gap(sp(2.0))
                     .child(mark_slot)
@@ -1057,9 +998,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                 }
                 r
             }
-            Node::Row { children } => row()
-                .w_full()
-                .min_w(0.0)
+            Node::Row { children } => full_row()
                 .flex_wrap()
                 .items_center()
                 .gap(sp(2.0))
@@ -1071,16 +1010,21 @@ impl<'a, S: 'static> Draw<'a, S> {
                     Some((last, rest)) => (rest, Some(*last)),
                     None => (&[][..], None),
                 };
-                let mut r = row()
-                    .w_full()
-                    .min_w(0.0)
+                let wrap_item = |child: El| {
+                    el().min_w(0.0)
+                        .max_w(self.width)
+                        .shrink()
+                        .clip_soft(0.0)
+                        .child(child)
+                };
+                let mut r = full_row()
                     .flex_wrap()
                     .clip_soft(0.0)
                     .items_center()
                     .gap(sp(3.0))
                     .children(head_nodes.iter().enumerate().map(
                         |(n, child)| {
-                            let piece = self.piece(
+                            wrap_item(self.piece(
                                 child,
                                 depth + 1,
                                 &format!("{path}.{n}"),
@@ -1088,23 +1032,18 @@ impl<'a, S: 'static> Draw<'a, S> {
                                     first: n == 0,
                                     joined: false,
                                 },
-                            );
-                            el().min_w(0.0)
-                                .max_w(self.width)
-                                .shrink()
-                                .clip_soft(0.0)
-                                .child(piece)
+                            ))
                         },
                     ));
                 if let Some(tail) = tail_node {
                     let tail_idx = head_nodes.len();
                     let tail_el = match tail {
                         Node::Text { text: said } if depth < MAX_DEPTH => {
-                            text(said.clone())
-                                .font(to_text_style(Type::SMALL))
-                                .color(to_rune_color(p.text_soft))
-                                .truncate()
-                                .shrink()
+                            text_truncated(
+                                said.clone(),
+                                Type::SMALL,
+                                to_rune_color(p.text_soft),
+                            )
                         }
                         Node::Rich { text: said } if depth < MAX_DEPTH => {
                             draw_rich_line(
@@ -1115,12 +1054,12 @@ impl<'a, S: 'static> Draw<'a, S> {
                             )
                         }
                         Node::Mono { text: said } if depth < MAX_DEPTH => {
-                            text(said.clone())
-                                .role("mono")
-                                .font(to_text_style(Type::PATH))
-                                .color(to_rune_color(p.text_soft))
-                                .truncate()
-                                .shrink()
+                            text_truncated(
+                                said.clone(),
+                                Type::PATH,
+                                to_rune_color(p.text_soft),
+                            )
+                            .role("mono")
                         }
                         Node::Toned {
                             text: said,
@@ -1129,19 +1068,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                         } if depth < MAX_DEPTH
                             && !(*tone == Tone::Bad && *mono) =>
                         {
-                            text(said.clone())
-                                .font(to_text_style(if *mono {
-                                    Type::PATH
-                                } else {
-                                    Type::SMALL
-                                }))
-                                .color(tone_color(
-                                    *tone,
-                                    to_rune_color(p.dim),
-                                    p,
-                                ))
-                                .truncate()
-                                .shrink()
+                            text_truncated(
+                                said.clone(),
+                                if *mono { Type::PATH } else { Type::SMALL },
+                                tone_color(*tone, to_rune_color(p.dim), p),
+                            )
                         }
                         other => self.piece(
                             other,
@@ -1161,12 +1092,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                                 | Node::Mono { .. }
                                 | Node::Toned { .. }
                         );
-                    let mut tail_wrap = el()
-                        .min_w(0.0)
-                        .max_w(self.width)
-                        .shrink()
-                        .clip_soft(0.0)
-                        .child(tail_el);
+                    let mut tail_wrap = wrap_item(tail_el);
                     if is_text_tail {
                         tail_wrap = tail_wrap.grow(1.0);
                     }
@@ -1177,10 +1103,8 @@ impl<'a, S: 'static> Draw<'a, S> {
             Node::Scroll { height, children } => {
                 let max_h =
                     height.map_or(size::SCROLL, |h| h.clamp(2.0, 80.0) * REM);
-                col()
+                full_col()
                     .key(format!("{path}:scroll"))
-                    .w_full()
-                    .min_w(0.0)
                     .max_h(max_h)
                     .gap(sp(2.0))
                     .scroll(ScrollSpec::default())
@@ -1192,32 +1116,21 @@ impl<'a, S: 'static> Draw<'a, S> {
                 GapSize::Medium => 4.0,
                 GapSize::Large => 8.0,
             })),
-            Node::Card { children }
-                if !children.is_empty()
+            Node::Card { children } => {
+                let changes_only = !children.is_empty()
                     && children
                         .iter()
-                        .all(|child| matches!(child, Node::Change { .. })) =>
-            {
-                col()
-                    .w_full()
-                    .min_w(0.0)
+                        .all(|child| matches!(child, Node::Change { .. }));
+                let mut card = full_col()
                     .fill(to_rune_color(p.card))
                     .border(size::LINE, to_rune_color(p.border))
                     .radius(radius::CARD)
-                    .clip_soft(0.0)
-                    .children(self.children(children, depth, path))
+                    .clip_soft(0.0);
+                if !changes_only {
+                    card = card.gap(sp(2.0)).px(sp(3.5)).py(sp(3.0));
+                }
+                card.children(self.children(children, depth, path))
             }
-            Node::Card { children } => col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(2.0))
-                .px(sp(3.5))
-                .py(sp(3.0))
-                .fill(to_rune_color(p.card))
-                .border(size::LINE, to_rune_color(p.border))
-                .radius(radius::CARD)
-                .clip_soft(0.0)
-                .children(self.children(children, depth, path)),
             Node::Ask {
                 text: question,
                 answers,
@@ -1237,18 +1150,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                 let answer_els =
                     self.children(&prepared, depth, &format!("{path}.answers"));
                 let answer_bar = if compact {
-                    col().w_full().min_w(0.0).gap(sp(2.0)).children(answer_els)
+                    full_col().gap(sp(2.0)).children(answer_els)
                 } else {
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .flex_wrap()
-                        .gap(sp(2.0))
-                        .children(answer_els)
+                    full_row().flex_wrap().gap(sp(2.0)).children(answer_els)
                 };
-                col()
-                    .w_full()
-                    .min_w(0.0)
+                full_col()
                     .gap(sp(3.0))
                     .px(sp(3.5))
                     .py(sp(3.0))
@@ -1256,13 +1162,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .border(size::LINE, to_rune_color(p.accent_border))
                     .radius(radius::CARD)
                     .clip_soft(0.0)
-                    .child(
-                        text(question.clone())
-                            .font(to_text_style(Type::QUESTION))
-                            .color(to_rune_color(p.text))
-                            .wrap_anywhere()
-                            .shrink(),
-                    )
+                    .child(text_wrapped(
+                        question.clone(),
+                        Type::QUESTION,
+                        to_rune_color(p.text),
+                    ))
                     .child(answer_bar)
                     .children(self.children(children, depth, path))
             }
@@ -1277,10 +1181,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                 args,
             } => {
                 let trailing_els = self.children(trailing, depth, path);
-                let mut r = row()
+                let mut r = full_row()
                     .key(format!("{path}:change"))
-                    .w_full()
-                    .min_w(0.0)
                     .min_h(size::CHANGE_ROW)
                     .px(sp(3.0))
                     .py(sp(2.0))
@@ -1298,35 +1200,25 @@ impl<'a, S: 'static> Draw<'a, S> {
                             .py(sp(0.5))
                             .border(size::LINE, to_rune_color(p.border_strong))
                             .radius(radius::TAG)
-                            .child(
-                                text(id_str.to_owned())
-                                    .font(to_text_style(Type::NAME))
-                                    .color(to_rune_color(p.change))
-                                    .truncate()
-                                    .shrink(),
-                            )
+                            .child(text_truncated(
+                                id_str.to_owned(),
+                                Type::NAME,
+                                to_rune_color(p.change),
+                            ))
                     } else {
-                        text(id_str.to_owned())
-                            .font(to_text_style(Type::NUM))
-                            .color(to_rune_color(p.change))
-                            .truncate()
-                            .shrink()
+                        text_truncated(
+                            id_str.to_owned(),
+                            Type::NUM,
+                            to_rune_color(p.change),
+                        )
                     };
                     r = r.child(id_el);
                 }
-                r = r.child(
-                    el().grow(1.0).min_w(0.0).child(
-                        text(title.clone())
-                            .font(to_text_style(if *mono {
-                                Type::PATH
-                            } else {
-                                Type::ENTRY
-                            }))
-                            .color(to_rune_color(p.text))
-                            .wrap_anywhere()
-                            .shrink(),
-                    ),
-                );
+                r = r.child(el().grow(1.0).min_w(0.0).child(text_wrapped(
+                    title.clone(),
+                    if *mono { Type::PATH } else { Type::ENTRY },
+                    to_rune_color(p.text),
+                )));
                 if let Some(beside) = self.beside(trailing_els) {
                     r = r.child(beside);
                 }
@@ -1352,43 +1244,39 @@ impl<'a, S: 'static> Draw<'a, S> {
             } => {
                 let action_els = self.children(actions, depth, path);
                 let mut detail = col().grow(1.0).min_w(0.0).gap(sp(1.0)).child(
-                    text(body.clone())
-                        .font(to_text_style(Type::ENTRY))
-                        .color(to_rune_color(p.text))
-                        .wrap_anywhere()
-                        .shrink(),
+                    text_wrapped(
+                        body.clone(),
+                        Type::ENTRY,
+                        to_rune_color(p.text),
+                    ),
                 );
                 if !checks.is_empty() {
-                    detail = detail.child(
-                        text(checks.clone())
-                            .font(to_text_style(Type::CAPTION))
-                            .color(to_rune_color(p.dim))
-                            .wrap_anywhere()
-                            .shrink(),
-                    );
+                    detail = detail.child(text_wrapped(
+                        checks.clone(),
+                        Type::CAPTION,
+                        to_rune_color(p.dim),
+                    ));
                 }
                 if let Some(ex) = example {
-                    detail = detail.child(
-                        text(ex.clone())
-                            .font(to_text_style(Type::PATH))
-                            .color(to_rune_color(p.muted))
-                            .wrap_anywhere()
-                            .shrink(),
-                    );
+                    detail = detail.child(text_wrapped(
+                        ex.clone(),
+                        Type::PATH,
+                        to_rune_color(p.muted),
+                    ));
                 }
                 let status_el = row()
                     .items_center()
                     .gap(sp(1.0))
                     .child(status_mark(*state, p))
                     .children(count.filter(|&c| c > 0).map(|c| {
-                        text(c.to_string())
-                            .font(to_text_style(Type::COUNT))
-                            .color(to_rune_color(p.muted))
+                        text_styled(
+                            c.to_string(),
+                            Type::COUNT,
+                            to_rune_color(p.muted),
+                        )
                     }));
 
-                let mut top = row()
-                    .w_full()
-                    .min_w(0.0)
+                let mut top = full_row()
                     .flex_wrap()
                     .items_center()
                     .gap(sp(2.5))
@@ -1399,15 +1287,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                     top = top.child(beside);
                 }
 
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .py(sp(2.5))
-                    .gap(sp(2.0))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(p.hairline),
-                    )
+                bottom_rule(full_col().py(sp(2.5)).gap(sp(2.0)), p.hairline)
                     .child(top)
                     .child(draw_bars(
                         *count.as_ref().unwrap_or(&0),
@@ -1429,24 +1309,20 @@ impl<'a, S: 'static> Draw<'a, S> {
                     self.children(actions, depth, &format!("{path}:act"));
                 let body_els = self.children(children, depth, path);
                 let mut info = col().grow(1.0).min_w(0.0).gap(sp(0.5)).child(
-                    text(name.clone())
-                        .font(to_text_style(Type::ENTRY))
-                        .color(to_rune_color(p.text))
-                        .wrap_anywhere()
-                        .shrink(),
+                    text_wrapped(
+                        name.clone(),
+                        Type::ENTRY,
+                        to_rune_color(p.text),
+                    ),
                 );
                 if !command.is_empty() {
-                    info = info.child(
-                        text(command.clone())
-                            .font(to_text_style(Type::PATH))
-                            .color(to_rune_color(p.dim))
-                            .wrap_anywhere()
-                            .shrink(),
-                    );
+                    info = info.child(text_wrapped(
+                        command.clone(),
+                        Type::PATH,
+                        to_rune_color(p.dim),
+                    ));
                 }
-                let mut head = row()
-                    .w_full()
-                    .min_w(0.0)
+                let mut head = full_row()
                     .flex_wrap()
                     .items_center()
                     .gap(sp(2.5))
@@ -1455,15 +1331,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                 if let Some(beside) = self.beside(action_els) {
                     head = head.child(beside);
                 }
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .py(sp(2.5))
-                    .gap(sp(2.0))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(p.hairline),
-                    )
+                bottom_rule(full_col().py(sp(2.5)).gap(sp(2.0)), p.hairline)
                     .child(head)
                     .children(body_els)
             }
@@ -1472,13 +1340,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                 .py(sp(0.5))
                 .border(size::LINE, to_rune_color(p.border_strong))
                 .radius(radius::TAG)
-                .child(
-                    text(name.clone())
-                        .font(to_text_style(Type::TOOL))
-                        .color(to_rune_color(p.roles.mcp))
-                        .truncate()
-                        .shrink(),
-                ),
+                .child(text_truncated(
+                    name.clone(),
+                    Type::TOOL,
+                    to_rune_color(p.roles.mcp),
+                )),
             Node::Note {
                 title,
                 pill: kind_pill,
@@ -1489,65 +1355,46 @@ impl<'a, S: 'static> Draw<'a, S> {
                 action,
                 args,
             } => {
-                let mut head = row()
-                    .w_full()
-                    .min_w(0.0)
-                    .flex_wrap()
-                    .items_center()
-                    .gap(sp(2.0))
-                    .child(
+                let mut head =
+                    full_row().flex_wrap().items_center().gap(sp(2.0)).child(
                         el().grow(1.0)
                             .min_w(size::NOTE_TITLE.min(self.width))
-                            .child(
-                                text(title.clone())
-                                    .font(to_text_style(Type::ENTRY))
-                                    .color(to_rune_color(p.text))
-                                    .wrap_anywhere()
-                                    .shrink(),
-                            ),
+                            .child(text_wrapped(
+                                title.clone(),
+                                Type::ENTRY,
+                                to_rune_color(p.text),
+                            )),
                     );
                 if let Some(pill_text) =
                     kind_pill.as_deref().filter(|s| !s.is_empty())
                 {
                     head = head.child(draw_pill(pill_text, false, p));
                 }
-                if let Some(links_text) =
-                    links.as_deref().filter(|s| !s.is_empty())
+                for meta in [links, age]
+                    .into_iter()
+                    .filter_map(|m| m.as_deref().filter(|s| !s.is_empty()))
                 {
-                    head = head.child(
-                        text(links_text.to_owned())
-                            .font(to_text_style(Type::NUM))
-                            .color(to_rune_color(p.dim)),
-                    );
-                }
-                if let Some(age_text) = age.as_deref().filter(|s| !s.is_empty())
-                {
-                    head = head.child(
-                        text(age_text.to_owned())
-                            .font(to_text_style(Type::NUM))
-                            .color(to_rune_color(p.dim)),
-                    );
+                    head = head.child(text_styled(
+                        meta.to_owned(),
+                        Type::NUM,
+                        to_rune_color(p.dim),
+                    ));
                 }
 
-                let mut note = col()
-                    .key(format!("{path}:note"))
-                    .w_full()
-                    .min_w(0.0)
-                    .py(sp(2.5))
-                    .gap(sp(1.0))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(p.hairline),
-                    )
-                    .child(head);
+                let mut note = bottom_rule(
+                    full_col()
+                        .key(format!("{path}:note"))
+                        .py(sp(2.5))
+                        .gap(sp(1.0)),
+                    p.hairline,
+                )
+                .child(head);
                 if !body.is_empty() {
-                    note = note.child(
-                        text(body.clone())
-                            .font(to_text_style(Type::SMALL))
-                            .color(to_rune_color(p.text_soft))
-                            .wrap_anywhere()
-                            .shrink(),
-                    );
+                    note = note.child(text_wrapped(
+                        body.clone(),
+                        Type::SMALL,
+                        to_rune_color(p.text_soft),
+                    ));
                 }
                 if let Some(act) = self.opens(to, action, args) {
                     note = self.attach_press(
@@ -1559,36 +1406,31 @@ impl<'a, S: 'static> Draw<'a, S> {
             }
             Node::Setting { label, children } => {
                 let controls = self.children(children, depth, path);
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::SETTING_ROW)
-                    .py(sp(2.0))
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(sp(3.0))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(p.hairline),
-                    )
-                    .child(
-                        text(label.clone())
-                            .font(to_text_style(Type::ENTRY))
-                            .color(to_rune_color(p.text))
-                            .wrap_anywhere()
-                            .shrink(),
-                    )
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_end()
-                            .min_w(0.0)
-                            .max_w(self.width)
-                            .gap(sp(2.0))
-                            .children(controls),
-                    )
+                bottom_rule(
+                    full_row()
+                        .min_h(size::SETTING_ROW)
+                        .py(sp(2.0))
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(sp(3.0)),
+                    p.hairline,
+                )
+                .child(text_wrapped(
+                    label.clone(),
+                    Type::ENTRY,
+                    to_rune_color(p.text),
+                ))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .min_w(0.0)
+                        .max_w(self.width)
+                        .gap(sp(2.0))
+                        .children(controls),
+                )
             }
             Node::Switch {
                 label,
@@ -1598,20 +1440,18 @@ impl<'a, S: 'static> Draw<'a, S> {
                 args,
             } => {
                 let mut labels = col().grow(1.0).min_w(0.0).gap(sp(0.5)).child(
-                    text(label.clone())
-                        .font(to_text_style(Type::ENTRY))
-                        .color(to_rune_color(p.text))
-                        .wrap_anywhere()
-                        .shrink(),
+                    text_wrapped(
+                        label.clone(),
+                        Type::ENTRY,
+                        to_rune_color(p.text),
+                    ),
                 );
                 if let Some(d) = detail {
-                    labels = labels.child(
-                        text(d.clone())
-                            .font(to_text_style(Type::CAPTION))
-                            .color(to_rune_color(p.dim))
-                            .wrap_anywhere()
-                            .shrink(),
-                    );
+                    labels = labels.child(text_wrapped(
+                        d.clone(),
+                        Type::CAPTION,
+                        to_rune_color(p.dim),
+                    ));
                 }
                 let knob_x = if *on {
                     size::SWITCH_W - size::SWITCH_THUMB - 3.0
@@ -1635,12 +1475,10 @@ impl<'a, S: 'static> Draw<'a, S> {
                                 (size::SWITCH_H - size::SWITCH_THUMB) * 0.5,
                             ),
                     );
-                let sw = row()
+                let sw = full_row()
                     .key(format!("{path}:switch"))
                     .role("switch")
                     .label(label.clone())
-                    .w_full()
-                    .min_w(0.0)
                     .items_center()
                     .gap(sp(4.0))
                     .child(labels)
@@ -1662,11 +1500,12 @@ impl<'a, S: 'static> Draw<'a, S> {
                 children,
             } => {
                 let key = self.state_key(open_key(id));
-                let is_open = self
-                    .ui
-                    .and_then(|ui| ui.get(&key))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(*open);
+                let is_open = self.ui_bool(&key, *open);
+                let chevron = icon_el(
+                    if is_open { Icon::Up } else { Icon::Down },
+                    IconSize::BASE.0,
+                    to_rune_color(p.dim),
+                );
 
                 let head = if *small {
                     let lead_els: Vec<El> = lead
@@ -1690,15 +1529,14 @@ impl<'a, S: 'static> Draw<'a, S> {
                                         *lit, *total, *look, marks, labels, p,
                                     ))
                                 }
-                                Node::Text { text: said } => {
-                                    el().grow(1.0).min_w(0.0).child(
-                                        text(said.clone())
-                                            .font(to_text_style(Type::CONTROL))
-                                            .color(to_rune_color(p.text))
-                                            .truncate()
-                                            .shrink(),
-                                    )
-                                }
+                                Node::Text { text: said } => el()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .child(text_truncated(
+                                        said.clone(),
+                                        Type::CONTROL,
+                                        to_rune_color(p.text),
+                                    )),
                                 _ => self.placed(
                                     child,
                                     depth + 1,
@@ -1718,55 +1556,40 @@ impl<'a, S: 'static> Draw<'a, S> {
                         .gap(sp(2.5))
                         .children(lead_els);
                     if !title.is_empty() {
-                        left = left.child(
-                            text(title.clone())
-                                .font(to_text_style(Type::LABEL))
-                                .color(to_rune_color(p.dim))
-                                .truncate()
-                                .shrink(),
-                        );
+                        left = left.child(text_truncated(
+                            title.clone(),
+                            Type::LABEL,
+                            to_rune_color(p.dim),
+                        ));
                     }
-                    let mut h = row()
-                        .w_full()
-                        .min_w(0.0)
+                    let mut h = full_row()
                         .items_center()
                         .gap(sp(2.5))
                         .pt(sp(1.5))
                         .pb(sp(if is_open { 2.0 } else { 1.5 }))
                         .child(left)
-                        .child(icon_el(
-                            if is_open { Icon::Up } else { Icon::Down },
-                            IconSize::BASE.0,
-                            to_rune_color(p.dim),
-                        ));
+                        .child(chevron);
                     if is_open {
-                        h = h.border_sides(
-                            [0.0, 0.0, size::LINE, 0.0],
-                            to_rune_color(p.hairline),
-                        );
+                        h = bottom_rule(h, p.hairline);
                     }
                     h
                 } else {
-                    row()
-                        .w_full()
-                        .min_w(0.0)
+                    full_row()
                         .items_center()
                         .justify_between()
                         .gap(sp(3.0))
                         .pb(sp(1.5))
                         .child(
-                            text(title.clone())
-                                .font(to_text_style(Type::SECTION))
-                                .color(to_rune_color(p.text))
-                                .wrap_anywhere()
-                                .grow(1.0)
-                                .min_w(0.0),
+                            text_styled(
+                                title.clone(),
+                                Type::SECTION,
+                                to_rune_color(p.text),
+                            )
+                            .wrap_anywhere()
+                            .grow(1.0)
+                            .min_w(0.0),
                         )
-                        .child(icon_el(
-                            if is_open { Icon::Up } else { Icon::Down },
-                            IconSize::BASE.0,
-                            to_rune_color(p.dim),
-                        ))
+                        .child(chevron)
                 };
 
                 let head = self.attach_press(
@@ -1780,27 +1603,22 @@ impl<'a, S: 'static> Draw<'a, S> {
                 );
 
                 if *small {
-                    let mut section = col()
-                        .w_full()
-                        .min_w(0.0)
+                    let mut section = full_col()
                         .pt(sp(1.0))
                         .pb(sp(1.0))
                         .gap(sp(2.0))
                         .child(head);
                     if is_open && !children.is_empty() {
                         section = section.child(
-                            col()
+                            full_col()
                                 .key(format!("{path}:body"))
-                                .w_full()
-                                .min_w(0.0)
                                 .gap(sp(0.75))
                                 .children(self.children(children, depth, path)),
                         );
                     }
                     section
                 } else {
-                    let mut section =
-                        col().w_full().min_w(0.0).gap(sp(3.0)).child(head);
+                    let mut section = full_col().gap(sp(3.0)).child(head);
                     if is_open {
                         section = section
                             .children(self.children(children, depth, path));
@@ -1823,48 +1641,28 @@ impl<'a, S: 'static> Draw<'a, S> {
                     }),
                 );
                 let shared = !before.is_empty();
-                let header = if shared && self.is_compact() {
-                    col()
-                        .w_full()
-                        .min_w(0.0)
-                        .gap(sp(2.5))
-                        .children(self.children(
-                            before,
-                            depth,
-                            &format!("{path}:before"),
-                        ))
-                        .child(bar)
-                } else if shared {
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap(sp(2.5))
-                        .children(self.children(
-                            before,
-                            depth,
-                            &format!("{path}:before"),
-                        ))
-                        .child(bar)
+                let header = if shared {
+                    let before_els =
+                        self.children(before, depth, &format!("{path}:before"));
+                    let wrap = if self.is_compact() {
+                        full_col()
+                    } else {
+                        full_row().flex_wrap().items_center().justify_between()
+                    };
+                    wrap.gap(sp(2.5)).children(before_els).child(bar)
                 } else {
                     bar
                 };
-                let mut container = col()
-                    .w_full()
-                    .min_w(0.0)
+                let mut container = full_col()
                     .gap(sp(if shared { 1.5 } else { 1.0 }))
                     .child(header);
                 if let Some(tab) = tabs.get(chosen) {
                     container = container.child(
-                        col().w_full().min_w(0.0).gap(sp(2.0)).children(
-                            self.children(
-                                &tab.children,
-                                depth,
-                                &format!("{path}:{chosen}"),
-                            ),
-                        ),
+                        full_col().gap(sp(2.0)).children(self.children(
+                            &tab.children,
+                            depth,
+                            &format!("{path}:{chosen}"),
+                        )),
                     );
                 }
                 container
@@ -1878,78 +1676,41 @@ impl<'a, S: 'static> Draw<'a, S> {
                 secret,
                 local,
                 focus,
-            } => {
-                let key = self.state_key(draft_key(id));
-                let draft = if *secret {
-                    String::new()
-                } else {
-                    self.ui
-                        .and_then(|ui| ui.get(&key))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                let on_submit = self.make_submit(submit);
-                let ph = placeholder.clone().unwrap_or_default();
-                let field = match self.on_input {
-                    Some(hook) => hook(InputSpec {
-                        key,
-                        draft,
-                        placeholder: ph,
-                        multiline: *multiline,
-                        keep: *keep,
-                        secret: *secret,
-                        local: *local,
-                        focus: *focus,
-                        on_submit,
-                    }),
-                    None => draw_input_placeholder(
-                        &draft, &ph, *multiline, *secret, p,
-                    ),
-                };
-                el().key(format!("{path}:input"))
-                    .grow(1.0)
-                    .min_w(size::FIELD_MIN.min(self.width))
-                    .max_w(self.width)
-                    .child(field)
-            }
+            } => el()
+                .key(format!("{path}:input"))
+                .grow(1.0)
+                .min_w(size::FIELD_MIN.min(self.width))
+                .max_w(self.width)
+                .child(self.input_field(
+                    id,
+                    placeholder,
+                    *multiline,
+                    *keep,
+                    *secret,
+                    *local,
+                    *focus,
+                    submit,
+                )),
             Node::Search {
                 id,
                 placeholder,
                 submit,
                 focus,
-            } => {
-                let key = self.state_key(draft_key(id));
-                let draft = self
-                    .ui
-                    .and_then(|ui| ui.get(&key))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let ph = placeholder.clone().unwrap_or_default();
-                let on_submit = self.make_submit(submit);
-                let field = match self.on_input {
-                    Some(hook) => hook(InputSpec {
-                        key,
-                        draft,
-                        placeholder: ph,
-                        multiline: false,
-                        keep: true,
-                        secret: false,
-                        local: false,
-                        focus: *focus,
-                        on_submit,
-                    }),
-                    None => {
-                        draw_input_placeholder(&draft, &ph, false, false, p)
-                    }
-                };
-                el().key(format!("{path}:search"))
-                    .w(size::SEARCH.min(self.width))
-                    .max_w(self.width)
-                    .min_w(0.0)
-                    .child(field)
-            }
+            } => el()
+                .key(format!("{path}:search"))
+                .w(size::SEARCH.min(self.width))
+                .max_w(self.width)
+                .min_w(0.0)
+                .child(self.input_field(
+                    id,
+                    placeholder,
+                    false,
+                    true,
+                    false,
+                    false,
+                    *focus,
+                    submit,
+                )),
             Node::Keys {
                 id,
                 keys,
@@ -1986,10 +1747,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                         on_key,
                     });
                 }
-                let mut area = col()
+                let mut area = full_col()
                     .key(format!("{path}:keys"))
-                    .w_full()
-                    .min_w(0.0)
                     .focusable(true)
                     .children(drawn);
                 if let Some(cb) = on_key {
@@ -2029,13 +1788,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .fill(to_rune_color(p.raised))
                     .border(size::LINE, to_rune_color(p.border_strong))
                     .radius(radius::LARGE)
-                    .child(
-                        text(title.clone())
-                            .font(to_text_style(Type::SECTION))
-                            .color(to_rune_color(p.text))
-                            .wrap_anywhere()
-                            .shrink(),
-                    )
+                    .child(text_wrapped(
+                        title.clone(),
+                        Type::SECTION,
+                        to_rune_color(p.text),
+                    ))
                     .children(self.children(children, depth, path));
 
                 if let (Some(on_act), Some(dismiss_action)) =
@@ -2103,9 +1860,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                         Place::default(),
                     ),
                     Some(Err(why)) => error_line(why, p),
-                    None => text("Drawing…")
-                        .font(to_text_style(Type::SMALL))
-                        .color(to_rune_color(p.dim)),
+                    None => text_styled(
+                        "Drawing…",
+                        Type::SMALL,
+                        to_rune_color(p.dim),
+                    ),
                 },
                 None => kept("a fetched tree", p),
             },
@@ -2123,11 +1882,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                 fold,
             } => {
                 let key = self.state_key(format!("{id}.expanded"));
-                let expanded = self
-                    .ui
-                    .and_then(|ui| ui.get(&key))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                let expanded = self.ui_bool(&key, false);
                 let spec = TerminalSpec {
                     key: self.state_key(format!("{id}.terminal")),
                     bytes: content.as_bytes().to_vec(),
@@ -2148,55 +1903,46 @@ impl<'a, S: 'static> Draw<'a, S> {
                     el().key(format!("{path}:expand"))
                         .label(turn)
                         .px(sp(1.0))
-                        .child(
-                            text(turn)
-                                .font(to_text_style(Type::CAPTION))
-                                .color(to_rune_color(p.text_soft)),
-                        ),
+                        .child(text_styled(
+                            turn,
+                            Type::CAPTION,
+                            to_rune_color(p.text_soft),
+                        )),
                     Act::Ui {
                         key,
                         value: Some(Value::Bool(!expanded)),
                     },
                 );
-                col().w_full().min_w(0.0).gap(sp(1.0)).child(screen).child(
-                    row().w_full().min_w(0.0).justify_end().child(toggle),
-                )
+                full_col()
+                    .gap(sp(1.0))
+                    .child(screen)
+                    .child(full_row().justify_end().child(toggle))
             }
-            Node::Ticker { id, since, until } => match self.widget_ticker {
-                Some(hook) => hook(TickerSpec {
-                    key: self.state_key(format!("{id}.ticker")),
-                    count: TickerCount::Since {
-                        since: *since,
-                        until: *until,
-                    },
-                }),
-                None => {
-                    let reading = until.map_or_else(String::new, |u| {
+            Node::Ticker { id, since, until } => self.ticker_widget(
+                id,
+                "ticker",
+                TickerCount::Since {
+                    since: *since,
+                    until: *until,
+                },
+                || {
+                    until.map_or_else(String::new, |u| {
                         ticker::reading(*since, u)
-                    });
-                    text(reading)
-                        .font(to_text_style(Type::NUM))
-                        .color(to_rune_color(p.muted))
-                }
-            },
-            Node::Due { id, at } => match self.widget_ticker {
-                Some(hook) => hook(TickerSpec {
-                    key: self.state_key(format!("{id}.due")),
-                    count: TickerCount::Due { at: *at },
-                }),
-                None => text(ticker::due(*at, ticker::now()))
-                    .font(to_text_style(Type::NUM))
-                    .color(to_rune_color(p.muted)),
-            },
-            Node::Ago { id, at } => match self.widget_ticker {
-                Some(hook) => hook(TickerSpec {
-                    key: self.state_key(format!("{id}.ago")),
-                    count: TickerCount::Ago { at: *at },
-                }),
-                None => text(ticker::ago(*at, ticker::now()))
-                    .font(to_text_style(Type::NUM))
-                    .color(to_rune_color(p.muted)),
-            },
+                    })
+                },
+            ),
+            Node::Due { id, at } => self.ticker_widget(
+                id,
+                "due",
+                TickerCount::Due { at: *at },
+                || ticker::due(*at, ticker::now()),
+            ),
+            Node::Ago { id, at } => self.ticker_widget(
+                id,
+                "ago",
+                TickerCount::Ago { at: *at },
+                || ticker::ago(*at, ticker::now()),
+            ),
             Node::Spacer => spacer(),
             Node::Graph {
                 height,
@@ -2213,13 +1959,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                 self.board(action, columns, depth, path)
             }
             Node::Empty { text: said } => {
-                col().w_full().min_w(0.0).py(sp(6.0)).center().child(
-                    text(said.clone())
-                        .font(to_text_style(Type::SMALL))
-                        .color(to_rune_color(p.dim))
-                        .wrap_anywhere()
-                        .shrink(),
-                )
+                full_col().py(sp(6.0)).center().child(text_wrapped(
+                    said.clone(),
+                    Type::SMALL,
+                    to_rune_color(p.dim),
+                ))
             }
             Node::Button {
                 label,
@@ -2333,13 +2077,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                 if let Some(ic) = leading {
                     btn = btn.child(ic);
                 }
-                btn = btn.child(
-                    text(label.clone())
-                        .font(to_text_style(Type::CONTROL))
-                        .color(fg)
-                        .truncate()
-                        .shrink(),
-                );
+                btn =
+                    btn.child(text_truncated(label.clone(), Type::CONTROL, fg));
                 self.attach_press(
                     btn,
                     Act::Plugin {
@@ -2382,17 +2121,15 @@ impl<'a, S: 'static> Draw<'a, S> {
                                 rune::Color::TRANSPARENT
                             })
                             .hover_fill(to_rune_color(p.card))
-                            .child(
-                                text(choice.label.clone())
-                                    .font(to_text_style(Type::CONTROL))
-                                    .color(to_rune_color(if active {
-                                        p.text
-                                    } else {
-                                        p.text_soft
-                                    }))
-                                    .truncate()
-                                    .shrink(),
-                            );
+                            .child(text_truncated(
+                                choice.label.clone(),
+                                Type::CONTROL,
+                                to_rune_color(if active {
+                                    p.text
+                                } else {
+                                    p.text_soft
+                                }),
+                            ));
                         self.attach_press(
                             seg,
                             Act::Plugin {
@@ -2412,10 +2149,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .children(seg_els);
 
                 if self.is_compact() {
-                    return row()
+                    return full_row()
                         .key(format!("{path}:segments"))
-                        .w_full()
-                        .min_w(0.0)
                         .scroll_x()
                         .child(control);
                 }
@@ -2428,13 +2163,11 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .label(label.clone())
                     .min_w(0.0)
                     .max_w(self.width)
-                    .child(
-                        text(label.clone())
-                            .font(to_text_style(Type::SMALL))
-                            .color(to_rune_color(p.roles.link))
-                            .truncate()
-                            .shrink(),
-                    );
+                    .child(text_truncated(
+                        label.clone(),
+                        Type::SMALL,
+                        to_rune_color(p.roles.link),
+                    ));
                 self.attach_press(link_el, Act::Navigate(to.clone()))
             }
             Node::Toggle { .. } | Node::Choice { .. } | Node::Field { .. } => {
@@ -2463,52 +2196,106 @@ impl<'a, S: 'static> Draw<'a, S> {
                 let tool_color = kind
                     .or_else(|| ToolKind::of(tool))
                     .map_or(p.roles.look, |k| p.roles.kind(k));
-                let mut r = row()
-                    .w_full()
-                    .min_w(0.0)
+                let mut r = full_row()
                     .min_h(size::FEED_ROW)
                     .items_center()
                     .gap(sp(2.0))
                     .child(step_mark(*kind, icon_name.as_deref(), *state, p))
-                    .child(
-                        text(tool.clone())
-                            .font(to_text_style(Type::TOOL))
-                            .color(to_rune_color(tool_color))
-                            .truncate()
-                            .shrink(),
-                    );
+                    .child(text_truncated(
+                        tool.clone(),
+                        Type::TOOL,
+                        to_rune_color(tool_color),
+                    ));
                 if !subject.is_empty() {
-                    r = r.child(
-                        el().grow(1.0).min_w(0.0).child(
-                            text(subject.clone())
-                                .font(to_text_style(Type::PATH))
-                                .color(to_rune_color(p.text_soft))
-                                .truncate()
-                                .shrink(),
+                    r = r.child(el().grow(1.0).min_w(0.0).child(
+                        text_truncated(
+                            subject.clone(),
+                            Type::PATH,
+                            to_rune_color(p.text_soft),
                         ),
-                    );
+                    ));
                 }
                 if !receipt.is_empty() {
                     r = r.child(
                         el().max_w(size::RECEIPT.min(self.width * 0.4))
                             .min_w(0.0)
-                            .child(
-                                text(receipt.clone())
-                                    .font(to_text_style(Type::NUM))
-                                    .color(to_rune_color(p.dim))
-                                    .truncate()
-                                    .shrink(),
-                            ),
+                            .child(text_truncated(
+                                receipt.clone(),
+                                Type::NUM,
+                                to_rune_color(p.dim),
+                            )),
                     );
                 }
                 r
             }
-            Node::Figure { text: said } => text(said.clone())
-                .font(to_text_style(Type::FIGURE))
-                .color(to_rune_color(p.bright))
-                .truncate()
-                .shrink(),
+            Node::Figure { text: said } => text_truncated(
+                said.clone(),
+                Type::FIGURE,
+                to_rune_color(p.bright),
+            ),
             Node::Invalid { why } => error_line(why.clone(), p),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn input_field(
+        &self,
+        id: &str,
+        placeholder: &Option<String>,
+        multiline: bool,
+        keep: bool,
+        secret: bool,
+        local: bool,
+        focus: Option<u64>,
+        submit: &Option<String>,
+    ) -> El {
+        let key = self.state_key(draft_key(id));
+        let draft = if secret {
+            String::new()
+        } else {
+            self.ui_str(&key)
+        };
+        let ph = placeholder.clone().unwrap_or_default();
+        let on_submit = self.make_submit(submit);
+        match self.on_input {
+            Some(hook) => hook(InputSpec {
+                key,
+                draft,
+                placeholder: ph,
+                multiline,
+                keep,
+                secret,
+                local,
+                focus,
+                on_submit,
+            }),
+            None => draw_input_placeholder(
+                &draft,
+                &ph,
+                multiline,
+                secret,
+                self.palette,
+            ),
+        }
+    }
+
+    fn ticker_widget(
+        &self,
+        id: &str,
+        suffix: &str,
+        count: TickerCount,
+        fallback: impl FnOnce() -> String,
+    ) -> El {
+        match self.widget_ticker {
+            Some(hook) => hook(TickerSpec {
+                key: self.state_key(format!("{id}.{suffix}")),
+                count,
+            }),
+            None => text_styled(
+                fallback(),
+                Type::NUM,
+                to_rune_color(self.palette.muted),
+            ),
         }
     }
 
@@ -2556,13 +2343,11 @@ pub(crate) fn draw_badge_with_ink(
         .center()
         .fill(bg)
         .radius(radius::SMALL)
-        .child(
-            text(content.to_owned())
-                .font(to_text_style(Type::COUNT))
-                .color(ink.unwrap_or(fg))
-                .truncate()
-                .shrink(),
-        )
+        .child(text_truncated(
+            content.to_owned(),
+            Type::COUNT,
+            ink.unwrap_or(fg),
+        ))
 }
 
 fn draw_pill(content: &str, mono: bool, palette: &Palette) -> El {
@@ -2572,13 +2357,11 @@ fn draw_pill(content: &str, mono: bool, palette: &Palette) -> El {
         .center()
         .border(size::LINE, to_rune_color(palette.border_strong))
         .radius(radius::TAG)
-        .child(
-            text(content.to_owned())
-                .font(to_text_style(ty))
-                .color(to_rune_color(palette.text_soft))
-                .truncate()
-                .shrink(),
-        )
+        .child(text_truncated(
+            content.to_owned(),
+            ty,
+            to_rune_color(palette.text_soft),
+        ))
 }
 
 fn draw_empty_column(palette: &Palette) -> El {
@@ -2588,11 +2371,11 @@ fn draw_empty_column(palette: &Palette) -> El {
         .center()
         .border(size::LINE, to_rune_color(palette.border))
         .radius(radius::BOX)
-        .child(
-            text("Empty")
-                .font(to_text_style(Type::CAPTION))
-                .color(to_rune_color(palette.dim)),
-        )
+        .child(text_styled(
+            "Empty",
+            Type::CAPTION,
+            to_rune_color(palette.dim),
+        ))
 }
 
 fn draw_input_placeholder(
@@ -2625,13 +2408,7 @@ fn draw_input_placeholder(
         .border(size::LINE, to_rune_color(palette.border_strong))
         .radius(radius::BOX)
         .clip_soft(0.0)
-        .child(
-            text(shown)
-                .font(to_text_style(Type::SMALL))
-                .color(ink)
-                .wrap_anywhere()
-                .shrink(),
-        );
+        .child(text_wrapped(shown, Type::SMALL, ink));
     if !multiline {
         box_el = box_el.h(size::SEARCH_HEIGHT);
     }
@@ -2681,23 +2458,24 @@ fn ruled_row(node: &Node) -> bool {
 }
 
 fn key_event_name(ev: &KeyEvent) -> Option<String> {
-    match &ev.key {
-        Key::Text(s) => Some(s.to_lowercase()),
-        Key::Enter => Some("enter".to_owned()),
-        Key::Escape => Some("escape".to_owned()),
-        Key::Tab => Some("tab".to_owned()),
-        Key::Backspace => Some("backspace".to_owned()),
-        Key::Delete => Some("delete".to_owned()),
-        Key::Up => Some("up".to_owned()),
-        Key::Down => Some("down".to_owned()),
-        Key::Left => Some("left".to_owned()),
-        Key::Right => Some("right".to_owned()),
-        Key::Home => Some("home".to_owned()),
-        Key::End => Some("end".to_owned()),
-        Key::PageUp => Some("pageup".to_owned()),
-        Key::PageDown => Some("pagedown".to_owned()),
-        Key::Command(ch) => Some(ch.to_lowercase().to_string()),
-        Key::Function(n) => Some(format!("f{n}")),
-        _ => None,
-    }
+    let fixed = match &ev.key {
+        Key::Text(s) => return Some(s.to_lowercase()),
+        Key::Command(ch) => return Some(ch.to_lowercase().to_string()),
+        Key::Function(n) => return Some(format!("f{n}")),
+        Key::Enter => "enter",
+        Key::Escape => "escape",
+        Key::Tab => "tab",
+        Key::Backspace => "backspace",
+        Key::Delete => "delete",
+        Key::Up => "up",
+        Key::Down => "down",
+        Key::Left => "left",
+        Key::Right => "right",
+        Key::Home => "home",
+        Key::End => "end",
+        Key::PageUp => "pageup",
+        Key::PageDown => "pagedown",
+        _ => return None,
+    };
+    Some(fixed.to_owned())
 }

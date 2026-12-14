@@ -10,9 +10,17 @@ use heiko_ui_data::{
 };
 use heiko_ui_kit_rune::{diff as kit_diff, theme::Theme};
 use heiko_ui_plugin::tree::MAX_CHILDREN;
-use rune::{Color, El, Link, LinkPaint, Span, col, el, rich, row, rule, text};
+use rune::{Color, El, Link, LinkPaint, Span, col, el, rule};
 
-use crate::style::{sp, to_rune_color, to_text_style};
+use crate::style::{
+    bottom_rule,
+    full_col,
+    full_row,
+    rich_or_text,
+    sp,
+    text_styled,
+    to_rune_color,
+};
 
 /// Callback invoked when a user activates an inline Markdown link.
 pub type OnOpenLink<S> = Rc<dyn Fn(&mut S, &str)>;
@@ -36,16 +44,7 @@ pub fn is_supported_external_url(url: &str) -> bool {
 /// Renders prose with inline `` `code` `` and `**bold**` markers.
 pub fn draw_rich(input: &str, ty: Type, color: Color, palette: &Palette) -> El {
     let (plain, spans) = parse_rich_spans(input, palette);
-    if spans.is_empty() {
-        return text(plain)
-            .font(to_text_style(ty))
-            .color(color)
-            .wrap_anywhere()
-            .shrink();
-    }
-    rich(plain, spans)
-        .font(to_text_style(ty))
-        .color(color)
+    rich_or_text(plain, spans, ty, color)
         .wrap_anywhere()
         .shrink()
 }
@@ -59,18 +58,7 @@ pub fn draw_rich_line(
     palette: &Palette,
 ) -> El {
     let (plain, spans) = parse_rich_spans(input, palette);
-    if spans.is_empty() {
-        return text(plain)
-            .font(to_text_style(ty))
-            .color(color)
-            .truncate()
-            .shrink();
-    }
-    rich(plain, spans)
-        .font(to_text_style(ty))
-        .color(color)
-        .truncate()
-        .shrink()
+    rich_or_text(plain, spans, ty, color).truncate().shrink()
 }
 
 /// Parses inline `` `code` `` and `**bold**` into plain text + Rune [`Span`]s.
@@ -208,34 +196,30 @@ fn draw_blocks<S: 'static>(
         Block::Code { lang, text: code } => {
             draw_code_block(lang.as_deref(), code, None, palette)
         }
-        Block::List { start, items } => col()
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(1.5))
-            .children(items.iter().take(MAX_CHILDREN).enumerate().map(
-                |(idx, item)| {
+        Block::List { start, items } => full_col().gap(sp(1.5)).children(
+            items
+                .iter()
+                .take(MAX_CHILDREN)
+                .enumerate()
+                .map(|(idx, item)| {
                     let marker = match start {
                         Some(first) => format!("{}.", first + idx as u64),
                         None => "•".to_owned(),
                     };
-                    row()
-                        .w_full()
-                        .min_w(0.0)
+                    full_row()
                         .items_start()
                         .gap(sp(2.0))
-                        .child(
-                            text(marker)
-                                .font(to_text_style(body_ty))
-                                .color(to_rune_color(palette.dim)),
-                        )
+                        .child(text_styled(
+                            marker,
+                            body_ty,
+                            to_rune_color(palette.dim),
+                        ))
                         .child(col().grow(1.0).min_w(0.0).child(draw_blocks(
                             item, body_ty, color, palette, on_open,
                         )))
-                },
-            )),
-        Block::Quote(quoted) => row()
-            .w_full()
-            .min_w(0.0)
+                }),
+        ),
+        Block::Quote(quoted) => full_row()
             .pl(sp(3.0))
             .border_sides(
                 [0.0, 0.0, 0.0, 2.0],
@@ -256,40 +240,35 @@ fn draw_blocks<S: 'static>(
             if cols == 0 {
                 return el();
             }
-            let mut table = col().w_full().min_w(0.0);
-            if !head.is_empty() {
-                let head_row = row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(sp(2.0))
-                    .py(sp(1.5))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(palette.border_strong),
+            let table_row = |border, cells: Vec<El>| {
+                bottom_rule(full_row().gap(sp(2.0)).py(sp(1.5)), border)
+                    .children(
+                        cells
+                            .into_iter()
+                            .map(|cell| el().grow(1.0).min_w(0.0).child(cell)),
                     )
-                    .children(head.iter().take(cols).map(|cell| {
-                        el().grow(1.0).min_w(0.0).child(draw_inline(
+            };
+            let mut table = full_col();
+            if !head.is_empty() {
+                let cells = head
+                    .iter()
+                    .take(cols)
+                    .map(|cell| {
+                        draw_inline(
                             cell,
                             Type::LABEL,
                             to_rune_color(palette.dim),
                             palette,
                             on_open,
-                        ))
-                    }));
-                table = table.child(head_row);
+                        )
+                    })
+                    .collect();
+                table = table.child(table_row(palette.border_strong, cells));
             }
             for r in rows.iter().take(MAX_CHILDREN) {
-                let body_row = row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(sp(2.0))
-                    .py(sp(1.5))
-                    .border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(palette.hairline),
-                    )
-                    .children((0..cols).map(|c| {
-                        let cell_el = r.get(c).map_or_else(el, |inline| {
+                let cells = (0..cols)
+                    .map(|c| {
+                        r.get(c).map_or_else(el, |inline| {
                             draw_inline(
                                 inline,
                                 Type::SMALL,
@@ -297,10 +276,10 @@ fn draw_blocks<S: 'static>(
                                 palette,
                                 on_open,
                             )
-                        });
-                        el().grow(1.0).min_w(0.0).child(cell_el)
-                    }));
-                table = table.child(body_row);
+                        })
+                    })
+                    .collect();
+                table = table.child(table_row(palette.hairline, cells));
             }
             table
         }
@@ -308,7 +287,7 @@ fn draw_blocks<S: 'static>(
             rule(size::LINE, to_rune_color(palette.hairline)).w_full()
         }
     });
-    col().w_full().min_w(0.0).gap(sp(2.5)).children(children)
+    full_col().gap(sp(2.5)).children(children)
 }
 
 fn draw_inline<S: 'static>(
@@ -369,21 +348,10 @@ fn draw_inline<S: 'static>(
         }
     }
 
-    let mut out = if spans.is_empty() {
-        text(content)
-            .font(to_text_style(ty))
-            .color(color)
-            .wrap_anywhere()
-            .selectable(true)
-            .shrink()
-    } else {
-        rich(content, spans)
-            .font(to_text_style(ty))
-            .color(color)
-            .wrap_anywhere()
-            .selectable(true)
-            .shrink()
-    };
+    let mut out = rich_or_text(content, spans, ty, color)
+        .wrap_anywhere()
+        .selectable(true)
+        .shrink();
 
     if let Some(on_open) = on_open
         && !links.is_empty()
@@ -417,6 +385,13 @@ pub fn draw_code_block(
         .unwrap_or_default();
     let base_color = to_rune_color(palette.text_soft);
 
+    let code_el = |text_slice: &str, spans: Vec<Span>| {
+        rich_or_text(text_slice, spans, Type::CODE, base_color)
+            .wrap_anywhere()
+            .selectable(true)
+            .shrink()
+    };
+
     let body = if let Some(start_line) = first_line {
         let mut rows = Vec::new();
         let mut offset = 0usize;
@@ -425,59 +400,30 @@ pub fn draw_code_block(
             let line_spans =
                 spans_for_slice(&highlights, offset..line_end, palette);
             let num = start_line.saturating_add(idx as u32);
-            let code_el = if line_spans.is_empty() {
-                text(line)
-                    .font(to_text_style(Type::CODE))
-                    .color(base_color)
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .shrink()
-            } else {
-                rich(line, line_spans)
-                    .font(to_text_style(Type::CODE))
-                    .color(base_color)
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .shrink()
-            };
             rows.push(
-                row()
-                    .w_full()
-                    .min_w(0.0)
+                full_row()
                     .gap(sp(2.0))
                     .items_start()
+                    .child(text_styled(
+                        format!("{num:>4}"),
+                        Type::NUM,
+                        to_rune_color(palette.dim),
+                    ))
                     .child(
-                        text(format!("{num:>4}"))
-                            .font(to_text_style(Type::NUM))
-                            .color(to_rune_color(palette.dim)),
-                    )
-                    .child(el().grow(1.0).min_w(0.0).child(code_el)),
+                        el().grow(1.0)
+                            .min_w(0.0)
+                            .child(code_el(line, line_spans)),
+                    ),
             );
             offset = line_end + 1;
         }
-        col().w_full().min_w(0.0).gap(sp(0.5)).children(rows)
+        full_col().gap(sp(0.5)).children(rows)
     } else {
         let spans = spans_for_slice(&highlights, 0..code.len(), palette);
-        if spans.is_empty() {
-            text(code)
-                .font(to_text_style(Type::CODE))
-                .color(base_color)
-                .wrap_anywhere()
-                .selectable(true)
-                .shrink()
-        } else {
-            rich(code, spans)
-                .font(to_text_style(Type::CODE))
-                .color(base_color)
-                .wrap_anywhere()
-                .selectable(true)
-                .shrink()
-        }
+        code_el(code, spans)
     };
 
-    col()
-        .w_full()
-        .min_w(0.0)
+    full_col()
         .px(sp(3.0))
         .py(sp(2.5))
         .fill(to_rune_color(palette.well))
@@ -513,19 +459,9 @@ pub fn draw_marked(
                 .then(|| Span::new(start, end).bg(wash, 1.5).color(text_color))
         })
         .collect();
-    if spans.is_empty() {
-        text(line)
-            .font(to_text_style(Type::CODE))
-            .color(to_rune_color(palette.text_soft))
-            .wrap_anywhere()
-            .shrink()
-    } else {
-        rich(line, spans)
-            .font(to_text_style(Type::CODE))
-            .color(to_rune_color(palette.text_soft))
-            .wrap_anywhere()
-            .shrink()
-    }
+    rich_or_text(line, spans, Type::CODE, to_rune_color(palette.text_soft))
+        .wrap_anywhere()
+        .shrink()
 }
 
 fn clamp_char_boundary(s: &str, mut index: usize) -> usize {

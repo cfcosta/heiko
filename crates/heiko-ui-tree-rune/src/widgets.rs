@@ -15,13 +15,17 @@ use heiko_ui_plugin::tree::{
     MAX_CHILDREN,
     TerminalSpec,
 };
-use rune::{El, Shape, Span, canvas_with, col, el, rich, row, text};
+use rune::{El, Shape, Span, canvas_with, el};
 
 use crate::style::{
+    full_col,
+    full_row,
     rgb_to_rune_color,
+    rich_or_text,
     sp,
+    text_styled,
+    text_truncated,
     to_rune_color,
-    to_text_style,
     tone_color,
 };
 
@@ -44,13 +48,8 @@ pub fn draw_bars(
     let mark_color = to_rune_color(palette.text);
 
     let bar_gap = if count > 12 { sp(0.5) } else { sp(0.75) };
-    let bar_row = row()
-        .w_full()
-        .min_w(0.0)
-        .h(bar_h)
-        .gap(bar_gap)
-        .clip_soft(0.0)
-        .children((0..count).map(|idx| {
+    let bar_row = full_row().h(bar_h).gap(bar_gap).clip_soft(0.0).children(
+        (0..count).map(|idx| {
             let is_mark =
                 marks.iter().take(MAX_CHILDREN).any(|&m| m as usize == idx);
             let fill = if is_mark {
@@ -65,22 +64,20 @@ pub fn draw_bars(
                 .h_full()
                 .radius(radius::BAR)
                 .fill(fill)
-        }));
+        }),
+    );
 
-    let mut stack = col().w_full().min_w(0.0).gap(sp(1.5)).child(bar_row);
+    let mut stack = full_col().gap(sp(1.5)).child(bar_row);
     if !labels.is_empty() {
-        let label_row = row()
-            .w_full()
-            .min_w(0.0)
-            .justify_between()
-            .gap(sp(2.0))
-            .children(labels.iter().take(MAX_CHILDREN).map(|lbl| {
-                text(lbl.text.clone())
-                    .font(to_text_style(Type::MICRO))
-                    .color(to_rune_color(palette.dim))
-                    .truncate()
-                    .shrink()
-            }));
+        let label_row = full_row().justify_between().gap(sp(2.0)).children(
+            labels.iter().take(MAX_CHILDREN).map(|lbl| {
+                text_truncated(
+                    lbl.text.clone(),
+                    Type::MICRO,
+                    to_rune_color(palette.dim),
+                )
+            }),
+        );
         stack = stack.child(label_row);
     }
     stack
@@ -205,17 +202,15 @@ pub(crate) fn draw_graph_layout(
                         .fill(to_rune_color(palette.card))
                         .border(size::LINE, ink)
                         .radius(radius::BOX)
-                        .child(
-                            text(label.clone())
-                                .font(to_text_style(Type::LABEL))
-                                .color(to_rune_color(if node.focus {
-                                    palette.text
-                                } else {
-                                    palette.text_soft
-                                }))
-                                .truncate()
-                                .shrink(),
-                        ),
+                        .child(text_truncated(
+                            label.clone(),
+                            Type::LABEL,
+                            to_rune_color(if node.focus {
+                                palette.text
+                            } else {
+                                palette.text_soft
+                            }),
+                        )),
                     None => el()
                         .size(size::DOT, size::DOT)
                         .radius(radius::DOT)
@@ -350,35 +345,19 @@ pub fn draw_terminal_snapshot(spec: &TerminalSpec, palette: &Palette) -> El {
 
     let default_fg = to_rune_color(palette.term.foreground);
     let line_els: Vec<El> = if rendered_lines.is_empty() {
-        vec![
-            text(" ")
-                .font(to_text_style(palette.term.text))
-                .color(default_fg),
-        ]
+        vec![text_styled(" ", palette.term.text, default_fg)]
     } else {
         rendered_lines
             .into_iter()
             .map(|(line_text, spans)| {
-                if spans.is_empty() {
-                    text(line_text)
-                        .font(to_text_style(palette.term.text))
-                        .color(default_fg)
-                        .wrap_anywhere()
-                        .shrink()
-                } else {
-                    rich(line_text, spans)
-                        .font(to_text_style(palette.term.text))
-                        .color(default_fg)
-                        .wrap_anywhere()
-                        .shrink()
-                }
+                rich_or_text(line_text, spans, palette.term.text, default_fg)
+                    .wrap_anywhere()
+                    .shrink()
             })
             .collect()
     };
 
-    col()
-        .w_full()
-        .min_w(0.0)
+    full_col()
         .px(sp(3.0))
         .py(sp(2.0))
         .gap(sp(0.5))
@@ -395,12 +374,8 @@ fn to_terminal_palette(palette: &Palette) -> TermPalette {
         g: c.green(),
         b: c.blue(),
     };
-    let mut ansi = [Rgb { r: 0, g: 0, b: 0 }; 16];
-    for (dst, src) in ansi.iter_mut().zip(palette.term.ansi) {
-        *dst = to_rgb(src);
-    }
     TermPalette {
-        ansi,
+        ansi: palette.term.ansi.map(to_rgb),
         foreground: to_rgb(palette.term.foreground),
         background: to_rgb(palette.term.background),
         cursor: to_rgb(palette.term.cursor),

@@ -28,11 +28,11 @@ use heiko_ui_client::{
 };
 use heiko_ui_data::theme::{Palette, Type, radius, size};
 use heiko_ui_plugin::tree::{GraphNode, Tone};
-use rune::{Cursor, El, Tx, col, el, row, text};
+use rune::{Cursor, El, Tx, col, el, row};
 
 use crate::{
     render::draw_badge_with_ink,
-    style::{sp, to_rune_color, to_text_style, tone_color},
+    style::{sp, text_styled, text_wrapped, to_rune_color, tone_color},
     widgets::draw_graph_layout,
 };
 
@@ -129,11 +129,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     TextHierarchy::Heading => Type::HEADING,
                 };
                 let quiet = to_rune_color(palette.text);
-                let view = text(label.clone())
-                    .font(to_text_style(kind))
-                    .color(tint(quiet).unwrap_or(quiet))
-                    .wrap_anywhere()
-                    .shrink();
+                let view = text_wrapped(
+                    label.clone(),
+                    kind,
+                    tint(quiet).unwrap_or(quiet),
+                );
                 if hierarchy == TextHierarchy::Heading {
                     view.role("heading").level(2)
                 } else {
@@ -180,12 +180,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else {
                     [bar, content]
                 };
-                col()
-                    .w_full()
-                    .h_full()
-                    .min_w(0.)
-                    .min_h(0.)
-                    .children(children)
+                fill_pane(col()).children(children)
             }
             Node::Split {
                 width,
@@ -195,11 +190,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let rail = self.node(rail, controls, input, shortcuts)?;
                 let content = self.node(content, controls, input, shortcuts)?;
                 let width = f32::from(*width).min(self.width * 0.45);
-                row()
-                    .w_full()
-                    .h_full()
-                    .min_w(0.)
-                    .min_h(0.)
+                fill_pane(row())
                     .child(
                         col()
                             .key("client-split-rail")
@@ -208,7 +199,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             .min_w(0.)
                             .min_h(0.)
                             .shrink_by(0.)
-                            .child(rail.w_full().h_full().min_w(0.).min_h(0.)),
+                            .child(fill_pane(rail)),
                     )
                     .child(
                         col()
@@ -218,9 +209,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             .min_w(0.)
                             .min_h(0.)
                             .grow(1.)
-                            .child(
-                                content.w_full().h_full().min_w(0.).min_h(0.),
-                            ),
+                            .child(fill_pane(content)),
                     )
             }
             Node::VirtualList { key, list } => {
@@ -335,9 +324,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else {
                     tint(quiet).unwrap_or(quiet)
                 };
-                let label_text = text(label.clone())
-                    .font(to_text_style(Type::LABEL))
-                    .color(ink);
+                let label_text = text_styled(label.clone(), Type::LABEL, ink);
                 let label_text = if styled {
                     label_text.wrap_anywhere().shrink()
                 } else {
@@ -567,6 +554,10 @@ fn graph_tone(tone: GraphTone) -> Tone {
     }
 }
 
+fn fill_pane(element: El) -> El {
+    element.w_full().h_full().min_w(0.).min_h(0.)
+}
+
 fn with_shortcut(element: El, hint: Option<String>) -> El {
     match hint {
         Some(hint) => element.shortcut_hint(hint),
@@ -664,28 +655,44 @@ mod tests {
         )
     }
 
+    fn test_draw<'a, S: 'static, T: Eq>(
+        registry: &'a Registry<T>,
+        mount: MountId,
+        bindings: &'a BTreeMap<BindingRef, LocalControl>,
+        on_press: OnPress<S>,
+        width: f32,
+    ) -> Draw<'a, S, T> {
+        Draw {
+            preserve_focus: None,
+            on_virtual_range: None,
+            virtual_scroll: None,
+            palette: &Palette::HEIKO,
+            registry,
+            mount,
+            bindings,
+            on_press,
+            child: &|_| None,
+            compact: width < 720.0,
+            width,
+        }
+    }
+
     fn view(state: &Test, cx: &mut Cx<Test>) -> El {
         let (plan, bindings) = plan(state.reversed);
         let render = |surface, mount| {
-            Draw {
-                preserve_focus: None,
-                on_virtual_range: None,
-                virtual_scroll: None,
-                palette: &Palette::HEIKO,
-                registry: &state.registry,
+            test_draw(
+                &state.registry,
                 mount,
-                bindings: &bindings,
-                on_press: Rc::new(move |state: &mut Test, handle, _| {
+                &bindings,
+                Rc::new(move |state: &mut Test, handle, _| {
                     if let Some(target) =
                         state.registry.resolve(&owner(surface), handle)
                     {
                         state.received.push(target.clone());
                     }
                 }),
-                child: &|_| None,
-                compact: cx.window_size().0 < 720.0,
-                width: cx.window_size().0,
-            }
+                cx.window_size().0,
+            )
             .render(&plan)
             .unwrap()
             .view
@@ -762,19 +769,13 @@ mod tests {
         let mut registry = Registry::default();
         let mount = registry.mount(owner("page")).unwrap();
         update(&mut registry, mount, "r7");
-        let result = Draw {
-            preserve_focus: None,
-            on_virtual_range: None,
-            virtual_scroll: None,
-            palette: &Palette::HEIKO,
-            registry: &registry,
+        let result = test_draw(
+            &registry,
             mount,
-            bindings: &bindings,
-            on_press: Rc::new(|_: &mut (), _, _| {}),
-            child: &|_| None,
-            compact: false,
-            width: 800.0,
-        }
+            &bindings,
+            Rc::new(|_: &mut (), _, _| {}),
+            800.0,
+        )
         .render(&plan);
         assert!(
             matches!(result, Err(error) if error.contains("repeats a native control"))
@@ -832,19 +833,13 @@ mod tests {
     }
 
     fn graph_view(state: &GraphFixture, _: &mut Cx<GraphFixture>) -> El {
-        Draw {
-            preserve_focus: None,
-            on_virtual_range: None,
-            virtual_scroll: None,
-            palette: &Palette::HEIKO,
-            registry: &state.registry,
-            mount: state.mount,
-            bindings: &state.bindings,
-            on_press: Rc::new(|state, handle, _| graph_press(state, handle)),
-            child: &|_| None,
-            compact: state.width < 720.0,
-            width: state.width,
-        }
+        test_draw(
+            &state.registry,
+            state.mount,
+            &state.bindings,
+            Rc::new(|state, handle, _| graph_press(state, handle)),
+            state.width,
+        )
         .render(&state.plan)
         .unwrap()
         .view
@@ -990,19 +985,13 @@ mod tests {
         let mut registry = Registry::<Target>::default();
         let mount = registry.mount(owner("graph")).unwrap();
         let valid = Plan::new(graph(&["a"], &[]), Limits::default()).unwrap();
-        let result = Draw::<(), _> {
-            preserve_focus: None,
-            on_virtual_range: None,
-            virtual_scroll: None,
-            palette: &Palette::HEIKO,
-            registry: &registry,
+        let result = test_draw::<(), _>(
+            &registry,
             mount,
-            bindings: &BTreeMap::new(),
-            on_press: Rc::new(|_, _, _| panic!("an invalid frame cannot act")),
-            child: &|_| None,
-            compact: true,
-            width: 390.0,
-        }
+            &BTreeMap::new(),
+            Rc::new(|_, _, _| panic!("an invalid frame cannot act")),
+            390.0,
+        )
         .render(&valid);
         assert!(
             matches!(result, Err(error) if error.contains("no matching binding"))
