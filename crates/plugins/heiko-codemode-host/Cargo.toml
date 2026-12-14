@@ -43,7 +43,3 @@ tokio = { workspace = true, features = [
 [[test]]
 name = "tests"
 path = "tests/main.rs"
-
-[[test]]
-name = "artifacts"
-path = "tests/artifacts.rs"

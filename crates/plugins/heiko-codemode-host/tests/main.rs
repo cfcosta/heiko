@@ -4,6 +4,7 @@
 
 mod common;
 
+mod artifacts;
 mod decide;
 mod http;
 mod infer_recursive;

@@ -6,7 +6,6 @@ members = [
   "crates/heiko",
   "crates/heiko-*",
   "crates/plugins/*",
-  "crates/evals/*",
 ]
 resolver = "3"
 

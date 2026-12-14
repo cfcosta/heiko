@@ -49,7 +49,7 @@ to large inputs.
 - [x] **14:** Store [bounded private traces and durable same-run budget provenance](reference/codemode-inference-traces.md), failing closed on uncertain usage.
 - [x] **15:** Show [inference progress, observed usage, uncertainty and private failures](reference/codemode-inference.md) with live/history parity and no duplicate charge.
 - [x] **16:** Add [bounded mapping with ordered settled results](reference/codemode-map.md).
-- [x] **17:** [Evaluate production VM and tool baselines](reference/codemode-evaluation.md) with independent goldens, explicit inference simulation and optional observed host timings; provider metrics remain unmeasured.
+- [x] **17:** Evaluate production VM and tool baselines with independent goldens, explicit inference simulation and optional observed host timings; provider metrics remain unmeasured.
 
 M2 is the first shipping checkpoint. Subsequent milestones depend on its
 correctness and evaluation, not on assumed token savings.
@@ -71,7 +71,7 @@ correctness and evaluation, not on assumed token savings.
 - [x] **27:** Let [file reads produce scoped complete artifacts](reference/codemode-artifact-files.md), or explicit publication errors.
 - [x] **28:** Connect verified complete observed command-output spills to scoped artifacts (removed with `bash`, ADR 0037), without conflating EOF with command success.
 - [x] **29:** Add [scoped artifact inspection and explicit history-aware retention](reference/codemode-artifact-retention.md), protecting publication-to-grant races and failing closed on incomplete roots.
-- [x] **30:** [Evaluate production module/artifact workflows on original and changed inputs](reference/codemode-evaluation.md), with independent goldens, scoped paging, bounded summaries and honest development/maintenance amortization; real provider measurements remain unmeasured.
+- [x] **30:** Evaluate production module/artifact workflows on original and changed inputs, with independent goldens, scoped paging, bounded summaries and honest development/maintenance amortization; real provider measurements remain unmeasured.
 
 ## Planned contracts
 

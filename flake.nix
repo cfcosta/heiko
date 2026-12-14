@@ -231,7 +231,6 @@
                     );
                   crateDirs = pkgs.lib.concatMap directoriesIn [
                     ./crates
-                    ./crates/evals
                     ./crates/plugins
                   ];
                   filesOutsideTargetRoots =

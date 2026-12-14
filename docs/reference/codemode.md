@@ -1,6 +1,6 @@
 # Codemode (`heiko-codemode`)
 
-Related reference pages: [evaluation](codemode-evaluation.md),
+Related reference pages:
 [inference](codemode-inference.md),
 [inference request](codemode-inference-request.md),
 [inference budget](codemode-inference-budget.md), and

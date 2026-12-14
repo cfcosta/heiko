@@ -4,7 +4,7 @@ Related artifact references: [storage](codemode-artifact-storage.md),
 [file artifacts](codemode-artifact-files.md),
 [ranges](codemode-artifact-ranges.md), and
 [retention](codemode-artifact-retention.md). The offline
-[evaluation matrix](codemode-evaluation.md) exercises owned grants and pages.
+Owned grants and pages are exercised by the unit and integration test suite.
 
 These specs follow pi's built-in tools
 (`packages/coding-agent/src/core/tools/`). Keep the limits and error
