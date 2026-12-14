@@ -8,6 +8,7 @@
 //! re-exported here; [`plugin`] wires it to `ToolCtx::call` as the
 //! [`Codemode`] plugin, and [`CodemodeHost`] is its host half (ADR 0030).
 
+pub mod artifact_bridge;
 mod half;
 mod module_tests;
 mod module_tools;
@@ -20,6 +21,7 @@ pub use heiko_codemode::{
     CallRow,
     CallStatus,
     Failure,
+    FinalArtifact,
     Item,
     Outcome,
     PLUGIN,
@@ -27,6 +29,7 @@ pub use heiko_codemode::{
 };
 use heiko_codemode::{description, inference_trace, modules, promotion, store};
 pub use heiko_luau::{
+    ArtifactHandle,
     CancellationToken,
     Host,
     MAX_OUTPUT_BYTES,

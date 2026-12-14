@@ -65,6 +65,17 @@ pub struct ToolReply {
     pub returned: Option<Returned>,
 }
 
+/// Opaque artifact handle metadata returned to Luau scripts by
+/// `artifacts.write` and `final_artifact`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactHandle {
+    pub handle: String,
+    pub id: String,
+    pub digest: String,
+    pub size_bytes: u64,
+    pub lines: usize,
+}
+
 impl ToolReply {
     pub fn success(value: Value) -> Self {
         Self {
@@ -125,4 +136,54 @@ pub trait Host: Send + Sync + 'static {
     /// of a partial result ([`crate::live`]): the plugin sends them as
     /// the codemode call's `ToolUpdate`s.
     fn update(&self, _details: Value) {}
+
+    /// Whether this host has an artifact store backing `artifacts.*`,
+    /// `final_artifact`, and transparent `store`/`load` spilling.
+    fn has_artifact_store(&self) -> bool {
+        false
+    }
+
+    /// Inline JSON byte threshold for `store(key, value)` before spilling into
+    /// `heiko-artifacts`. Defaults to `heiko_codemode::store::INLINE_VALUE_BYTES`.
+    fn store_inline_threshold(&self) -> usize {
+        crate::store::INLINE_VALUE_BYTES
+    }
+
+    /// Publishes `bytes` to `heiko-artifacts` and grants it to the current run.
+    async fn write_artifact(
+        &self,
+        _bytes: Vec<u8>,
+        _source: &str,
+    ) -> Result<ArtifactHandle, String> {
+        Err("artifact storage is not configured for this run".into())
+    }
+
+    /// Reads a bounded byte range from an authorized artifact (`art:<id>` or `<id>`).
+    async fn read_artifact_range(
+        &self,
+        _handle: &str,
+        _offset: u64,
+        _limit: u32,
+        _encoding: &str,
+    ) -> Result<Value, String> {
+        Err("artifact storage is not configured for this run".into())
+    }
+
+    /// Reads the full bytes of an authorized artifact from stored immutable
+    /// metadata (used by artifact-backed `store`/`load`).
+    async fn read_artifact_bytes(
+        &self,
+        _artifact: &Value,
+    ) -> Result<Vec<u8>, String> {
+        Err("artifact storage is not configured for this run".into())
+    }
+
+    /// Resolves and verifies that `handle` (`art:<id>` or `<id>`) is granted
+    /// to this run (used by `final_artifact`).
+    async fn resolve_artifact(
+        &self,
+        _handle: &str,
+    ) -> Result<ArtifactHandle, String> {
+        Err("artifact storage is not configured for this run".into())
+    }
 }

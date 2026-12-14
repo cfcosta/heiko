@@ -257,14 +257,18 @@ pub(super) type ToolFuture =
 
 impl Runner {
     /// Prepares the calls in order, runs them, and returns their result
-    /// messages in source order. Nested calls the running tools make are
-    /// prepared and run as they come.
+    /// messages in source order along with any externalized symbolic I/O
+    /// handles produced for oversized top-level tool outputs. Nested calls
+    /// the running tools make are prepared and run as they come.
     pub(super) async fn execute(
         &mut self,
         calls: &[MessageToolCall],
         transcript: &[Message],
         message: &AssistantMessage,
-    ) -> Vec<ToolResultMessage> {
+    ) -> (
+        Vec<ToolResultMessage>,
+        Vec<crate::symbolic_io::ExternalizedHandle>,
+    ) {
         let mut outcomes: Vec<Option<(ToolOutput, bool)>> =
             vec![None; calls.len()];
         let mut ready: Vec<Ready> = Vec::new();
@@ -339,15 +343,28 @@ impl Runner {
             outcomes[index] = Some((output, true));
         }
 
-        calls
-            .iter()
-            .zip(outcomes)
-            .map(|(call, outcome)| {
-                let (output, is_error) = outcome
-                    .unwrap_or_else(|| (ToolOutput::text(CANCELLED), true));
-                self.result_message(call, output, is_error)
-            })
-            .collect()
+        let mut results = Vec::with_capacity(calls.len());
+        let mut symbolic_handles = Vec::new();
+        for (call, outcome) in calls.iter().zip(outcomes) {
+            let (output, is_error) =
+                outcome.unwrap_or_else(|| (ToolOutput::text(CANCELLED), true));
+            let output = if let Some(config) = &self.symbolic_io {
+                let (output, handles) =
+                    crate::symbolic_io::externalize_tool_output(
+                        config,
+                        &call.name,
+                        output,
+                        &self.cancel,
+                    )
+                    .await;
+                symbolic_handles.extend(handles);
+                output
+            } else {
+                output
+            };
+            results.push(self.result_message(call, output, is_error));
+        }
+        (results, symbolic_handles)
     }
 
     /// Takes a nested call from a running tool: numbers it, prepares it

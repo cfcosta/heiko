@@ -902,6 +902,24 @@ impl PluginCtx {
             .collect()
     }
 
+    /// Authorized externalized symbolic I/O handles recorded for this run
+    /// (including inherited fork history), oldest first.
+    pub async fn symbolic_artifacts(
+        &self,
+    ) -> Result<Vec<crate::symbolic_io::ExternalizedHandle>, StoreError> {
+        let raw = self
+            .store
+            .records(&self.run.0, crate::symbolic_io::RECORD_PLUGIN)
+            .await?;
+        let mut handles = Vec::with_capacity(raw.len());
+        for body in raw {
+            if let Ok(handle) = serde_json::from_str(&body) {
+                handles.push(handle);
+            }
+        }
+        Ok(handles)
+    }
+
     /// Reports `record` and stores it with the run, in one call: what an
     /// interface shows of a plugin, live and from history alike (ADR
     /// 0017). The report goes out even when the record cannot be stored,

@@ -25,6 +25,15 @@ const CHUNK_BYTES: usize = 64 * 1024;
 pub const MAX_RANGE_BYTES: u32 = 65_536;
 pub const DEFAULT_RANGE_BYTES: u32 = 32_768;
 
+/// Prefix for opaque artifact handles shown to models and scripts (`art:<id>`).
+pub const HANDLE_PREFIX: &str = "art:";
+
+/// Strips the [`HANDLE_PREFIX`] (`art:`) from `handle`, if present, returning
+/// the raw artifact ID.
+pub fn strip_handle(handle: &str) -> &str {
+    handle.strip_prefix(HANDLE_PREFIX).unwrap_or(handle)
+}
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
 )]
@@ -82,6 +91,11 @@ impl Artifact {
 
     pub fn size_bytes(&self) -> u64 {
         self.size_bytes
+    }
+
+    /// The opaque handle string (`art:<id>`) for this artifact.
+    pub fn handle(&self) -> String {
+        format!("{HANDLE_PREFIX}{}", self.id)
     }
 
     fn validate(&self) -> Result<()> {
@@ -201,6 +215,15 @@ impl Bytes {
             lock_path,
             quotas,
         })))
+    }
+
+    /// Publish raw bytes from a slice. A failure leaves no published object or reference.
+    pub fn publish_bytes(
+        &self,
+        bytes: &[u8],
+        cancellation: &CancellationToken,
+    ) -> Result<Artifact> {
+        self.publish_reader(io::Cursor::new(bytes), cancellation)
     }
 
     /// Publish raw bytes. A failure leaves no published object or reference.
@@ -481,6 +504,62 @@ impl Bytes {
             eof,
             complete: offset == 0 && eof,
         })
+    }
+
+    /// Reads the entire artifact from metadata resolved by the caller's grant
+    /// scope, verifying both byte length and SHA-256 digest. Fails closed with
+    /// [`Error::ArtifactTooLarge`] if `artifact.size_bytes() > max_bytes`.
+    pub fn read_bytes(
+        &self,
+        artifact: &Artifact,
+        max_bytes: u64,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<u8>> {
+        if cancellation.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        artifact.validate()?;
+        if artifact.size_bytes > max_bytes {
+            return Err(Error::ArtifactTooLarge);
+        }
+        let mut file = self.open_object(artifact)?;
+        let cap = usize::try_from(artifact.size_bytes)
+            .map_err(|_| Error::ArtifactTooLarge)?;
+        let mut out = Vec::with_capacity(cap);
+        let mut digest = Sha256::new();
+        let mut chunk = [0_u8; CHUNK_BYTES];
+        loop {
+            if cancellation.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let count = match file.read(&mut chunk) {
+                Ok(count) => count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    continue;
+                }
+                Err(error) => return Err(Error::Io(error)),
+            };
+            if count == 0 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..count]);
+            if out.len() as u64 > artifact.size_bytes {
+                return Err(Error::InvalidArtifact);
+            }
+            digest.update(&chunk[..count]);
+        }
+        if out.len() as u64 != artifact.size_bytes {
+            return Err(Error::InvalidArtifact);
+        }
+        let actual: String = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if actual != artifact.digest {
+            return Err(Error::InvalidArtifact);
+        }
+        Ok(out)
     }
 }
 

@@ -140,7 +140,36 @@ impl Codemode {
     /// Use heiko's private per-repository module directory, outside the checkout.
     pub fn with_repository(mut self, path: impl Into<PathBuf>) -> Self {
         self.repository = Some(RepositoryModules::new(path));
-        self.tool = Arc::new(CodemodeTool::new(self.tool.decide.clone(), true));
+        self.tool = Arc::new(CodemodeTool::new_with(
+            self.tool.decide.clone(),
+            true,
+            self.tool.artifacts.clone(),
+            self.tool.store_inline_threshold,
+        ));
+        self
+    }
+
+    /// Back codemode spills, large `store`/`load` values, `artifacts.*`, and
+    /// `final_artifact` with `bytes`.
+    pub fn with_artifacts(mut self, bytes: heiko_artifacts::Bytes) -> Self {
+        self.tool = Arc::new(CodemodeTool::new_with(
+            self.tool.decide.clone(),
+            self.tool.repository_required,
+            Some(bytes),
+            self.tool.store_inline_threshold,
+        ));
+        self
+    }
+
+    /// Override the inline JSON byte threshold above which `store(key, value)`
+    /// spills into `heiko-artifacts`.
+    pub fn with_store_inline_threshold(mut self, bytes: usize) -> Self {
+        self.tool = Arc::new(CodemodeTool::new_with(
+            self.tool.decide.clone(),
+            self.tool.repository_required,
+            self.tool.artifacts.clone(),
+            bytes,
+        ));
         self
     }
 
@@ -763,6 +792,8 @@ pub struct CodemodeTool {
     description: String,
     parameters: Value,
     repository_required: bool,
+    artifacts: Option<heiko_artifacts::Bytes>,
+    store_inline_threshold: usize,
 }
 
 impl CodemodeTool {
@@ -770,10 +801,26 @@ impl CodemodeTool {
         decide: Option<Arc<dyn Decider>>,
         repository_required: bool,
     ) -> Self {
+        Self::new_with(
+            decide,
+            repository_required,
+            None,
+            store::INLINE_VALUE_BYTES,
+        )
+    }
+
+    fn new_with(
+        decide: Option<Arc<dyn Decider>>,
+        repository_required: bool,
+        artifacts: Option<heiko_artifacts::Bytes>,
+        store_inline_threshold: usize,
+    ) -> Self {
         Self {
             description: description::description(decide.is_some()),
             decide,
             repository_required,
+            artifacts,
+            store_inline_threshold,
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -834,12 +881,23 @@ impl AgentTool for CodemodeTool {
         })?;
         let snapshot = store::fold(&records);
         let max_output_tokens = source.options.max_output_tokens();
+        let bytes = match self.artifacts.clone() {
+            Some(bytes) => bytes,
+            None => crate::artifact_bridge::default_store()?,
+        };
+        let bridge = crate::artifact_bridge::ArtifactBridge::new(
+            bytes,
+            plugin.clone(),
+            ctx.cancel.clone(),
+            self.store_inline_threshold,
+        );
         let host = Arc::new(LoopHost {
             catalog: ctx.catalog(),
             ctx: ctx.clone(),
             decide: self.decide.clone(),
             plugin: plugin.clone(),
             repository_required: self.repository_required,
+            artifacts: bridge.clone(),
         });
         let mut outcome = run(
             host,
@@ -853,11 +911,12 @@ impl AgentTool for CodemodeTool {
         )
         .await;
         let store_writes = outcome.store.take();
-        let rendered = tokio::task::spawn_blocking(move || {
-            outcome.render(max_output_tokens)
-        })
-        .await
-        .map_err(|error| format!("failed to render script output: {error}"))?;
+        let rendered = crate::artifact_bridge::render_outcome(
+            &outcome,
+            max_output_tokens,
+            &bridge,
+        )
+        .await;
         let mut is_error = rendered.is_error;
         let mut content: Vec<InputBlock> =
             rendered.content.into_iter().map(block).collect();
@@ -1070,6 +1129,7 @@ struct LoopHost {
     decide: Option<Arc<dyn Decider>>,
     plugin: PluginCtx,
     repository_required: bool,
+    artifacts: crate::artifact_bridge::ArtifactBridge,
 }
 
 #[async_trait]
@@ -1141,5 +1201,47 @@ impl Host for LoopHost {
             details: Some(details),
             structured: None,
         });
+    }
+
+    fn has_artifact_store(&self) -> bool {
+        true
+    }
+
+    fn store_inline_threshold(&self) -> usize {
+        self.artifacts.store_inline_threshold()
+    }
+
+    async fn write_artifact(
+        &self,
+        bytes: Vec<u8>,
+        source: &str,
+    ) -> Result<crate::ArtifactHandle, String> {
+        self.artifacts.write_artifact(bytes, source).await
+    }
+
+    async fn read_artifact_range(
+        &self,
+        handle: &str,
+        offset: u64,
+        limit: u32,
+        encoding: &str,
+    ) -> Result<Value, String> {
+        self.artifacts
+            .read_range(handle, offset, limit, encoding)
+            .await
+    }
+
+    async fn read_artifact_bytes(
+        &self,
+        artifact: &Value,
+    ) -> Result<Vec<u8>, String> {
+        self.artifacts.read_bytes(artifact).await
+    }
+
+    async fn resolve_artifact(
+        &self,
+        handle: &str,
+    ) -> Result<crate::ArtifactHandle, String> {
+        self.artifacts.resolve_handle(handle).await
     }
 }

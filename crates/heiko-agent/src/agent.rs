@@ -326,6 +326,8 @@ struct AgentInner {
     clock: Clock,
     /// What drives its runs ([`crate::runner::driver::Loop`]).
     driver: Arc<dyn crate::runner::driver::Loop>,
+    /// Optional automatic externalization of oversized inputs/tool outputs.
+    symbolic_io: Option<crate::symbolic_io::SymbolicIoConfig>,
 }
 
 /// An agent: what to run, not a running thing.
@@ -369,6 +371,7 @@ impl Agent {
             warmup: false,
             clock: system_clock(),
             driver: Arc::new(crate::runner::driver::Kernel),
+            symbolic_io: None,
         }))
     }
 
@@ -478,6 +481,16 @@ impl Agent {
     /// Replaces the clock that stamps messages, for deterministic tests.
     pub fn clock(self, clock: Clock) -> Self {
         self.with(|a| a.clock = clock)
+    }
+
+    /// Automatically externalizes oversized user inputs and top-level tool
+    /// outputs into `heiko-artifacts`, keeping compact constant-size handle
+    /// metadata in the root context.
+    pub fn symbolic_io(
+        self,
+        config: crate::symbolic_io::SymbolicIoConfig,
+    ) -> Self {
+        self.with(|a| a.symbolic_io = Some(config))
     }
 
     /// The settings a run of this agent sends, as its plan left them,
@@ -870,6 +883,7 @@ impl Resumed {
             turns_before: u32::try_from(record.turns).unwrap_or(u32::MAX),
             context_window: agent.0.context_window,
             context_mirror: None,
+            symbolic_io: agent.0.symbolic_io.clone(),
         };
         Ok(agent
             .0
@@ -1401,6 +1415,7 @@ async fn run_task(
             .context_mirror_dir
             .as_deref()
             .map(crate::context_mirror::ContextMirror::new),
+        symbolic_io: agent.0.symbolic_io.clone(),
     };
     let result = match agent
         .0

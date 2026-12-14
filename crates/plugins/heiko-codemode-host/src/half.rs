@@ -37,8 +37,17 @@ impl HostHalf for CodemodeHost {
         _settings: &(),
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let decide = run.services.get::<Arc<dyn Decider>>().cloned();
+        let artifacts_dir = run.home().dir.join("artifacts");
+        let artifacts = tokio::task::spawn_blocking(move || {
+            heiko_artifacts::Bytes::new(
+                artifacts_dir,
+                heiko_artifacts::Quotas::default(),
+            )
+        })
+        .await??;
         let mut codemode = crate::Codemode::new(decide)
-            .with_repository(run.home().dir.join("codemode-modules"));
+            .with_repository(run.home().dir.join("codemode-modules"))
+            .with_artifacts(artifacts);
         if run.tier == Some(heiko_ui_plugin::provider::ModelTier::Fast) {
             codemode = codemode.with_direct_tools(FAST_TIER_DIRECT_TOOLS);
         }

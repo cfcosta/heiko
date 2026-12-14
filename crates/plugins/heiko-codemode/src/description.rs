@@ -44,8 +44,11 @@ Globals:
 - `text(value)`: appends a text item. Non-string values are encoded as JSON.
 - `print(...)`: appends its arguments, joined by tabs, like `text`.
 - `image(item)`: appends an image: a base64 `data:` URL, `{ image_url = ... }`, or an MCP ImageContent block such as `result.content[1]`.
-- `store(key, value)`: keeps a JSON value under a string key for later `codemode` calls in this conversation. `nil` deletes the key. Writes are kept only if the script succeeds.
+- `store(key, value)`: keeps a JSON value under a string key for later `codemode` calls in this conversation (large values spill transparently to `heiko-artifacts`). `nil` deletes the key. Writes are kept only if the script succeeds.
 - `load(key)`: returns a copy of the stored value, or `nil`.
+- `artifacts.write(data, label?)`: writes a string or JSON value to `heiko-artifacts` and returns `{ handle = "art:<id>", id, digest, size_bytes, lines }`.
+- `artifacts.read_range(handle, offset?, limit?, encoding?)`: reads a bounded byte range (`utf8` or `base64`) from an authorized `art:<id>` handle.
+- `final_artifact(handle)`: designates an authorized `art:<id>` handle as the script's symbolic final output without regenerating its bytes inline.
 - `require(name, version?)`: returns one function or table from a registered module.
 - `ALL_TOOLS`: `{ name, description }` for every callable tool.
 - `search_tools(query, { limit?, namespace? })`: the callable tools that best match the query (default limit 8), as `ALL_TOOLS` entries.

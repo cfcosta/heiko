@@ -951,3 +951,40 @@ fn an_artifact_prune_keeps_the_roots_and_what_came_after(tc: TestCase) {
         }
     }
 }
+
+#[test]
+fn handle_and_read_bytes_verify_size_and_digest() {
+    let (directory, bytes) = storage(Quotas::default());
+    let cancel = CancellationToken::new();
+    let payload = b"symbolic artifact payload \xf0\x9f\xa6\x80";
+    let artifact = bytes.publish_bytes(payload, &cancel).unwrap();
+
+    let handle = artifact.handle();
+    assert_eq!(handle, format!("art:{}", artifact.id()));
+    assert_eq!(super::strip_handle(&handle), artifact.id());
+    assert_eq!(super::strip_handle(artifact.id()), artifact.id());
+
+    let read = bytes
+        .read_bytes(&artifact, payload.len() as u64, &cancel)
+        .unwrap();
+    assert_eq!(read, payload);
+
+    assert!(matches!(
+        bytes.read_bytes(&artifact, payload.len() as u64 - 1, &cancel),
+        Err(Error::ArtifactTooLarge)
+    ));
+
+    // Corrupting the blob on disk with same length must fail closed on digest.
+    let path = directory
+        .path()
+        .join("objects")
+        .join(format!("{}.blob", artifact.id()));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut bad = payload.to_vec();
+    bad[0] ^= 0xff;
+    fs::write(&path, &bad).unwrap();
+    assert!(matches!(
+        bytes.read_bytes(&artifact, payload.len() as u64, &cancel),
+        Err(Error::InvalidArtifact)
+    ));
+}

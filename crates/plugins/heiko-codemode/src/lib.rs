@@ -25,5 +25,13 @@ pub mod store;
 pub mod ui;
 
 pub use description::PLUGIN;
-pub use result::{CallRow, CallStatus, Failure, Item, Outcome, Rendered};
+pub use result::{
+    CallRow,
+    CallStatus,
+    Failure,
+    FinalArtifact,
+    Item,
+    Outcome,
+    Rendered,
+};
 pub use ui::CodemodeUi;

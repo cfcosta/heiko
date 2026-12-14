@@ -3,8 +3,9 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use heiko_agent::output::{Spill, budget_items};
+use heiko_agent::output::{Spill, budget_items, estimate_tokens};
 use heiko_ai::message::Usage;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{image::Image, store::Writes};
@@ -244,6 +245,17 @@ impl Failure {
     }
 }
 
+/// A symbolic output artifact designated via `final_artifact(id)` (RLM
+/// `FINAL_VAR`), allowing scripts to emit unbounded outputs without
+/// autoregressive regeneration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinalArtifact {
+    pub handle: String,
+    pub id: String,
+    pub digest: String,
+    pub size_bytes: u64,
+}
+
 /// A finished script.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -258,6 +270,8 @@ pub struct Outcome {
     pub store: Option<Writes>,
     /// The decider and returned inference usage for display, summed once each.
     pub usage: Usage,
+    /// Optional symbolic final artifact designated by `final_artifact(id)`.
+    pub final_artifact: Option<FinalArtifact>,
 }
 
 /// The result the model reads.
@@ -306,6 +320,7 @@ impl Outcome {
             "store": self.store,
             "usage": self.usage,
             "wall_ms": self.wall.as_millis() as u64,
+            "final_artifact": self.final_artifact,
         })
     }
 
@@ -336,6 +351,71 @@ impl Outcome {
             details: self.details(),
         }
     }
+
+    /// Renders the result, delegating over-budget text to `spill` (e.g.
+    /// `heiko-artifacts`) instead of writing a `$TMPDIR` file.
+    pub fn render_with_spill(
+        &self,
+        max_output_tokens: u64,
+        spill: impl FnOnce(&str) -> String,
+    ) -> Rendered {
+        let header = format!(
+            "{}\nWall time {:.1} seconds\nOutput:\n",
+            if self.is_error() {
+                "Script failed"
+            } else {
+                "Script completed"
+            },
+            self.wall.as_secs_f64()
+        );
+        let mut items: Vec<Item> =
+            self.items.iter().cloned().map(Item::for_model).collect();
+        if let Some(text) = self.failure_text() {
+            items.push(Item::Text(text));
+        }
+        let mut content = vec![Item::Text(header)];
+        content.extend(budget_with_spill(items, max_output_tokens, spill));
+        Rendered {
+            content,
+            is_error: self.is_error(),
+            details: self.details(),
+        }
+    }
+}
+
+/// Like [`budget`], but when the text items exceed `max_tokens`, calls `spill`
+/// with the full joined text and uses its returned string as the replacement
+/// text item (preserving all image items in order after it).
+pub fn budget_with_spill(
+    items: Vec<Item>,
+    max_tokens: u64,
+    spill: impl FnOnce(&str) -> String,
+) -> Vec<Item> {
+    let total: u64 = items
+        .iter()
+        .filter_map(Item::text)
+        .map(estimate_tokens)
+        .sum();
+    if total <= max_tokens {
+        return items;
+    }
+    let mut texts = Vec::new();
+    let mut rest = Vec::new();
+    for item in items {
+        match item {
+            Item::Text(text) | Item::Json(text) => texts.push(text),
+            image @ Item::Image(_) => rest.push(image),
+        }
+    }
+    let full = texts.join("\n");
+    if estimate_tokens(&full) <= max_tokens {
+        let mut out = vec![Item::Text(full)];
+        out.extend(rest);
+        return out;
+    }
+    let mut out = vec![Item::Text(spill(&full))];
+    out.extend(rest);
+    out
 }
 
 /// The text items of `items`, cut to `max_tokens` if they pass it; a

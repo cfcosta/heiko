@@ -31,13 +31,21 @@ pub use heiko_codemode::{
     CallRow,
     CallStatus,
     Failure,
+    FinalArtifact,
     Item,
     Outcome,
     PLUGIN,
     Rendered,
 };
 use heiko_codemode::{image, inference_trace, live, modules, result, store};
-pub use host::{Host, Namespace, ToolCall, ToolEntry, ToolReply};
+pub use host::{
+    ArtifactHandle,
+    Host,
+    Namespace,
+    ToolCall,
+    ToolEntry,
+    ToolReply,
+};
 pub use options::{Options, Source, SourceError};
 pub use signature::describe;
 pub use tokio_util::sync::CancellationToken;

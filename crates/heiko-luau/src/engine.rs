@@ -61,6 +61,7 @@ use crate::{
         CallRow,
         CallStatus,
         Failure,
+        FinalArtifact,
         Item,
         MAX_ARGS_CHARS,
         MAX_CALL_ROWS,
@@ -445,6 +446,7 @@ struct State {
     output_exceeded: AtomicBool,
     calls: Mutex<Calls>,
     store: Mutex<Store>,
+    final_artifact: Mutex<Option<FinalArtifact>>,
     usage: Mutex<Usage>,
     stop: AtomicU8,
     exit: Notify,
@@ -506,6 +508,7 @@ impl State {
             output_exceeded: AtomicBool::new(false),
             calls: Mutex::default(),
             store: Mutex::new(Store::new(store)),
+            final_artifact: Mutex::default(),
             usage: Mutex::default(),
             stop: AtomicU8::new(RUNNING),
             exit: Notify::new(),
@@ -650,6 +653,11 @@ impl State {
         let store = failure
             .is_none()
             .then(|| self.store.lock().expect("not poisoned").writes().clone());
+        let final_artifact = if failure.is_none() {
+            self.final_artifact.lock().expect("not poisoned").take()
+        } else {
+            None
+        };
         Outcome {
             failure,
             wall,
@@ -660,6 +668,7 @@ impl State {
             calls_total: calls.total,
             store,
             usage: self.usage.lock().expect("not poisoned").clone(),
+            final_artifact,
         }
     }
 }
@@ -939,34 +948,101 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
         )?,
     )?;
 
-    // The store.
+    // The store (artifact-backed spill for large values when configured).
     let s = Arc::clone(state);
     globals.set(
         "store",
         lifted(
-            lua.create_function(
+            lua.create_async_function(
                 move |lua, (key, value): (LuaValue, LuaValue)| {
-                    let LuaValue::String(key) = key else {
-                        return fail(lua, "store(): the key must be a string");
-                    };
-                    let key = key.to_string_lossy();
-                    let value = match value {
-                        LuaValue::Nil => None,
-                        other => match from_lua(lua, &other) {
-                            Ok(json) => Some(json),
-                            Err(error) => {
-                                return fail(lua, format!("store(): {error}"));
+                    let s = Arc::clone(&s);
+                    async move {
+                        let LuaValue::String(key) = key else {
+                            return fail(
+                                &lua,
+                                "store(): the key must be a string",
+                            );
+                        };
+                        let key = key.to_string_lossy();
+                        let value = match value {
+                            LuaValue::Nil => None,
+                            other => match from_lua(&lua, &other) {
+                                Ok(json) => Some(json),
+                                Err(error) => {
+                                    return fail(
+                                        &lua,
+                                        format!("store(): {error}"),
+                                    );
+                                }
+                            },
+                        };
+                        let Some(json) = value else {
+                            return match s
+                                .store
+                                .lock()
+                                .expect("not poisoned")
+                                .store(&key, None)
+                            {
+                                Ok(()) => Ok(ok([])),
+                                Err(error) => fail(&lua, error),
+                            };
+                        };
+                        if s.host.has_artifact_store() {
+                            let bytes = match serde_json::to_vec(&json) {
+                                Ok(bytes) => bytes,
+                                Err(error) => {
+                                    return fail(
+                                        &lua,
+                                        format!("store(): {error}"),
+                                    );
+                                }
+                            };
+                            let should_spill = bytes.len()
+                                > s.host.store_inline_threshold()
+                                || s.store
+                                    .lock()
+                                    .expect("not poisoned")
+                                    .would_exceed_total(&key, bytes.len());
+                            if should_spill {
+                                let handle = match s
+                                    .host
+                                    .write_artifact(
+                                        bytes,
+                                        &format!("store:{key}"),
+                                    )
+                                    .await
+                                {
+                                    Ok(handle) => handle,
+                                    Err(error) => {
+                                        return fail(
+                                            &lua,
+                                            format!("store(): {error}"),
+                                        );
+                                    }
+                                };
+                                let meta = crate::store::ArtifactMeta {
+                                    id: handle.id,
+                                    digest: handle.digest,
+                                    size_bytes: handle.size_bytes,
+                                };
+                                let ref_val =
+                                    crate::store::make_artifact_ref(&meta);
+                                s.store
+                                    .lock()
+                                    .expect("not poisoned")
+                                    .store_artifact_ref(&key, ref_val);
+                                return Ok(ok([]));
                             }
-                        },
-                    };
-                    match s
-                        .store
-                        .lock()
-                        .expect("not poisoned")
-                        .store(&key, value)
-                    {
-                        Ok(()) => Ok(ok([])),
-                        Err(error) => fail(lua, error),
+                        }
+                        match s
+                            .store
+                            .lock()
+                            .expect("not poisoned")
+                            .store(&key, Some(json))
+                        {
+                            Ok(()) => Ok(ok([])),
+                            Err(error) => fail(&lua, error),
+                        }
                     }
                 },
             )?,
@@ -977,19 +1053,264 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     globals.set(
         "load",
         lifted(
-            lua.create_function(move |lua, key: LuaValue| {
-                let LuaValue::String(key) = key else {
-                    return fail(lua, "load(): the key must be a string");
-                };
-                let value = s
-                    .store
-                    .lock()
-                    .expect("not poisoned")
-                    .load(&key.to_string_lossy())
-                    .cloned();
-                match value {
-                    Some(value) => Ok(ok([to_lua(lua, &value)?])),
-                    None => Ok(ok([LuaValue::Nil])),
+            lua.create_async_function(move |lua, key: LuaValue| {
+                let s = Arc::clone(&s);
+                async move {
+                    let LuaValue::String(key) = key else {
+                        return fail(&lua, "load(): the key must be a string");
+                    };
+                    let key_str = key.to_string_lossy();
+                    let value = s
+                        .store
+                        .lock()
+                        .expect("not poisoned")
+                        .load(&key_str)
+                        .cloned();
+                    let Some(value) = value else {
+                        return Ok(ok([LuaValue::Nil]));
+                    };
+                    if let Some(meta) = crate::store::parse_artifact_ref(&value)
+                    {
+                        let meta_json = match serde_json::to_value(&meta) {
+                            Ok(v) => v,
+                            Err(error) => {
+                                return fail(&lua, format!("load(): {error}"));
+                            }
+                        };
+                        let bytes = match s
+                            .host
+                            .read_artifact_bytes(&meta_json)
+                            .await
+                        {
+                            Ok(bytes) => bytes,
+                            Err(error) => {
+                                return fail(&lua, format!("load(): {error}"));
+                            }
+                        };
+                        let parsed: Value = match serde_json::from_slice(&bytes)
+                        {
+                            Ok(v) => v,
+                            Err(error) => {
+                                return fail(
+                                    &lua,
+                                    format!(
+                                        "load(): stored artifact is not valid JSON: {error}"
+                                    ),
+                                );
+                            }
+                        };
+                        return Ok(ok([to_lua(&lua, &parsed)?]));
+                    }
+                    Ok(ok([to_lua(&lua, &value)?]))
+                }
+            })?,
+            AT_CALLER,
+        )?,
+    )?;
+
+    // Artifacts (`artifacts.write`, `artifacts.read_range`) and `final_artifact`.
+    let artifacts_table = lua.create_table()?;
+    let s = Arc::clone(state);
+    artifacts_table.set(
+        "write",
+        lifted(
+            lua.create_async_function(
+                move |lua, (data, label): (LuaValue, LuaValue)| {
+                    let s = Arc::clone(&s);
+                    async move {
+                        let bytes = match data {
+                            LuaValue::String(text) => text.as_bytes().to_vec(),
+                            other => match from_lua(&lua, &other) {
+                                Ok(json) => match serde_json::to_vec(&json) {
+                                    Ok(bytes) => bytes,
+                                    Err(error) => {
+                                        return fail(
+                                            &lua,
+                                            format!(
+                                                "artifacts.write(): {error}"
+                                            ),
+                                        );
+                                    }
+                                },
+                                Err(error) => {
+                                    return fail(
+                                        &lua,
+                                        format!("artifacts.write(): {error}"),
+                                    );
+                                }
+                            },
+                        };
+                        let source = match label {
+                            LuaValue::Nil => "codemode_script".to_owned(),
+                            LuaValue::String(text) => text.to_string_lossy(),
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.write(): label must be a string",
+                                );
+                            }
+                        };
+                        let handle =
+                            match s.host.write_artifact(bytes, &source).await {
+                                Ok(handle) => handle,
+                                Err(error) => {
+                                    return fail(
+                                        &lua,
+                                        format!("artifacts.write(): {error}"),
+                                    );
+                                }
+                            };
+                        let out = json!({
+                            "handle": handle.handle,
+                            "id": handle.id,
+                            "digest": handle.digest,
+                            "size_bytes": handle.size_bytes,
+                            "lines": handle.lines,
+                        });
+                        Ok(ok([to_lua(&lua, &out)?]))
+                    }
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
+    let s = Arc::clone(state);
+    artifacts_table.set(
+        "read_range",
+        lifted(
+            lua.create_async_function(
+                move |lua,
+                      (handle, offset, limit, encoding): (
+                    LuaValue,
+                    LuaValue,
+                    LuaValue,
+                    LuaValue,
+                )| {
+                    let s = Arc::clone(&s);
+                    async move {
+                        let handle = match extract_artifact_handle(&handle) {
+                            Ok(h) => h,
+                            Err(msg) => {
+                                return fail(
+                                    &lua,
+                                    format!("artifacts.read_range(): {msg}"),
+                                );
+                            }
+                        };
+                        let offset = match offset {
+                            LuaValue::Nil => 0_u64,
+                            LuaValue::Integer(n) if n >= 0 => n as u64,
+                            LuaValue::Number(n)
+                                if n.is_finite()
+                                    && n >= 0.0
+                                    && n.fract() == 0.0 =>
+                            {
+                                n as u64
+                            }
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.read_range(): offset must be a non-negative integer",
+                                );
+                            }
+                        };
+                        let limit = match limit {
+                            LuaValue::Nil => 32_768_u32,
+                            LuaValue::Integer(n)
+                                if n > 0 && n <= u32::MAX as i64 =>
+                            {
+                                n as u32
+                            }
+                            LuaValue::Number(n)
+                                if n.is_finite()
+                                    && n >= 1.0
+                                    && n <= f64::from(u32::MAX)
+                                    && n.fract() == 0.0 =>
+                            {
+                                n as u32
+                            }
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.read_range(): limit must be a positive integer",
+                                );
+                            }
+                        };
+                        let encoding = match encoding {
+                            LuaValue::Nil => "utf8".to_owned(),
+                            LuaValue::String(text) => {
+                                text.to_string_lossy()
+                            }
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.read_range(): encoding must be \"utf8\" or \"base64\"",
+                                );
+                            }
+                        };
+                        match s
+                            .host
+                            .read_artifact_range(
+                                &handle, offset, limit, &encoding,
+                            )
+                            .await
+                        {
+                            Ok(range) => Ok(ok([to_lua(&lua, &range)?])),
+                            Err(error) => fail(
+                                &lua,
+                                format!("artifacts.read_range(): {error}"),
+                            ),
+                        }
+                    }
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
+    artifacts_table.set_readonly(true);
+    globals.set("artifacts", artifacts_table)?;
+
+    let s = Arc::clone(state);
+    globals.set(
+        "final_artifact",
+        lifted(
+            lua.create_async_function(move |lua, handle: LuaValue| {
+                let s = Arc::clone(&s);
+                async move {
+                    let handle = match extract_artifact_handle(&handle) {
+                        Ok(h) => h,
+                        Err(msg) => {
+                            return fail(
+                                &lua,
+                                format!("final_artifact(): {msg}"),
+                            );
+                        }
+                    };
+                    let resolved = match s.host.resolve_artifact(&handle).await
+                    {
+                        Ok(resolved) => resolved,
+                        Err(error) => {
+                            return fail(
+                                &lua,
+                                format!("final_artifact(): {error}"),
+                            );
+                        }
+                    };
+                    let final_art = FinalArtifact {
+                        handle: resolved.handle.clone(),
+                        id: resolved.id.clone(),
+                        digest: resolved.digest.clone(),
+                        size_bytes: resolved.size_bytes,
+                    };
+                    *s.final_artifact.lock().expect("not poisoned") =
+                        Some(final_art.clone());
+                    let out = json!({
+                        "handle": final_art.handle,
+                        "id": final_art.id,
+                        "digest": final_art.digest,
+                        "size_bytes": final_art.size_bytes,
+                    });
+                    Ok(ok([to_lua(&lua, &out)?]))
                 }
             })?,
             AT_CALLER,
@@ -2302,6 +2623,35 @@ async fn run_map(
         .collect();
     let settled = run_threads(lua, state, items, concurrency).await?;
     Ok(Ok(settled_table(lua, settled, true)?))
+}
+
+fn extract_artifact_handle(value: &LuaValue) -> Result<String, &'static str> {
+    match value {
+        LuaValue::String(text) => {
+            let s = text.to_string_lossy();
+            if s.is_empty() {
+                Err("artifact handle must not be empty")
+            } else {
+                Ok(s)
+            }
+        }
+        LuaValue::Table(table) => {
+            if let Ok(LuaValue::String(h)) = table.get::<LuaValue>("handle") {
+                let s = h.to_string_lossy();
+                if !s.is_empty() {
+                    return Ok(s);
+                }
+            }
+            if let Ok(LuaValue::String(id)) = table.get::<LuaValue>("id") {
+                let s = id.to_string_lossy();
+                if !s.is_empty() {
+                    return Ok(s);
+                }
+            }
+            Err("expected an artifact handle string or { handle / id } table")
+        }
+        _ => Err("expected an artifact handle string or { handle / id } table"),
+    }
 }
 
 #[cfg(test)]

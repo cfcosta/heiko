@@ -10,13 +10,82 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-/// The most JSON text one stored value may take, in bytes.
+/// The most JSON text one stored value may take, in bytes, when no artifact
+/// store is configured.
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 
-/// The most JSON text all stored values may take together, in bytes.
+/// The most JSON text all stored values may take together, in bytes, when no
+/// artifact store is configured.
 pub const MAX_TOTAL_BYTES: usize = 1024 * 1024;
+
+/// Default inline JSON byte threshold above which `store(key, value)` spills
+/// transparently into `heiko-artifacts` when an artifact store is configured.
+pub const INLINE_VALUE_BYTES: usize = 64 * 1024;
+
+/// Reserved marker key placed in a store record when a value has spilled into
+/// `heiko-artifacts`.
+pub const ARTIFACT_REF_TAG: &str = "$heiko_artifact_store_ref";
+
+/// Immutable metadata of an artifact referenced by codemode records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactMeta {
+    pub id: String,
+    pub digest: String,
+    pub size_bytes: u64,
+}
+
+impl ArtifactMeta {
+    /// Opaque handle (`art:<id>`) for this artifact.
+    pub fn handle(&self) -> String {
+        format!("art:{}", self.id)
+    }
+}
+
+/// Durable grant record for an artifact published by codemode (spills,
+/// `artifacts.write`, or spilled `store` values).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGrantRecord {
+    pub artifact: ArtifactMeta,
+    pub source: String,
+}
+
+/// Builds the constant-size store-record sentinel referencing `artifact`.
+pub fn make_artifact_ref(artifact: &ArtifactMeta) -> Value {
+    json!({
+        ARTIFACT_REF_TAG: true,
+        "handle": artifact.handle(),
+        "artifact": artifact,
+    })
+}
+
+/// Extracts [`ArtifactMeta`] from a store value if it is an artifact-backed
+/// store reference written by [`make_artifact_ref`].
+pub fn parse_artifact_ref(value: &Value) -> Option<ArtifactMeta> {
+    let obj = value.as_object()?;
+    if obj.get(ARTIFACT_REF_TAG).and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    serde_json::from_value(obj.get("artifact")?.clone()).ok()
+}
+
+/// Folds `Record::Artifact` entries from codemode's persisted plugin records
+/// into a map from raw artifact ID to its immutable [`ArtifactMeta`].
+pub fn fold_artifacts(records: &[Value]) -> BTreeMap<String, ArtifactMeta> {
+    let mut map = BTreeMap::new();
+    for record in records {
+        if record.get("kind").and_then(Value::as_str) != Some("artifact") {
+            continue;
+        }
+        if let Some(Record::Artifact(grant)) =
+            heiko_agent::plugin::read_record(crate::PLUGIN, record)
+        {
+            map.insert(grant.artifact.id.clone(), grant.artifact);
+        }
+    }
+    map
+}
 
 /// The store's values, by key.
 pub type Snapshot = BTreeMap<String, Value>;
@@ -39,6 +108,7 @@ pub enum Record {
     RepositoryPin(crate::modules::RepositoryPin),
     Promotion(crate::promotion::Record),
     Inference(crate::inference_trace::Record),
+    Artifact(ArtifactGrantRecord),
     Context {
         #[serde(default)]
         digest: Option<String>,
@@ -148,6 +218,26 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Returns true if storing an inline value of `size` bytes under `key`
+    /// would exceed [`MAX_TOTAL_BYTES`].
+    pub fn would_exceed_total(&self, key: &str, size: usize) -> bool {
+        let old = self.sizes.get(key).copied().unwrap_or(0);
+        self.total.saturating_sub(old).saturating_add(size) > MAX_TOTAL_BYTES
+    }
+
+    /// Keeps an artifact-backed reference under `key`, bypassing the inline
+    /// [`MAX_VALUE_BYTES`] and [`MAX_TOTAL_BYTES`] caps because the payload
+    /// lives in `heiko-artifacts` and only the constant-size metadata enters
+    /// the persisted store record.
+    pub fn store_artifact_ref(&mut self, key: &str, ref_value: Value) {
+        let old = self.sizes.get(key).copied().unwrap_or(0);
+        self.total = self.total.saturating_sub(old);
+        self.sizes.insert(key.to_owned(), 0);
+        self.values.insert(key.to_owned(), ref_value.clone());
+        self.writes.delete.retain(|k| k != key);
+        self.writes.set.insert(key.to_owned(), ref_value);
     }
 
     pub fn writes(&self) -> &Writes {

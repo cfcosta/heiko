@@ -195,6 +195,9 @@ pub(crate) struct Runner {
     pub context_window: Option<u64>,
     /// Live Context Mirror (`.heiko/context.md`) inside the run's working dir.
     pub context_mirror: Option<crate::context_mirror::ContextMirror>,
+    /// Optional automatic externalization of oversized user inputs and
+    /// top-level tool outputs into `heiko-artifacts`.
+    pub symbolic_io: Option<crate::symbolic_io::SymbolicIoConfig>,
 }
 
 /// How a run ended: only [`driver::BegunRun::end`] makes one.
@@ -286,6 +289,17 @@ impl Runner {
             }
         }
         let started_at = (self.clock)();
+        let (input, symbolic_handles) = match &self.symbolic_io {
+            Some(config) => {
+                crate::symbolic_io::externalize_user_content(
+                    config,
+                    input,
+                    &self.cancel,
+                )
+                .await
+            }
+            None => (input, Vec::new()),
+        };
         let first = Message::User(UserMessage {
             content: input,
             timestamp: started_at,
@@ -293,6 +307,7 @@ impl Runner {
         let mut start = std::mem::take(&mut self.prelude);
         start.push(first);
         let mut entries: Vec<Entry> = start.iter().map(entry).collect();
+        entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
         entries.extend(std::mem::take(&mut self.with_input));
         self.persist_entries(entries, &own, 0).await?;
         let mut transcript = std::mem::take(&mut self.history);
@@ -395,10 +410,10 @@ impl Runner {
         );
         let calls: Vec<MessageToolCall> =
             message.tool_calls().cloned().collect();
-        let results = if failed || calls.is_empty() {
-            Vec::new()
+        let (results, symbolic_handles) = if failed || calls.is_empty() {
+            (Vec::new(), Vec::new())
         } else if message.stop_reason == MessageStop::Length {
-            self.fail_truncated(&calls).await
+            (self.fail_truncated(&calls).await, Vec::new())
         } else {
             self.execute(&calls, transcript, &message).await
         };
@@ -427,7 +442,13 @@ impl Runner {
                 elapsed_ms,
             );
         }
-        self.persist_turn(&new, &paid).await?;
+        if symbolic_handles.is_empty() {
+            self.persist_turn(&new, &paid).await?;
+        } else {
+            let mut entries: Vec<Entry> = new.iter().map(entry).collect();
+            entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
+            self.persist_entries(entries, &paid, 1).await?;
+        }
         transcript.extend(new);
 
         let verdict = if failed {
@@ -460,9 +481,29 @@ impl Runner {
         if let Some(prompt) = steered.clone() {
             let text = prompt.text.clone();
             let request = prompt.request.clone();
-            let message = self.said(prompt);
-            self.persist(std::slice::from_ref(&message), &Usage::default())
-                .await?;
+            let mut message = self.said(prompt);
+            let mut entries = Vec::new();
+            if let (Some(config), Message::User(user)) =
+                (&self.symbolic_io, &mut message)
+            {
+                let original = std::mem::replace(
+                    &mut user.content,
+                    UserContent::Text(String::new()),
+                );
+                let (content, handles) =
+                    crate::symbolic_io::externalize_user_content(
+                        config,
+                        original,
+                        &self.cancel,
+                    )
+                    .await;
+                user.content = content;
+                entries.push(entry(&message));
+                entries.extend(handles.iter().map(symbolic_handle_entry));
+            } else {
+                entries.push(entry(&message));
+            }
+            self.persist_entries(entries, &Usage::default(), 0).await?;
             self.emit(RunEvent::Steered {
                 run: self.run.clone(),
                 text,
@@ -830,6 +871,16 @@ fn entry(message: &Message) -> Entry {
     Entry::Message {
         role: message.role().to_owned(),
         body: serde_json::to_string(message).expect("messages serialize"),
+    }
+}
+
+fn symbolic_handle_entry(
+    handle: &crate::symbolic_io::ExternalizedHandle,
+) -> Entry {
+    Entry::Plugin {
+        plugin: crate::symbolic_io::RECORD_PLUGIN.to_owned(),
+        body: serde_json::to_string(handle)
+            .expect("symbolic handle serializes"),
     }
 }
 

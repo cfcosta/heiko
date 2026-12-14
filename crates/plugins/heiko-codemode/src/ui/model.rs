@@ -178,7 +178,7 @@ impl Fold for State {
                 }
             }
             Record::Inference(record) => self.inference.push(record),
-            Record::Context { .. } => {}
+            Record::Artifact(_) | Record::Context { .. } => {}
         }
     }
 }

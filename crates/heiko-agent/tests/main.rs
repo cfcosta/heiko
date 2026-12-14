@@ -19,6 +19,7 @@ mod records;
 mod retry;
 mod schema;
 mod store_failure;
+mod symbolic_io;
 mod tool;
 mod transcript_fork_laws;
 mod validation;
