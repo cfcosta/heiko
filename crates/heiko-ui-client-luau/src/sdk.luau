@@ -80,8 +80,8 @@ function heiko.ui.with_footer(content, footer)
 	return { piece = "footer", content = content, footer = footer }
 end
 
-function heiko.ui.split(rail, content, width)
-	return { piece = "split", width = width or 244, rail = rail, content = content }
+function heiko.ui.split(rail, content, width, side)
+	return { piece = "split", width = width or 244, side = side or "left", rail = rail, content = content }
 end
 
 function heiko.ui.overlay(spec)

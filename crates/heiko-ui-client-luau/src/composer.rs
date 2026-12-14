@@ -180,10 +180,12 @@ fn replace_mount(
         },
         Node::Split {
             width,
+            side,
             rail,
             content,
         } => Node::Split {
             width,
+            side,
             rail: Box::new(replace_mount(*rail, token, child)),
             content: Box::new(replace_mount(*content, token, child)),
         },

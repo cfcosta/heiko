@@ -7,7 +7,16 @@ use serde::{Deserialize, Serialize};
 use crate::ContractError;
 
 mod style;
-pub use style::{Alignment, ButtonVariant, Spacing, Style, TextHierarchy};
+pub use style::{
+    Alignment,
+    ButtonVariant,
+    Justify,
+    Spacing,
+    SplitSide,
+    Style,
+    Surface,
+    TextHierarchy,
+};
 
 /// A key belongs to one sibling scope.
 #[derive(
@@ -69,6 +78,8 @@ pub enum Node {
     },
     Split {
         width: u16,
+        #[serde(default)]
+        side: SplitSide,
         rail: Box<Node>,
         content: Box<Node>,
     },
@@ -529,6 +540,7 @@ impl Budget {
             }
             Node::Split {
                 width,
+                side: _,
                 rail,
                 content,
             } => {
@@ -650,6 +662,8 @@ impl Budget {
             ("kbd", style.kbd.is_none() || button),
             ("badge", style.badge.is_none() || button),
             ("variant", style.variant.is_none() || button),
+            ("justify", style.justify.is_none() || layout),
+            ("surface", style.surface.is_none() || layout),
         ] {
             if !valid {
                 return Err(error(

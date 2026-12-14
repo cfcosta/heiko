@@ -16,12 +16,15 @@ use heiko_ui_client::{
         BindingRef,
         ButtonVariant,
         GraphTone,
+        Justify,
         MountToken,
         Node,
         NodeKey,
         Plan,
         Spacing,
+        SplitSide,
         Style,
+        Surface,
         TextHierarchy,
         VirtualList,
         graph_control_key,
@@ -87,6 +90,7 @@ enum Chrome {
     Rail,
     Header,
     Footer,
+    ListRow,
 }
 
 fn is_structural_pane(node: &Node) -> bool {
@@ -190,7 +194,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     }
                     (
                         TextHierarchy::Caption,
-                        Chrome::Main | Chrome::MainAligned,
+                        Chrome::Main | Chrome::MainAligned | Chrome::ListRow,
                     ) => {
                         let quiet = to_rune_color(palette.text_soft);
                         text_wrapped(
@@ -301,10 +305,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
             Node::Split {
                 width,
+                side,
                 rail,
                 content,
             } => {
-                let outer_desktop = !self.compact && chrome == Chrome::Main;
+                let outer_desktop = !self.compact
+                    && chrome == Chrome::Main
+                    && *side == SplitSide::Left;
                 let rail_structural = is_structural_pane(rail);
                 let rail_el =
                     self.node(rail, Chrome::Rail, controls, input, shortcuts)?;
@@ -330,10 +337,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         palette.panel
                     }));
                 if !outer_desktop {
-                    rail_box = rail_box.border_sides(
-                        [0.0, size::LINE, 0.0, 0.0],
-                        to_rune_color(palette.hairline),
-                    );
+                    let sides = if *side == SplitSide::Right {
+                        [0.0, 0.0, 0.0, size::LINE]
+                    } else {
+                        [0.0, size::LINE, 0.0, 0.0]
+                    };
+                    rail_box = rail_box
+                        .border_sides(sides, to_rune_color(palette.hairline));
                 }
                 if !rail_structural {
                     rail_box = rail_box.px(sp(3.0)).py(sp(2.5));
@@ -367,9 +377,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 if outer_desktop {
                     split = split.fill(to_rune_color(palette.bg));
                 }
-                split
-                    .child(rail_box.child(fill_pane(rail_el)))
-                    .child(content_box.child(fill_pane(content_el)))
+                if *side == SplitSide::Right {
+                    split
+                        .child(content_box.child(fill_pane(content_el)))
+                        .child(rail_box.child(fill_pane(rail_el)))
+                } else {
+                    split
+                        .child(rail_box.child(fill_pane(rail_el)))
+                        .child(content_box.child(fill_pane(content_el)))
+                }
             }
             Node::VirtualList { key, list } => self
                 .virtual_list(key, list, chrome, controls, input, shortcuts)?,
@@ -717,6 +733,22 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 b
                             }
                         }
+                        Chrome::ListRow => {
+                            let mut b = button
+                                .px(sp(1.0))
+                                .min_h(size::BUTTON_SMALL)
+                                .center_y()
+                                .justify_start()
+                                .radius(radius::CONTROL);
+                            if !self.compact {
+                                b = b.self_start();
+                            }
+                            if selected {
+                                b.fill(to_rune_color(palette.selected))
+                            } else {
+                                b
+                            }
+                        }
                         Chrome::Main | Chrome::MainAligned => {
                             let mut b = button
                                 .px(sp(3.5))
@@ -794,29 +826,40 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         let on_range = Rc::clone(on_range);
         let height = f32::from(list.row_height);
         let start = list.start;
+        let row_chrome = if chrome == Chrome::Rail {
+            Chrome::Rail
+        } else {
+            Chrome::ListRow
+        };
         let rows = list
             .rows
             .iter()
             .map(|row| {
                 let view = self.node(
                     &row.content,
-                    chrome,
+                    row_chrome,
                     controls,
                     input,
                     shortcuts,
                 )?;
+                let mut item = col()
+                    .role("listitem")
+                    .h(height)
+                    .min_h(height)
+                    .max_h(height)
+                    .shrink_by(0.0)
+                    .w_full()
+                    .clip_rounded(0.0);
+                if row_chrome == Chrome::ListRow {
+                    item = item.px(sp(4.0)).py(sp(1.5)).border_sides(
+                        [0.0, 0.0, size::LINE, 0.0],
+                        to_rune_color(self.palette.hairline),
+                    );
+                }
                 Ok((
                     row.id.clone(),
                     format!("item:{}", row.id.0),
-                    col()
-                        .role("listitem")
-                        .h(height)
-                        .min_h(height)
-                        .max_h(height)
-                        .shrink_by(0.0)
-                        .w_full()
-                        .clip_rounded(0.0)
-                        .child(view),
+                    item.child(view),
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -928,11 +971,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
         let mut base = row().items_center();
-        let header_split = chrome == Chrome::Header
-            && children.len() >= 2
-            && !is_tab_node(&children[0]);
-        if matches!(chrome, Chrome::Rail | Chrome::Footer) || header_split {
+        let split_between =
+            style.justify == Some(Justify::Between) && children.len() >= 2;
+        if matches!(chrome, Chrome::Rail | Chrome::Footer)
+            || split_between
+            || style.justify == Some(Justify::End)
+        {
             base = base.w_full();
+        }
+        if style.justify == Some(Justify::End) {
+            base = base.justify_end();
         }
         let base = match style.align {
             None => base,
@@ -958,11 +1006,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 item = item.grow(1.0);
             }
             rendered.push(item);
-            if header_split && index == 0 {
+            if split_between && index == 0 {
                 rendered.push(spacer());
             }
         }
-        Ok(base.gap(sp(gap)).min_w(0.0).children(rendered))
+        Ok(apply_surface(
+            base.gap(sp(gap)).min_w(0.0).children(rendered),
+            style.surface,
+            self.palette,
+        ))
     }
 
     fn layout(
@@ -998,7 +1050,33 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 self.node(node, child_chrome, controls, input, shortcuts)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(layout.gap(sp(gap)).min_w(0.0).children(children))
+        Ok(apply_surface(
+            layout.gap(sp(gap)).min_w(0.0).children(children),
+            style.surface,
+            self.palette,
+        ))
+    }
+}
+
+fn apply_surface(el: El, surface: Option<Surface>, palette: &Palette) -> El {
+    match surface {
+        Some(Surface::Card) => el
+            .fill(to_rune_color(palette.card))
+            .border(size::LINE, to_rune_color(palette.border))
+            .radius(radius::BOX)
+            .px(sp(3.5))
+            .py(sp(3.0)),
+        Some(Surface::Panel) => el
+            .fill(to_rune_color(palette.panel))
+            .border(size::LINE, to_rune_color(palette.border))
+            .radius(radius::LARGE)
+            .px(sp(4.0))
+            .py(sp(3.5)),
+        Some(Surface::Inset) => el.px(sp(3.0)).py(sp(2.0)).border_sides(
+            [0.0, 0.0, size::LINE, 0.0],
+            to_rune_color(palette.hairline),
+        ),
+        Some(Surface::None) | None => el,
     }
 }
 
@@ -1008,15 +1086,6 @@ fn is_button_node(node: &Node) -> bool {
         Node::Button { .. } => true,
         _ => false,
     }
-}
-
-fn is_tab_node(node: &Node) -> bool {
-    matches!(
-        node,
-        Node::Styled { style, content }
-            if style.variant == Some(ButtonVariant::Tab)
-                && matches!(content.as_ref(), Node::Button { .. })
-    )
 }
 
 fn named_icon(name: &str) -> Option<Icon> {

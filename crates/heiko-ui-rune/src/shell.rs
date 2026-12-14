@@ -233,7 +233,12 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
                     ),
             )
     } else {
-        pieces::brand(t).window_drag()
+        row()
+            .w_full()
+            .justify_start()
+            .px(sp(1.5))
+            .child(pieces::brand(t))
+            .window_drag()
     }
 }
 

@@ -462,6 +462,8 @@ export type Style = {
     kbd: string?,
     badge: string?,
     variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab")?,
+    justify: ("start" | "between" | "end")?,
+    surface: ("none" | "card" | "panel" | "inset")?,
 }
 type function ExactRowEditorInputs(projection, inputs)
     if projection:is("table") and inputs:is("table") then
@@ -497,7 +499,7 @@ type UI = {
     read badge: (string, boolean?) -> Piece,
     read row: ({ read [number]: Child }) -> Piece,
     read stack: ({ read [number]: Child }) -> Piece,
-    read split: (Child, Child, number?) -> Piece,
+    read split: (Child, Child, number?, ("left" | "right")?) -> Piece,
     read with_header: (Child, Child) -> Piece,
     read with_footer: (Child, Child) -> Piece,
     read button: (string, Action, string?) -> Piece,
