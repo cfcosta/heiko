@@ -82,4 +82,35 @@ function M.refusal(s)
 	return nil
 end
 
+-- Strips invisible control characters, replaces prompt-injection phrasing, and
+-- redacts recognizable secrets so an extractive fallback is always safe to store.
+function M.sanitize(s)
+	if type(s) ~= "string" then
+		return ""
+	end
+	if string.find(s, "[\128-\255]") ~= nil and utf8.len(s) ~= nil then
+		local parts = {}
+		local changed = false
+		for at, code in utf8.codes(s) do
+			if is_hidden(code) then
+				changed = true
+			else
+				local next_at = utf8.offset(s, 2, at)
+				table.insert(parts, string.sub(s, at, next_at and (next_at - 1) or #s))
+			end
+		end
+		if changed then
+			s = table.concat(parts)
+		end
+	end
+	for _, pattern in ipairs(INSTRUCTIONS) do
+		local replaced, found = regex.replace_all(pattern, s, M.REDACTED)
+		if found > 0 then
+			s = replaced
+		end
+	end
+	s = (M.redact(s))
+	return s
+end
+
 return M

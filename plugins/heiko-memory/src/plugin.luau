@@ -180,7 +180,7 @@ local function recall_call(args, env)
 	local query = need_string(args, "query")
 	local limit = math.clamp(math.floor(tonumber(args.limit) or 12), 1, 50)
 	local regex_mode = args.regex == true
-	local hits, err, total = memory.recall_all(memory.scopes(env), query, {
+	local hits, err, total, has_more = memory.recall_all(memory.scopes(env), query, {
 		regex = regex_mode,
 		limit = limit,
 		scope = args.scope,
@@ -193,11 +193,12 @@ local function recall_call(args, env)
 		table.insert(ids, "#" .. hit.id)
 		table.insert(texts, "#" .. hit.id .. " " .. (hit.entry.text or ""))
 	end
-	return render.render_hits(hits, total),
+	return render.render_hits(hits, total, has_more),
 		{
 			ids = ids,
 			texts = texts,
 			total = total or #hits,
+			has_more = has_more == true,
 			regex = regex_mode,
 		}
 end
@@ -640,13 +641,33 @@ local plugin = heiko.plugin({
 
 		local given = state.given
 		if given ~= nil then
+			if given.had_omitted then
+				local p_wake = scopes.project and scopes.project:wake(p_budget) or nil
+				local u_wake = scopes.user and scopes.user:wake(u_budget) or nil
+				local p_count = p_wake and p_wake.count or 0
+				local u_count = u_wake and u_wake.count or 0
+				local still_omitted = ((p_wake and p_wake.omitted_before or 0) > 0)
+					or ((u_wake and u_wake.omitted_before or 0) > 0)
+				if not still_omitted then
+					state.notes = scopes.project and p_count or u_count
+					given.project_count = p_count
+					given.user_count = u_count
+					given.had_omitted = false
+					state.given = given
+					local ctx = render.start_context(p_wake, u_wake, can_write, false)
+					if ctx == nil then
+						return nil
+					end
+					return heiko.start({ context = { ctx } })
+				end
+			end
 			local p_delta, p_count = delta_wake(scopes.project, given.project_count or 0, p_budget)
 			local u_delta, u_count = delta_wake(scopes.user, given.user_count or 0, u_budget)
 			state.notes = scopes.project and p_count or u_count
 			given.project_count = p_count
 			given.user_count = u_count
 			state.given = given
-			local ctx = render.start_context(p_delta, u_delta, can_write)
+			local ctx = render.start_context(p_delta, u_delta, can_write, true)
 			if ctx == nil then
 				return nil
 			end
@@ -657,18 +678,23 @@ local plugin = heiko.plugin({
 		local u_wake = scopes.user and scopes.user:wake(u_budget) or nil
 		local p_count = p_wake and p_wake.count or 0
 		local u_count = u_wake and u_wake.count or 0
+		local had_omitted = ((p_wake and p_wake.omitted_before or 0) > 0)
+			or ((u_wake and u_wake.omitted_before or 0) > 0)
 		state.notes = scopes.project and p_count or u_count
 
-		local ctx = render.start_context(p_wake, u_wake, can_write)
+		local ctx = render.start_context(p_wake, u_wake, can_write, false)
 		if ctx == nil then
 			return nil
 		end
 		state.given = {
 			project_count = p_count,
 			user_count = u_count,
+			had_omitted = had_omitted,
 		}
 		local total = p_count + u_count
-		log(state, { kind = "recalled", memories = total })
+		if total > 0 then
+			log(state, { kind = "recalled", memories = total })
+		end
 		return heiko.start({ context = { ctx } })
 	end,
 
@@ -868,9 +894,9 @@ local plugin = heiko.plugin({
 				return nil
 			end
 			local scopes = memory.scopes(env)
-			local scope = scopes.project or scopes.user
-			if scope ~= nil then
-				scope:forget(args.id)
+			local scope, target = memory.resolve(scopes, args.id, args.scope)
+			if scope ~= nil and target ~= nil then
+				scope:forget(target)
 			end
 			return nil
 		end,

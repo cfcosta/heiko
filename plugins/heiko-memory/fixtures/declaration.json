@@ -35,14 +35,24 @@
           "type": "boolean"
         },
         "family": {
-          "enum": ["sol", "luna", "astra", "terra"],
+          "enum": [
+            "sol",
+            "luna",
+            "astra",
+            "terra"
+          ],
           "type": "string"
         },
         "follow_chat": {
           "type": "boolean"
         },
         "reasoning": {
-          "enum": ["auto", "low", "medium", "high"],
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high"
+          ],
           "type": "string"
         },
         "wake_lines": {
@@ -69,7 +79,9 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -98,14 +110,19 @@
           },
           "supersedes": {
             "description": "Optional existing memory id (such as 12 or \"#12\" or \"user:3\") that this newer finding replaces",
-            "type": ["integer", "string"]
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "text": {
             "description": "One-line durable claim (at most 280 UTF-8 bytes, no line breaks)",
             "type": "string"
           }
         },
-        "required": ["text"],
+        "required": [
+          "text"
+        ],
         "type": "object"
       },
       "step": true,
@@ -136,7 +153,9 @@
             "type": "string"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "step": true,
@@ -157,7 +176,9 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -187,10 +208,15 @@
     "setup": true,
     "models": false
   },
-  "actions": ["act", "forget", "import", "setup_choose", "setup_start"],
+  "actions": [
+    "act",
+    "forget",
+    "import",
+    "setup_choose",
+    "setup_start"
+  ],
   "events": [],
   "fills": [],
-  "compaction": null,
   "forge": null,
   "nav": {
     "label": "Your notes",
@@ -210,7 +236,9 @@
       "label": "Compressing memories"
     }
   ],
-  "pages": ["notes"],
+  "pages": [
+    "notes"
+  ],
   "project_nav": {
     "label": "Memory",
     "page": "notes",
@@ -224,7 +252,9 @@
     "page": "notes",
     "icon": "memory"
   },
-  "drafts": ["search"],
+  "drafts": [
+    "search"
+  ],
   "keys": {
     "ctrl-2": "notes"
   },

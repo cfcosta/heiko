@@ -96,22 +96,30 @@ t.case("sub-agents have read-only memory access (wake, zoom, recall allowed; not
 	t.equal(infer_calls, 0)
 end)
 
-t.case("start injects zero tokens when empty, wakes on turn 1, deduplicates on turn 2, and sends only delta on turn 3", function()
+t.case("start emits 1-line cold-start hint when empty (nil for sub-agents), wakes on turn 1, deduplicates on turn 2, and sends only delta on turn 3", function()
 	local store = {}
 	local app = {}
 	local run = t.run({ store = store, app_store = app, models = MODELS })
 
-	-- Empty store -> zero prompt overhead.
-	t.equal(run:start({ input = "hello" }), nil)
+	-- Empty store -> brief 1-line cold-start hint on turn 1, deduplicated on turn 2.
+	local cold = run:start({ input = "hello" })
+	t.equal(cold ~= nil, true)
+	t.contains(cold.context[1], "memory_note")
+	t.equal(run:start({ input = "still empty" }), nil, "cold-start hint is not repeated")
+
+	-- Read-only sub-agents get nil on empty store.
+	local empty_sub = t.run({ kind = "sub_agent", store = store, app_store = app, models = MODELS })
+	t.equal(empty_sub:start({ input = "hello" }), nil)
 
 	run:tool("memory_note", { text = "Fact zero" })
 	run:tool("memory_note", { text = "Fact one" })
 	run:tool("memory_note", { text = "User pref zero", scope = "user" })
 
-	-- Turn 1 of a fresh conversation wakes with full project + user cover.
+	-- Turn 1 of a fresh conversation wakes with full project + user cover (mentioning memory_forget).
 	local chat = t.run({ store = store, app_store = app, models = MODELS })
 	local s1 = chat:start({ input = "first turn" })
 	t.equal(s1 ~= nil, true)
+	t.contains(s1.context[1], "memory_forget")
 	t.contains(s1.context[1], "#0 2026-01-05 Fact zero")
 	t.contains(s1.context[1], "#1 2026-01-05 Fact one")
 	t.contains(s1.context[1], "#user:0 2026-01-05 User pref zero")
@@ -222,4 +230,99 @@ t.case("cancelled runs skip run_end distillation", function()
 
 	run:run_end({ turns = 2, stop = "EndTurn" })
 	t.equal(asked, 1)
+end)
+
+t.case("actions.forget resolves user: prefix and scope=user without touching project summaries", function()
+	local stores = { alpha = {} }
+	local app = {}
+	local projects = { { id = "alpha", name = "Alpha" } }
+	local run = t.run({
+		project = "alpha",
+		store = stores.alpha,
+		stores = stores,
+		app_store = app,
+		projects = projects,
+		models = MODELS,
+		infer = function(req)
+			return "Compressed " .. support.compress_range(req)
+		end,
+	})
+	for i = 0, 3 do
+		run:tool("memory_note", { text = "Project fact " .. i })
+		run:tool("memory_note", { text = "User pref " .. i, scope = "user" })
+	end
+	run:job("memory")
+	run:job("memory")
+
+	-- Confirm both scopes have built #0-3 summaries.
+	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
+	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "#user:0-1 Compressed #0-1")
+
+	-- Forget user:0-1 via prefix while inside project `alpha`.
+	run:action("forget", { id = "user:0-1" })
+	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "not compressed yet")
+	-- Project #0-3 stays intact!
+	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
+
+	-- Rebuild user summaries, then forget via explicit `scope = "user"`.
+	run:job("memory")
+	run:job("memory")
+	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "#user:0-1 Compressed #0-1")
+	run:action("forget", { id = "0-3", scope = "user" })
+	local user_after = run:app_page_of("notes", { note = "0-3" })
+	t.equal(t.ui.has_text(user_after, "Merging in background…"), true)
+	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
+end)
+
+t.case("start refreshes full wake mid-chat once omitted_before settles to 0", function()
+	local stores = { alpha = {} }
+	local app = {}
+	local projects = { { id = "alpha", name = "Alpha" } }
+	local run = t.run({
+		project = "alpha",
+		store = stores.alpha,
+		stores = stores,
+		app_store = app,
+		projects = projects,
+		settings = { wake_lines = 8 },
+		models = MODELS,
+		infer = function(req)
+			return "Compressed " .. support.compress_range(req)
+		end,
+	})
+
+	-- Populate 130 raw entries without running `jobs.memory` so `resolved_cover` caps at 128 (`omitted_before = 2`).
+	for i = 0, 129 do
+		run:tool("memory_note", { text = "Bulk imported fact " .. i })
+	end
+
+	local chat = t.run({
+		project = "alpha",
+		store = stores.alpha,
+		stores = stores,
+		app_store = app,
+		projects = projects,
+		settings = { wake_lines = 8 },
+		models = MODELS,
+	})
+	local s1 = chat:start({ input = "turn 1" })
+	t.equal(s1 ~= nil, true)
+	t.contains(s1.context[1], "are merging in the background")
+
+	-- While still omitted, Turn 2 does not spam the prompt.
+	t.equal(chat:start({ input = "turn 2" }), nil)
+
+	-- Drain background compression until `omitted_before` settles to 0.
+	for _ = 1, 40 do
+		run:job("memory")
+	end
+
+	-- Turn 3 refreshes the full wake cover now that older memories settled!
+	local s3 = chat:start({ input = "turn 3" })
+	t.equal(s3 ~= nil, true)
+	t.equal(contains(s3.context[1], "are merging in the background"), false, s3.context[1])
+	t.contains(s3.context[1], "Compressed #0-")
+
+	-- Turn 4 deduplicates again.
+	t.equal(chat:start({ input = "turn 4" }), nil)
 end)

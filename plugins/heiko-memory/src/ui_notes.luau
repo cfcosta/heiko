@@ -250,7 +250,8 @@ function M.block_tree(block, now, project)
 		table.insert(top_bar, ui.num(M.ago(now, block.at)))
 	end
 	if block.settled then
-		table.insert(top_bar, ui.button("Rebuild summary", "forget", { id = block.id }, "plain", nil, "small"))
+		local forget_args = project == nil and { id = block.id, scope = "user" } or { id = block.id }
+		table.insert(top_bar, ui.button("Rebuild summary", "forget", forget_args, "plain", nil, "small"))
 	end
 
 	local children = {
